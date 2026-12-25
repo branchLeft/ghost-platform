@@ -123,9 +123,56 @@ def check_manifest(manifest: bytes, digest_hex: str) -> None:
 
 
 def check_trusted_root(path: Path) -> None:
-    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as error:
+        raise RefusedError(f"the trusted root cannot be read ({error.strerror})") from error
     if actual != TRUSTED_ROOT_SHA256:
         raise RefusedError("the trusted root does not match its pinned sha256; refusing to verify")
+
+
+# The variable the Ghost base image sets in every image it builds (docker-library/ghost, ENV GHOST_VERSION).
+# Our Dockerfile sets no ENV and build-args nothing that drops it, so the tenant image carries it as built.
+GHOST_VERSION_ENV = "GHOST_VERSION"
+
+
+def check_config_version(ghost_version: str, raw: bytes) -> None:
+    """Refuse unless every platform's image config sets GHOST_VERSION exactly once, to this version.
+
+    `raw` is the JSON that `docker buildx imagetools inspect --format '{{json .Image}}'` prints: one
+    image config, or a map of platform to image config. A missing, repeated or different GHOST_VERSION,
+    or an unreadable config, is a refusal, so a false index cannot be written for the wrong version.
+    """
+    if not _GHOST_VERSION.fullmatch(ghost_version):
+        raise RefusedError(f"the release version is not a plain tag: {ghost_version!r}")
+    try:
+        data = json.loads(raw)
+    except ValueError as error:
+        raise RefusedError("the image config is not JSON") from error
+    if not isinstance(data, dict) or not data:
+        raise RefusedError("the image config is empty")
+    configs = [data] if "config" in data else list(data.values())
+    wanted = ghost_version.removeprefix("v")
+    for config in configs:
+        env = (config.get("config") or {}).get("Env") if isinstance(config, dict) else None
+        if not isinstance(env, list):
+            raise RefusedError("the image config carries no environment")
+        prefix = f"{GHOST_VERSION_ENV}="
+        found = [entry.removeprefix(prefix) for entry in env if isinstance(entry, str) and entry.startswith(prefix)]
+        if len(found) != 1:
+            raise RefusedError(f"the image config must set {GHOST_VERSION_ENV} exactly once, not {len(found)} times")
+        if found[0] != wanted:
+            raise RefusedError(f"the image config says {found[0]}, not {ghost_version}")
+
+
+def check_single_tenant(values: Sequence[str]) -> ImageEntry:
+    """Accept exactly one image, and it must be ghost-tenant: nothing else may be stored by proof."""
+    if len(values) != 1:
+        raise RefusedError("store-proof takes exactly one image, ghost-tenant")
+    entry = parse_image(values[0])
+    if entry.name != "ghost-tenant":
+        raise RefusedError(f"store-proof takes only ghost-tenant, not {entry.name}")
+    return entry
 
 
 def fetch_bundle(entry: ImageEntry, into: Path, run: Runner = subprocess.run) -> bytes:
@@ -393,11 +440,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     publish_parser.add_argument("--plan", required=True, type=Path, help="the plan's TSV file")
     publish_parser.add_argument("--endpoint", required=True)
     publish_parser.add_argument("--bucket", required=True)
+    config_parser = sub.add_parser("config-check", help="the image's own config carries this version")
+    config_parser.add_argument("--image", action="append", required=True, help="name=sha256:<64 hex>")
+    config_parser.add_argument("--ghost-version", required=True)
+    config_parser.add_argument("--config", required=True, type=Path, help="the config JSON file")
     args = parser.parse_args(argv)
     try:
         if args.command == "publish":
             for line in publish_objects(read_plan(args.plan), AwsCliStore(args.endpoint, args.bucket)):
                 print(line, file=sys.stderr)
+            return 0
+        if args.command == "config-check":
+            tenant = check_single_tenant(args.image)
+            check_config_version(args.ghost_version, args.config.read_bytes())
+            print(f"config carries {args.ghost_version}: {tenant.digest}", file=sys.stderr)
             return 0
         entries = _entries(args.image)
         if args.command == "fetch":

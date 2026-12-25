@@ -60,7 +60,7 @@ import {
   tenantRegister,
   approval,
 } from '../schema.js';
-import { parseApproval, type RecordedApproval } from '../approvals.js';
+import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
 import {
   InvalidProvisioningFactError,
   OPAQUE_NAME_PATTERN,
@@ -87,20 +87,18 @@ import {
   type EstateSettings,
 } from '../estatePlacement.js';
 import {
+  TenantTrialError,
   assertApprovable,
   failedChecks,
   signInOf,
+  signInRefusalOf,
   type CheckedTenant,
+  type CheckFailure,
   type SignInState,
 } from '../approvalChecks.js';
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
-import {
-  endMoveApprovalIn,
-  recordMoveApprovalIn,
-  recordMoveConsentIn,
-  type MoveApprovalInput,
-} from './moveApproval.js';
+import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
 import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,
@@ -131,6 +129,8 @@ import {
   type TenantPlacement,
   type TenantSettingsView,
 } from '../tenantSettings.js';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export {
   COLOUR_STATES,
@@ -193,6 +193,7 @@ export {
   TenantNameMissingError,
   TenantNotPaidError,
   TenantSignInNotReadyError,
+  TenantTrialError,
   type SignInState,
 } from '../approvalChecks.js';
 export {
@@ -292,12 +293,32 @@ export interface ApprovedAndPlaced {
 
 /** One reason the owner's approval cannot go through yet. */
 export type ApprovalBlocker =
+  /** The tenant came from no trial, or is a demo slot: there is nothing to promote. */
+  | 'no-trial'
+  /** The request names a trial that is not the one the tenant came from. */
+  | 'other-trial'
   | 'not-paid'
   | 'sign-in-not-ready'
   | 'name-missing'
   | 'no-free-place'
   /** The tenant has left; a return is not designed. */
-  | 'returned';
+  | 'returned'
+  /** An internal tenant no login may reach: no approval is meant for it. */
+  | 'no-sign-in'
+  /** A sign-up whose account holds no matching key: it can never be given an organisation. */
+  | 'sign-up-broken';
+
+/**
+ * The owner's reason for a failed rule. A refused sign-in is named by its kind, so the owner is
+ * told which of the three it is rather than a generic sign-in fault.
+ */
+function blockerOf(failure: CheckFailure, checked: CheckedTenant): ApprovalBlocker {
+  if (failure !== 'sign-in-not-ready') return failure;
+  const refusal = signInRefusalOf(checked.zitadelOrgId);
+  if (refusal === 'no-sign-in') return 'no-sign-in';
+  if (refusal === 'left') return 'returned';
+  return 'sign-up-broken';
+}
 
 /** Where a real tenant stands before its approval; see `OwnerDb.approvalReadinessOf`. */
 export interface ApprovalReadiness {
@@ -336,11 +357,6 @@ export class OwnerDb {
    */
   recordMoveApproval(input: MoveApprovalInput): Promise<number> {
     return this.run((tx) => recordMoveApprovalIn(tx, input));
-  }
-
-  /** A customer asks again: the consent is recorded on the live approval. */
-  recordMoveConsent(approvalId: string, at: Date): Promise<void> {
-    return this.run((tx) => recordMoveConsentIn(tx, approvalId, at));
   }
 
   /** An approval ends. Refuses one that is not live. */
@@ -721,9 +737,16 @@ export class OwnerDb {
    * One advisory lock orders every placement. The host is the first listed with
    * room; the slot is one above the highest ever recorded for it in the history,
    * never the lowest free. The same approval again returns what is there; with no
-   * room it throws `NoPlacementCapacityError` and records nothing. A departure,
-   * or a demo slot, is recorded and placed nowhere. The rules and their reasons
-   * are in this package's README ("The approval places").
+   * room it throws `NoPlacementCapacityError` and records nothing. A departure is
+   * recorded and placed nowhere. The rules and their reasons are in this
+   * package's README ("The approval places").
+   *
+   * An approval is the promotion of the trial the customer came from. A tenant
+   * with no trial and a demo slot are refused (`TenantTrialError`), and so is a
+   * `move` naming any other trial. The `move` (the consented move the approval
+   * starts) is written in this same transaction, so an approval and its move are
+   * both on record or neither is. An approval recorded before this rule is
+   * replayed as it was, with no move where the tenant has no trial.
    */
   async approveAndPlace(
     input: {
@@ -732,11 +755,18 @@ export class OwnerDb {
       approvedAt: Date | string;
       scopes: readonly string[];
     },
-    estate?: EstateSettings
+    estate?: EstateSettings,
+    move?: MoveApprovalInput
   ): Promise<ApprovedAndPlaced> {
     const wanted = parseApproval(input);
     const settings = estate === undefined ? undefined : parseEstateSettings(estate);
     const departing = wanted.scopes.includes('departure');
+    if (
+      move !== undefined &&
+      (departing || move.approvalId !== wanted.approvalId || move.tenantId !== wanted.tenantId)
+    ) {
+      throw new InvalidApprovalError('the move given with the approval');
+    }
     try {
       return await this.run(async (tx) => {
         if (departing) {
@@ -753,7 +783,11 @@ export class OwnerDb {
           .where(eq(tenantRegister.tenantId, wanted.tenantId))
           .for('update');
         if (row === undefined) throw new SettingTenantNotRegisteredError();
-        if (row.kind !== 'REAL') return { approval: recorded, placement: null, facts: null };
+        if (row.kind !== 'REAL') {
+          // A demo slot is nobody's trial to promote; one approved before this rule stays as it was.
+          if (inserted) throw new TenantTrialError('no-trial');
+          return { approval: recorded, placement: null, facts: null };
+        }
         // A tenant that has left, or whose departure is recorded, gets no place whatever the
         // approval: a replay of one already recorded changes nothing, and a new one is refused
         // and not recorded. A return is not designed.
@@ -766,6 +800,10 @@ export class OwnerDb {
         // tenant that went overdue after its approval must not unrecord it.
         if (inserted || row.host === null) {
           assertApprovable(await checkedOf(tx, row), await paymentOf(tx, row.tenantId));
+        }
+        if (move !== undefined && row.demoId !== null) {
+          if (move.demoId !== row.demoId) throw new TenantTrialError('other-trial');
+          await recordMoveApprovalIn(tx, move);
         }
         if (row.host !== null || settings === undefined) return placedView(recorded, row);
 
@@ -831,16 +869,52 @@ export class OwnerDb {
   }
 
   /**
+   * The names the customer chose for each of these tenants, keyed by tenant id: the site name
+   * and the publication name, each null when not yet given. A tenant the register does not hold
+   * is absent from the map. It writes nothing.
+   */
+  async namesOf(
+    tenantIds: readonly string[]
+  ): Promise<ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>> {
+    const ids = tenantIds.flatMap((id) => {
+      try {
+        return [parseTenantId(id)];
+      } catch {
+        return [];
+      }
+    });
+    if (ids.length === 0) return new Map();
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({
+          tenantId: tenantRegister.tenantId,
+          siteName: tenantRegister.tenantName,
+          publicationName: tenantRegister.publicationName,
+        })
+        .from(tenantRegister)
+        .where(inArray(tenantRegister.tenantId, ids));
+      return new Map(
+        rows.map((row) => [
+          row.tenantId,
+          { siteName: row.siteName, publicationName: row.publicationName },
+        ])
+      );
+    });
+  }
+
+  /**
    * What stands between the owner's Approve and this tenant, for the console to show and to
    * check before it asks the provisioning API: payment, sign-in and a free place, each worded by
    * a fixed state, and the list of rules that would refuse the approval now. It is the same rules
    * `approveAndPlace` holds (`approvalChecks.ts`), read without a lock, so it can be a moment
-   * out of date; the write decides. Null when the tenant is not registered. A demo slot has
-   * nothing to check.
+   * out of date; the write decides. Null when the tenant is not registered. A demo slot is
+   * blocked: there is no trial of a customer's to promote. `demoId` is the trial the request
+   * names, when there is a request: one that is not the tenant's own is a blocker too.
    */
   async approvalReadinessOf(
     tenantId: string,
-    estate?: EstateSettings
+    estate?: EstateSettings,
+    demoId?: string
   ): Promise<ApprovalReadiness | null> {
     const id = parseTenantId(tenantId);
     const settings = estate === undefined ? undefined : parseEstateSettings(estate);
@@ -856,13 +930,18 @@ export class OwnerDb {
         billingReference: view?.billingReference ?? null,
         signIn: signInOf(checked),
       } as const;
-      if (row.kind !== 'REAL') return { ...base, place: 'placed', blockers: [] };
+      if (row.kind !== 'REAL') return { ...base, place: 'placed', blockers: ['no-trial'] };
       if (settings !== undefined && (await hasLeft(tx, row))) {
         return { ...base, place: 'placed', blockers: ['returned'] };
       }
-      const blockers: ApprovalBlocker[] = failedChecks(checked, payment);
+      const blockers: ApprovalBlocker[] = failedChecks(checked, payment).map((failure) =>
+        blockerOf(failure, checked)
+      );
       // With no estate settings nothing is allocated, so there is no capacity to read.
       let place: ApprovalReadiness['place'] = settings === undefined ? 'not-allocated' : 'placed';
+      if (demoId !== undefined && row.demoId !== null && demoId !== row.demoId) {
+        blockers.unshift('other-trial');
+      }
       if (settings !== undefined && row.host === null) {
         place = (await choosePlace(tx, settings)) === undefined ? 'full' : 'free';
         if (place === 'full') blockers.push('no-free-place');
@@ -1292,6 +1371,30 @@ export class OwnerDb {
   }
 
   /**
+   * How many erasures are still to be carried out, and the oldest moment one was
+   * asked for: the requests still waiting, and what is owed to customers who were
+   * never approved. A count and a moment, never whose. It reads the records
+   * themselves, so no job that failed or never ran can hide one.
+   */
+  async erasuresWaiting(): Promise<{ readonly count: number; readonly oldest: Date | null }> {
+    return this.run(async (tx) => {
+      const result = await tx.execute(sql`
+        SELECT count(*)::integer AS waiting,
+               (extract(epoch FROM min(w.requested_at)) * 1000)::text AS oldest_ms
+          FROM (SELECT e.requested_at FROM portal.tenant_erasure_request AS e
+                 WHERE e.status = 'requested'
+                UNION ALL
+                SELECT o.requested_at FROM portal.erasure_owed AS o) AS w`);
+      const row = result.rows[0] as { waiting: number; oldest_ms: string | null } | undefined;
+      if (row === undefined) throw new Error('the count of waiting erasures returned no row');
+      return {
+        count: Number(row.waiting),
+        oldest: row.oldest_ms === null ? null : new Date(Math.floor(Number(row.oldest_ms))),
+      };
+    });
+  }
+
+  /**
    * Records that a tenant's backup key has been destroyed, at the database's
    * clock. It moves a `requested` row and nothing else: a tenant that never
    * asked, and a request already recorded, change nothing and return false, so
@@ -1320,15 +1423,27 @@ export class OwnerDb {
   }
 
   /**
-   * Frees the sign-ups nobody approved or paid for in 30 days, so their names and places can be
-   * taken again (`portal.expire_signups`, migration 0030). The term is set once, inside the
-   * function, and this method passes nothing, so it cannot be shortened from here. `freed` is
-   * how many sign-ups were removed; `heldBack` how many were old enough and kept, because
-   * another record names them or their account already names a real identity organisation.
+   * Frees the sign-ups nobody approved or paid for in 30 days, or that asked to be erased, so their
+   * names and places can be taken again (`portal.expire_signups`). `approved` lists every tenant the
+   * owner has approved: those are kept, and the list can only keep a sign-up, never let one go. The
+   * 30-day term is set once, inside the function. `freed` is how many sign-ups were removed;
+   * `heldBack` how many were old enough and kept, because another record names them, their account
+   * already names a real identity organisation, or an invoice reference or an overdue mark says that
+   * money may be owed.
    */
-  async expireSignups(): Promise<{ readonly freed: number; readonly heldBack: number }> {
+  async expireSignups(
+    approved: readonly string[]
+  ): Promise<{ readonly freed: number; readonly heldBack: number }> {
+    for (const id of approved) {
+      if (!UUID_PATTERN.test(id))
+        throw new TypeError('expireSignups: an approved id is not a UUID');
+    }
+    // One bound value, read as a uuid array: drizzle would otherwise split an array into parameters.
+    const list = `{${approved.join(',')}}`;
     return this.run(async (tx) => {
-      const result = await tx.execute(sql`SELECT freed, held_back FROM portal.expire_signups()`);
+      const result = await tx.execute(
+        sql`SELECT freed, held_back FROM portal.expire_signups(${list}::uuid[])`
+      );
       const row = result.rows[0] as { freed: number; held_back: number } | undefined;
       if (row === undefined) throw new Error('portal.expire_signups returned no row');
       return { freed: Number(row.freed), heldBack: Number(row.held_back) };
@@ -1445,6 +1560,7 @@ async function checkedOf(tx: Tx, row: typeof tenantRegister.$inferSelect): Promi
     zitadelOrgId: row.zitadelOrgId,
     slot: row.slot,
     signupKey: held?.signupKey ?? null,
+    demoId: row.demoId,
   };
 }
 

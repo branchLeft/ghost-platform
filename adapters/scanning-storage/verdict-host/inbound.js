@@ -1,19 +1,24 @@
 'use strict';
 
+const fs = require('node:fs');
 const http = require('node:http');
-const nodeTls = require('node:tls');
 const { parseVerdictsBody, definitiveAnswers, CHANNEL_VERSION } = require('./verdicts-body');
+const { clearStaleSocket } = require('./local-socket');
 
-// The inbound end of the verdict channel: the safety service dials this and
-// the host answers, never the other way. Two routes, both signed, both bounded
-// in bytes and time. The contract is docs/verdict-channel.md in
+// The inbound end of the verdict channel: the listener on the machine dials
+// this and the host answers, never the other way. Two routes, both signed, both
+// bounded in bytes and time. The contract is docs/verdict-channel.md in
 // branchLeft/content-safety; the limits chosen here are in verdict-host.md.
-// Plain HTTP by default; given a certificate and key it serves the same routes
-// over TLS 1.3 and nothing else.
+// It is served on a unix socket in the slot's hop directory and nowhere else:
+// there is no TCP listener and no TLS in this end.
 
 const PENDING_PATH = '/safety/v1/pending';
 const VERDICTS_PATH = '/safety/v1/verdicts';
 const MAX_BODY_BYTES = 256 * 1024;
+
+// Owner read and write, group read and write, nothing for anyone else. The
+// group is the machine's hop group, which the listener shares.
+const INBOUND_SOCKET_MODE = 0o660;
 
 const DEFAULT_HOLD_MS = 30_000;
 const DEFAULT_TICK_MS = 250;
@@ -58,15 +63,15 @@ function sendJson(res, status, object) {
 function startInbound({
   queue,
   authenticate,
-  host,
-  port,
+  socketPath,
+  socketUid,
+  hopGid,
   holdMs = DEFAULT_HOLD_MS,
   tickMs = DEFAULT_TICK_MS,
   maxHeldPolls = DEFAULT_MAX_HELD_POLLS,
   maxConnections = DEFAULT_MAX_CONNECTIONS,
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   connectionsCheckIntervalMs,
-  tls = null,
   now = Date.now,
   logger = console,
   count = () => {},
@@ -188,73 +193,50 @@ function startInbound({
   // A held poll is a response still being produced, not an idle socket.
   server.keepAliveTimeout = 5000;
 
-  function listenPlain() {
+  // Binds the hop socket. The socket is made as the slot's uid, so the owner is
+  // the process's own; the group is the hop group only if the directory hands
+  // new files to it, so the group is read back and checked, as local-socket.js
+  // does. A socket whose owner or group is not as set is removed and the start
+  // is refused.
+  function listenOnHop() {
     return new Promise((resolve, reject) => {
       server.once('error', reject);
-      server.listen(port, host, () => {
-        server.off('error', reject);
-        resolve({
-          server,
-          address: server.address(),
-          close: () =>
-            new Promise((done) => {
-              server.close(() => done());
-              server.closeAllConnections();
-            }),
+      // 0660 from the instant it exists: 0777 less the umask's 0117.
+      const previousUmask = process.umask(0o117);
+      try {
+        clearStaleSocket(socketPath);
+        server.listen(socketPath, () => {
+          server.off('error', reject);
+          const made = fs.lstatSync(socketPath);
+          if (made.uid !== socketUid || made.gid !== hopGid) {
+            server.close();
+            reject(
+              new Error(
+                `the inbound socket is owned by uid ${made.uid} gid ${made.gid}, not uid ${socketUid} gid ${hopGid}`
+              )
+            );
+            return;
+          }
+          fs.chmodSync(socketPath, INBOUND_SOCKET_MODE);
+          resolve({
+            server,
+            address: socketPath,
+            close: () =>
+              new Promise((done) => {
+                server.close(() => done());
+                server.closeAllConnections();
+              }),
+          });
         });
-      });
+      } catch (err) {
+        reject(err);
+      } finally {
+        process.umask(previousUmask);
+      }
     });
   }
 
-  // The TLS server accepts, handshakes and hands each secured socket to the
-  // HTTP server as if it had accepted it. Raw sockets are kept so a close can
-  // end the ones still in a handshake, which the HTTP server never saw.
-  function listenTls({ cert, key }) {
-    const tlsServer = nodeTls.createServer({
-      cert,
-      key,
-      minVersion: 'TLSv1.3',
-      handshakeTimeout: requestTimeoutMs,
-    });
-    tlsServer.maxConnections = maxConnections;
-    const rawSockets = new Set();
-    tlsServer.on('connection', (raw) => {
-      rawSockets.add(raw);
-      raw.once('close', () => rawSockets.delete(raw));
-    });
-    tlsServer.on('secureConnection', (socket) => server.emit('connection', socket));
-    // Node leaves a socket open after a handshake error that has a listener,
-    // such as the handshake timeout, so the listener ends it.
-    tlsServer.on('tlsClientError', (err, socket) => {
-      logger.error(
-        `VerdictHost: VERDICT_HOST_TLS_HANDSHAKE_FAILED error=${String(err?.code ?? err?.name)}`
-      );
-      socket.destroy();
-    });
-    // The HTTP server never listens, so it never starts its header and request
-    // timers; its 'listening' event is what starts them.
-    server.emit('listening');
-    return new Promise((resolve, reject) => {
-      tlsServer.once('error', reject);
-      tlsServer.listen(port, host, () => {
-        tlsServer.off('error', reject);
-        resolve({
-          server: tlsServer,
-          address: tlsServer.address(),
-          close: () =>
-            new Promise((done) => {
-              tlsServer.close(() => done());
-              for (const raw of rawSockets) raw.destroy();
-              // Never listening: the callback only reports that, and is not needed.
-              server.close(() => {});
-              server.closeAllConnections();
-            }),
-        });
-      });
-    });
-  }
-
-  return tls === null ? listenPlain() : listenTls(tls);
+  return listenOnHop();
 }
 
 module.exports = {

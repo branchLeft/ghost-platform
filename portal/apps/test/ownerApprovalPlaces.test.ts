@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
 import {
   createFixture,
+  linkTrial,
   nameTenant,
   TENANT_A,
   TENANT_B,
@@ -39,6 +40,7 @@ beforeEach(async () => {
   fx = await createFixture();
   owner = new OwnerDb(fx.owner);
   await nameTenant(fx, TENANT_A, 'first-site');
+  await linkTrial(fx, TENANT_A);
 }, 60000);
 afterEach(async () => {
   await rig?.close();

@@ -11,6 +11,8 @@ const MYSQL = 'mysql:pinned';
 // bulk send, and the column a later release renames out from under it.
 const oldSchema = {
   posts: { id: { nullable: false }, title: { nullable: false } },
+  users: { id: { nullable: false } },
+  settings: { id: { nullable: false } },
   email_batches: { id: { nullable: false }, provider_id: { nullable: true } },
 };
 const renamed = (tables) => {
@@ -123,6 +125,8 @@ const ROLLBACK_STEPS = [
   'old-reads-data',
   'publish',
   'member-create',
+  'upload-picture',
+  'integration-create',
 ];
 const warned = (record) => record.warnings.map((w) => w.check);
 
@@ -162,6 +166,8 @@ describe('a candidate the old image cannot serve is warned about, not refused', 
       'old-reads-data',
       'publish',
       'member-create',
+      'upload-picture',
+      'integration-create',
     ]) {
       assert.equal(byName(record, name).ok, false, `${name} cannot be green when nothing booted`);
       assert.equal(byName(record, name).detail, 'not run');
@@ -173,7 +179,13 @@ describe('a candidate the old image cannot serve is warned about, not refused', 
     assert.deepEqual(verifyReport(record, { oldImage: OLD, newImage: NEW }), []);
   });
 
-  for (const step of ['publish', 'member-create', 'sign-in']) {
+  for (const step of [
+    'publish',
+    'member-create',
+    'sign-in',
+    'upload-picture',
+    'integration-create',
+  ]) {
     it(`warns about an old image whose ${step} step fails after the rollback`, async () => {
       const control = await run({ [OLD]: oldImage, [NEW]: { schema: oldSchema } });
       assert.equal(control.record.outcome, 'accepted', 'the control: no fault, no warning');

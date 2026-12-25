@@ -53,8 +53,13 @@ function envOf(
   return fn(descriptor, uploadLimits(), secretsEnvPath(descriptor.slug), TEST_ZONES);
 }
 
+// The machine's hop group, given to every render: a production descriptor needs it.
+const HOP_OPTIONS = { verdictHopGid: 30900 } as const;
+
 function composeOf(descriptor: TenantDescriptor, fn: typeof RenderFn = render): string {
-  const artefact = fn(descriptor, TEST_ZONES).find((a) => a.path === 'compose.yml');
+  const artefact = fn(descriptor, TEST_ZONES, undefined, HOP_OPTIONS).find(
+    (a) => a.path === 'compose.yml'
+  );
   if (!artefact) throw new Error('render() produced no compose.yml');
   return artefact.content;
 }
@@ -180,8 +185,14 @@ describe('a demo', () => {
     expect(composeOf(descriptor)).not.toContain('-verdict');
   });
 
-  it('is refused when it names production, with the field named', () => {
-    expect(() => validate(withVerdictSource(demoDescriptor, 'production'), TEST_ZONES)).toThrow(
+  it('may name production and renders the production source for it', () => {
+    const descriptor = validate(withVerdictSource(demoDescriptor, 'production'), TEST_ZONES);
+    expect(descriptor.kind).toBe('demo');
+    expect(descriptor.safety.verdictSource).toBe('production');
+  });
+
+  it('is refused when it names the in-process fake, with the field named', () => {
+    expect(() => validate(withVerdictSource(demoDescriptor, 'fake' as never), TEST_ZONES)).toThrow(
       expect.objectContaining({ name: 'FieldValidationError', field: 'safety.verdictSource' })
     );
   });
@@ -190,28 +201,25 @@ describe('a demo', () => {
     expect(() => validate(withVerdictSource(demoDescriptor, 'none'), TEST_ZONES)).not.toThrow();
   });
 
-  it('SABOTAGE — a validate.ts without the demo refusal is caught; the real one is not', async () => {
-    // RED: remove the demo refusal.
+  it('SABOTAGE — a validate.ts without the demo inbound refusal is caught; the real one is not', async () => {
+    const withInboundDemo = () =>
+      withInbound(() => withVerdictSource(demoDescriptor, 'production'), VALID_INBOUND);
+
+    // RED: remove the demo inbound refusal; a demo with an inbound block is accepted.
     const sabotaged = await importSabotaged<{ validate: typeof ValidateFn }>(
       'validate.ts',
       (source) => {
-        const target = "descriptor.kind === 'demo' && verdictSource === 'production'";
+        const target = "descriptor.kind === 'demo' && 'inbound' in descriptor.safety";
         if (!source.includes(target)) {
           throw new Error('sabotage target not found in validate.ts -- update the mutation');
         }
         return source.replace(target, 'false');
       }
     );
-    const accepted = sabotaged.validate(
-      withVerdictSource(demoDescriptor, 'production'),
-      TEST_ZONES
-    );
-    expect(accepted.kind).toBe('demo');
+    expect(sabotaged.validate(withInboundDemo(), TEST_ZONES).kind).toBe('demo');
 
     // GREEN: the real one refuses.
-    expect(() => validate(withVerdictSource(demoDescriptor, 'production'), TEST_ZONES)).toThrow(
-      FieldValidationError
-    );
+    expect(() => validate(withInboundDemo(), TEST_ZONES)).toThrow(FieldValidationError);
   });
 });
 
@@ -247,7 +255,7 @@ function keyPathKeys(env: Readonly<Record<string, string | number | boolean>>): 
 /** Every rendered artefact's lines, keyed by artefact path. */
 function renderedLines(descriptor: TenantDescriptor): Map<string, string[]> {
   const lines = new Map<string, string[]>();
-  for (const artefact of render(descriptor, TEST_ZONES)) {
+  for (const artefact of render(descriptor, TEST_ZONES, undefined, HOP_OPTIONS)) {
     lines.set(artefact.path, artefact.content.split('\n'));
   }
   return lines;
@@ -368,7 +376,7 @@ describe('safety.inbound refusals', () => {
       refusedField(
         withInbound(() => withVerdictSource(demoDescriptor, 'production'), VALID_INBOUND)
       )
-    ).toBe('safety.verdictSource');
+    ).toBe('safety.inbound');
   });
 
   it('refuses a demo with an inbound block and no verdict source', () => {
@@ -468,6 +476,7 @@ describe('the verdict volume is read-only in Ghost', () => {
       dataMount: null,
       mailNetwork: null,
       verdictVolume: volume,
+      verdictHopGid: 30900,
     };
     const readWrite = (yaml: string) =>
       yaml.split('\n').filter((line) => line === `      - '${volume}:${MOUNT_PATH}'`).length;

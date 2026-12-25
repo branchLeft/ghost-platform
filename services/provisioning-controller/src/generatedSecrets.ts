@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { DatabaseHandOver } from './dbHandOver.js';
+import { type GatewayCredential, type GatewayHandOver, tenantOf } from './gatewayHandOver.js';
 import { PermanentStepError } from './errors.js';
 import type { StepRequest } from './executePorts.js';
 import type { OwnerAddresses } from './ownerAddresses.js';
@@ -40,6 +41,10 @@ export const DATABASE_PASSWORD_KEY = 'GHOST_DB_PASSWORD';
 export const LITERAL_KEYS: readonly string[] = ['GHOST_OWNER_EMAIL'];
 /** Keys that stand in for credentials the storage gateway will issue; the plan names the same two. */
 export const PLACEHOLDER_KEYS: readonly string[] = MEDIA_PLACEHOLDER_NAMES;
+/** The storage gateway's key pair for a gateway tenant: both come from the gateway hand-over, never random. */
+export const GATEWAY_KEY_ID_KEY = 'GHOST_STORAGE_GATEWAY_KEY_ID';
+export const GATEWAY_SECRET_KEY = 'GHOST_STORAGE_GATEWAY_SECRET';
+export const GATEWAY_KEYS: readonly string[] = [GATEWAY_KEY_ID_KEY, GATEWAY_SECRET_KEY];
 /** What marks a generated value as not a real credential. */
 export const PLACEHOLDER_PREFIX = 'placeholder-not-a-credential-';
 
@@ -82,7 +87,8 @@ export class GeneratedTenantEntryInputs implements TenantEntryInputs {
     private readonly base: TenantEntryInputs,
     private readonly handOver: DatabaseHandOver,
     private readonly random: () => string = systemRandom,
-    private readonly owners?: OwnerAddresses
+    private readonly owners?: OwnerAddresses,
+    private readonly gateway?: GatewayHandOver
   ) {}
 
   async secrets(request: StepRequest): Promise<{
@@ -105,6 +111,8 @@ export class GeneratedTenantEntryInputs implements TenantEntryInputs {
       }
     }
     const values: Record<string, string> = {};
+    // Read once per call, so the key id and its secret are always one answer's pair.
+    let credential: GatewayCredential | undefined;
     for (const name of names) {
       if (name === DATABASE_PASSWORD_KEY) {
         const password = await this.handOver.read(slot);
@@ -122,6 +130,19 @@ export class GeneratedTenantEntryInputs implements TenantEntryInputs {
           );
         }
         values[name] = literal;
+      } else if (GATEWAY_KEYS.includes(name)) {
+        if (this.gateway === undefined) {
+          throw new PermanentStepError(
+            `the secrets template names ${name}, and no storage gateway hand-over is configured`
+          );
+        }
+        credential ??= await this.gateway.read(tenantOf(request));
+        if (credential === undefined) {
+          throw new PermanentStepError(
+            `no storage gateway credential is held for slot ${slot}; the mint-media-credential step has not completed`
+          );
+        }
+        values[name] = name === GATEWAY_KEY_ID_KEY ? credential.keyId : credential.secret;
       } else if (PLACEHOLDER_KEYS.includes(name)) {
         values[name] = `${PLACEHOLDER_PREFIX}${this.random()}`;
       } else {
@@ -145,6 +166,7 @@ export class GeneratedTenantEntryInputs implements TenantEntryInputs {
 
   async delivered(request: StepRequest): Promise<void> {
     await this.handOver.discard(slotOf(request));
+    await this.gateway?.discard(tenantOf(request));
     await this.base.delivered?.(request);
   }
 }

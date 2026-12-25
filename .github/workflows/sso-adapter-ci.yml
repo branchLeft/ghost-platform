@@ -10,19 +10,16 @@ on:
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - 'adapters/sso/**'
-      - 'adapters/ghost-core-overlay/**'
       - 'services/drain-sidecar/Dockerfile'
       - '.github/workflows/sso-adapter-ci.yml'
   # A pull request starts this only when its diff touches something the job
-  # reads: the adapter, the generic Ghost-core patch script its overlay tests
-  # run, and the drain sidecar's Dockerfile (a unit test reads it). A push to
-  # main starts it on the same paths.
+  # reads: the adapter and the drain sidecar's Dockerfile (a unit test reads
+  # it). A push to main starts it on the same paths.
   pull_request:
     branches: [main]
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - 'adapters/sso/**'
-      - 'adapters/ghost-core-overlay/**'
       - 'services/drain-sidecar/Dockerfile'
       - '.github/workflows/sso-adapter-ci.yml'
   # A weekly run of the whole tree is the backstop for a read the path lists

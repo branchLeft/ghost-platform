@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { renderMailSpoolStack } from '../render-core/dist/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const script = join(here, 'render-mail-spool-compose.mjs');
@@ -90,5 +91,44 @@ describe('--mails is refused when it cannot be trusted', () => {
     const result = run(['--mails', bad]);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /JSON array/);
+  });
+});
+
+const CUSTOMER_UIDS = Array.from({ length: 64 }, (_, i) => String(30000 + i));
+// The renderer's own output. render-core/test/spool.customer.test.ts holds that to the
+// committed file byte for byte, so this job does not read the file.
+const customerRender = renderMailSpoolStack({
+  image,
+  drainPort: 8095,
+  uids: CUSTOMER_UIDS.map(Number),
+  form: 'customer',
+});
+
+function runCustomer(uids, extra = ['--form', 'customer']) {
+  return spawnSync(process.execPath, [script, ...extra, image, '8095', ...uids], {
+    encoding: 'utf-8',
+  });
+}
+
+describe('--form customer', () => {
+  it("prints the customers' form byte for byte as rendered, for all 64 slot numbers", () => {
+    const result = runCustomer(CUSTOMER_UIDS);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, customerRender);
+    assert.match(result.stdout, /^name: '?mail-spool-for-all-tenant-sites'?$/m);
+  });
+
+  it('refuses a slot number outside 30000 to 30063, and prints nothing', () => {
+    const uids = [...CUSTOMER_UIDS.slice(0, 63), '30064'];
+    const result = runCustomer(uids);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /from 30000 to 30063/);
+    assert.equal(result.stdout, '');
+  });
+
+  it('refuses a form it does not know', () => {
+    const result = runCustomer(CUSTOMER_UIDS, ['--form', 'appt']);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--form must be one of demo, customer/);
   });
 });

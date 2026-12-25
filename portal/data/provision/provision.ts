@@ -25,11 +25,12 @@ export function ident(value: string): string {
 }
 
 // A function identity is named with no arguments, or with the argument types the
-// erasure step (`pg_catalog.uuid`, as the catalog qualifies it, migration 0025) and
-// the sign-up functions (one or two `pg_catalog.text`, migration 0029) take. Nothing
-// else reaches SQL text.
+// erasure step (`pg_catalog.uuid`, as the catalog qualifies it, migration 0025), the
+// sign-up functions (one or two `pg_catalog.text`, migration 0029; four, migration
+// 0036) and the sign-up expiry (one list of `pg_catalog.uuid`, migration 0039) take.
+// Nothing else reaches SQL text.
 const QUALIFIED =
-  /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?(\(\)|\(pg_catalog\.uuid\)|\(pg_catalog\.text(,pg_catalog\.text)?\))?$/;
+  /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?(\(\)|\(pg_catalog\.uuid(\[\])?\)|\(pg_catalog\.text(,pg_catalog\.text|(,pg_catalog\.text){3})?\))?$/;
 
 /** A manifest identity, checked to be plain before it reaches SQL text. */
 function identity(value: string): string {
@@ -77,6 +78,23 @@ export async function grantMemberships(
   names: Names,
   created: ReadonlySet<Principal>
 ): Promise<void> {
+  // A server main provisioned before the read-only API role existed may have its
+  // API login in portal_controller. The run that creates the role takes that
+  // membership away here, in the same transaction; an absent membership is left
+  // alone, and a login created on this run has none to take.
+  if (created.has('provisioningApiRole')) {
+    const legacy = await client.query(
+      `SELECT 1 FROM pg_auth_members a
+         JOIN pg_roles m ON m.oid = a.member JOIN pg_roles r ON r.oid = a.roleid
+        WHERE m.rolname = $1 AND r.rolname = $2`,
+      [names.provisioningApiLogin, names.controllerRole]
+    );
+    if ((legacy.rowCount ?? 0) > 0) {
+      await client.query(
+        `REVOKE ${ident(names.controllerRole)} FROM ${ident(names.provisioningApiLogin)}`
+      );
+    }
+  }
   for (const [login, role] of MEMBERSHIPS) {
     if (created.has(login) || created.has(role)) {
       await client.query(`GRANT ${ident(names[role])} TO ${ident(names[login])}`);
@@ -171,19 +189,32 @@ export function catchUpGrantStatements(
   names: Names
 ): string[] {
   if (object.since !== INIT && !applied.includes(object.since)) return [];
+  // A later migration dropped it: there is nothing left to grant on.
+  if (object.until !== undefined && applied.includes(object.until)) return [];
   return grantsAt(object, applied)
     .filter((grant) => grant.grantee !== 'PUBLIC' && created.has(grant.grantee as Principal))
     .map((grant) => grantStatement(object, grant, names));
 }
 
 /**
+ * `object` as its creating migration leaves it: with the ACL a later migration
+ * replaces, where the manifest records one.
+ */
+export function asCreated(object: ManifestObject): ManifestObject {
+  return object.earlier === undefined ? object : { ...object, grants: object.earlier.grants };
+}
+
+/**
  * The statements for what migration `tag` added to an object an earlier
- * migration made: only the grants the manifest records as added by `tag`.
+ * migration made: the grants the manifest records as added by `tag`, and the
+ * whole ACL of an object `tag` remade.
  */
 export function addedGrantStatements(object: ManifestObject, tag: string, names: Names): string[] {
-  return (object.added ?? [])
+  const remade = object.earlier?.until === tag ? object.grants : [];
+  const added = (object.added ?? [])
     .filter((later) => later.since === tag)
-    .flatMap((later) => later.grants)
+    .flatMap((later) => later.grants);
+  return [...remade, ...added]
     .filter((grant) => grant.grantee !== 'PUBLIC')
     .map((grant) => grantStatement(object, grant, names));
 }

@@ -38,18 +38,23 @@ interface Row {
   kind: string;
   host: string | null;
   slot: number | null;
+  demo_id: string | null;
 }
+/** The trial the register links a tenant to: its own id with a demo's first block. */
+const trialOf = (tenantId: string): string => `dddddddd${tenantId.slice(8)}`;
 const placed = (tenantId: string, slot = 1): Row => ({
   tenant_id: tenantId,
   kind: 'REAL',
   host: 'app-t1',
   slot,
+  demo_id: trialOf(tenantId),
 });
 const unplaced = (tenantId: string): Row => ({
   tenant_id: tenantId,
   kind: 'REAL',
   host: null,
   slot: null,
+  demo_id: trialOf(tenantId),
 });
 
 /** A register the test can change while the service runs, slow it, break it or hang it. */
@@ -262,6 +267,35 @@ describe('a tenant the register does not serve is refused', () => {
       headers: t(TENANT_A_CREDENTIAL),
     });
     expect(stillA.status).toBe(200);
+  });
+});
+
+describe('the trial a request names is the one the register links, and is never made here', () => {
+  const demo = () =>
+    raw(running.baseUrl, 'GET', `/tenants/${CUSTOMER}/demo`, { headers: t(CUSTOMER_CREDENTIAL) });
+
+  it("carries the register's trial into the demo, the request and the approved request", async () => {
+    await startOn([unplaced(CUSTOMER)]);
+    expect((await demo()).json).toMatchObject({ demo_id: trialOf(CUSTOMER) });
+    const asked = await ask(CUSTOMER, CUSTOMER_CREDENTIAL);
+    expect([asked.status, asked.json]).toMatchObject([201, { demo_id: trialOf(CUSTOMER) }]);
+    expect((await approve(requestIdOf(asked))).json).toMatchObject({
+      demo_id: trialOf(CUSTOMER),
+      state: 'approved',
+    });
+  });
+
+  it('a customer the register links to no trial has no demo and cannot ask; nothing is recorded', async () => {
+    await startOn([{ ...unplaced(CUSTOMER), demo_id: null }]);
+    expect((await demo()).status).toBe(404);
+    const asked = await ask(CUSTOMER, CUSTOMER_CREDENTIAL);
+    expect([asked.status, asked.json]).toEqual([404, { code: 'demo-not-found' }]);
+    expect(running.service.store.listRequests(undefined)).toEqual([]);
+    // It is still a tenant the API serves: its own record answers.
+    const own = await raw(running.baseUrl, 'GET', `/tenants/${CUSTOMER}`, {
+      headers: t(CUSTOMER_CREDENTIAL),
+    });
+    expect(own.status).toBe(200);
   });
 });
 

@@ -52,3 +52,10 @@ spool a fixed address on that network and passes it here. With no
 `SHIM_EVENT_RETENTION_DAYS` sets how long event rows are kept before the
 cleanup pass deletes them. It defaults to 30 and must be a positive whole
 number; anything else falls back to 30. See `store.md#pruning-events`.
+
+## The drain token
+
+Exactly one of `SHIM_DRAIN_TOKEN` (the raw token) and `SHIM_DRAIN_TOKEN_SHA256`
+(its SHA-256, 64 lowercase hex characters) must be set. An empty value counts as
+unset. Both set, neither set, or a malformed hash stops startup. The messages name
+the variables and never a value. See drainAuth.md#the-token-as-a-hash.

@@ -19,6 +19,7 @@ import {
   reservePort,
   runStep,
   sleep,
+  untilSignedIn,
 } from '../../../../test-support/image-harness.mjs';
 import { claimsFor, generateKeyPair, mint } from '../helpers/token.mjs';
 
@@ -225,7 +226,7 @@ class GhostContainer {
       .getSetCookie()
       .map((c) => c.split(';')[0])
       .join('; ');
-    const me = await this.me(cookie || undefined);
+    const me = cookie ? await untilSignedIn(() => this.me(cookie)) : await this.me();
     return { ...me, cookie, adapter: await this.adapterLinesSince(mark) };
   }
 
@@ -240,8 +241,8 @@ class GhostContainer {
   // fresh token each attempt (an old one would only prove the clock moved,
   // not that the adapter accepts a *new* one). Any other outcome — a
   // different refusal reason, or the adapter accepting the token while the
-  // resulting session still fails to authenticate — fails immediately with
-  // the adapter's own reason and the container's log tail, so a real
+  // resulting session still not authenticating within untilSignedIn's bound —
+  // fails at once with the adapter's own reason and the container's log tail, so a real
   // regression is never absorbed into the same retry loop as the one
   // legitimate race.
   async pollUntilFreshTokenAccepted(

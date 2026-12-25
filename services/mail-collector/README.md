@@ -7,69 +7,70 @@ authenticated SMTP submission, and acks it back. See
 
 ## Environment
 
-| Variable | Required | Meaning |
-|---|---|---|
-| `PORT` | no (default `8080`) | This process's own `/healthz` port. |
-| `COLLECTOR_DESCRIPTOR_DIR` | yes | Directory of tenant/demo descriptor JSON files — the only source of the drain list. |
-| `COLLECTOR_DESCRIPTOR_REFRESH_MS` | no (default `5000`) | How often the descriptor directory is re-read. |
-| `COLLECTOR_DESCRIPTOR_MAX_STALENESS_MS` | no (default `60000`) | Past this age, the drain list is treated as empty rather than as its last good read. |
-| `COLLECTOR_DEMO_MAIL_DOMAIN` | for a demo host | The platform's shared demo mail domain: the one domain a demo host's header From may carry (a demo descriptor holds a local part only). Unset, the mail of every demo host is held, unsent and unacked, and the collector logs `demo_mail_domain_not_set` at start-up. See the header From scope section. |
-| `COLLECTOR_DEMO_SLOT_TRANSACTIONAL_CEILING` | no (default `20`) | A demo slot's own ceiling for sign-in (transactional) mail, in messages per window, when its descriptor's `mail.ceiling` names none. A positive whole number: anything else refuses start-up. Counted apart from newsletters. See Demo mail containment. |
-| `COLLECTOR_DEMO_SLOT_BULK_CEILING` | no (default `20`) | The same for newsletter (bulk) mail: a demo slot's own ceiling when its descriptor's `mail.ceiling` names none. A positive whole number. Counted apart from sign-in mail. |
-| `COLLECTOR_DEMO_ESTATE_TRANSACTIONAL_CEILING` | no (default `100`) | The hard cap every demo slot shares for sign-in (transactional) mail, in messages per window. A positive whole number. |
-| `COLLECTOR_DEMO_ESTATE_BULK_CEILING` | no (default `100`) | The hard cap every demo slot shares for newsletter (bulk) mail, in messages per window. A positive whole number. |
-| `COLLECTOR_DEMO_CEILING_WINDOW_MS` | no (default `86400000`, one day) | The rolling window every demo ceiling counts in. |
-| `COLLECTOR_DEMO_CEILING_STATE_PATH` | no (beside `COLLECTOR_DEDUPE_STATE_PATH`, as `demo-ceilings.json`) | File the counted places are kept in, so a restart does not hand every demo slot a fresh ceiling. With neither this nor the dedupe path set, a restart forgets them and the collector logs `demo_ceilings_not_persistent` at start-up. |
-| `COLLECTOR_SHIM_PORT` | no (default `8080`) | The HTTP port every host's mailgun-shim listens on for its drain surface — a deployment convention, combined with the descriptor's own `appHostIp`. |
-| `COLLECTOR_DRAIN_TOKEN` | yes | The drain endpoint's shared bearer credential. One value across every host. |
-| `COLLECTOR_DRAIN_TIMEOUT_MS` | no (default `40000`) | Client-side timeout for one `GET /drain` call. Must exceed the target shim's own `SHIM_DRAIN_HOLD_MS`. |
-| `COLLECTOR_DRAIN_RETRY_BACKOFF_MS` | no (default `2000`) | Backoff after a failed drain/ack call to one host before retrying it. |
-| `COLLECTOR_EMPTY_POLL_BACKOFF_MS` | no (default `250`) | Backoff after a `GET /drain` that answered with zero messages, before polling that host again. |
-| `COLLECTOR_MESSAGES_PER_HOUR` | no (default `50`) | The estate-wide send-rate ceiling. The shim keeps its own per-spool bucket. |
-| `COLLECTOR_THROTTLE_CONFIG_PATH` | no | Optional live-reloadable override file, `{"messagesPerHour": N}`. This is the bulk lane's ceiling. |
-| `COLLECTOR_LOGIN_MESSAGES_PER_HOUR` | no (default `3600`) | The login (transactional) lane's own ceiling. Login mail never spends bulk tokens. |
-| `COLLECTOR_BULK_RAMP_PATH` | no (off) | Optional live-reloadable bulk ramp file. Unset, bulk runs at the bulk ceiling alone. See the bulk lanes section. |
-| `COLLECTOR_DEDUPE_TTL_MS` | no (default `3600000`) | How long a submitted message id is remembered, to recognise a re-offer caused by a lost ack. |
-| `COLLECTOR_DEDUPE_STATE_PATH` | no (off) | File, on a volume that outlives the container and is writable by the `node` user, the submitted ids are kept in. Unset, the ids live in memory only: a restart forgets them and the collector logs `dedupe_not_persistent` at start-up. |
-| `COLLECTOR_BULK_DEFERRAL_STATE_PATH` | no (beside `COLLECTOR_DEDUPE_STATE_PATH`, as `bulk-deferral.json`) | File the bulk deferral hold is kept in, so a restart during the hold does not forget it. With neither this nor the dedupe path set, the hold is memory-only. A missing file is no hold; a file that cannot be trusted starts a fresh hold. |
-| `COLLECTOR_SMTP_HOST` / `_PORT` / `_USER` / `_PASS` | yes / no (`587`) / yes / yes | mx1's authenticated SMTP submission endpoint. |
-| `COLLECTOR_SMTP_SECURE` | no (default `false`) | `true` for implicit TLS. |
-| `COLLECTOR_SWEEGO_SMTP_HOST` | no (off) | The Sweego relay host (`SWEEGO_RELAY_HOST`). Setting it turns the Sweego client on; the settings below are then required where marked, and set without it they fail start-up. |
-| `COLLECTOR_SWEEGO_SMTP_PORT` / `_SECURE` | no (`587` / `false`) | The relay port (`SWEEGO_RELAY_PORT`) and whether it is implicit TLS. With `_SECURE` false the client requires STARTTLS before it sends the credential. |
-| `COLLECTOR_SWEEGO_SMTP_USER` | with the host | The relay login name (`SWEEGO_RELAY_USER`). |
-| `COLLECTOR_SWEEGO_SMTP_PASS_FILE` | with the host | Path of the root-readable file on ops1 that holds the relay credential, and nothing else but an optional trailing newline. The value is never an environment variable: `COLLECTOR_SWEEGO_SMTP_PASS` is refused at start-up. |
-| `COLLECTOR_SWEEGO_MESSAGES_PER_HOUR` | with the host | Sweego's own send-rate ceiling (`SWEEGO_MESSAGES_PER_HOUR`), separate from `COLLECTOR_MESSAGES_PER_HOUR`. No default: the plan sets it. |
-| `COLLECTOR_SWEEGO_THROTTLE_CONFIG_PATH` | no | Optional live-reloadable override, `{"messagesPerHour": N}`, for the Sweego ceiling only. |
-| `COLLECTOR_SWEEGO_SMTP_TIMEOUT_MS` | no (default `20000`) | Bounds connecting, the greeting and every wait on the relay, so a down relay fails fast. |
-| `COLLECTOR_SWEEGO_ACCOUNT_CAP` | to use Sweego | Messages per UTC calendar month across every tenant together, held inside the Sweego plan (`SWEEGO_ACCOUNT_CAP`). A positive integer; no default. Unset, Sweego is treated as not configured: the collector logs `sweego_not_configured` and every message goes through mx1. |
-| `COLLECTOR_SWEEGO_USAGE_STATE_PATH` | to use Sweego | File, on a volume that outlives the container and is writable by the `node` user, the monthly counters are kept in (`SWEEGO_USAGE_STATE_PATH`). Unset, Sweego is treated as not configured, the same as an unset cap. |
-| `COLLECTOR_SWEEGO_NEWSLETTER_CAP` | no (off) | Messages per UTC month at which every Sweego tenant's newsletters move to mx1 while sign-in links stay on Sweego until the account cap (`SWEEGO_NEWSLETTER_CAP`). A positive integer strictly below `COLLECTOR_SWEEGO_ACCOUNT_CAP`; anything else, or a value with no account cap, is refused at start-up. Unset, there is no separate threshold. |
-| `COLLECTOR_SWEEGO_SUSPENSION_STATE_PATH` | no (beside the usage file) | File the suspension latch is kept in (`sweego-suspension.json` in the usage file's directory by default). See the sweegoSuspension section. |
-| `COLLECTOR_SWEEGO_SUSPEND_FILE_PATH` | no (beside the suspension file) | A file the owner creates to switch Sweego off for as long as it exists (`sweego-suspend` in the suspension file's directory by default). |
-| `COLLECTOR_PIN_STATE_DIR` | no (off) | Directory, on a volume that outlives the container and is writable by the `node` user, the per-message target pins are kept in. Unset, a restart forgets them and the collector logs `pins_not_persistent` at start-up, so the rollout must set it before Sweego is enabled. |
-| `COLLECTOR_STATE_WITNESS_DIR` | no (off) | Directory, on a volume that outlives the container, writable by the `node` user and on a **different mount** from the dedupe, pin and usage state, the state witnesses are kept in. The collector refuses to start with it on the same mount as any of them. A state volume replaced by an empty one then reads as lost, not as a first run. Unset, the collector logs `state_witness_not_configured`. See the state witness section. |
-| `COLLECTOR_PIN_TTL_MS` | no (default `3024000000`, 35 days) | How long a pin is remembered, counted from the attempt that made it. It must outlast the longest hold at the Sweego account cap (31 days, the longest UTC month, `MAX_CAP_HOLD_MS` in `sweegoUsage.ts`), so the default adds four days. A value below 31 days (`2678400000`) is refused at start-up. The shim re-offers an unacked row every `SHIM_DRAIN_LEASE_SECONDS` (30 s; `services/mailgun-shim/src/config.ts`) with no attempt cap and no maximum age, and the drain contract sets none, so this TTL is the only time bound on a held pinned message. |
-| `COLLECTOR_HEARTBEAT_URL` | yes | The estate's dead-man's-switch URL (Healthchecks.io, or the local instance standing in for it in proof). Pinged only once **every** descriptor-named host has completed a successful cycle since the last ping — never on a timer of this process's own, which would keep firing while one host is wedged. An empty poll (zero mail) counts as a success; a drain failure or a wedged host against any one target withholds that target's report and silences the whole switch until it recovers. With zero live targets, the switch withholds every ping by the same rule — deliberately: "zero hosts pages me". Suppressed while `COLLECTOR_HEARTBEAT_FAILURE_THRESHOLD` consecutive deliveries have failed. |
-| `COLLECTOR_HEARTBEAT_FAILURE_THRESHOLD` | no (default `5`) | Consecutive delivery (SMTP submission) failures that suppress the heartbeat ping — a collector whose loop keeps turning over but cannot submit anything must go silent too. Resets on the next successful delivery. |
-| `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY` | yes, when the outcome path is on | A secret of at least 32 characters (for example 64 hex characters from `openssl rand -hex 32`). Each outgoing Message-ID is signed with it (HMAC-SHA-256, bound to the message, generation, spool and recipient), and a notification is acted on only if the Message-ID it quotes verifies for the recipient it names. Must be set together with `COLLECTOR_OUTCOMES_RETURN_PATH` and `COLLECTOR_OUTCOMES_DSN_DIR` (with the lane return paths set, with `COLLECTOR_OUTCOMES_DSN_DIR` alone, as the return path is not set then), or startup fails. Never logged. **Nothing provisions it yet:** a deploy step must add it to the collector's secret environment before the outcome path is switched on, and rotating it makes bounces for messages sent under the old key unreadable. |
-| `COLLECTOR_OUTCOMES_RETURN_PATH` | no (off) | Opt-in outcome path, without lane return paths. The envelope sender (return path) mx1 sends delivery status notifications to. Must be set together with `COLLECTOR_OUTCOMES_DSN_DIR` and `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY`, or startup fails. Refused beside the two `COLLECTOR_MX1_*_RETURN_PATH` settings: with those set they are the envelope sender, and two settings may not name the same thing. With the outcome variables unset, submissions and the drain loop are exactly as before. |
-| `COLLECTOR_OUTCOMES_BULK_RETURN_PATH` | removed | Replaced by the lane return paths below. Setting it is refused at start-up, so a stale value cannot go on routing bulk mail silently. |
-| `COLLECTOR_MX1_TX_RETURN_PATH` | no (off) | Envelope sender of non-demo sign-in mail submitted to mx1 (the transactional lane). A plain address on a different domain from `COLLECTOR_MX1_NL_RETURN_PATH`. Set together with it, or neither. See Lane return paths. |
-| `COLLECTOR_MX1_NL_RETURN_PATH` | no (off) | Envelope sender of every newsletter and every demo message submitted to mx1 (the newsletter lane). A plain address on a different domain from `COLLECTOR_MX1_TX_RETURN_PATH`. Set together with it, or neither. The mailboxes, DNS and the credential's sender scope for both domains are set up on the mail host before these are set. |
-| `COLLECTOR_IP2_STATE_PATH` | no (off) | The operator-written state file of the second sending IP's newsletter lane: `{ "stage": 1, "held": false, "destinationHolds": [] }`. Set, every mx1 message on the newsletter lane takes a place under the day's caps first. Needs both lane return paths, and `COLLECTOR_IP2_COUNTER_PATH`: start-up refuses without them. Unset, nothing is capped here. See the IP2 newsletter lane section. |
-| `COLLECTOR_IP2_COUNTER_PATH` | with the state path | File, on a volume that outlives the container and is writable by the `node` user, the day's count is kept in, a different file from the state file. Set without the state path it fails start-up. |
-| `COLLECTOR_OUTCOMES_DSN_DIR` | no (off) | Directory the notifications arrive in, one `.eml` file each. Handled files move to `processed/` beside them, never deleted. With the lane return paths set it and `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY` turn the outcome path on; otherwise it needs `COLLECTOR_OUTCOMES_RETURN_PATH` and the key. |
-| `COLLECTOR_OUTCOMES_POLL_MS` | no (default `30000`) | How often the directory is read. |
-| `COLLECTOR_COMPLAINTS_URL` | no (off) | The Sweego complaint receiver's private drain address, e.g. `http://RECEIVER_PRIVATE_ADDRESS:PORT` (`WEBHOOK_DRAIN_HOST`/`PORT` there). We dial it; it never dials us. `http` or `https`, no credentials. Set together with `COLLECTOR_COMPLAINTS_TOKEN_FILE` and `COLLECTOR_SENT_JOURNAL_PATH`, and only with `COLLECTOR_SWEEGO_SMTP_HOST`, or start-up fails. See the Sweego complaints section. |
-| `COLLECTOR_COMPLAINTS_TOKEN_FILE` | with the URL | Path of the file holding the receiver's drain bearer token (`WEBHOOK_DRAIN_TOKEN_FILE` there), and nothing else but an optional trailing newline. Read for each call, so a rotation needs no restart. The value is never an environment variable: `COLLECTOR_COMPLAINTS_TOKEN` is refused. **The drain port speaks plain HTTP: the firewall rule limiting it to this host must be in place before the token is placed here.** |
-| `COLLECTOR_SENT_JOURNAL_PATH` | with the URL | File, on a volume that outlives the container and is writable by the `node` user, the sent-id journal is kept in. Holds a message id, its generation and its spool id for each Sweego attempt: no address, subject or body. |
-| `COLLECTOR_SENT_JOURNAL_TTL_MS` | no (default `3024000000`, 35 days) | How long after a send a complaint can still be placed. |
-| `COLLECTOR_COMPLAINTS_OUTCOME_HEADER` | no (default `x-branchleft-outcome`) | Name of the header every Sweego message carries with its correlation value. The receiver's `WEBHOOK_OUTCOME_HEADER` must be the same, or nothing matches. |
-| `COLLECTOR_COMPLAINTS_POLL_MS` | no (default `30000`) | Wait between passes over the receiver's queue. |
-| `COLLECTOR_COMPLAINTS_RETRY_BACKOFF_MS` / `COLLECTOR_COMPLAINTS_MAX_BACKOFF_MS` | no (`5000` / `300000`) | Wait after a failed pass, doubling on each failure in a row up to the ceiling. |
-| `COLLECTOR_COMPLAINTS_TIMEOUT_MS` | no (default `10000`) | Timeout for one call to the receiver. |
-| `COLLECTOR_COMPLAINTS_PER_TENANT_PER_HOUR` | no (default `50`) | The most complaints reported to one tenant's spool in a rolling hour. The rest are dropped, counted (`capped`) and alerted (`complaint_cap_reached`, once per tenant per hour). |
-| `COLLECTOR_COMPLAINTS_GIVE_UP_MS` | no (default `86400000`, one day) | A complaint that cannot be reported this long after the receiver got it (its spool left the descriptor, or never opted in) is given up on (`abandoned`) so it cannot hold the receiver's queue. |
+| Variable                                                                        | Required                                                           | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                                                                          | no (default `8080`)                                                | This process's own `/healthz` port.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `COLLECTOR_DESCRIPTOR_DIR`                                                      | yes                                                                | Directory of tenant/demo descriptor JSON files — the only source of the drain list.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `COLLECTOR_DESCRIPTOR_REFRESH_MS`                                               | no (default `5000`)                                                | How often the descriptor directory is re-read.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `COLLECTOR_DESCRIPTOR_MAX_STALENESS_MS`                                         | no (default `60000`)                                               | Past this age, the drain list is treated as empty rather than as its last good read.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `COLLECTOR_DEMO_MAIL_DOMAIN`                                                    | for a demo host                                                    | The platform's shared demo mail domain: the one domain a demo host's header From may carry (a demo descriptor holds a local part only). Unset, the mail of every demo host is held, unsent and unacked, and the collector logs `demo_mail_domain_not_set` at start-up. See the header From scope section.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `COLLECTOR_DEMO_SLOT_TRANSACTIONAL_CEILING`                                     | no (default `20`)                                                  | A demo slot's own ceiling for sign-in (transactional) mail, in messages per window, when its descriptor's `mail.ceiling` names none. A positive whole number: anything else refuses start-up. Counted apart from newsletters. See Demo mail containment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `COLLECTOR_DEMO_SLOT_BULK_CEILING`                                              | no (default `20`)                                                  | The same for newsletter (bulk) mail: a demo slot's own ceiling when its descriptor's `mail.ceiling` names none. A positive whole number. Counted apart from sign-in mail.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `COLLECTOR_DEMO_ESTATE_TRANSACTIONAL_CEILING`                                   | no (default `100`)                                                 | The hard cap every demo slot shares for sign-in (transactional) mail, in messages per window. A positive whole number.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `COLLECTOR_DEMO_ESTATE_BULK_CEILING`                                            | no (default `100`)                                                 | The hard cap every demo slot shares for newsletter (bulk) mail, in messages per window. A positive whole number.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `COLLECTOR_DEMO_CEILING_WINDOW_MS`                                              | no (default `86400000`, one day)                                   | The rolling window every demo ceiling counts in.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `COLLECTOR_DEMO_CEILING_STATE_PATH`                                             | no (beside `COLLECTOR_DEDUPE_STATE_PATH`, as `demo-ceilings.json`) | File the counted places are kept in, so a restart does not hand every demo slot a fresh ceiling. With neither this nor the dedupe path set, a restart forgets them and the collector logs `demo_ceilings_not_persistent` at start-up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `COLLECTOR_SHIM_PORT`                                                           | no (default `8080`)                                                | The HTTP port every host's mailgun-shim listens on for its drain surface — a deployment convention, combined with the descriptor's own `appHostIp`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `COLLECTOR_DRAIN_TOKEN`                                                         | yes, unless `COLLECTOR_DRAIN_TOKEN_DIR` is set                     | The drain endpoint's shared bearer credential. Sent to a demo host with no token file, and to every host when no token directory is set. Never sent to a host that holds many sites.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `COLLECTOR_DRAIN_TOKEN_DIR`                                                     | no (off)                                                           | Directory holding one drain-token file per host, named exactly as the host's slug in its descriptor. Read on each drain call, so a new file needs no restart. The file holds the host's token and at most one trailing newline. A file that is there but empty, too long, malformed, not a regular file or unreadable holds that host (it is not drained, and its slug and a fixed reason are logged); the shared token is never used in its place. A host with no file is held, except a demo host, which uses `COLLECTOR_DRAIN_TOKEN`. A slug that is not plain (lower-case letters, digits and hyphens, as descriptors are held to) is refused before any path is built.                                                                                                            |
+| `COLLECTOR_DRAIN_TIMEOUT_MS`                                                    | no (default `40000`)                                               | Client-side timeout for one `GET /drain` call. Must exceed the target shim's own `SHIM_DRAIN_HOLD_MS`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `COLLECTOR_DRAIN_RETRY_BACKOFF_MS`                                              | no (default `2000`)                                                | Backoff after a failed drain/ack call to one host before retrying it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `COLLECTOR_EMPTY_POLL_BACKOFF_MS`                                               | no (default `250`)                                                 | Backoff after a `GET /drain` that answered with zero messages, before polling that host again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `COLLECTOR_MESSAGES_PER_HOUR`                                                   | no (default `50`)                                                  | The estate-wide send-rate ceiling. The shim keeps its own per-spool bucket.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `COLLECTOR_THROTTLE_CONFIG_PATH`                                                | no                                                                 | Optional live-reloadable override file, `{"messagesPerHour": N}`. This is the bulk lane's ceiling.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `COLLECTOR_LOGIN_MESSAGES_PER_HOUR`                                             | no (default `3600`)                                                | The login (transactional) lane's own ceiling. Login mail never spends bulk tokens.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `COLLECTOR_BULK_RAMP_PATH`                                                      | no (off)                                                           | Optional live-reloadable bulk ramp file. Unset, bulk runs at the bulk ceiling alone. See the bulk lanes section.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `COLLECTOR_DEDUPE_TTL_MS`                                                       | no (default `3600000`)                                             | How long a submitted message id is remembered, to recognise a re-offer caused by a lost ack.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `COLLECTOR_DEDUPE_STATE_PATH`                                                   | no (off)                                                           | File, on a volume that outlives the container and is writable by the `node` user, the submitted ids are kept in. Unset, the ids live in memory only: a restart forgets them and the collector logs `dedupe_not_persistent` at start-up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `COLLECTOR_BULK_DEFERRAL_STATE_PATH`                                            | no (beside `COLLECTOR_DEDUPE_STATE_PATH`, as `bulk-deferral.json`) | File the bulk deferral hold is kept in, so a restart during the hold does not forget it. With neither this nor the dedupe path set, the hold is memory-only. A missing file is no hold; a file that cannot be trusted starts a fresh hold.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `COLLECTOR_SMTP_HOST` / `_PORT` / `_USER` / `_PASS`                             | yes / no (`587`) / yes / yes                                       | mx1's authenticated SMTP submission endpoint.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `COLLECTOR_SMTP_SECURE`                                                         | no (default `false`)                                               | `true` for implicit TLS.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `COLLECTOR_SWEEGO_SMTP_HOST`                                                    | no (off)                                                           | The Sweego relay host (`SWEEGO_RELAY_HOST`). Setting it turns the Sweego client on; the settings below are then required where marked, and set without it they fail start-up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `COLLECTOR_SWEEGO_SMTP_PORT` / `_SECURE`                                        | no (`587` / `false`)                                               | The relay port (`SWEEGO_RELAY_PORT`) and whether it is implicit TLS. With `_SECURE` false the client requires STARTTLS before it sends the credential.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `COLLECTOR_SWEEGO_SMTP_USER`                                                    | with the host                                                      | The relay login name (`SWEEGO_RELAY_USER`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `COLLECTOR_SWEEGO_SMTP_PASS_FILE`                                               | with the host                                                      | Path of the root-readable file on ops1 that holds the relay credential, and nothing else but an optional trailing newline. The value is never an environment variable: `COLLECTOR_SWEEGO_SMTP_PASS` is refused at start-up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `COLLECTOR_SWEEGO_MESSAGES_PER_HOUR`                                            | with the host                                                      | Sweego's own send-rate ceiling (`SWEEGO_MESSAGES_PER_HOUR`), separate from `COLLECTOR_MESSAGES_PER_HOUR`. No default: the plan sets it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `COLLECTOR_SWEEGO_THROTTLE_CONFIG_PATH`                                         | no                                                                 | Optional live-reloadable override, `{"messagesPerHour": N}`, for the Sweego ceiling only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `COLLECTOR_SWEEGO_SMTP_TIMEOUT_MS`                                              | no (default `20000`)                                               | Bounds connecting, the greeting and every wait on the relay, so a down relay fails fast.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `COLLECTOR_SWEEGO_ACCOUNT_CAP`                                                  | to use Sweego                                                      | Messages per UTC calendar month across every tenant together, held inside the Sweego plan (`SWEEGO_ACCOUNT_CAP`). A positive integer; no default. Unset, Sweego is treated as not configured: the collector logs `sweego_not_configured` and every message goes through mx1.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `COLLECTOR_SWEEGO_USAGE_STATE_PATH`                                             | to use Sweego                                                      | File, on a volume that outlives the container and is writable by the `node` user, the monthly counters are kept in (`SWEEGO_USAGE_STATE_PATH`). Unset, Sweego is treated as not configured, the same as an unset cap.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `COLLECTOR_SWEEGO_NEWSLETTER_CAP`                                               | no (off)                                                           | Messages per UTC month at which every Sweego tenant's newsletters move to mx1 while sign-in links stay on Sweego until the account cap (`SWEEGO_NEWSLETTER_CAP`). A positive integer strictly below `COLLECTOR_SWEEGO_ACCOUNT_CAP`; anything else, or a value with no account cap, is refused at start-up. Unset, there is no separate threshold.                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `COLLECTOR_SWEEGO_SUSPENSION_STATE_PATH`                                        | no (beside the usage file)                                         | File the suspension latch is kept in (`sweego-suspension.json` in the usage file's directory by default). See the sweegoSuspension section.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `COLLECTOR_SWEEGO_SUSPEND_FILE_PATH`                                            | no (beside the suspension file)                                    | A file the owner creates to switch Sweego off for as long as it exists (`sweego-suspend` in the suspension file's directory by default).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `COLLECTOR_PIN_STATE_DIR`                                                       | no (off)                                                           | Directory, on a volume that outlives the container and is writable by the `node` user, the per-message target pins are kept in. Unset, a restart forgets them and the collector logs `pins_not_persistent` at start-up, so the rollout must set it before Sweego is enabled.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `COLLECTOR_STATE_WITNESS_DIR`                                                   | no (off)                                                           | Directory, on a volume that outlives the container, writable by the `node` user and on a **different mount** from the dedupe, pin and usage state, the state witnesses are kept in. The collector refuses to start with it on the same mount as any of them. A state volume replaced by an empty one then reads as lost, not as a first run. Unset, the collector logs `state_witness_not_configured`. See the state witness section.                                                                                                                                                                                                                                                                                                                                                  |
+| `COLLECTOR_PIN_TTL_MS`                                                          | no (default `3024000000`, 35 days)                                 | How long a pin is remembered, counted from the attempt that made it. It must outlast the longest hold at the Sweego account cap (31 days, the longest UTC month, `MAX_CAP_HOLD_MS` in `sweegoUsage.ts`), so the default adds four days. A value below 31 days (`2678400000`) is refused at start-up. The shim re-offers an unacked row every `SHIM_DRAIN_LEASE_SECONDS` (30 s; `services/mailgun-shim/src/config.ts`) with no attempt cap and no maximum age, and the drain contract sets none, so this TTL is the only time bound on a held pinned message.                                                                                                                                                                                                                           |
+| `COLLECTOR_HEARTBEAT_URL`                                                       | yes                                                                | The estate's dead-man's-switch URL (Healthchecks.io, or the local instance standing in for it in proof). Pinged only once **every** descriptor-named host has completed a successful cycle since the last ping — never on a timer of this process's own, which would keep firing while one host is wedged. An empty poll (zero mail) counts as a success; a drain failure or a wedged host against any one target withholds that target's report and silences the whole switch until it recovers. With zero live targets, the switch withholds every ping by the same rule — deliberately: "zero hosts pages me". Suppressed while `COLLECTOR_HEARTBEAT_FAILURE_THRESHOLD` consecutive deliveries have failed.                                                                         |
+| `COLLECTOR_HEARTBEAT_FAILURE_THRESHOLD`                                         | no (default `5`)                                                   | Consecutive delivery (SMTP submission) failures that suppress the heartbeat ping — a collector whose loop keeps turning over but cannot submit anything must go silent too. Resets on the next successful delivery.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY`                                             | yes, when the outcome path is on                                   | A secret of at least 32 characters (for example 64 hex characters from `openssl rand -hex 32`). Each outgoing Message-ID is signed with it (HMAC-SHA-256, bound to the message, generation, spool and recipient), and a notification is acted on only if the Message-ID it quotes verifies for the recipient it names. Must be set together with `COLLECTOR_OUTCOMES_RETURN_PATH` and `COLLECTOR_OUTCOMES_DSN_DIR` (with the lane return paths set, with `COLLECTOR_OUTCOMES_DSN_DIR` alone, as the return path is not set then), or startup fails. Never logged. **Nothing provisions it yet:** a deploy step must add it to the collector's secret environment before the outcome path is switched on, and rotating it makes bounces for messages sent under the old key unreadable. |
+| `COLLECTOR_OUTCOMES_RETURN_PATH`                                                | no (off)                                                           | Opt-in outcome path, without lane return paths. The envelope sender (return path) mx1 sends delivery status notifications to. Must be set together with `COLLECTOR_OUTCOMES_DSN_DIR` and `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY`, or startup fails. Refused beside the two `COLLECTOR_MX1_*_RETURN_PATH` settings: with those set they are the envelope sender, and two settings may not name the same thing. With the outcome variables unset, submissions and the drain loop are exactly as before.                                                                                                                                                                                                                                                                                      |
+| `COLLECTOR_OUTCOMES_BULK_RETURN_PATH`                                           | removed                                                            | Replaced by the lane return paths below. Setting it is refused at start-up, so a stale value cannot go on routing bulk mail silently.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `COLLECTOR_MX1_TX_RETURN_PATH`                                                  | no (off)                                                           | Envelope sender of every sign-in message submitted to mx1, demo or not (the transactional lane). A plain address on a different domain from `COLLECTOR_MX1_NL_RETURN_PATH`. Set together with it, or neither. See Lane return paths.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `COLLECTOR_MX1_NL_RETURN_PATH`                                                  | no (off)                                                           | Envelope sender of every newsletter submitted to mx1 (the newsletter lane). A plain address on a different domain from `COLLECTOR_MX1_TX_RETURN_PATH`. Set together with it, or neither. The mailboxes, DNS and the credential's sender scope for both domains are set up on the mail host before these are set.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `COLLECTOR_IP2_STATE_PATH`                                                      | no (off)                                                           | The operator-written state file of the second sending IP's newsletter lane: `{ "stage": 1, "held": false, "destinationHolds": [] }`. Set, every mx1 message on the newsletter lane takes a place under the day's caps first. Needs both lane return paths, and `COLLECTOR_IP2_COUNTER_PATH`: start-up refuses without them. Unset, nothing is capped here. See the IP2 newsletter lane section.                                                                                                                                                                                                                                                                                                                                                                                        |
+| `COLLECTOR_IP2_COUNTER_PATH`                                                    | with the state path                                                | File, on a volume that outlives the container and is writable by the `node` user, the day's count is kept in, a different file from the state file. Set without the state path it fails start-up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `COLLECTOR_OUTCOMES_DSN_DIR`                                                    | no (off)                                                           | Directory the notifications arrive in, one `.eml` file each. Handled files move to `processed/` beside them, never deleted. With the lane return paths set it and `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY` turn the outcome path on; otherwise it needs `COLLECTOR_OUTCOMES_RETURN_PATH` and the key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `COLLECTOR_OUTCOMES_POLL_MS`                                                    | no (default `30000`)                                               | How often the directory is read.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `COLLECTOR_COMPLAINTS_URL`                                                      | no (off)                                                           | The Sweego complaint receiver's private drain address, e.g. `http://RECEIVER_PRIVATE_ADDRESS:PORT` (`WEBHOOK_DRAIN_HOST`/`PORT` there). We dial it; it never dials us. `http` or `https`, no credentials. Set together with `COLLECTOR_COMPLAINTS_TOKEN_FILE` and `COLLECTOR_SENT_JOURNAL_PATH`, and only with `COLLECTOR_SWEEGO_SMTP_HOST`, or start-up fails. See the Sweego complaints section.                                                                                                                                                                                                                                                                                                                                                                                     |
+| `COLLECTOR_COMPLAINTS_TOKEN_FILE`                                               | with the URL                                                       | Path of the file holding the receiver's drain bearer token (`WEBHOOK_DRAIN_TOKEN_FILE` there), and nothing else but an optional trailing newline. Read for each call, so a rotation needs no restart. The value is never an environment variable: `COLLECTOR_COMPLAINTS_TOKEN` is refused. **The drain port speaks plain HTTP: the firewall rule limiting it to this host must be in place before the token is placed here.**                                                                                                                                                                                                                                                                                                                                                          |
+| `COLLECTOR_SENT_JOURNAL_PATH`                                                   | with the URL                                                       | File, on a volume that outlives the container and is writable by the `node` user, the sent-id journal is kept in. Holds a message id, its generation and its spool id for each Sweego attempt: no address, subject or body.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `COLLECTOR_SENT_JOURNAL_TTL_MS`                                                 | no (default `3024000000`, 35 days)                                 | How long after a send a complaint can still be placed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `COLLECTOR_COMPLAINTS_OUTCOME_HEADER`                                           | no (default `x-branchleft-outcome`)                                | Name of the header every Sweego message carries with its correlation value. The receiver's `WEBHOOK_OUTCOME_HEADER` must be the same, or nothing matches.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `COLLECTOR_COMPLAINTS_POLL_MS`                                                  | no (default `30000`)                                               | Wait between passes over the receiver's queue.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `COLLECTOR_COMPLAINTS_RETRY_BACKOFF_MS` / `COLLECTOR_COMPLAINTS_MAX_BACKOFF_MS` | no (`5000` / `300000`)                                             | Wait after a failed pass, doubling on each failure in a row up to the ceiling.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `COLLECTOR_COMPLAINTS_TIMEOUT_MS`                                               | no (default `10000`)                                               | Timeout for one call to the receiver.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `COLLECTOR_COMPLAINTS_PER_TENANT_PER_HOUR`                                      | no (default `50`)                                                  | The most complaints reported to one tenant's spool in a rolling hour. The rest are dropped, counted (`capped`) and alerted (`complaint_cap_reached`, once per tenant per hour).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `COLLECTOR_COMPLAINTS_GIVE_UP_MS`                                               | no (default `86400000`, one day)                                   | A complaint that cannot be reported this long after the receiver got it (its spool left the descriptor, or never opted in) is given up on (`abandoned`) so it cannot hold the receiver's queue.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ## Design
 
@@ -85,13 +86,12 @@ a mock — see its own header comment.
 
 mx1's MTA chooses the source IP by the envelope sender's domain, so every
 message the collector submits to mx1 carries a lane return path: one function,
-`mx1Lane(mailClass, demo)` in `mx1Lane.ts`, names the lane. Every newsletter and
-all demo mail (sign-in links included) take the newsletter lane
-(`COLLECTOR_MX1_NL_RETURN_PATH`); only non-demo sign-in mail takes the
-transactional lane (`COLLECTOR_MX1_TX_RETURN_PATH`). Sweego submissions are
-untouched. A sign-in message that falls back from Sweego to mx1 goes on the
-transactional path, and a latched tenant's newsletters on mx1 go on the
-newsletter path.
+`mx1Lane(mailClass)` in `mx1Lane.ts`, names the lane, and it follows the kind of
+mail only. Every newsletter takes the newsletter lane (`COLLECTOR_MX1_NL_RETURN_PATH`);
+every other message, sign-in links included, demo or not, takes the transactional
+lane (`COLLECTOR_MX1_TX_RETURN_PATH`). A trial's sign-in never uses the newsletter
+lane's sending IP; the trial ceilings (see Demo mail containment) bound it instead. Sweego submissions are
+untouched. No Sweego customer's message reaches mx1, so no mx1 lane applies to one.
 
 The envelope sender is set for every mx1 submission, with the outcome path on
 or off: the Message-ID correlation and the DSN request stay tied to the outcome
@@ -283,6 +283,23 @@ latest offer left held at the account cap, so a pin is never swept while its
 message is waiting on the cap (see the pin TTL in the Sweego submission section).
 The state-file format is unchanged.
 
+On a normal stop (SIGTERM), the collector finishes the message it is
+submitting, starts no other message, and acks the messages it has already
+submitted in the current batch. A long poll and a wait for a throttle token
+end at once; a message still waiting for its token is not sent, not marked
+and not acked, so the shim offers it again. A kill (SIGKILL), or an SMTP server
+that does not answer within the stop time, can still send one message per host
+twice, and never loses one: a message is marked only after its SMTP server has
+accepted it.
+
+An ack the spool does not answer within 10 seconds (`ACK_TIMEOUT_MS`) is given
+up and logged as `ack_failed`, so a silent spool holds neither its own loop nor a
+stop for longer. The messages it named were sent and stay marked as submitted.
+If the spool had not taken the ack, it offers them again when their lease lapses;
+the collector logs `resubmission_skipped`, sends nothing, and acks them again.
+
+The one exception: after a restart with the state file missing or never written, the collector does not remember the message and sends it again.
+
 ### descriptorTargets DescriptorTargetStore
 
 The drain list this collector's whole design turns on (LLD-6 §09,
@@ -292,6 +309,8 @@ files — the same descriptor every reconciler renders from — never from a
 separately maintained host list. A descriptor that expired, that fails
 the shape check, or that simply is not on disk here contributes no
 target, however reachable its host still is on the network.
+
+`test/unit/descriptorContract.test.ts` runs this reader over the descriptor files render-core commits under `render-core/test/contract`: one per mail route, one with no route and one demo, each held by render-core's own tests to its typed descriptor. The test states what the reader must make of each file, so it fails when render-core renames a field the reader takes, adds a route, or moves the Sweego allowance ceiling.
 
 Mirrors odask's `DescriptorStore`: `targets` keeps answering from the
 last good read while a refresh is in flight or fails, but only up to
@@ -327,10 +346,28 @@ A demo target also carries `demo: true`, which the resolver reads (below). With
 no Sweego delivery client the drain output is byte-identical whatever `route`
 is (`test/unit/routeCarried.test.ts`).
 
+### drainTokens createDrainTokenSource
+
+The one place that decides which bearer token a host's drain calls send
+(`GET /drain`, `POST /drain/ack`, `POST /drain/outcomes`). Each call asks it
+afresh, so a token file added or changed takes effect with no restart.
+
+The rules, in order: a slug that is not plain is refused before any path is
+built; a file for the host is read with `lstat` and `O_NOFOLLOW`, so a link is
+refused, and at most 258 bytes are read; a file that is there but unusable
+holds the host and is never replaced by the shared token; a sites host (one
+whose descriptor names `sitesParent`) never gets the shared token; a demo host
+with no file gets the shared token. The thrown error names the host and one
+fixed reason, and never a token.
+
+`test/unit/drainTokens.test.ts` and `test/unit/drainClientPerHost.test.ts`
+hold these rules.
+
 ### header From scope
 
 A documented control of the collector: **a message is submitted only if its
-header From names exactly one mailbox, in its host's sending domain.** Stalwart
+header From names exactly one mailbox, in its host's sending domain** (for a host
+that holds many sites, in the one site that signed the message in). Stalwart
 checks the envelope sender for the scoped credential on mx1; the collector
 checks the header, before any target is chosen, so the one check covers mx1,
 Sweego and the fall-back from one to the other (`headerFromScope.ts`, called
@@ -340,15 +377,49 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   descriptor. A demo descriptor carries no domain, so a demo's is
   `COLLECTOR_DEMO_MAIL_DOMAIN` (the platform's shared demo mail domain). The
   target carries it as `sendingDomain`; there is no second source.
+- **Many sites on one host.** A tenant host that holds several sites behind one
+  spool names its parent instead: `mail.identity` is exactly
+  `{ "kind": "sites", "parent": "<domain>" }`, where the parent is a plain
+  hostname with at least one dot (`hosts.example`, say). The target carries it
+  as `sitesParent` and no `sendingDomain`. For such a host the scope of each
+  message is its credential name: the `domain` field, which is the name the
+  authenticated credential belongs to, set by the spool and never by the sender.
+  It must be exactly one label directly under the parent (`site-a.hosts.example`).
+  Any other credential name (the parent itself, two or more labels under it, a
+  look-alike such as `x.hosts.example.evil.example`, an empty or missing name) is
+  refused as `credential-out-of-scope`, not held.
+- **Registration rule for a sites host.** Each site is registered with one name
+  for three things: its credential name, its registered sender domain, and the
+  `From` it sends under. That name is `<site>.<parent>`, for example
+  `site-a.hosts.example`. Three ways to get it wrong, all final:
+  - A credential name of the wrong shape (see above) is refused as
+    `credential-out-of-scope`. The collector does not read the From.
+  - A credential name of the right shape, but a registered sender domain that is
+    a different name: the spool accepts the From, and the collector refuses it
+    as `from-out-of-scope`.
+  - A wrong `parent` in the descriptor (a typo, or another host's parent) refuses
+    the mail of every site on the host as `credential-out-of-scope`. Whatever
+    writes the descriptor must take the parent from the same source the sites are
+    registered under, and stop when the two differ.
+    A refused message is acknowledged, counted under its reason and never sent or
+    retried. Correcting the registration later does not send it: the batch keeps
+    the name it was queued under. A customer with a domain of its own cannot be
+    served from a sites host yet; it needs a host of its own.
+- **What the sites check does not cover.** Whoever controls the whole host can
+  make its spool sign any site in as any name under the parent, so the check
+  limits a sender to the names under the parent, not to the one site that owns
+  the mail. The parent is the bound; the check does not go further than that.
 - **A tenant with no sending domain is refused, not held.** A tenant descriptor
-  whose `mail.identity` is missing, is not `kind: "tenant"`, or names a domain
-  that is not a plain hostname is not a drain target: the store logs an error
+  whose `mail.identity` is missing, is not `kind: "tenant"`, or names neither a
+  domain that is a plain hostname nor a valid `sites` parent is not a drain
+  target: the store logs an error
   `descriptor_tenant_identity_missing` (file and slug, each refresh) and the
   host's mail waits at its spool, never offered and never held one message at a
   time. Whatever writes the descriptor on the collector host must therefore
   write `mail.identity` for every tenant; the collector has no second lookup.
   An expired descriptor is skipped before this check, and a demo is not subject
-  to it.
+  to it. A demo whose `mail.identity` says `sites` gets no domain and no parent,
+  as any wrong kind does.
 - **Match.** Exact equality of the domain, after lower-casing, dropping trailing
   dots and converting an internationalised domain to its punycode form (the
   form the SMTP clients send). Never a subdomain or a suffix. The address is read
@@ -358,13 +429,22 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   or over-long value, a control character (a line break would let a second line
   be read as the header), no mailbox, more than one mailbox, group syntax, an
   `@` left in the local part, a space in the local part, an encoded word in the
-  address, a domain that is not a hostname, and a custom `From`, `Sender`,
-  `Return-Path`, `Resent-From` or `Resent-Sender` header (the spool never
-  forwards `Sender`, so one here was not made by the spool). A display name is
+  address, a domain that is not a hostname, a custom `From`, `Sender`,
+  `Return-Path`, `Resent-From` or `Resent-Sender` header, and a custom `To`,
+  `Cc`, `Bcc`, `Resent-To`, `Resent-Cc` or `Resent-Bcc` header, which would name
+  a recipient nobody checked (the spool forwards none of these, so one here was
+  not made by the spool). Both sending clients also give the relay the one
+  checked address as the only recipient, whatever the headers say
+  (`singleRecipient.ts`). A display name is
   not read: a name that looks like an in-scope address does not make a message
   in scope.
 - **Refused as `from-out-of-scope`:** one readable mailbox in any other domain,
-  including another tenant's.
+  including another tenant's, and on a sites host a From in another site's
+  domain or in the parent's own.
+- **Refused as `credential-out-of-scope`:** only on a sites host, when the
+  message's credential name is not exactly one label under the parent. Its From
+  is never read. It ends the same way as any refusal (see below), so a
+  wrongly registered site cannot hold up the other sites' mail.
 - **A refusal** is permanent: the message is marked in the dedupe tracker, acked
   and never sent or retried, the same ending as a dropped recipient. It is not
   reported to the spool as a failed recipient, because that report suppresses the
@@ -372,11 +452,12 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   the message as accepted. It is counted in the failure counter under its reason.
   The log line (`header_from_refused`) carries the reason and the message id only:
   no host, recipient, subject, domain or address.
-- **No scope** (`from-scope-unknown`): a host whose descriptor names no sending
-  domain, or a demo with no demo mail domain configured (logged once at start-up
-  as `demo_mail_domain_not_set`), has its mail held: left unacked, so the spool
-  offers it again once the descriptor or the setting is fixed. Nothing is lost
-  and nothing is sent.
+- **No scope** (`from-scope-unknown`): a target with no scope at all, a demo with
+  no demo mail domain configured (logged once at start-up as
+  `demo_mail_domain_not_set`), has its mail held: left unacked, so the spool offers
+  it again once the setting is fixed. Nothing is lost and nothing is sent. A held
+  message is re-offered every lease, so this is only for a host that can be fixed
+  at its descriptor or setting; a sites host never holds a message.
 - **What it does not cover.** `Reply-To` is not checked (a reply address outside
   the domain is ordinary). The Sieve check on mx1 and the DMARC policy of the main
   domain are separate, owner-chosen mitigations; this one is in code and does not
@@ -385,40 +466,81 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
 ### sendingTarget resolveSendingTarget
 
 `resolveSendingTarget(route, context)` is pure and answers `mx1`, `sweego` or
-`hold` (leave the message unacked; the shim re-offers it). The loop in
-`collectorLoop.ts` asks it before each submission and, after a Sweego failure,
-asks again with the failure. The hard rules, in the order they apply:
+`hold` (leave the message unacked, and it waits: see [Sweego waits](#sweego-waits-sweegowaitsts)).
+The loop in `collectorLoop.ts` asks it before each submission and, after a Sweego
+failure, asks again with the failure. The hard rules, in the order they apply:
 
-1. After a failure, the only edge is Sweego to mx1 (`FALLBACK_EDGES`), taken by
-   transactional mail (wire `emailId` null) after a definite non-acceptance
-   (`not-accepted`: connection refused, DNS, authentication, a 4xx at MAIL or
-   RCPT) and by nothing else. A recipient 5xx and an ambiguous failure (a timeout
-   after DATA, or any error that names no kind) hold the message; bulk always
-   holds. An unclassified error is ambiguous: a client says `not-accepted` only
-   by throwing `TargetSubmissionError`. The loop does not ask the resolver about a
-   recipient 5xx: it drops the message (see Sweego submission below).
-2. A `mx1` route, a demo and any message that already reached mx1 go to mx1.
-   Nothing goes from mx1 to Sweego: `FALLBACK_EDGES` has no edge out of mx1, the
-   route has no field to say otherwise, `assertNoSweegoAfterMx1` is the last
-   guard, and the loop records every mx1 attempt in `mx1Pins` before it is made.
-3. The latch rules, in order, each sending the message to mx1 through the estate
-   throttle: no Sweego delivery client, Sweego suspended, or the account cap
-   reached (every class); a newsletter whose tenant is latched or when the
-   newsletter threshold is reached; a sign-in link whose tenant is latched.
-   `sweegoQuota` unset is read as reached, so nothing goes to Sweego until a
-   counter is supplied. A tenant's latch moves its sign-in links and its
-   newsletters; the threshold moves newsletters only. See
-   [sweegoUsage](#sweegousage-createsweegousage) and
-   [sweegoSuspension](#sweegosuspension-createsweegosuspension).
-4. Otherwise Sweego, which bypasses the estate throttle and never touches the
+1. After a failure there is no edge: `FALLBACK_EDGES.sweego` is empty, so a
+   failed Sweego attempt holds whatever the class or the kind. A login email
+   that Sweego does not accept waits and is tried at Sweego again; it is never
+   sent through mx1. The table and its one reader (`afterFailure`) are kept so
+   that an edge can be re-added in one place; a test fails if one is.
+2. A `mx1` route and a demo go to mx1, as before. A Sweego customer's message
+   never goes to mx1: once an attempt reached mx1 (`reachedMx1`) it is held,
+   because its first attempt may have been taken. `assertNoSweegoAfterMx1` is the
+   last guard, and `collectorLoop.ts` refuses to call mx1 for a Sweego customer
+   (`sweego_customer_mx1_refused`) even if the resolver were ever to name it.
+3. Held, never mx1: Sweego has no client (`sweego_not_configured`), or Sweego is
+   suspended. At the account cap one rule holds: a newsletter waits, and a log-in email
+   is still sent through Sweego and counted, never through mx1. There is no setting for it.
+   A newsletter while the newsletter threshold is reached is held; a sign-in link is not
+   held by the threshold.
+4. The allowance is only counted (`sweegoUsage`, for the invoice). It never routes
+   and never holds a message. `sweegoQuota` unset is read as the cap reached, so
+   nothing goes to Sweego until a counter is supplied.
+5. Otherwise Sweego, which bypasses the estate throttle and never touches the
    mx1 health counter that gates the heartbeat.
 
-A message held for Sweego does not stop the rest of its batch (an mx1 failure
-still does). `server.ts` builds the Sweego client and the counter only when
-`COLLECTOR_SWEEGO_SMTP_HOST`, `COLLECTOR_SWEEGO_ACCOUNT_CAP` and
-`COLLECTOR_SWEEGO_USAGE_STATE_PATH` are all set; with any one missing every
-route is served by mx1. The pins are kept under `COLLECTOR_PIN_STATE_DIR` when it is set;
-their TTL is a placeholder that must outlast the shim's longest retry horizon.
+A held Sweego customer's message does not stop the rest of its batch (an mx1
+failure still does). Login mail is offered first in each batch. `server.ts`
+builds the Sweego client and the counter only when `COLLECTOR_SWEEGO_SMTP_HOST`,
+`COLLECTOR_SWEEGO_ACCOUNT_CAP` and `COLLECTOR_SWEEGO_USAGE_STATE_PATH` are all
+set; with any one missing a Sweego customer's mail waits, it does not move to mx1.
+The pins are kept under `COLLECTOR_PIN_STATE_DIR` when it is set; their TTL is a
+placeholder that must outlast the shim's longest retry horizon.
+
+### Sweego waits (sweegoWaits.ts)
+
+A waiting Sweego customer's message is left unacked and tried at Sweego again
+after a pause that doubles from 30 seconds up to 15 minutes
+(`pauseAfter`). Between tries it is not offered to Sweego at all, so the
+shim's re-offer does not cause an attempt. A single email (a log-in link, no email
+id) ends as failed one hour after its first wait (`DEFAULT_SINGLE_WAIT_MAX_MS`): a
+log-in link is of no use after that. A newsletter ends after 35 days from its first
+wait (`DEFAULT_WAIT_MAX_MS`, the pin TTL). The message is then acked, counted
+(`expired`), and the spool is told it failed, with the text
+`SWEEGO_WAIT_EXPIRED_TEXT_PLACEHOLDER` until the owner approves the words. It is
+never re-routed. The check runs at each offer, so a single email ends at the first
+offer after its hour: at most about one hour and five minutes after its first wait,
+the spool's longest hold for a single email (`holdSecondsAfter` in the shim's `store.ts`).
+The wire message carries no creation time, so the hour is counted from the first wait
+here, and a restart starts it again.
+
+The gauge is `/healthz`'s `sweegoWaiting`: `count` (Sweego customers' messages
+waiting now), `oldestAgeSeconds` and `expired` (since start-up). Counts and
+ages only. An alert reads that; the alert itself is shared-infra's.
+
+`/healthz`'s `sweegoAccountCap` gives the account cap as numbers: `reached` (the month's
+total has reached `COLLECTOR_SWEEGO_ACCOUNT_CAP`), `sinceEpochSeconds` (when the total first
+reached it, or `null`) and `sentAboveCap` (messages the total took past the cap this month).
+While the cap holds only log-in mail passes it, so `sentAboveCap` counts log-ins, except a
+newsletter reserved before the cap was reached and settled after it. The instant is kept in the
+state file, so a restart keeps it; a state file from before it was kept takes the restart as
+the instant.
+
+`/metrics` (same port, Prometheus text, no alert in this package) gives the same readings as
+four gauges, fixed in number: `mail_collector_sweego_account_cap_reached` (1 or 0),
+`mail_collector_sweego_newsletters_waiting` (newsletters only, bulk mail; a log-in is never
+counted here), `mail_collector_sweego_newsletters_oldest_wait_seconds` (age of the oldest waiting
+newsletter, 0 when none waits) and `mail_collector_sweego_reading_timestamp_seconds` (when the
+reading was made, epoch seconds). Names and numbers only. The cap gauge is absent when the
+collector does not count Sweego use; the other gauges are present whenever the queue is.
+
+The queue is memory-only. A restart forgets the pauses, the ages and the `expired`
+count; unacked mail stays in the spool. So a message that waited across a restart
+starts its wait again, and may wait longer than its one hour or 35 days. Keeping it
+across restarts needs a state file beside the pins, or a creation time on the wire;
+neither is built.
 
 ### sweegoDeliveryClient createSweegoDeliveryClient
 
@@ -444,20 +566,20 @@ configured.
 ### sweegoFailure classifySweegoError
 
 Maps a nodemailer error onto the design's outcomes. Only a definite
-non-acceptance is `not-accepted`, which is what lets login mail fall back to mx1;
+non-acceptance is `not-accepted`; it now means only that the mail waits at Sweego, not that it moves to mx1;
 anything that may have reached the relay's queue, and anything unplaced, is
 `ambiguous` and never falls back, so it cannot duplicate a message.
 
-| Reason | Kind | Cause |
-|---|---|---|
-| `unreachable` | `not-accepted` | Connection refused, DNS failure, TLS or greeting failure, connect timeout |
-| `auth` | `not-accepted` | The relay refused the login |
-| `credential` | `not-accepted` | The credential file is unreadable or empty |
-| `deferred` | `not-accepted` | A 4xx at MAIL, RCPT or the DATA command |
-| `refused` | `not-accepted` | A 5xx at MAIL or the DATA command: refused before any content, nothing taken |
-| `recipient-rejected` | `recipient-rejected` | A 5xx at RCPT, or an envelope the client could not form |
-| `timeout` | `ambiguous` | A timeout once the session was past setup |
-| `ambiguous` | `ambiguous` | A failure at or after DATA, a reset mid-session, anything unplaced |
+| Reason               | Kind                 | Cause                                                                        |
+| -------------------- | -------------------- | ---------------------------------------------------------------------------- |
+| `unreachable`        | `not-accepted`       | Connection refused, DNS failure, TLS or greeting failure, connect timeout    |
+| `auth`               | `not-accepted`       | The relay refused the login                                                  |
+| `credential`         | `not-accepted`       | The credential file is unreadable or empty                                   |
+| `deferred`           | `not-accepted`       | A 4xx at MAIL, RCPT or the DATA command                                      |
+| `refused`            | `not-accepted`       | A 5xx at MAIL or the DATA command: refused before any content, nothing taken |
+| `recipient-rejected` | `recipient-rejected` | A 5xx at RCPT, or an envelope the client could not form                      |
+| `timeout`            | `ambiguous`          | A timeout once the session was past setup                                    |
+| `ambiguous`          | `ambiguous`          | A failure at or after DATA, a reset mid-session, anything unplaced           |
 
 `unclassified` is the count label for a failure that no Sweego client classified.
 The loop records each failure in `sweegoFailures` (`submissionFailures.ts`), a
@@ -477,21 +599,20 @@ counter keyed by reason alone, for the signals that read it.
   envelope the client cannot build. It is marked in the dedupe tracker, acked,
   counted under `recipient-rejected`, and never retried or sent to mx1. Every
   other refusal, a 4xx at any step and a 5xx at MAIL or the DATA command or after
-  DATA, is held and retried (login mail falls back to mx1 once, only when nothing
-  was taken) under its own counted reason. Once the drop is acked, the spool is
+  DATA, is held and retried at Sweego (never mx1, login mail included) under its
+  own counted reason. Once the drop is acked, the spool is
   told it failed for good (see [a dropped recipient reported back to the
   spool](#a-dropped-recipient-reported-back-to-the-spool)).
 - **An attempt that may have been taken.** When an attempt ends ambiguous
   (a timeout, a failure after DATA, anything unplaced) the id is recorded in
   `sweegoAmbiguous`. A later definite failure for the same message is then read as
-  ambiguous too, so login mail does not fall back to mx1 and arrive twice. A bad
-  address is still dropped. The attempt is counted against the tenant allowance and
+  ambiguous too. A bad address is still dropped. The attempt is counted against the tenant allowance and
   the account cap (see `sweegoUsage`), once per message however it ends later.
 - **A pinned message and the account cap.** A pinned retry goes to Sweego whatever
-  the tenant's allowance or the newsletter threshold says, and the account cap and
-  suspension hold for it: at the cap it is left unacked (`sweego_pinned_held_at_cap`),
-  and while Sweego is suspended likewise (`sweego_pinned_held_suspended`); it is never
-  sent above the cap, never to a suspended relay and never to
+  the tenant's allowance or the newsletter threshold says. The account cap holds a pinned
+  newsletter: at the cap it is left unacked (`sweego_pinned_held_at_cap`); a pinned log-in
+  goes on through Sweego and is counted. While Sweego is suspended every pinned retry is
+  left unacked (`sweego_pinned_held_suspended`). It is never sent to a suspended relay and never to
   mx1 (its first attempt may have been taken). A pinned retry of a message that
   already holds a place (an earlier attempt ended ambiguous and was counted, or its
   reserved place was recounted after a crash, see `sweegoUsage`) is the exception:
@@ -604,8 +725,8 @@ descriptor `mail.route: { primary: "sweego", sweegoAllowance: TENANT_ALLOWANCE }
   it clears at the next UTC month and counts as `newsletter-threshold-reached`.
   Unset, there is no separate threshold. A pinned message is not moved by it.
 - **Pin beats latch.** A message already pinned to Sweego keeps going there
-  after its tenant latched, and is counted. The account cap is stricter: a pinned
-  message is held at the cap (see the pinned bullet under the Sweego submission
+  after its tenant latched, and is counted. The account cap is stricter for newsletters: a pinned
+  newsletter is held at the cap (see the pinned bullet under the Sweego submission
   notes). So a tenant can end a month a few messages over its allowance, but the
   account stays inside the cap except for messages in flight together.
 - **Rollover.** Every question reads the month from the clock, so a boundary
@@ -627,8 +748,8 @@ descriptor `mail.route: { primary: "sweego", sweegoAllowance: TENANT_ALLOWANCE }
   everyone until a write succeeds again. A missing file with no marker is a first
   run, not a failure: counters start at zero. A missing file with the marker
   present has vanished (`state-vanished`): a fresh allowance must not follow a
-  lost volume, so every send, bulk and login (the account cap holds for every
-  class), goes to mx1. The latch is written into the file and survives restarts
+  lost volume, so every send, bulk and login (the account cap holds newsletters
+  only), goes to mx1. The latch is written into the file and survives restarts
   and month changes (a file the [state witness](#state-witness) no longer vouches
   for latches the same way, counted as `witness-mismatch`); only the owner clears it, by deleting the marker file
   (`<COLLECTOR_SWEEGO_USAGE_STATE_PATH>.initialised`) and restarting the collector,
@@ -657,8 +778,8 @@ suspension file). Only used when Sweego is.
 - **The owner's file.** While the file named by `COLLECTOR_SWEEGO_SUSPEND_FILE_PATH`
   exists Sweego is off; removing the file lifts it, and it never touches the
   refusal latch. A path that cannot be told apart from present counts as present.
-- **What it does.** Every class goes to mx1 (a failed attempt's own fallback is
-  unchanged), and `accountState().suspended` is true. A message already pinned to
+- **What it does.** Every class waits: a Sweego customer's mail is held and never
+  goes to mx1 (see [Sweego waits](#sweego-waits-sweegowaitsts)), and `accountState().suspended` is true. A message already pinned to
   Sweego waits unacked (`sweego_pinned_held_suspended`) until the owner clears it,
   as at the account cap: its first attempt may have been taken.
 - **The refusal latch is persisted.** It is written to its own state file with the
@@ -682,12 +803,12 @@ suspension latch) has a small marker beside it, `<state file>.initialised`, writ
 file's first successful save, and after the file, so a crash between the two leaves
 a file with no marker and never a marker with no file. At start-up:
 
-| File | Marker | Meaning |
-|---|---|---|
-| missing | absent | First run. Clean, counters at zero. |
+| File    | Marker  | Meaning                                                                                                                                                                                                                                       |
+| ------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| missing | absent  | First run. Clean, counters at zero.                                                                                                                                                                                                           |
 | missing | present | Vanished (an unmounted or wiped volume, a deleted file). Lost, as for a corrupt file: the pin trackers hold re-offered Sweego-route messages for one TTL, and the usage counter latches every send to mx1 until the owner deletes the marker. |
-| present | absent | A file from before the marker existed, or the owner cleared the latch. The marker is written. |
-| present | present | Normal. |
+| present | absent  | A file from before the marker existed, or the owner cleared the latch. The marker is written.                                                                                                                                                 |
+| present | present | Normal.                                                                                                                                                                                                                                       |
 
 A marker that cannot be read (as against known to be absent) counts as present, so
 doubt reads as a loss. A marker that cannot be written is a failed write: the usage
@@ -710,14 +831,14 @@ one. At start-up the collector refuses to run if the witness directory shares a 
 with any state file's directory (the mount id from `/proc/self/mountinfo`, so two
 volumes on one disk are told apart; the device number where that cannot be read).
 
-| File | Marker | Witness | Meaning |
-|---|---|---|---|
-| missing | absent | absent | First run. Clean, counters at zero. |
-| missing | absent | present or unreadable | The state volume was replaced by an empty one. Lost: the usage counter latches every send to mx1 (`witness-mismatch`), the pin trackers hold re-offered Sweego-route messages for one TTL. The marker and witness are written again with the new file. |
-| missing | present | any | Vanished, as above (`state-vanished`). |
-| present | `initialised witnessed` | absent | The witness was removed, replaced, or is no longer configured. Lost, as above. |
-| present | `initialised` or absent | any | A file from before the marker or witness existed. The missing parts are written. |
-| present | `initialised witnessed` | present | Normal. |
+| File    | Marker                  | Witness               | Meaning                                                                                                                                                                                                                                                |
+| ------- | ----------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| missing | absent                  | absent                | First run. Clean, counters at zero.                                                                                                                                                                                                                    |
+| missing | absent                  | present or unreadable | The state volume was replaced by an empty one. Lost: the usage counter latches every send to mx1 (`witness-mismatch`), the pin trackers hold re-offered Sweego-route messages for one TTL. The marker and witness are written again with the new file. |
+| missing | present                 | any                   | Vanished, as above (`state-vanished`).                                                                                                                                                                                                                 |
+| present | `initialised witnessed` | absent                | The witness was removed, replaced, or is no longer configured. Lost, as above.                                                                                                                                                                         |
+| present | `initialised` or absent | any                   | A file from before the marker or witness existed. The missing parts are written.                                                                                                                                                                       |
+| present | `initialised witnessed` | present               | Normal.                                                                                                                                                                                                                                                |
 
 To clear a false alarm (a witness directory deliberately recreated, a state volume
 deliberately restored): fix the mounts, delete the usage marker
@@ -870,6 +991,9 @@ present, at which point the switch pings (subject to `shouldPing()`) and
 the set is cleared for the next period. A target that drops out of the
 expected set (removed from the descriptor) is simply no longer required;
 one that is added starts the next period absent, same as any other.
+Pings are at least a minute apart: while mail flows a cycle takes well under a
+second, and Healthchecks takes five pings a minute for one check. A period that
+is complete too soon keeps its set, and the next cycle after the minute pings.
 
 The ping itself is fire-and-forget: `onCycleComplete()` never returns a
 promise the caller could accidentally await, because awaiting a slow or
@@ -894,9 +1018,13 @@ invalid state file gives the slow unreadable rate of 1 per hour, the same as an
 unreadable ramp, and the IP2 lane itself holds. The ramp file is shaped as data:
 
 ```json
-{ "startedAt": "2026-11-11T00:00:00.000Z",
-  "steps": [ { "afterDays": 0, "messagesPerHour": 20 },
-             { "afterDays": 7, "messagesPerHour": 100 } ] }
+{
+  "startedAt": "2026-11-11T00:00:00.000Z",
+  "steps": [
+    { "afterDays": 0, "messagesPerHour": 20 },
+    { "afterDays": 7, "messagesPerHour": 100 }
+  ]
+}
 ```
 
 The rate is the last step whose `afterDays` has passed. Before `startedAt`,
@@ -937,8 +1065,7 @@ Limits, stated so they are not mistaken for guarantees:
 
 ### IP2 newsletter lane (ip2Lane.ts)
 
-The newsletter lane (`mx1Lane` = `nl`: every newsletter and all demo mail on
-mx1) leaves mx1 from the second sending IP, and nothing on mx1 caps it. This
+The newsletter lane (`mx1Lane` = `nl`: every newsletter on mx1, and no other mail) leaves mx1 from the second sending IP, and nothing on mx1 caps it. This
 file is the warm-up's only enforcement point, so the lane must not send before
 it is on. Off while `COLLECTOR_IP2_STATE_PATH` is unset: every existing
 behaviour is untouched.
@@ -954,14 +1081,14 @@ The stage table, per UTC day (total; Gmail / Microsoft / Yahoo), pinned by a
 test to the accepted design:
 
 | Stage | Total | Gmail | Microsoft | Yahoo |
-|---|---|---|---|---|
-| 1 | 50 | 25 | 15 | 15 |
-| 2 | 100 | 50 | 30 | 30 |
-| 3 | 200 | 100 | 60 | 60 |
-| 4 | 400 | 200 | 120 | 120 |
-| 5 | 800 | 400 | 240 | 240 |
-| 6 | 1,600 | 800 | 480 | 480 |
-| 7 | 3,200 | 1,600 | 960 | 960 |
+| ----- | ----- | ----- | --------- | ----- |
+| 1     | 50    | 25    | 15        | 15    |
+| 2     | 100   | 50    | 30        | 30    |
+| 3     | 200   | 100   | 60        | 60    |
+| 4     | 400   | 200   | 120       | 120   |
+| 5     | 800   | 400   | 240       | 240   |
+| 6     | 1,600 | 800   | 480       | 480   |
+| 7     | 3,200 | 1,600 | 960       | 960   |
 
 A recipient domain outside the three groups counts against the total only.
 The domains of each group are the `DESTINATION_DOMAINS` constant (Gmail:
@@ -986,7 +1113,8 @@ there and cannot be read holds the lane until it is repaired, never a reset on
 a guess; a missing file is a first run. A message already holding a place (a
 retry) takes no second one. A place is given back only when the submission
 definitely took nothing (the connection, login, sender or a recipient was
-refused before any data); anything that may have been taken stays counted.
+refused before any data, or a stop came before the send), and only by the offer
+that took it; anything that may have been taken stays counted.
 `ip2State(lane)` answers stage, sent today, cap and held for the later alert
 signals.
 
@@ -1054,6 +1182,14 @@ should never be offered at all (never enqueued here), and a message whose
 ack the collector never gets a chance to send (lease lapses via
 `simulateLostAck()`, which re-offers it under a new drainCount exactly as
 the real shim's `claimForDrain`/lease-lapse path does).
+
+`leaseMs` gives the double the real spool's timed lease: a claimed row is
+offered again once it lapses. A stop aborts the collector's poll, and the spool
+can read that poll's request after the abort. It then claims a row for a
+connection nobody reads, as the real spool can too
+(`services/mailgun-shim/src/routes/drain.md`, "A held request whose client has
+gone"). Without a lease the row stays held for ever and the next runtime never
+sees it. A test that queues mail around a stop sets `leaseMs`.
 
 ### collectorLoop test proactive throttle reload
 

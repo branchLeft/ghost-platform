@@ -15,6 +15,7 @@ import {
   type TenantEntryInputs,
 } from '../../src/index.js';
 import { DbEntryHost } from '../../src/dbEntryHost.js';
+import type { HostEntryPoint } from '../../src/executePorts.js';
 import { TenantEntryHost } from '../../src/tenantEntryHost.js';
 import { APPROVAL } from '../support/doubles.js';
 import { Workdir } from '../support/workdir.js';
@@ -109,6 +110,28 @@ async function sshCalls(): Promise<string[]> {
     return [];
   }
 }
+
+describe('composeHostPorts: the release key file is checked by the rollout, not at start (change 5)', () => {
+  it('an absent or empty trusted keys file does not stop the controller from starting', async () => {
+    const program = await fakeSsh(PINNED);
+    const store = {
+      endpoint: 'https://objects.example.test',
+      bucket: 'release-records',
+      region: 'eu-west-2',
+      credentialsFile: '/etc/controller/reader.credentials',
+    };
+    const config = parseRunConfig({
+      ...configBase,
+      sshEntry: {
+        ...sshEntry(program),
+        releaseRecord: { store, trustedKeysFile: join(dir, 'absent-release-keys.pem') },
+      },
+      dbEntry: dbEntry(),
+    });
+    const hosts = await composeHostPorts(config, ENV, WITH_INPUTS);
+    expect(hosts['app-host']).toBeInstanceOf(TenantEntryHost);
+  });
+});
 
 describe('composeHostPorts: ssh stays off unless configured', () => {
   it('uses the configured programs alone when there is no sshEntry section, and starts no ssh', async () => {
@@ -260,3 +283,22 @@ const STEP = {
   idempotencyKey: 'k@d',
   inputs: { slot: 'acme-blog' },
 } as const;
+
+describe('composeHostPorts: the register confirmation is passed on to the controller', () => {
+  it('serves confirm-register-assignment from the registerConfirm the composition gives, not the configured program', async () => {
+    const program = await fakeSsh(PINNED);
+    const confirmed: string[] = [];
+    const registerConfirm: HostEntryPoint = {
+      run: async (request) => {
+        confirmed.push(request.id);
+      },
+    };
+    const hosts = await composeHostPorts(configWith(sshEntry(program)), ENV, {
+      ...WITH_INPUTS,
+      registerConfirm,
+    });
+
+    await hosts['controller'].run({ ...STEP, id: 'confirm-register-assignment' });
+    expect(confirmed).toEqual(['confirm-register-assignment']);
+  });
+});

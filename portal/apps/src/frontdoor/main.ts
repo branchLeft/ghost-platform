@@ -1,15 +1,17 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import { CALLBACK_PATH } from 'ghost-platform-identity/dist/index.js';
 import {
   ProspectDb,
   CURATED_FONTS,
   CURATED_OUTLET_TYPES,
+  CURATED_PLATFORMS,
   CURATED_THEMES,
 } from 'ghost-platform-portal-data/prospect';
 import { createPortalPool } from '../shell/pool.js';
 import { createFrontDoor, type FrontDoorSession } from './app.js';
 import { loadFrontDoorConfig } from './config.js';
 import { createFrontDoorSignIn } from './signIn.js';
+import { createRouter } from './router.js';
 import type { LogoVerdictSource } from './logoCheck.js';
 
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
@@ -30,8 +32,8 @@ const session = (request: IncomingMessage): Promise<FrontDoorSession | undefined
 };
 
 /**
- * No safety-service client is configured here, so every logo is answered
- * UNAVAILABLE and refused. Fail-closed: a logo is never accepted unchecked.
+ * No safety-service client is configured here, so the form asks for no logo, and
+ * one would be answered UNAVAILABLE and refused: none is ever accepted unchecked.
  */
 const noVerdicts: LogoVerdictSource = { getVerdict: () => Promise.resolve(undefined) };
 
@@ -39,17 +41,24 @@ const frontDoor = createFrontDoor({
   publicOrigin: config.publicOrigin,
   session,
   demo: prospect,
-  choices: { themes: CURATED_THEMES, fonts: CURATED_FONTS, outletTypes: CURATED_OUTLET_TYPES },
+  acceptsAccount: config.acceptsAccount,
+  choices: {
+    themes: CURATED_THEMES,
+    fonts: CURATED_FONTS,
+    outletTypes: CURATED_OUTLET_TYPES,
+    platforms: CURATED_PLATFORMS,
+    logos: false,
+  },
   logo: { verdicts: noVerdicts },
   onError: writeLine,
 });
 
-/** Sign-in and sign-out belong to the shell; every other path is the front door's. */
-const route = (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-  const path = new URL(request.url ?? '/', config.publicOrigin).pathname;
-  return path === '/login' || path === '/logout' || path === CALLBACK_PATH
-    ? signIn(request, response)
-    : frontDoor(request, response);
-};
+const route = createRouter({
+  publicOrigin: config.publicOrigin,
+  callbackPath: CALLBACK_PATH,
+  signIn,
+  frontDoor,
+  onError: writeLine,
+});
 
 createServer((request, response) => void route(request, response)).listen(config.port);

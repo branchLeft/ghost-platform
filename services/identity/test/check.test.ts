@@ -44,7 +44,7 @@ describe('a check-only run says what a run would do, and does it never', () => {
     expect(snapshot(fake)).toBe(before);
   });
 
-  it('says every object would be created on an empty instance, writes nothing, and exits 3', async () => {
+  it('says every object would be created but the two sign-up settings differ on an empty instance, writes nothing, and exits 3', async () => {
     const fake = new FakeZitadel();
     const report = await committed.checkReconcile(fake, desired(), {});
     expect(report.code).toBe(3);
@@ -55,6 +55,8 @@ describe('a check-only run says what a run would do, and does it never', () => {
       'would-create application',
       'would-create grant tenant-alpha',
       'would-create text invite_user',
+      'differs policy default-login',
+      'differs restriction public-org-registration',
     ]) {
       expect(report.text).toContain(line);
     }

@@ -2,7 +2,7 @@ import { documentVersion } from '../../../../data/src/schema.js';
 import type { Rig } from '../rig.js';
 import type { JourneyContext, JourneyStep } from '../walk.js';
 import { approvalQueue, approved, consoleSignIn } from './console.js';
-import { signInPage, tenantHome } from './signIn.js';
+import { customerHome, signInPage, tenantHome } from './signIn.js';
 import { askForEssentials, essentialsRequested, essentialsSite, seeMyDemo } from './tenant.js';
 
 /**
@@ -282,7 +282,7 @@ export const queueAfterAcceptance: JourneyStep = {
 
 const UP_TO_THE_QUEUE: readonly JourneyStep[] = [
   signInPage,
-  tenantHome,
+  customerHome,
   seeMyDemo,
   askForEssentials,
   essentialsRequested,

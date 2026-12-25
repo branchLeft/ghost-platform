@@ -145,6 +145,7 @@ export {
   MAIL_SPOOL_SMTP_PORT,
   MAIL_SPOOL_STACK,
   MAIL_SPOOL_UID,
+  TENANT_MAIL_SPOOL_STACK,
   assertSpoolPosture,
   mailSpoolDocument,
   mailSpoolNeedsDrainOutcomes,

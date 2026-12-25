@@ -43,6 +43,8 @@ services:
       - '10.20.2.30:3301:2368'
     environment:
       url: 'https://news.pro-co.example'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: 'db-t1.internal'
       database__connection__port: 3306
@@ -103,6 +105,7 @@ services:
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
       privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       database__connection__password: '${GHOST_DB_PASSWORD:?set GHOST_DB_PASSWORD in /etc/branchleft/pro-co.env}'
       storage__images__wrappedConfig__accessKeyId: '${GHOST_S3_ACCESS_KEY_ID:?set GHOST_S3_ACCESS_KEY_ID in /etc/branchleft/pro-co.env}'
@@ -165,6 +168,8 @@ services:
       - '10.20.2.30:3302:2368'
     environment:
       url: 'https://news.pro-co.example'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: 'db-t1.internal'
       database__connection__port: 3306
@@ -225,6 +230,7 @@ services:
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
       privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       database__connection__password: '${GHOST_DB_PASSWORD:?set GHOST_DB_PASSWORD in /etc/branchleft/pro-co.env}'
       storage__images__wrappedConfig__accessKeyId: '${GHOST_S3_ACCESS_KEY_ID:?set GHOST_S3_ACCESS_KEY_ID in /etc/branchleft/pro-co.env}'

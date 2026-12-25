@@ -3,6 +3,7 @@
 // meaning of each class: ../README.md (Release steps).
 
 import { classifySource, parseRelease } from './classify.mjs';
+import { sameMeaning } from './typescript.mjs';
 
 export const SCHEMA = 'release-reversibility/v1';
 
@@ -28,16 +29,41 @@ const FORWARD_ONLY_CLASSES = Object.freeze([
 const compare = (a, b) => a.major - b.major || a.minor - b.minor || a.patch - b.patch;
 const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
-// Migrations of `next` that `previous` does not hold at the same path with the same
-// source. An edited migration counts as new: reading it again can only refuse more.
+// A migration is identified by its path without its extension: Ghost moved its
+// migrations from .js to .ts (between v6.78.0 and v6.85.0), and the same migration
+// keeps its folder and name. The kind is `m.kind` ('js' or 'ts'; 'js' when absent).
+const kindOf = (m) => m.kind ?? 'js';
+const keyOf = (m) => m.path.replace(/\.(js|ts)$/, '');
+
+// A tree may hold one file per migration. Two files with the same key (x.js and x.ts)
+// are not read as one of them: the tree is an error, never a verdict.
+function byKey(tree) {
+  const map = new Map();
+  for (const m of tree) {
+    if (map.has(keyOf(m))) throw new Error(`two files for one migration: ${m.path}`);
+    map.set(keyOf(m), m);
+  }
+  return map;
+}
+
+// Migrations of `next` that `previous` does not hold. Same kind: the same source, or it
+// is new (an edited migration is read again; reading it can only refuse more). Kind
+// changed (.js in one release, .ts in the next): not new when the two trees are equal
+// once types and positions are removed; otherwise new.
 export function newMigrations(previous, next) {
-  const before = new Map(previous.map((m) => [m.path, m.source]));
-  return next.filter((m) => before.get(m.path) !== m.source);
+  const before = byKey(previous);
+  byKey(next);
+  return next.filter((m) => {
+    const prev = before.get(keyOf(m));
+    if (prev === undefined) return true;
+    if (kindOf(prev) === kindOf(m)) return prev.source !== m.source;
+    return !sameMeaning({ ...prev, kind: kindOf(prev) }, { ...m, kind: kindOf(m) });
+  });
 }
 
 function removedMigrations(previous, next) {
-  const after = new Set(next.map((m) => m.path));
-  return previous.filter((m) => !after.has(m.path));
+  const after = new Set(next.map(keyOf));
+  return previous.filter((m) => !after.has(keyOf(m)));
 }
 
 // Input: from, to (plain release tags, to after from), previous and next ({ folder,
@@ -57,7 +83,7 @@ export function classifyStep({ from, to, previous, next }) {
   const unclassified = [];
   if (majorBump) forwardOnly.push({ path: '', class: 'major', rule: 'major-bump' });
   for (const m of fresh) {
-    const file = classifySource(m.source);
+    const file = classifySource(m.source, kindOf(m));
     for (const cls of FORWARD_ONLY_CLASSES) {
       for (const rule of file[cls]) forwardOnly.push({ path: m.path, class: cls, rule });
     }

@@ -18,6 +18,12 @@ async function listen(
       res.end();
       return;
     }
+    if (url.pathname === '/ghost/api/admin/users/me/') {
+      // The client's session-ready poll; not an export route, so not recorded.
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"users":[{"id":"1"}]}');
+      return;
+    }
     seen.push(`${url.pathname}${url.search}`);
     const out = handler(url);
     res.writeHead(out?.status ?? 404, { 'content-type': out?.type ?? 'application/json' });

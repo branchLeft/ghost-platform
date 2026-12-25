@@ -15,6 +15,8 @@ import { loadConfig, type GatewayConfig } from '../../src/config.js';
 import { ADMIN_HEADERS, adminSigningPayload } from '../../src/credentials/adminAuth.js';
 import { MASTER_SECRET_FILE_ENV } from '../../src/credentials/masterSecret.js';
 import { startGateway, type RunningGateway } from '../../src/start.js';
+import type { PrintsCheck } from '../../src/pictures/prints.js';
+import type { ReaderCall } from '../../src/pictures/reader-client.js';
 import { referenceSign, sha256Hex, type SignSpec } from './reference-signer.js';
 
 export const REGION = 'nbg1';
@@ -181,7 +183,7 @@ export interface SignedCall {
   readonly method: string;
   readonly target: string;
   readonly headers: Record<string, string>;
-  readonly body: string;
+  readonly body: string | Buffer;
 }
 
 type S3Spec = Omit<SignSpec, 'headers' | 'payloadHash'> & {
@@ -197,6 +199,8 @@ export interface Rig {
   readonly spoolDir: string;
   readonly port: number;
   spoolFiles(): Promise<string[]>;
+  /** Disables a credential as the erasure job does, through the admin interface. */
+  disable(keyId: string): Promise<number>;
   mint(folder: string, uploadCeilingMib: number): Promise<Minted>;
   /** Signs with the reference signer; `tamper` may alter the signed headers. Sends nothing. */
   sign(
@@ -215,10 +219,17 @@ export interface Rig {
 
 export interface RigOptions {
   readonly env?: Record<string, string>;
+  /** No erasure job: the keys file holds the controller's key alone and the setting is on. */
+  readonly erasureCallerAbsent?: boolean;
   /** A gate to use in place of the one built from the settings. */
   readonly limits?: TenantLimits;
   /** How many accepted signatures the replay guard remembers; the service default when absent. */
   readonly replayLimit?: number;
+  /** How long a waiting upload holds on for a place, in milliseconds; the service default when absent. */
+  readonly uploadWaitMs?: number;
+  /** Test seams for the picture check: the picture reader and the prints check; absent by default. */
+  readonly reader?: ReaderCall;
+  readonly printsCheck?: PrintsCheck;
 }
 
 let folderCounter = 0;
@@ -244,10 +255,14 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   const erasure = generateKeyPairSync('ed25519');
   const raw = (key: KeyObject): string =>
     key.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
-  const keysText = JSON.stringify({
-    'provisioning-controller': raw(controller.publicKey),
-    'erasure-job': raw(erasure.publicKey),
-  });
+  const keysText = JSON.stringify(
+    options.erasureCallerAbsent === true
+      ? { 'provisioning-controller': raw(controller.publicKey) }
+      : {
+          'provisioning-controller': raw(controller.publicKey),
+          'erasure-job': raw(erasure.publicKey),
+        }
+  );
   const keysFile = await write('admin-keys.json', keysText);
   await write('admin-keys.json.sha256', createHash('sha256').update(keysText).digest('hex'));
   await mkdir(join(dir, 'store'));
@@ -267,6 +282,9 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     STORAGE_GATEWAY_ADMIN_KEYS_FILE: keysFile,
     STORAGE_GATEWAY_ADMIN_LISTEN_PORT: '0',
     STORAGE_GATEWAY_SHUTDOWN_GRACE_MS: '5000',
+    ...(options.erasureCallerAbsent === true
+      ? { STORAGE_GATEWAY_ADMIN_ERASURE_CALLER_ABSENT: 'true' }
+      : {}),
     ...options.env,
   };
   const config = loadConfig(env);
@@ -281,6 +299,9 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     adminClock: () => startMs + clockOffsetMs,
     ...(options.replayLimit === undefined ? {} : { replayLimit: options.replayLimit }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
+    ...(options.uploadWaitMs === undefined ? {} : { uploadWaitMs: options.uploadWaitMs }),
+    ...(options.reader === undefined ? {} : { reader: options.reader }),
+    ...(options.printsCheck === undefined ? {} : { printsCheck: options.printsCheck }),
   });
   const port = gateway.address.port;
   const adminPort = (gateway.adminAddress as AddressInfo).port;
@@ -318,6 +339,34 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     if (result.status !== 201) throw new Error(`mint answered ${result.status}`);
     const minted = JSON.parse(result.text) as { keyId: string; secret: string };
     return { keyId: minted.keyId, secret: minted.secret, folder };
+  }
+
+  async function disable(keyId: string): Promise<number> {
+    clockOffsetMs = 10_000;
+    const path = `/credentials/${keyId}/disable`;
+    const timestamp = String(Math.floor((startMs + clockOffsetMs) / 1000));
+    const id = `nonce-${String(++nonce).padStart(12, '0')}`;
+    const payload = adminSigningPayload(
+      'erasure-job',
+      'POST',
+      path,
+      timestamp,
+      id,
+      Buffer.alloc(0)
+    );
+    const result = await call(
+      adminPort,
+      'POST',
+      path,
+      {
+        [ADMIN_HEADERS.caller]: 'erasure-job',
+        [ADMIN_HEADERS.timestamp]: timestamp,
+        [ADMIN_HEADERS.nonce]: id,
+        [ADMIN_HEADERS.signature]: cryptoSign(null, payload, erasure.privateKey).toString('base64'),
+      },
+      undefined
+    );
+    return result.status;
   }
 
   async function sign(
@@ -370,6 +419,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     spoolDir,
     port,
     spoolFiles: () => readdir(spoolDir),
+    disable,
     mint,
     sign,
     s3,

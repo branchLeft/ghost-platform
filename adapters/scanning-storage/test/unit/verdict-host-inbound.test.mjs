@@ -43,8 +43,12 @@ describe('the routes', () => {
     });
     const response = await new Promise((resolve, reject) => {
       const req = http.request(
-        `${rig.base}/safety/v1/pending`,
-        { method: 'GET', headers: { ...headers, 'content-length': '1' } },
+        {
+          socketPath: rig.inboundSocket,
+          path: '/safety/v1/pending',
+          method: 'GET',
+          headers: { ...headers, 'content-length': '1' },
+        },
         resolve
       );
       req.on('error', reject);
@@ -94,7 +98,11 @@ describe('the poll', () => {
       now: rig.clock.now(),
     });
     await new Promise((resolve) => {
-      const req = http.request(`${rig.base}/safety/v1/pending`, { headers });
+      const req = http.request({
+        socketPath: rig.inboundSocket,
+        path: '/safety/v1/pending',
+        headers,
+      });
       req.on('error', () => {});
       req.end();
       setTimeout(() => {
@@ -170,8 +178,12 @@ describe('the verdicts', () => {
     });
     const status = await new Promise((resolve) => {
       const req = http.request(
-        `${rig.base}/safety/v1/verdicts`,
-        { method: 'POST', headers: { ...headers, 'content-length': String(big.length) } },
+        {
+          socketPath: rig.inboundSocket,
+          path: '/safety/v1/verdicts',
+          method: 'POST',
+          headers: { ...headers, 'content-length': String(big.length) },
+        },
         (res) => {
           res.resume();
           resolve(res.statusCode);
@@ -190,7 +202,12 @@ describe('the verdicts', () => {
       now: rig.clock.now(),
     });
     const status = await new Promise((resolve) => {
-      const req = http.request(`${rig.base}/safety/v1/verdicts`, { method: 'POST', headers });
+      const req = http.request({
+        socketPath: rig.inboundSocket,
+        path: '/safety/v1/verdicts',
+        method: 'POST',
+        headers,
+      });
       req.on('response', (res) => {
         res.resume();
         resolve(res.statusCode);

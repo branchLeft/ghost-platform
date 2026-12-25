@@ -2,6 +2,32 @@
 
 All notable changes to `@branchleft/ghost-platform-render-core` are recorded here.
 
+## Unreleased
+
+- **New, for a caller of `renderMailSpoolStack()`:** the optional `form` field (`'demo'` or `'customer'`). Absent is `demo`, so every existing render is byte-identical. `customer` renders the customers' host: the 64 slot numbers 30000 to 30063, each network with its fixed `/29` from `10.231.204.0/23` (`mailSpoolCustomerSubnet`), and the drain token as `SHIM_DRAIN_TOKEN_SHA256`. `assertSpoolPosture` takes the form as an optional fourth argument. See `src/spool.md#the-two-host-forms`.
+
+- **Rendered output changed:** the default footer credit reads "Published on PublicPress. Powered by Ghost." (the owner's wording) instead of "Powered by PublicPress. Published with Ghost.". The same two links (PublicPress and Ghost) and the same segment shape; only the `text` values of segments 0, 2 and 4 change. `ghost-settings.json` goldens and the bundled-theme partial follow.
+
+## 0.13.0
+
+### Minor Changes
+
+- 7ae09ce: **Breaking, for a caller of `render()` with a production verdict source:** `RenderOptions.verdictHopGid` is now required. A render that names the production verdict source fails without it. The verdict host end's inbound socket lives in the slot's own subpath of the machine's hop volume, and the sidecar takes the hop group as its only supplementary group.
+
+### Patch Changes
+
+- 947793a: `activitypub` is now a reserved infrastructure name: it is refused as a tenant slug.
+- 7ae09ce: A site rendered with a `blocked` or `granted` code injection now carries `hostSettings__settingsOverrides__codeinjection_head` and `hostSettings__settingsOverrides__codeinjection_foot` set to the empty string, so Ghost shows its two site-wide code-injection boxes as empty and read-only in Admin. A `managed` site renders neither key.
+- a4f706f: Documentation only: a demo may name the `production` verdict source (#1780). `validate()` accepts it, and the broker sets it on a demo only once a verdict host runs for that slot.
+- 04ac691: A demo may now name `safety.verdictSource: "production"`; naming it renders the production verdict source for that demo. Nothing sets it yet, so no rendered demo changes. A demo still refuses `safety.inbound`, and still refuses the in-process fake source.
+- 5977c68: A demo's rendered container now carries its slug as `BRANCHLEFT_DEMO_SLUG`; the demo's UUID is not put in the container, and a paying tenant's container is unchanged.
+- f8da507: No shipped change: a sabotage test proves that validate() refuses a demo that says federation on. The gate needs a changeset for any render-core change.
+- 5d3a382: The footer credit segments now read "Published on PublicPress. Powered by Ghost.", matching the partial the image ships.
+- 7a6d63e: The storage gateway's descriptor now takes each upload whole and refuses one sent in pieces, and its split threshold follows the upload ceiling.
+- 7de31a8: `render()` takes a `mailHeld` option. With it, a queue-transport tenant with mail enabled renders Ghost's `stub` mail transport and no SMTP key, so a site made for a move sends no mail until it is published. Absent or `false` renders as before.
+- 3983f82: The verdict host sidecar's entrypoint now names the path the image holds.
+- 63d498b: A site is rendered with Ghost's `sendWelcomeEmail` set to false, so the set-up route no longer sends the owner Ghost's own welcome email, for a trial or a paying tenant.
+
 ## 0.12.0
 
 - **Breaking, for a caller of `validate()` or `validateTenantStack()`:** a tenant is named by its record in

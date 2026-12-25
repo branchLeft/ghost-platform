@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { moveApproval } from '../../../data/src/schema.js';
 import { startRig, type Rig } from './rig.js';
 import { seedDocumentSet } from './steps/documents.js';
 import {
@@ -11,6 +12,7 @@ import {
   FRONTDOOR_WALK,
   JOURNEY,
   MODERATION_SETTINGS_WALK,
+  NO_TRIAL_JOURNEY,
   OWNER_PUBLISHES_DOCUMENT_WALK,
   PROFESSIONAL_JOURNEY,
   REFUSED_JOURNEY,
@@ -20,6 +22,7 @@ import {
 } from './steps/index.js';
 import { targetFromEnv } from './target.js';
 import { StepFailure, walk, type JourneyContext, type JourneyStep } from './walk.js';
+import words from '../fixtures/approvedFormWords.json' with { type: 'json' };
 
 // The portal's journey in a real browser: the tenant portal and the owner
 // console as their own processes (from `dist/`, or from the image named by
@@ -117,10 +120,29 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     }
     // The tenant's own id, from the portal's home; nothing from a request chose it.
     await context.pages.tenant.goto(`${rigOf().portalOrigin}/`);
-    expect(await context.pages.tenant.locator('body').innerText()).toContain(rigOf().demoTenantId);
+    const { customerTenantId, customerDemoId, ownerDb, adminDb } = rigOf();
+    expect(await context.pages.tenant.locator('body').innerText()).toContain(customerTenantId);
+    // One click left one approval and the move it starts, of the trial the customer came from.
+    const approvals = await ownerDb.approvalsOf(customerTenantId);
+    expect(approvals).toHaveLength(1);
+    expect(await adminDb.select().from(moveApproval)).toMatchObject([
+      {
+        approvalId: approvals[0]?.approvalId,
+        tenantId: customerTenantId,
+        demoId: customerDemoId,
+        state: 'live',
+      },
+    ]);
     // Both portals' shared header wraps: no page is wider than the window, at a phone width and at a desktop one.
     await expectFitsWindow(context.pages.tenant, `${rigOf().portalOrigin}/`);
     await expectFitsWindow(context.pages.owner, `${rigOf().consoleOrigin}/`);
+  });
+
+  it('a tenant with no trial is refused at Approve by name, and neither the API nor the database records it', async () => {
+    await rigOf().requestAsDemoSlot();
+    const context = await journeyContext();
+    const results = await walk(NO_TRIAL_JOURNEY, context, `${OUT}/no-trial-refused`);
+    expect(results.map((r) => r.id)).toEqual(NO_TRIAL_JOURNEY.map((s) => s.id));
   });
 
   it('control: with Approve skipped, the Essentials site screen shows the demo placeholder and the walk fails', async () => {
@@ -288,7 +310,7 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
 });
 
 describe('the front door in a browser', () => {
-  it('a signed-out provisioning request is refused; a prospect signs in, submits the form and a record exists; a logo is refused with no record', async () => {
+  it('a signed-out provisioning request is refused; a prospect signs in, submits the form and a record exists; the form asks for no logo', async () => {
     const context = await journeyContext();
     const results = await walk(FRONTDOOR_WALK, context, `${OUT}/front-door`);
     expect(results.map((r) => r.id)).toEqual(FRONTDOOR_WALK.map((s) => s.id));
@@ -320,14 +342,14 @@ describe('the front door in a browser', () => {
   );
 
   it.skipIf(target.kind !== 'dist')(
-    'control: with the logo check removed, a logo is recorded: the logo step is red and the walk stops there',
+    'control: with the form asking for a logo it cannot check, the logo step is red and the walk stops there',
     async () => {
       await started?.close();
       started = await startRig(target, {
         frontdoorSabotage: {
-          file: 'demoRequestRoute.js',
-          from: 'await checkLogo(answers.logo, deps.logo)',
-          to: "'f'.repeat(64)",
+          file: 'demoRequestPage.js',
+          from: "name !== 'logo' || choices.logos",
+          to: 'true',
         },
       });
       const context = await journeyContext();
@@ -335,8 +357,8 @@ describe('the front door in a browser', () => {
         (e: unknown) => e
       );
       expect(failure).toBeInstanceOf(StepFailure);
-      expect((failure as StepFailure).stepId).toBe('frontdoor-logo-refused');
-      expect((failure as StepFailure).problems).toContain('missing DEMO_REQUEST_REFUSED_BODY');
+      expect((failure as StepFailure).stepId).toBe('frontdoor-no-logo');
+      expect((failure as StepFailure).problems).toContain(`shows ${words['form-logo.1']}`);
     }
   );
 });

@@ -38,7 +38,7 @@ function request(address: string): DemoRequestInput {
     verifiedAddress: address,
     publicationName: 'PUBLICATION_NAME',
     newToGhost: true,
-    outletType: 'outlet-type',
+    outletType: 'local-news',
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
   };
