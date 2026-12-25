@@ -88,7 +88,7 @@ describe('RESERVED_STACK_NAMES against the shared-infra stack register', () => {
       expect(RESERVED_STACK_NAMES).toContain(name);
     }
     expect(new Set(RESERVED_STACK_NAMES)).toEqual(
-      new Set([...SHARED_INFRA_REGISTER_SNAPSHOT_MINUS_BLOG, 'mail-spool'])
+      new Set([...SHARED_INFRA_REGISTER_SNAPSHOT_MINUS_BLOG, 'mail-spool', 'activitypub'])
     );
   });
 });

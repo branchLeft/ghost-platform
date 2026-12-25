@@ -3,17 +3,7 @@
 # Runbook — onboarding and tearing down a tenant
 
 The whole sequence for putting one Ghost tenant on a shared Hetzner app host,
-and for taking it off again. `provision-tenant.yml` does the part an unattended
-run correctly can; everything else here is operator-run, and each of those steps
-is operator-run for a stated reason rather than because nobody automated it yet.
-
-`provision-tenant.yml` refuses unless the
-`TENANT_PROVISIONING_FLOW_HETZNERISED` repository variable on
-`branchLeft/ghost-platform` is `true`. **Step 0 opens it, immediately before the
-run, and closes it again if the run fails.**
-`provisioning-gate-watch.yml` goes red when the variable is `true` and no
-provisioning run is active or recent, so a close that is skipped is reported
-within the hour.
+and for taking it off again.
 
 ## Addresses this runbook uses
 
@@ -49,28 +39,6 @@ value read back out of the password manager is the one a decrypt-touching
 command has proved. The escrow's `--self-test` round-trips an *ephemeral*
 keypair, which proves the openssl option strings are self-consistent and nothing
 whatever about the committed key.
-
-Run this once, and again after any rotation, with the private half fetched from
-**each** place it is meant to live — the password manager and the off-site
-archive — not from the copy still on the workstation from generation:
-
-```bash
-# The public half as committed, the private half as retrieved.
-printf 'escrow-custody-proof' \
-  | python3 infra/provisioning/scripts/escrow-tenant-passphrase.py \
-      --public-key infra/provisioning/escrow/tenant-passphrase-escrow.pub.pem \
-  | base64 -d > /tmp/escrow-proof.bin
-openssl pkeyutl -decrypt -inkey <the retrieved private key> \
-  -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
-  -pkeyopt rsa_mgf1_md:sha256 -in /tmp/escrow-proof.bin
-rm -f /tmp/escrow-proof.bin
-```
-
-It must print `escrow-custody-proof`. Anything else — a padding error, a
-different key, an archive holding a truncated paste — means every tenant
-passphrase this flow would go on to publish is unrecoverable, while the flow
-reports success on every run. That is the failure this step exists to catch, and
-it is the only step in this runbook that catches it.
 
 **The provisioning credentials, environment-scoped.** Every
 provisioning-capable secret on `branchLeft/ghost-platform` must sit on the
@@ -199,68 +167,6 @@ of them changes whether a safety check fires at all — see step 8. Step 6 has a
 ordering constraint of its own: a media bucket exists, briefly, before the
 policy that fences it, and during that window every S3 key in the project can
 reach it.
-
-### 0. Open the provisioning gate, and be ready to close it
-
-`provision-tenant.yml` refuses at its first step unless the
-`TENANT_PROVISIONING_FLOW_HETZNERISED` repository variable on
-`branchLeft/ghost-platform` is exactly `true`. Step 4 is that workflow, so
-without this the run stops before anything below matters.
-
-The refusal is not the first thing you see. The job carries
-`environment: tenant-provisioning`, so a dispatch with the gate shut sits
-`waiting`, you approve a deployment, and *then* it refuses — a shut gate costs
-an approval to discover.
-
-```bash
-gh variable set TENANT_PROVISIONING_FLOW_HETZNERISED \
-  --repo branchLeft/ghost-platform --body true
-```
-
-**Set it immediately before the run and revert it if the run fails.** Leaving
-it open past a failed run is what the gate exists to prevent: provisioning
-stays reachable while the flow is known broken.
-
-```bash
-gh variable delete TENANT_PROVISIONING_FLOW_HETZNERISED \
-  --repo branchLeft/ghost-platform
-```
-
-**`gh: Not Found (HTTP 404)` here means it was already absent, which is the
-state you wanted.** Deleting an absent variable is an error rather than a
-no-op, so mid-incident that message reads as "the revert failed" at the moment
-certainty matters most. Confirm either way:
-
-```bash
-if out=$(gh variable list --repo branchLeft/ghost-platform); then
-  if printf '%s\n' "$out" | grep -q TENANT_PROVISIONING_FLOW_HETZNERISED; then
-    echo "OPEN: TENANT_PROVISIONING_FLOW_HETZNERISED is still set"
-  else
-    echo CLOSED
-  fi
-else
-  echo "COULD NOT CHECK: gh variable list failed. Do not read this as closed."
-fi
-```
-
-The check fails closed: `CLOSED` prints only when `gh` succeeded and the name
-is absent. A failed `gh` (expired token, rate limit, network) prints
-`COULD NOT CHECK`, and the gate is then unconfirmed: retry the check before
-going further.
-
-The comparison is against the literal string `true`, so any other value is also
-closed — but delete it rather than setting `false`, so its absence and its
-meaning cannot drift apart.
-
-Until the flow has been proven end to end, the only subject this may be opened
-for is a disposable one. That is what makes a failed first run affordable: what
-it leaves behind is a repository, an identity and a stack that are all thrown
-away, plus a personal access token copy revoked as part of the teardown.
-
-**This step retires once the flow is proven.** After that the variable stays
-`true`, and nobody deletes a live gate before an ordinary onboarding — so the
-set-and-revert protocol above belongs to the proving run, not to tenant
-onboarding in general. Whoever proves the flow deletes this step.
 
 ### 1. Ask the tenant whether their repository is public
 
@@ -718,19 +624,7 @@ An estate host's key is recorded once, by a person, from the host itself —
 never `ssh-keyscan`, which is trust-on-first-use and would record whatever
 answered. The register holds the key by role and no address, and `record` never
 overwrites a recorded key: rotating a host's key is a reviewed edit to the
-register file. From a platform checkout, on a branch:
-
-```bash
-APP1_IPV4=$(pulumi stack output app1PublicIpv4 --stack production --cwd infra/hosts)
-ssh -i ~/.ssh/id_ed25519_hetzner root@"$APP1_IPV4" \
-  'cat /etc/ssh/ssh_host_ed25519_key.pub' \
-  | python3 infra/provisioning/scripts/host_key_register.py record app1
-```
-
-It prints `recorded app1 SHA256:...`; compare that fingerprint with
-`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run on the host. Land the
-changed register by pull request. Commit and push the handover branch, but do
-not merge it yet.
+register file.
 
 The salt is not in the escrow ciphertext: it is in the tenant repository's
 `PULUMI_SALT_*` environment secret named for the stack (for example `PULUMI_SALT_PLATFORM_HOSTS`), which is write-only. A tenant

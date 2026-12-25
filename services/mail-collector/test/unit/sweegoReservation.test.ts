@@ -25,6 +25,7 @@ import {
   settle,
   until,
   type FakeClient,
+  fastSweegoWaits,
 } from '../helpers/loopHarness.js';
 
 /**
@@ -365,6 +366,7 @@ describe('the collector loop and the reservation', () => {
       sweegoAllowance: 50,
     };
     const runtime = createCollectorRuntime({
+      sweegoWaits: fastSweegoWaits(),
       store: createFakeTargetStore([target]),
       drainClient: createDrainClient({ drainToken: DRAIN_TOKEN, drainTimeoutMs: 5000 }),
       deliveryClient: options.mx1,
@@ -513,6 +515,7 @@ describe('how long a pinned retry can be held at the cap', () => {
     shim.enqueue(NEWSLETTER('news-pinned'));
     const target: DrainTarget = { id: 'tenant-a', baseUrl, route: 'sweego', sweegoAllowance: 50 };
     runtime = createCollectorRuntime({
+      sweegoWaits: fastSweegoWaits(),
       store: createFakeTargetStore([target]),
       drainClient: createDrainClient({ drainToken: DRAIN_TOKEN, drainTimeoutMs: 5000 }),
       deliveryClient: mx1,

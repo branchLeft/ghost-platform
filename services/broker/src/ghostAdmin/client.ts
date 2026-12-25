@@ -20,6 +20,14 @@ import { adminApiToken } from './token.js';
 
 export const OWNER_NAME_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_OWNER_NAME';
 export const SITE_TITLE_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_SITE_TITLE';
+// The owner's approved wording. The paid path (adapters/sso/scripts/provision-owner.mjs)
+// holds the same two strings; a test there compares them, so the two cannot drift.
+export const ABOUT_PAGE_TITLE = 'About';
+export const ABOUT_PAGE_BODY = 'This site is new. This page has not been written yet.';
+
+// The same strings and fixture slugs as the paid path (provision-owner.mjs).
+const FIXTURE_POST_SLUG = 'coming-soon';
+const ABOUT_PAGE_SLUG = 'about';
 
 const ADMIN = '/ghost/api/admin';
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -73,6 +81,44 @@ function sessionCookie(res: GhostResponse): string {
   const session = cookies.filter((c) => c.startsWith('ghost-admin-api-session='));
   if (session.length !== 1) throw new Error('Ghost set no admin session cookie');
   return session[0] as string;
+}
+
+/** The same refusal `applySettings` makes: a 401 or 403 from Ghost is a lost token. */
+function refuseIfAccessLost(res: GhostResponse, slot: SlotName, step: string): void {
+  if (res.status === 401 || res.status === 403) {
+    throw new AdminAccessLostError(slot, `Ghost refused ${step} (${describe(res)})`);
+  }
+}
+
+/** The About page body as Lexical: one paragraph, as the paid path writes it. */
+function aboutLexical(): string {
+  const text = {
+    detail: 0,
+    format: 0,
+    mode: 'normal',
+    style: '',
+    text: ABOUT_PAGE_BODY,
+    type: 'text',
+    version: 1,
+  };
+  const paragraph = {
+    children: [text],
+    direction: 'ltr',
+    format: '',
+    indent: 0,
+    type: 'paragraph',
+    version: 1,
+  };
+  return JSON.stringify({
+    root: {
+      children: [paragraph],
+      direction: 'ltr',
+      format: '',
+      indent: 0,
+      type: 'root',
+      version: 1,
+    },
+  });
 }
 
 export function createGhostAdminClient(options: GhostAdminClientOptions): AdminApiClient {
@@ -171,7 +217,8 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
     target: Target,
     slot: SlotName,
     key: string,
-    descriptor: TenantDescriptor
+    descriptor: TenantDescriptor,
+    freshSite: boolean
   ): Promise<void> {
     const rendered = renderSettings(descriptor, options.zones);
     const wanted: Record<string, string> = {
@@ -179,6 +226,13 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
       codeinjection_foot: rendered.codeinjection_foot,
       members_support_address: rendered.members_support_address,
     };
+    // Ghost's default tagline and X and Facebook links name Ghost's own accounts.
+    // Blanked on a fresh site only: a later configure must not overwrite what the publisher wrote.
+    if (freshSite) {
+      wanted.description = '';
+      wanted.twitter = '';
+      wanted.facebook = '';
+    }
     const res = await call(target, 'PUT', '/settings/', {
       body: { settings: Object.entries(wanted).map(([k, value]) => ({ key: k, value })) },
       headers: { Authorization: `Ghost ${adminApiToken(key, Math.floor(nowMs() / 1000))}` },
@@ -201,6 +255,66 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
       if (got.get(k) !== value) {
         throw new Error(`Ghost did not apply ${k}: it reads back a different value`);
       }
+    }
+  }
+
+  /**
+   * Run on a first build only: deletes Ghost's "Coming soon" fixture post (a
+   * post already gone is success) and sets the About page, which keeps its
+   * slug, to the two placeholders the paid path sets. Never run on a later
+   * configure, which would overwrite the owner's words. Safe to repeat.
+   */
+  async function replaceFixtureContent(target: Target, slot: SlotName, key: string): Promise<void> {
+    const headers = { Authorization: `Ghost ${adminApiToken(key, Math.floor(nowMs() / 1000))}` };
+    const post = await call(
+      target,
+      'GET',
+      `/posts/?limit=1&filter=${encodeURIComponent(`slug:'${FIXTURE_POST_SLUG}'`)}`,
+      { headers }
+    );
+    refuseIfAccessLost(post, slot, 'looking up the Coming soon post');
+    expectStatus(post, 200, 'looking up the Coming soon post');
+    const fixture = (post.body as { posts?: { id?: unknown }[] } | undefined)?.posts?.[0];
+    if (fixture !== undefined) {
+      const id = fixture.id;
+      if (typeof id !== 'string' || !/^[0-9a-f]{24}$/.test(id)) {
+        throw new Error('Ghost returned no usable id for the Coming soon post');
+      }
+      const deleted = await call(target, 'DELETE', `/posts/${id}/`, { headers });
+      refuseIfAccessLost(deleted, slot, 'deleting the Coming soon post');
+      expectStatus(deleted, 204, 'deleting the Coming soon post');
+    }
+    const page = await call(
+      target,
+      'GET',
+      `/pages/?limit=1&filter=${encodeURIComponent(`slug:'${ABOUT_PAGE_SLUG}'`)}`,
+      { headers }
+    );
+    refuseIfAccessLost(page, slot, 'looking up the About page');
+    expectStatus(page, 200, 'looking up the About page');
+    const about = (page.body as { pages?: { id?: unknown; updated_at?: unknown }[] } | undefined)
+      ?.pages?.[0];
+    if (about === undefined) return; // no About page: nothing to replace, as the paid path's update
+    const aboutId = about.id;
+    if (typeof aboutId !== 'string' || !/^[0-9a-f]{24}$/.test(aboutId)) {
+      throw new Error('Ghost returned no usable id for the About page');
+    }
+    // Ghost refuses an edit without the updated_at it last returned (two-edits check).
+    const aboutUpdatedAt = about.updated_at;
+    if (typeof aboutUpdatedAt !== 'string' || aboutUpdatedAt === '') {
+      throw new Error('Ghost returned no usable updated_at for the About page');
+    }
+    const set = await call(target, 'PUT', `/pages/${aboutId}/`, {
+      body: {
+        pages: [{ title: ABOUT_PAGE_TITLE, lexical: aboutLexical(), updated_at: aboutUpdatedAt }],
+      },
+      headers,
+    });
+    refuseIfAccessLost(set, slot, 'setting the About page');
+    expectStatus(set, 200, 'setting the About page');
+    const title = (set.body as { pages?: { title?: unknown }[] } | undefined)?.pages?.[0]?.title;
+    if (title !== ABOUT_PAGE_TITLE) {
+      throw new Error('Ghost did not set the About page title: it reads back a different value');
     }
   }
 
@@ -253,7 +367,8 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
         await options.keyStore.remove(slot);
         const key = await firstBuild(target, descriptor.ownerEmail);
         await options.keyStore.write(slot, key);
-        await applySettings(target, slot, key, descriptor);
+        await applySettings(target, slot, key, descriptor, true);
+        await replaceFixtureContent(target, slot, key);
         await ensureOwnerReader(target, slot, key);
         return;
       }
@@ -261,7 +376,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
       if (key === null) {
         throw new AdminAccessLostError(slot, 'no owner access token is stored for this site');
       }
-      await applySettings(target, slot, key, descriptor);
+      await applySettings(target, slot, key, descriptor, false);
       await ensureOwnerReader(target, slot, key);
     },
 

@@ -107,6 +107,7 @@ module.exports = class ScanningStorageAdapter extends Adapter {
       computeDigest: digestBytes,
       refuseUploadsReason,
       allowVideoAudio: resolveTierPolicy(config).allowVideoAudio,
+      allowNonImage: resolveTierPolicy(config).allowNonImage,
       holdRetryMs: config.holdRetryMs ? Number(config.holdRetryMs) : undefined,
       holdMaxRetryMs: config.holdMaxRetryMs ? Number(config.holdMaxRetryMs) : undefined,
       holdMaxFailures: config.holdMaxFailures ? Number(config.holdMaxFailures) : undefined,

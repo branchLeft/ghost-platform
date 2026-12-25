@@ -7,10 +7,14 @@ const fs = require('node:fs/promises');
 const {
   readRefusal,
   sealRefusal,
+  listSealedItems,
   recordCopy,
+  listCopiesToRecheck,
+  markCopyAsked,
   familyKeyOf,
   familiesToFreeze,
-  markFamilyFrozen,
+  freezeFamily,
+  markCopiesWithheld,
   writeLedger,
   unfreezeFamily,
   liftFreeze,
@@ -23,10 +27,12 @@ const {
   buildVerdictPendingError,
   buildUncheckableError,
   buildVideoAudioRefusedError,
+  buildNotImageRefusedError,
   buildNamesFullError,
   buildNameLapsedError,
 } = require('./refusal-error');
 const { detectVideoAudioFamily } = require('./media-kind');
+const { isRecognisedImage } = require('./image-kind');
 const { stampImageContentType } = require('./content-type');
 const { HOLD_OR_FLAG_NOT_IMPLEMENTED } = require('./policy');
 const {
@@ -44,6 +50,7 @@ const FREEZE_FAILED_LOG_PREFIX = 'ScanningStorageAdapter: FREEZE_FAILED';
 const FREEZE_INCOMPLETE_LOG_PREFIX = 'ScanningStorageAdapter: FREEZE_INCOMPLETE';
 const LIFT_INCOMPLETE_LOG_PREFIX = 'ScanningStorageAdapter: FREEZE_LIFT_INCOMPLETE';
 const COPY_LEDGER_FAILED_LOG_PREFIX = 'ScanningStorageAdapter: COPY_LEDGER_FAILED';
+const RECHECK_FAILED_LOG_PREFIX = 'ScanningStorageAdapter: COPY_RECHECK_FAILED';
 
 const DEFAULT_TREE_MAX_ENTRIES = 5000;
 const DEFAULT_TREE_DEADLINE_MS = 30000;
@@ -399,6 +406,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       // video and audio, so a decorator built without the option, or with
       // any other value, refuses them. See tier-policy.md.
       this.allowVideoAudio = config.allowVideoAudio === true;
+      // Set by the entry file from the same tier. Only the boolean true
+      // accepts a file that is not an image; see image-kind.md.
+      this.allowNonImage = config.allowNonImage === true;
       this.logger = config.holdLogger || console;
       this.metrics =
         config.metrics && typeof config.metrics.recordRefusal === 'function'
@@ -510,6 +520,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       this.hold.resumeFromQuarantine((targetPath) => this.#buildHoldCallbacks(targetPath));
       if (this.metrics) {
         this.metrics.addHeldSource(() => this.hold.heldSummary());
+        // Read from the lasting records each time the metrics are written.
+        this.#count('setSealedItemsSource', () => listSealedItems(this.quarantinePath));
+        this.#logSealedRecordsSkipped();
       }
 
       if (this.refuseUploadsReason) {
@@ -842,6 +855,76 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       return this.#actOnMatch(digest, copy.path);
     }
 
+    // The stored copies a re-check should ask about next, oldest answer first
+    // (see listCopiesToRecheck in quarantine.js).
+    copiesToRecheck() {
+      return listCopiesToRecheck(this.quarantinePath, this.owner);
+    }
+
+    // Asks the verdict source again about one stored copy, as an upload is
+    // asked: the same checks, the same policy. Answers:
+    //   'clean'      no match; the copy's askedAt is set, so it goes to the back;
+    //   'match'      applyVerdict has withheld the copy's family;
+    //   'no-answer'  the source gave no answer, or it could not be acted on;
+    //   'unreadable' the bytes cannot be read, or no longer name the digest.
+    // 'no-answer' and 'unreadable' change nothing, so the copy stays at the
+    // front of the queue, and never count as clean. Never throws.
+    async recheckCopy(copy) {
+      const storedPath = copy && typeof copy.path === 'string' ? copy.path : '';
+      const digest = copy && typeof copy.digest === 'string' ? copy.digest : '';
+      if (storedPath === '' || digest === '') return 'unreadable';
+      try {
+        let buffer;
+        try {
+          buffer = await this.#bytesOfCopy({ path: storedPath, digest });
+        } catch {
+          // Deleted meanwhile, or the backend refused the read.
+          return 'unreadable';
+        }
+        if (this.computeDigest(buffer) !== digest) return 'unreadable';
+        const sealed = readRefusal(this.quarantinePath, digest);
+        if (sealed) {
+          await this.#matchBytes(digest, buffer, sealed);
+          return 'match';
+        }
+        const { decision, verdict } = await evaluate(this.checks, this.policy, buffer);
+        if (decision === 'allow') {
+          const asked = markCopyAsked(
+            this.quarantinePath,
+            this.owner,
+            this.storagePath,
+            storedPath,
+            new Date().toISOString()
+          );
+          return asked ? 'clean' : this.#noAnswer(storedPath);
+        }
+        if (decision === 'refuse') {
+          await this.#matchBytes(digest, buffer, verdict);
+          return 'match';
+        }
+        // 'hold' is no answer; 'flag' has no behaviour here, so it is none either.
+        return 'no-answer';
+      } catch (error) {
+        this.logger.error(`${RECHECK_FAILED_LOG_PREFIX} wraps=${this.wrapsName}`, error);
+        return 'no-answer';
+      }
+    }
+
+    // A match found by a re-check. The record is written first, from the bytes
+    // in hand, so it exists whatever has happened to the copies since. Then the
+    // digest's copies are frozen with no path hint: a hint would seal and freeze
+    // whatever now sits at the path, which may be a different picture. A copy
+    // that is gone is counted as incomplete, and the others are still withheld.
+    async #matchBytes(digest, buffer, verdict) {
+      await sealRefusal(this.quarantinePath, digest, buffer, verdict, this.computeDigest);
+      await this.#actOnMatch(digest, undefined);
+    }
+
+    #noAnswer(storedPath) {
+      this.logger.error(`${RECHECK_FAILED_LOG_PREFIX} wraps=${this.wrapsName} path=${storedPath}`);
+      return 'no-answer';
+    }
+
     // Undoes a tier-one freeze from the digest alone: every copy the freeze
     // took out of the served location is written back from quarantine, the
     // family answers present again, and the records go. A tier-two seal is
@@ -886,24 +969,31 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         typeof hintPath === 'string' ? familyKeyOf(hintPath, this.storagePath) : undefined;
       const found = familiesToFreeze(this.quarantinePath, this.owner, { digest, family });
       const summary = { families: found.length, copies: 0, withheld: 0, incomplete: 0 };
-      for (const { file, ledger } of found) {
-        const frozen = markFamilyFrozen(file, ledger, record.tier, record.classification);
+      // The copies of this match take the matched file's item number, read from
+      // its record already in hand. Without one, each copy claims its own.
+      const item = Number.isInteger(record.item) && record.item >= 1 ? record.item : undefined;
+      for (const { file } of found) {
+        const frozen = freezeFamily(file, record.tier, record.classification);
+        if (frozen === null) continue;
+        const withheld = [];
         for (const copy of frozen.copies) {
           summary.copies += 1;
-          if (await this.#withholdCopy(copy, record)) {
-            copy.withheld = true;
+          if (await this.#withholdCopy(copy, record, item)) {
+            withheld.push(copy.path);
             summary.withheld += 1;
           } else {
             summary.incomplete += 1;
             this.#count('recordFreezeIncomplete');
           }
         }
-        writeLedger(file, frozen);
+        // Only the entries this freeze withheld change; an upload that entered
+        // the family while the copies were being withheld keeps its entry.
+        markCopiesWithheld(file, withheld);
       }
       return summary;
     }
 
-    async #withholdCopy(copy, record) {
+    async #withholdCopy(copy, record, item) {
       let bytes;
       try {
         bytes = await this.#bytesOfCopy(copy);
@@ -912,7 +1002,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           this.computeDigest(bytes),
           bytes,
           { classification: record.classification, matchType: record.matchType, source: 'family' },
-          this.computeDigest
+          this.computeDigest,
+          { item }
         );
       } catch (error) {
         this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=keep`, error);
@@ -964,6 +1055,24 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // A metric a test double may not implement, and one that is not wired.
     #count(method, ...args) {
       if (typeof this.metrics?.[method] === 'function') this.metrics[method](...args);
+    }
+
+    // Start-up only: one line when the first listing cannot read some sealed
+    // records. The count and the error code only: no file name, no digest.
+    // Never throws out of the constructor.
+    #logSealedRecordsSkipped() {
+      try {
+        const { skipped } = listSealedItems(this.quarantinePath);
+        if (skipped > 0) {
+          this.logger.error(
+            `ScanningStorageAdapter: ${skipped} sealed record(s) could not be read for metrics wraps=${this.wrapsName}`
+          );
+        }
+      } catch (error) {
+        this.logger.error(
+          `ScanningStorageAdapter: could not list sealed items wraps=${this.wrapsName} code=${error?.code ?? 'none'}`
+        );
+      }
     }
 
     #recordCopy(storedPath, buffer) {
@@ -1065,6 +1174,21 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       throw buildVideoAudioRefusedError(GhostErrors);
     }
 
+    // A file that is not a picture the image check can decode is declined on a
+    // tier that takes only images, before anything is hashed, looked up,
+    // quarantined, held or written. A tier that accepts it stores it unchecked,
+    // as video and audio are stored (tier-policy.md).
+    #decideNonImage(proceed) {
+      if (this.allowNonImage) {
+        return this.#proceedWithWriteTimeout(proceed, false);
+      }
+      if (this.metrics) {
+        this.metrics.recordRefusal('not-image');
+      }
+      this.logger.error(`ScanningStorageAdapter: UPLOAD_REFUSED_NOT_IMAGE wraps=${this.wrapsName}`);
+      throw buildNotImageRefusedError(GhostErrors);
+    }
+
     async #proceedWithWriteTimeout(proceed, scanned = true) {
       try {
         return await withWriteTimeout(proceed(scanned), this.writeTimeoutMs);
@@ -1082,6 +1206,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       const videoAudioFamily = isMediaUpload ? detectVideoAudioFamily(buffer) : null;
       if (videoAudioFamily !== null) {
         return this.#decideVideoAudio(videoAudioFamily, proceed);
+      }
+      if (isMediaUpload && !isRecognisedImage(buffer)) {
+        return this.#decideNonImage(proceed);
       }
       // A digest any feature has refused stays refused here too, whatever a
       // verdict would say now: positive verdicts never expire.

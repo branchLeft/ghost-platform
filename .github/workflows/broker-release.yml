@@ -91,6 +91,11 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      # The Ghost admin test runs the image the root Dockerfile's ARG GHOST_BASE names
+      # and fails when it is missing, so pull it first, as broker-ci.yml does.
+      - name: Pull the Ghost image the Dockerfile ships
+        run: docker pull "$(sed -n 's/^ARG GHOST_BASE=//p' ../../Dockerfile)"
+
       # The same tests broker-ci.yml runs, repeated because a tag can be cut
       # from a commit whose own CI run was skipped or has not finished.
       - name: Test

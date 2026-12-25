@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { openPortalPool, type OpenedPool } from '../dbConfig.js';
-import { readRegisterRows, PortalDbReader } from '../dbReaders.js';
+import { readRegisterRows, PortalDbReader, PROVISIONING_API_ROLE } from '../dbReaders.js';
 import { ServiceConfigError, type RegisterDatabaseConfig } from './config.js';
 
 /**
  * Where the provisioning API's tenants come from when they are not a file: the
- * portal database's register. It is read as the controller role, SELECT only, and
- * only for the four columns that say which tenants exist, what kind they are and
- * whether they have a place. The statement is in `dbReaders.ts`, with the controller's
+ * portal database's register. It is read as the API's own read-only role, and only
+ * for the five columns that say which tenants exist, what kind they are, whether
+ * they have a place and which trial they came from. The statement is in `dbReaders.ts`, with the controller's
  * other reads. Nothing here writes, and no statement is built from a value.
  *
  * Every read is of the register as it is now. Nothing is kept between calls, so a
@@ -32,6 +32,8 @@ export interface RegisterRow {
   readonly kind: 'REAL' | 'DEMO';
   /** Whether the row holds a host and a slot. */
   readonly placed: boolean;
+  /** The trial the tenant came from, linked by the database at sign-up; null when there is none. */
+  readonly demoId: string | null;
 }
 
 /** The register at one moment: what one call is answered from, and nothing later. */
@@ -48,7 +50,9 @@ export class RegisterSnapshot {
 
   /** A fingerprint of what the snapshot says, so a change in the register is a change in this. */
   get digest(): string {
-    const text = this.rows.map((r) => `${r.tenantId}:${r.kind}:${String(r.placed)}`).join('\n');
+    const text = this.rows
+      .map((r) => `${r.tenantId}:${r.kind}:${String(r.placed)}:${r.demoId ?? ''}`)
+      .join('\n');
     return createHash('sha256').update(text).digest('hex');
   }
 }
@@ -79,14 +83,17 @@ export const MAX_TENANTS = 10_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function asRow(raw: Record<string, unknown>): RegisterRow {
-  const { tenant_id: id, kind, host, slot } = raw;
+  const { tenant_id: id, kind, host, slot, demo_id: demoId } = raw;
   if (typeof id !== 'string' || !UUID.test(id)) throw new TenantSourceError('malformed');
   if (kind !== 'REAL' && kind !== 'DEMO') throw new TenantSourceError('malformed');
   if (host !== null && typeof host !== 'string') throw new TenantSourceError('malformed');
   if (slot !== null && (typeof slot !== 'number' || !Number.isInteger(slot))) {
     throw new TenantSourceError('malformed');
   }
-  return { tenantId: id, kind, placed: host !== null && slot !== null };
+  if (demoId !== null && (typeof demoId !== 'string' || !UUID.test(demoId))) {
+    throw new TenantSourceError('malformed');
+  }
+  return { tenantId: id, kind, placed: host !== null && slot !== null, demoId };
 }
 
 export interface DatabaseTenantSourceOptions {
@@ -148,7 +155,7 @@ export async function openDatabaseTenantSource(
       'the register database settings cannot be used: it was not opened'
     );
   }
-  const reader = new PortalDbReader(pool.pool);
+  const reader = new PortalDbReader(pool.pool, PROVISIONING_API_ROLE);
   return {
     source: new DatabaseTenantSource(reader, { timeoutMs: config.timeoutMs }),
     reader,

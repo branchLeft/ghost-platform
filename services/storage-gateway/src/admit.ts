@@ -7,10 +7,10 @@ import {
   type RefusalCode,
   type SignatureVerifier,
 } from './contracts.js';
+import { contentTypeOf, nameOrTypeKindReason } from './kind-refusal.js';
 import { refusal } from './refusal.js';
 import { guardTenant, routeRequest, type RoutedRequest } from './router.js';
 import type { TenantLimits } from './limits/index.js';
-import type { UploadBindings } from './uploads.js';
 
 /** One logged refusal. Carries no object key, bucket or request target. */
 export interface RefusalLogEntry {
@@ -32,23 +32,37 @@ export interface GatewayLogger {
   refusal(entry: RefusalLogEntry): void;
 }
 
+/**
+ * True when the request declares any Content-Encoding other than identity. Every header
+ * line and every comma-separated token is checked, so a second line or a list cannot hide
+ * an encoding behind a leading identity. Empty tokens and identity, in any letter case, are absent.
+ */
+function declaresContentEncoding(headers: GatewayRequest['headers']): boolean {
+  const raw = headers['content-encoding'];
+  const lines: readonly string[] = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+  return lines.some((line) =>
+    line.split(',').some((token: string) => {
+      const value = token.trim().toLowerCase();
+      return value !== '' && value !== 'identity';
+    })
+  );
+}
+
 export interface AdmitDependencies {
   readonly verifier: SignatureVerifier;
   readonly credentials: CredentialStore;
   readonly logger: GatewayLogger;
-  /**
-   * When given, a part, complete or abort call must name an upload id that
-   * was bound to this tenant and object when the upload was created; the
-   * gateway then does not depend on the upstream store to refuse another
-   * tenant's upload id. Absent, no binding is enforced.
-   */
-  readonly uploads?: UploadBindings;
   /**
    * When given, an otherwise admitted request must also pass the tenant's
    * write switches and rate limit. It is asked last, so a refused request
    * never spends a tenant's allowance.
    */
   readonly limits?: TenantLimits;
+  /**
+   * True only with the picture check on. Off, admission judges no kind of
+   * file and no content encoding, exactly as before the picture check existed.
+   */
+  readonly kindGate?: boolean;
 }
 
 export type AdmitResult =
@@ -78,7 +92,12 @@ export async function admit(
   const method = request.method;
   const refuse = (
     code: RefusalCode,
-    context: { keyId?: string; folder?: string; operation?: AllowedOperation } = {},
+    context: {
+      keyId?: string;
+      folder?: string;
+      operation?: AllowedOperation;
+      reason?: string;
+    } = {},
     retryAfterMs?: number
   ): AdmitResult => {
     const r = refusal(code);
@@ -90,6 +109,7 @@ export async function admit(
       ...(context.keyId === undefined ? {} : { keyId: context.keyId }),
       ...(context.folder === undefined ? {} : { folder: context.folder }),
       ...(context.operation === undefined ? {} : { operation: context.operation }),
+      ...(context.reason === undefined ? {} : { reason: context.reason }),
     });
     return retryAfterMs === undefined
       ? { ok: false, refusal: r }
@@ -127,24 +147,41 @@ export async function admit(
   const routed = routeRequest(request);
   if (!routed.ok) return refuse(routed.refusal.code, { keyId, folder });
 
+  if (MULTIPART_OPERATIONS.has(routed.route.operation)) {
+    return refuse('multipart-not-allowed', {
+      keyId,
+      folder,
+      operation: routed.route.operation,
+    });
+  }
+
   const denied = guardTenant(routed.route, credential);
   if (denied !== undefined) {
     return refuse(denied.code, { keyId, folder, operation: routed.route.operation });
   }
 
-  if (deps.uploads !== undefined && isUploadFollowUp(routed.route)) {
-    let bound: boolean;
-    try {
-      bound = deps.uploads.isBound(routed.route.uploadId, {
+  // With the picture check on, an SVG or icon upload is refused by its name or
+  // declared type, and a content-encoded upload by its header, before any body is read.
+  if (deps.kindGate === true && routed.route.operation === 'PutObject') {
+    if (declaresContentEncoding(request.headers)) {
+      return refuse('file-kind-refused', {
         keyId,
-        bucket: routed.route.bucket,
-        key: routed.route.key,
+        folder,
+        operation: routed.route.operation,
+        reason: 'content-encoding',
       });
-    } catch {
-      return refuse('internal-error', { keyId, folder, operation: routed.route.operation });
     }
-    if (!bound) {
-      return refuse('upload-not-bound', { keyId, folder, operation: routed.route.operation });
+    const kindReason = nameOrTypeKindReason({
+      name: routed.route.key,
+      contentType: contentTypeOf(request.headers),
+    });
+    if (kindReason !== undefined) {
+      return refuse('file-kind-refused', {
+        keyId,
+        folder,
+        operation: routed.route.operation,
+        reason: kindReason,
+      });
     }
   }
 
@@ -161,12 +198,10 @@ export async function admit(
   return { ok: true, route: routed.route, tenant: { keyId, folder, bucket: credential.bucket } };
 }
 
-const UPLOAD_FOLLOW_UPS: ReadonlySet<AllowedOperation> = new Set([
+/** The four multipart calls: refused at admission, before any body is read or anything is sent upstream. */
+const MULTIPART_OPERATIONS: ReadonlySet<AllowedOperation> = new Set([
+  'CreateMultipartUpload',
   'UploadPart',
   'CompleteMultipartUpload',
   'AbortMultipartUpload',
 ]);
-
-function isUploadFollowUp(route: RoutedRequest): route is RoutedRequest & { uploadId: string } {
-  return UPLOAD_FOLLOW_UPS.has(route.operation) && route.uploadId !== undefined;
-}

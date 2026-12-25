@@ -11,19 +11,33 @@ function parseBearerToken(header: string | undefined): string | null {
 }
 
 /**
+ * What a presented token is checked against: the raw token, as with
+ * SHIM_DRAIN_TOKEN, or the token's SHA-256 digest as lowercase hex, as with
+ * SHIM_DRAIN_TOKEN_SHA256. The host then never holds the token itself.
+ */
+export type DrainTokenCheck = string | { readonly sha256: string };
+
+function digestOf(value: string): Buffer {
+  return createHash('sha256').update(value).digest();
+}
+
+function expectedDigest(expected: DrainTokenCheck): Buffer {
+  return typeof expected === 'string' ? digestOf(expected) : Buffer.from(expected.sha256, 'hex');
+}
+
+/**
  * Fixed-length digest comparison rather than comparing the raw tokens: the
  * drain endpoint hands out queued mail, so a timing side-channel on the
  * token itself (distinguishable by response latency across many requests)
- * is exactly the class of leak that matters here. Hashing first also means
- * timingSafeEqual never sees two buffers of different length — it throws
- * on a length mismatch, which a naive `Buffer.from(a).length ===
- * Buffer.from(b).length` guard would itself leak one bit of information
- * about the true token's length.
+ * is exactly the class of leak that matters here. Both sides are digested
+ * first, so the digests are the same length, and timingSafeEqual never
+ * throws on a length mismatch, which a length guard on the raw tokens would
+ * itself leak. A hash in SHIM_DRAIN_TOKEN_SHA256 is compared the same way,
+ * as a digest, never as text.
  */
-function constantTimeEquals(a: string, b: string): boolean {
-  const digestA = createHash('sha256').update(a).digest();
-  const digestB = createHash('sha256').update(b).digest();
-  return timingSafeEqual(digestA, digestB);
+function constantTimeEquals(presented: string, expected: DrainTokenCheck): boolean {
+  const expectedBytes = expectedDigest(expected);
+  return expectedBytes.length === 32 && timingSafeEqual(digestOf(presented), expectedBytes);
 }
 
 /**
@@ -31,7 +45,7 @@ function constantTimeEquals(a: string, b: string): boolean {
  * the drainer is the one caller this host expects, not a tenant.
  * See drainAuth.md#requiredraintoken.
  */
-export function requireDrainToken(expectedToken: string) {
+export function requireDrainToken(expectedToken: DrainTokenCheck) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const presented = parseBearerToken(req.headers.authorization);
     if (!presented || !constantTimeEquals(presented, expectedToken)) {

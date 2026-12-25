@@ -16,6 +16,7 @@
   // cannot leak them into the published build.
   "include": [
     "src/**/*.ts",
+    "src/**/*.cts",
     "test/**/*.ts",
     "vitest.config.ts",
     "drizzle.config.ts",

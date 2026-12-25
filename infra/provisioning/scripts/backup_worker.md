@@ -213,3 +213,28 @@ in success. It is cumulative across runs (read, add, write under the
 lock) and is written at 0 too, so the series exists before the first
 abort. `record_dump_lock_metrics` writes all three lock metrics for both
 callers, whatever `result.ok` says.
+
+## Configured-tenant metric file
+
+`backup_worker_tenant_configured{tenant="<name>"} 1`, one line per tenant
+this worker is set up to back up, in `backup_worker_configured.prom`. Its
+purpose is the tenant that was listed but never had a successful backup:
+with no series for it, nothing can compare it with
+`backup_worker_last_success_timestamp_seconds`, so the missing success
+could not alert. The alert that reads it lives outside this repository.
+
+It is a separate file because `record_backup_age_metric` rewrites
+`backup_worker.prom` from only the lines its own parser knows, and would
+drop any other line there.
+
+Only the nightly run writes it, and only when given `--tenants-file`.
+`nightly_dump_loop.main()` writes it straight after the "no tenants named"
+check, before anything that can refuse or exit: the transport's environment,
+the database password, the recipients file and the run lock. A run given only
+`--tenant`, as the first-dump unit is, never writes it, because it would
+replace the whole list with that one name.
+
+The file is replaced whole on every write and never merged, so a tenant
+taken off the list is gone from it on the next nightly run. The write is a
+single atomic replace, so it takes no lock, and it is best-effort like the
+other metric writers: a failure prints one line and never stops the run.

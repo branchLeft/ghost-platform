@@ -230,6 +230,24 @@ export const CASES = [
     '    return EXIT.refused;',
     '    return EXIT.accepted;',
   ],
+  [
+    'schema: the tables under default are ignored (6.85 shape read as the module itself)',
+    'contract.mjs',
+    "Object.hasOwn(mod, 'posts') ? mod : mod.default",
+    'mod',
+  ],
+  [
+    'schema: an in-development list that is empty is taken as the list',
+    'contract.mjs',
+    '  if (list.length === 0) {',
+    '  if (false) {',
+  ],
+  [
+    'schema: a schema without the core tables is not refused',
+    'contract.mjs',
+    'for (const core of CORE_TABLES) {',
+    'for (const core of []) {',
+  ],
 ];
 
 function runTests(dir) {

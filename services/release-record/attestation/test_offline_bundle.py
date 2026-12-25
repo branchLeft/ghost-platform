@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import offline_bundle as ob
@@ -260,3 +261,139 @@ class PlanAndPublish(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _completed(returncode: int, stderr: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=b"", stderr=stderr)
+
+
+class StoredProof(unittest.TestCase):
+    """The proof-only path: a build attestation alone, verified offline, stored write-once."""
+
+    def setUp(self) -> None:
+        self._tmp = Path(tempfile.mkdtemp(prefix="attest-proof-"))
+        self.entry = ob.parse_image(f"ghost-tenant=sha256:{TENANT_HEX}")
+        self.manifest = (FIXTURE / "manifest.json").read_bytes()
+        self.bundle = (FIXTURE / "bundle.jsonl").read_bytes()
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def test_a_digest_whose_attestation_does_not_verify_is_refused(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+        with self.assertRaises(ob.RefusedError):
+            ob.verify_one(
+                self.entry, folder, run=lambda *a, **k: _completed(1, b"no attestations found")
+            )
+
+    def test_the_verifier_is_pinned_to_this_repo_main_and_the_build_workflow(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+        seen: list[list[str]] = []
+
+        def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            seen.append(argv)
+            return _completed(0)
+
+        ob.verify_one(self.entry, folder, run=run)
+        argv = seen[0]
+        self.assertEqual(argv[argv.index("--repo") + 1], "branchLeft/ghost-platform")
+        self.assertEqual(argv[argv.index("--source-ref") + 1], "refs/heads/main")
+        self.assertEqual(argv[argv.index("--signer-workflow") + 1], self.entry.signer)
+        self.assertTrue(self.entry.signer.endswith("/registry-push.yml"))
+
+    def test_an_attestation_from_another_repo_or_branch_is_refused(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+
+        def pinned_only(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            # gh refuses a bundle whose source repo or ref is not the one the command names.
+            repo = argv[argv.index("--repo") + 1]
+            ref = argv[argv.index("--source-ref") + 1]
+            ok = repo == "branchLeft/ghost-platform" and ref == "refs/heads/main"
+            return _completed(0 if ok else 1, b"" if ok else b"not built on main of this repo")
+
+        ob.verify_one(self.entry, folder, run=pinned_only)  # the pinned source passes
+        # The same bytes checked against another repo: gh's answer is the refusal.
+        other_repo = unittest.mock.Mock(side_effect=lambda argv, **k: _completed(1, b"x"))
+        with self.assertRaises(ob.RefusedError):
+            ob.verify_one(self.entry, folder, run=other_repo)
+
+    def test_a_missing_trusted_root_is_refused_before_gh_runs(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+        run = unittest.mock.Mock(return_value=_completed(0))
+        missing = self._tmp / "missing.jsonl"
+        patched = unittest.mock.patch.object(ob, "TRUSTED_ROOT", missing)
+        with patched, self.assertRaises(ob.RefusedError):
+            ob.verify_one(self.entry, folder, run=run)
+        run.assert_not_called()
+
+
+# The environment a Ghost image's config carries, as docker-library/ghost sets it (ENV lines in its
+# 6 line Dockerfile). The version is read from GHOST_VERSION here, not from an OCI label.
+GHOST_ENV = ["PATH=/usr/local/bin:/usr/bin:/bin", "NODE_ENV=production", "GHOST_INSTALL=/var/lib/ghost"]
+
+
+def _config(version: str | None) -> bytes:
+    env = list(GHOST_ENV)
+    if version is not None:
+        env.append(f"GHOST_VERSION={version}")
+    return json.dumps({"config": {"Env": env}}).encode()
+
+
+class ProofGate(unittest.TestCase):
+    """The checks that run before a proof is stored: the image's own version, one image."""
+
+    def test_the_image_config_version_must_be_the_one_asked_for(self) -> None:
+        ob.check_config_version("v6.85.0", _config("6.85.0"))
+
+    def test_a_config_for_another_ghost_version_is_refused(self) -> None:
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.84.0", _config("6.85.0"))
+
+    def test_a_config_with_no_ghost_version_env_is_refused(self) -> None:
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", _config(None))
+
+    def test_an_oci_version_label_alone_is_refused(self) -> None:
+        label_only = json.dumps(
+            {"config": {"Labels": {"org.opencontainers.image.version": "6.85.0"}, "Env": GHOST_ENV}}
+        ).encode()
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", label_only)
+
+    def test_a_ghost_version_set_twice_is_refused(self) -> None:
+        twice = json.dumps({"config": {"Env": [*GHOST_ENV, "GHOST_VERSION=6.85.0", "GHOST_VERSION=6.85.0"]}}).encode()
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", twice)
+
+    def test_every_platform_config_must_carry_the_version(self) -> None:
+        per_platform = json.dumps(
+            {
+                "linux/amd64": {"config": {"Env": [*GHOST_ENV, "GHOST_VERSION=6.85.0"]}},
+                "linux/arm64": {"config": {"Env": [*GHOST_ENV, "GHOST_VERSION=6.84.0"]}},
+            }
+        ).encode()
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", per_platform)
+
+    def test_an_unreadable_config_is_refused(self) -> None:
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", b"not json")
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", b"{}")
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", b'{"config": {}}')
+
+    def test_a_version_that_is_not_a_release_tag_is_refused(self) -> None:
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("6.85.0; rm", _config("6.85.0"))
+
+    def test_only_ghost_tenant_is_accepted_and_only_one(self) -> None:
+        tenant = f"ghost-tenant=sha256:{TENANT_HEX}"
+        ob.check_single_tenant([tenant])
+        with self.assertRaises(ob.RefusedError):
+            ob.check_single_tenant([f"portal-apps=sha256:{TENANT_HEX}"])
+        with self.assertRaises(ob.RefusedError):
+            ob.check_single_tenant([tenant, f"demo-edge=sha256:{TENANT_HEX}"])
+        with self.assertRaises(ob.RefusedError):
+            ob.check_single_tenant([])
+

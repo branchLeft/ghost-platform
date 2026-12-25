@@ -171,10 +171,14 @@ export interface Ip2Slot {
   /**
    * `accepted`: the place stays used. `not-sent`: the submission definitely
    * took nothing, so the place is given back; anything that may have been
-   * taken must be settled `accepted`.
+   * taken must be settled `accepted`. A place an earlier offer already held is
+   * never given back: that offer's mail may be out.
    */
   settle(outcome: 'accepted' | 'not-sent'): void;
 }
+
+/** The slot of a message whose place an earlier offer took: settling it changes nothing. */
+const HELD_BY_EARLIER_OFFER: Ip2Slot = { settle() {} };
 
 export type Ip2Decision =
   | { readonly ok: true; readonly slot: Ip2Slot }
@@ -418,8 +422,9 @@ export function createIp2Lane(opts: Ip2LaneOptions): Ip2Lane {
       const totalCap = Math.min(caps.total, state.effectiveCap);
       const day = c.day;
       if (c.ids.has(message.id)) {
-        // A retry of a message that already holds a place: no second place.
-        return { ok: true, slot: slotFor(day, message, group) };
+        // A retry of a message that already holds a place: no second place, and
+        // nothing for this offer to give back.
+        return { ok: true, slot: HELD_BY_EARLIER_OFFER };
       }
       if (c.total >= totalCap) {
         return refuse('total_cap');

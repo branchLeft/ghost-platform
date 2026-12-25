@@ -16,6 +16,7 @@ from .store import (
     load_state,
     published_from,
     save_state,
+    write_heartbeat,
     write_published,
 )
 
@@ -29,6 +30,16 @@ class Paths:
     controller_state: Path
     published_state: Path
     ledger: Path
+    # The collector's textfile gauge of the last finished tick. None writes no gauge.
+    heartbeat: Path | None = None
+
+
+def _aware_now(clock: Clock) -> datetime:
+    moment = clock()
+    if moment.tzinfo is None:
+        # A naive time would be read as host-local; the run must not depend on the host's zone.
+        raise NaiveClockError
+    return moment.astimezone(UTC)
 
 
 def run_once(
@@ -40,30 +51,38 @@ def run_once(
     nothing. A protective decision (stop, step down) is published and saved first; its ledger row
     is best effort, and a row that cannot be written is an alert on the returned decision.
     A state file that exists and cannot be read stops the run before any write.
+    The heartbeat gauge is written last, with the time the tick finished. A tick that raises
+    before that point leaves the previous finish time in place. A gauge that cannot be written
+    is an alert on the returned decision, not an error: the tick has already stood.
 
     Raises:
         NaiveClockError: the clock returned a time with no timezone.
     """
-    moment = clock()
-    if moment.tzinfo is None:
-        # A naive time would be read as host-local; the run must not depend on the host's zone.
-        raise NaiveClockError
-    now = moment.astimezone(UTC)
+    now = _aware_now(clock)
     state = load_state(paths.controller_state) or initial_state(now.date())
     decision = decide(evidence, state, lambda: now, cards)
     ledger = Ledger(paths.ledger)
 
+    result = decision
     if decision.action in _PROTECTIVE:
         _write_files(paths, decision)
         try:
             _record(ledger, decision, state, now, evidence)
         except LedgerError:
-            return replace(decision, alerts=(*decision.alerts, "ledger_unwritable"))
-        return decision
+            result = replace(decision, alerts=(*decision.alerts, "ledger_unwritable"))
+    else:
+        _record(ledger, decision, state, now, evidence)
+        _write_files(paths, decision)
 
-    _record(ledger, decision, state, now, evidence)
-    _write_files(paths, decision)
-    return decision
+    if paths.heartbeat is not None:
+        finished = _aware_now(clock)
+        try:
+            write_heartbeat(paths.heartbeat, finished)
+        except OSError:
+            # The tick finished and is recorded; only the gauge is stale. Raising here would
+            # fail the unit and skip its dead-man ping for a run that did happen.
+            result = replace(result, alerts=(*result.alerts, "heartbeat_unwritable"))
+    return result
 
 
 def _record(

@@ -11,6 +11,8 @@ on:
       - '.github/actions/setup-pnpm-node/**'
       - 'services/demo-gate/**'
       - 'services/request-guard/**'
+      # The service type-checks a file that imports the shared test harness.
+      - 'test-support/image-harness.*'
       - '.github/workflows/demo-gate-ci.yml'
   # A pull request starts this only when its diff touches something the job
   # reads: the service and the request guard (linked by `link:` and built
@@ -22,6 +24,8 @@ on:
       - '.github/actions/setup-pnpm-node/**'
       - 'services/demo-gate/**'
       - 'services/request-guard/**'
+      # The service type-checks a file that imports the shared test harness.
+      - 'test-support/image-harness.*'
       - '.github/workflows/demo-gate-ci.yml'
   # A weekly run of the whole tree is the backstop for a read the path lists
   # above miss.
