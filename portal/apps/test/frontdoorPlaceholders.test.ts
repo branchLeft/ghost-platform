@@ -90,8 +90,12 @@ describe('the placeholder gate', () => {
   afterAll(() => undefined);
 
   it('answers every page with no unfilled slot in its body, and never a 5xx', () => {
+    // The gate's own refusal words are capitals joined by "_", so they read as slots; they are
+    // the answer, not page copy, and are matched exactly.
+    const refusals = ['NOT_FOUND', 'UNAUTHORIZED'];
     for (const page of refused) {
-      expect(unfilledSlots(page.body), page.path).toEqual([]);
+      const copy = refusals.includes(page.body) ? [] : unfilledSlots(page.body);
+      expect(copy, page.path).toEqual([]);
       expect(page.status, page.path).toBeLessThan(500);
     }
   });
