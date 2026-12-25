@@ -161,6 +161,7 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     # 6. Human-facing prose.
     ("README.md", True, "top-level document"),
     ("portal/apps/src/tenant/explainerPages.ts", True, "product copy"),
+    ("portal/apps/src/frontdoor/accountPage.ts", True, "front door page: account copy"),
     ("portal/apps/src/frontdoor/demoRequestPage.ts", True, "front door page: prospect's copy"),
     ("portal/apps/src/frontdoor/extensionPage.ts", True, "front door page: prospect's copy"),
     ("portal/apps/src/frontdoor/provisionPage.ts", True, "front door page: prospect's copy"),
@@ -198,7 +199,6 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     ("vendor/kalotyp/kalotyp.sha256", False, "integrity pin"),
     ("themes/manifest.json", False, "theme list"),
     ("themes/verify.mjs", False, "theme scan"),
-    ("adapters/scanning-storage/ghost-core-overlay/theme-storage.js", False, "overlay"),
     ("adapters/scanning-storage/test/fixtures/bad.png", False, "fixture"),
     ("digest-line-scope.test.js", False, "test of a gate"),
     ("scripts/assert-image-refs-on-mirror.py", False, "image gate"),

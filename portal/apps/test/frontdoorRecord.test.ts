@@ -16,7 +16,12 @@ let prospect: ProspectDb;
 const CHOICES = {
   themes: [],
   fonts: [],
-  outletTypes: [{ slug: 'outlet-type', label: 'OUTLET_TYPE_LABEL' }],
+  outletTypes: [
+    { slug: 'local-news', label: 'OUTLET_ONE' },
+    { slug: 'other', label: 'OUTLET_OTHER' },
+  ],
+  platforms: [{ slug: 'other', label: 'PLATFORM_OTHER' }],
+  logos: true,
 };
 const LOGO = Buffer.from(`LOGO-${randomUUID()}`);
 const LOGO_HASH = createHash('sha256').update(LOGO).digest('hex');
@@ -45,10 +50,15 @@ describe('the front door records a demo request', () => {
         verifiedSubject: `subject-of-${address}`,
         verifiedAddress: address,
         fields: {
+          go: 'send',
           publicationName: 'PUBLICATION_NAME',
-          outletType: 'outlet-type',
+          description: 'D'.repeat(100),
+          outletType: 'other',
+          outletTypeOther: 'OUTLET_KIND',
           newToGhost: 'no',
-          importSource: 'IMPORT_SOURCE',
+          importSource: 'other',
+          importSourceOther: 'IMPORT_SOURCE',
+          consent: 'yes',
         },
       },
       {
@@ -62,6 +72,7 @@ describe('the front door records a demo request', () => {
     expect(row?.publicationName).toBe('PUBLICATION_NAME');
     expect(row?.newToGhost).toBe(false);
     expect(row?.importSource).toBe('IMPORT_SOURCE');
+    expect(row?.outletTypeOther).toBe('OUTLET_KIND');
     expect(row?.consentWording).toBe(DEMO_CONSENT_WORDING);
     expect(row?.explainerWording).toBe(DEMO_EXPLAINER_WORDING);
     expect(row?.submittedAt).toBeInstanceOf(Date);
@@ -74,6 +85,33 @@ describe('the front door records a demo request', () => {
     expect(own.body).toContain('PUBLICATION_NAME');
   });
 
+  it('a post without the box ticked writes the record with no consent', async () => {
+    const address = `unticked-${randomUUID()}@example.invalid`;
+    const response = await handleDemoRequest(
+      {
+        method: 'POST',
+        verifiedSubject: `subject-of-${address}`,
+        verifiedAddress: address,
+        fields: {
+          go: 'send',
+          publicationName: 'PUBLICATION_NAME',
+          description: 'D'.repeat(100),
+          outletType: 'local-news',
+          newToGhost: 'yes',
+        },
+      },
+      {
+        ports: prospect,
+        choices: CHOICES,
+        logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+      }
+    );
+    expect(response.status).toBe(200);
+    const [row] = await rowsFor(address);
+    expect(row?.consentWording).toBeNull();
+    expect(row?.explainerWording).toBe(DEMO_EXPLAINER_WORDING);
+  });
+
   it('a test-listed logo writes no row for its address', async () => {
     const address = `listed-${randomUUID()}@example.invalid`;
     const response = await handleDemoRequest(
@@ -82,8 +120,10 @@ describe('the front door records a demo request', () => {
         verifiedSubject: `subject-of-${address}`,
         verifiedAddress: address,
         fields: {
+          go: 'send',
           publicationName: 'PUBLICATION_NAME',
-          outletType: 'outlet-type',
+          description: 'D'.repeat(100),
+          outletType: 'local-news',
           newToGhost: 'yes',
           logo: LOGO.toString('base64'),
         },

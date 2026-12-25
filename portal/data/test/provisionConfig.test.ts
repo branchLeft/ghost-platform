@@ -570,6 +570,15 @@ describe('the statements the command writes', () => {
     );
   });
 
+  it('the catch-up grants nothing on a function a later migration dropped', () => {
+    const fn = manifest(14, 'portal').find((o) => o.identity === 'portal.expire_signups()')!;
+    const owner = new Set<Principal>(['ownerRole']);
+    expect(catchUpGrantStatements(fn, [fn.since], owner, names)).toEqual([
+      'GRANT EXECUTE ON FUNCTION portal.expire_signups() TO "portal_owner"',
+    ]);
+    expect(catchUpGrantStatements(fn, [fn.since, fn.until!], owner, names)).toEqual([]);
+  });
+
   it('the catch-up never emits ALL, WITH GRANT OPTION or PUBLIC, for any object or tag', () => {
     const everyTag = [...new Set(manifest(14, 'portal').map((o) => o.since))];
     const everyone = new Set(Object.keys(names) as Principal[]);
@@ -686,7 +695,7 @@ describe('the statements the command writes', () => {
     expect(provisioner).toEqual([
       'GRANT USAGE ON SCHEMA portal TO "portal_provisioner"',
       'GRANT SELECT ("fact_id", "kind", "request_id", "hostname", "recorded_at") ON TABLE portal.controller_fact TO "portal_provisioner"',
-      'GRANT SELECT ("request_id", "demo_name", "state") ON TABLE portal.move_approval TO "portal_provisioner"',
+      'GRANT SELECT ("request_id", "demo_id") ON TABLE portal.move_approval TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.demo_state_event TO "portal_provisioner"',
       'GRANT INSERT ("demo_id", "sequence", "previous_sequence", "from_state", "to_state", "lease_issued_at", "lease_ends_at", "extension_days") ON TABLE portal.demo_state_event TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.hostname_register TO "portal_provisioner"',
@@ -700,10 +709,11 @@ describe('the statements the command writes', () => {
       'GRANT SELECT ON TABLE portal.demo_extension_request TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.demo_end_request TO "portal_provisioner"',
     ]);
-    // An INSERT never names a stamp the database sets. Reads and updates may: the lifecycle
-    // worker orders a host name's facts by recorded_at, and consent_recorded_at is written by the owner.
     for (const stamp of ['recorded_at', 'allocated_at', 'retired_at']) {
-      expect(all.filter((s) => s.startsWith('GRANT INSERT') && s.includes(stamp))).toEqual([]);
+      // No INSERT names a stamp; the worker's SELECT of the marks' time is a read.
+      expect(all.filter((s) => s.startsWith('GRANT INSERT') && s.includes(`"${stamp}"`))).toEqual(
+        []
+      );
     }
   });
 
@@ -735,7 +745,7 @@ describe('the statements the command writes', () => {
     ]);
     expect(all.filter((s) => s.includes('UPDATE'))).toEqual([
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.health_reading TO "portal_owner"',
-      'GRANT UPDATE ("state", "consent_recorded_at") ON TABLE portal.move_approval TO "portal_owner"',
+      'GRANT UPDATE ("state") ON TABLE portal.move_approval TO "portal_owner"',
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.support_access_reading TO "portal_owner"',
       'GRANT SELECT, UPDATE ON TABLE portal.support_access_request TO "portal_owner"',
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.tenant_billing TO "portal_owner"',
@@ -749,9 +759,32 @@ describe('the statements the command writes', () => {
     expect(grantStatements(table, names, 14, (p) => p !== 'tenantRole')).toEqual([
       'GRANT INSERT, SELECT ON TABLE portal.tenant_register TO "portal_owner"',
     ]);
-    expect(() => grantStatements({ ...table, identity: 'portal.x; DROP' }, names, 14)).toThrow(
-      'not a plain manifest identity'
-    );
+    const texts = (count: number): string =>
+      `portal.x(${Array<string>(count).fill('pg_catalog.text').join(',')})`;
+    for (const identity of [
+      'portal.x; DROP',
+      texts(3),
+      texts(5),
+      'portal.x(pg_catalog.int4)',
+      'portal.x(pg_catalog.text[])',
+      'portal.x(pg_catalog.uuid[][])',
+      'portal.x(pg_catalog.uuid[1])',
+      'portal.x[]',
+    ]) {
+      expect(() => grantStatements({ ...table, identity }, names, 14)).toThrow(
+        'not a plain manifest identity'
+      );
+    }
+    for (const identity of [
+      'portal.x()',
+      texts(1),
+      texts(2),
+      texts(4),
+      'portal.x(pg_catalog.uuid)',
+      'portal.x(pg_catalog.uuid[])',
+    ]) {
+      expect(() => grantStatements({ ...table, identity }, names, 14)).not.toThrow();
+    }
     expect(() => ident('Upper')).toThrow('not a plain identifier');
   });
 

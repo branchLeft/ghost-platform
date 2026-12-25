@@ -128,6 +128,11 @@ portal/data/test/approvalLedger.test.ts
 # must refuse. Every statement is the thing being proven.
 portal/data/test/controllerRole.test.ts
 
+# Test of the move approval guards: as an administrator it drops each guard's constraint, index
+# and trigger, and switches the append-only trigger off, inside rolled-back transactions, to prove
+# each rule then refuses; the statements are the thing being proven, never the ORM.
+portal/data/test/promotionGuards.test.ts
+
 # Test of the move approvals and the controller's marks: as each portal role it runs
 # the statements the grants allow and the ones they must refuse, inside rolled-back
 # transactions, and as an administrator it reads back what was written. Every
@@ -183,11 +188,32 @@ portal/data/test/signupCap.test.ts
 portal/data/test/signupKey.test.ts
 portal/data/test/signupSabotage.test.ts
 portal/data/test/prospectRole.test.ts
+
+# Test of the erasure of a sign-up that was never approved: as an administrator it seeds and reads
+# the register, billing and erasure requests with raw statements, calls expire_signups with a
+# missing or broken list of approvals, and puts a changed copy of the function in place to prove
+# its test goes red. Every statement is the thing being proven, never the ORM.
+portal/data/test/eraseUnapproved.test.ts
+
+# Test of the console's count of unfinished erasures: as an administrator it puts erasure
+# requests and owed rows in the database with raw statements, takes them out again, and
+# compares what the console counts. The raw statements are the fixture, never the ORM.
+portal/apps/test/erasuresWaiting.test.ts
+# Test of the sign-up's own words: it calls the four-argument accept_signup past the code's
+# checks to prove the table refuses, reads the roles' privileges from the catalog, signs up as
+# the release in service does, and replaces erase_tenant_history with a copy that has one step
+# cut, then puts it back. The statements are the thing being proven, never the ORM.
+portal/data/test/signupSiteWords.test.ts
 # Test of the prospect's own-row read: as an administrator it rewrites the
 # request table's row policy, adds one and turns row security off, each inside
 # a rolled-back transaction, to prove the read then widens, and reads the
 # table's grants and policies back from the catalog.
 portal/data/test/prospectStatusRead.test.ts
+
+# Test of the look login's boundary: as an administrator it creates the look role,
+# grants it and alters it inside a rolled-back or dropped role, to prove the provisioning
+# check refuses each extra membership and attribute, and reads the result back.
+portal/data/test/lookLogin.test.ts
 # The rollback proof: reads the column catalogue of a throwaway MySQL that a
 # candidate image has migrated, to compare it with the old image's schema.
 rollback-proof/live-schema.mjs

@@ -131,20 +131,22 @@ actually serves.
 
 Every push to `main` publishes `ghcr.io/branchleft/ghost-tenant`
 (`registry-push.yml`). `ghcr.io/branchleft/portal-apps` (`portal-apps-image.yml`)
-is published by a push to `main` that changes `portal/`, `services/identity/` or
-`services/request-guard/`,
+is published by a push to `main` that changes `portal/`, `services/identity/`,
+`services/request-guard/`, `services/provisioning-controller/` or `services/broker/`,
 or by a manual dispatch. `ghcr.io/branchleft/demo-gate` (`demo-gate-image.yml`)
-is published the same way, for changes under `services/demo-gate/`, `render-core/`
-or `services/request-guard/`. Each push that publishes signs the pushed digest with a
+is published the same way, for changes under `services/demo-gate/` or
+`services/request-guard/`, or to the demo-host renderers and proof scripts that
+workflow lists. Each push that publishes signs the pushed digest with a
 keyless GitHub artifact attestation (SLSA build provenance, Sigstore
 public-good). Before it signs, the publish workflow scans the pushed digest with
 `branchLeft/github-workflows`' `image-scan.yml` (Grype, failing on any critical
 or high finding no valid exemption covers); an image that fails the scan is
-never signed. This repository has no exemption file: a finding with no fix goes
-through the exemption route there, never a lowered threshold. The signing
+never signed. This repository keeps its exemptions in `.image-scan-exemptions.json`:
+a finding with no fix is added there through the exemption route, never by
+lowering the threshold. The signing
 step, and the check that it verifies and that a wrong identity is rejected, is
 that repository's `attest-and-verify-image` action; both are pinned to its
-`v1.7.0` release and no copy lives here. To verify an image yourself, name it
+`v2.5.0` release and no copy lives here. To verify an image yourself, name it
 by digest:
 
 ```sh
@@ -224,7 +226,7 @@ adapter it wraps, is what every feature is configured with.
 
 | Variable | Required | Origin | Notes |
 |---|---|---|---|
-| `privacy__useUpdateCheck` | Optional | Deploy config | Recommend `false`. Ghost pings `explore.ghost.org` on boot by default — worth a deliberate opt-out given the platform's tenants are public-interest news outlets. Not baked into the image, since that is a policy call for the platform operator. |
+| `privacy__useUpdateCheck` | Optional | Deploy config | `render-core` sets `false` for every tenant (`render-core/src/environment.ts`); it is not configurable per tenant. Ghost pings `explore.ghost.org` on boot by default, which is why the platform opts out. |
 | `logging__transports` | Optional | Deploy config | The upstream image bakes in `["file", "stdout"]`. The descriptor overrides this to `'["stdout"]'` so stdout is the only sink that matters: file logs are lost when the container is recreated. |
 | `mail__transport`, `mail__options__*`, `mail__from` | Optional | Deploy config, except `mail__options__auth__pass` (secrets file) | Rendered by `render-core` from the descriptor's `transport` (an `smtp` transport names the host, port and login; the password is the `GHOST_MAIL_PASSWORD` secret reference, mirroring `database__connection__password`) and `mail.identity` (`mail__from`). A `queue` transport points Ghost at the host's own mail spool. Not a `GhostTenant` argument: `GhostTenant` has no `mail` or `bulkEmail` argument, and `render()` owns every one of these keys. |
 | `bulkEmail__mailgun__baseUrl` | Optional | Deploy config | Rendered by `render-core` when `mail.enabled`: the descriptor's `mail.bulk.endpoint` (a provider-neutral https origin), or the host's own mail spool when `mail.bulk` is absent. **All-or-nothing with the other two `bulkEmail__mailgun__*` vars below**: Ghost treats the mere presence of the `bulkEmail.mailgun` config object as "configured" and crashes with `new URL(undefined)` on a partial set, so `render()` emits all three or none. |
@@ -244,9 +246,9 @@ upload survives, and it is never scanned — with every other check here
 passing. Both failure modes present as success, which is why
 they are enforced in the image rather than documented here.
 
-`docker-entrypoint.branchleft.sh` checks the `images` feature only (Ghost's
-first-boot user creation resolves `storage:images` specifically) and exits 1
-before Ghost's server process ever starts when:
+`docker-entrypoint.branchleft.sh` checks the `images`, `media` and `files`
+features, each one independently, and exits 1 before Ghost's server process
+ever starts when:
 
 - `storage__images__adapter` is unset, or
 - `storage__images__adapter` is anything other than `ScanningStorageAdapter`

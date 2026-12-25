@@ -164,6 +164,7 @@ describe('the reserved list and tenant zero', () => {
     'nextcloud1',
     'mail-spool',
     'publicpress-website',
+    'activitypub',
   ];
 
   it('is exactly the expected names, with no tenant-zero slug in it', () => {

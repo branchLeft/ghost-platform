@@ -14,10 +14,16 @@ import { PREDICATE_TYPE, checkPredicate } from './shape.mjs';
 
 const IMAGE_REF = /^[a-z0-9][a-z0-9.-]*(:[0-9]+)?\/[a-z0-9][a-z0-9._/-]*@(sha256:[0-9a-f]{64})$/;
 const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-// The wording gh prints when the signer identity does not match. A network,
-// token or Sigstore fault prints none of it and must fail, not pass as a refusal.
+// What gh prints when the signer identity does not match. gh 2.106.0 discards the
+// Sigstore library's identity text and prints only the issuer error on stderr
+// (verification/sigstore.go: `verifying with issuer "..."`). Without a TTY gh prints
+// nothing on stdout for this. That line comes from the Sigstore step only, which
+// runs after the attestation was fetched and parsed. Fetch, registry, API, trust-root
+// and bundle-parse faults print other text and must still fail. Both reads passed
+// just before the control, so the bundle is known good and the signer is the one
+// input that differs.
 const IDENTITY_REFUSAL =
-  /no matching CertificateIdentity|Subject Alternative Name|Policy verification failed/;
+  /no matching CertificateIdentity|Subject Alternative Name|Policy verification failed|verifying with issuer "[^"]+"/;
 
 /** Runs `gh` with an argv list, never a shell. */
 export function runGh(args, env = process.env) {
@@ -47,12 +53,32 @@ function ghArgs(ref, repo, signer, viaRegistry) {
   ];
 }
 
+// The certificate gh verified for each row must name the signer workflow on main:
+// its subjectAlternativeName is `https://github.com/<signer workflow>@refs/heads/main`
+// (gh 2.106.0 pkg/cmd/attestation/verify: the verificationResult.signature.certificate
+// object, a sigstore-go certificate.Summary; its JSON field is subjectAlternativeName).
+// Checked on every row, so one bad row refuses the read.
+export function certificateRefusal(row, expectedSan) {
+  const got = row?.verificationResult?.signature?.certificate?.subjectAlternativeName;
+  if (typeof got !== 'string' || got === '') {
+    return {
+      ok: false,
+      reason: 'certificate-missing',
+      detail: 'a verified statement carries no certificate SAN',
+    };
+  }
+  if (got !== expectedSan) {
+    return { ok: false, reason: 'san-mismatch', detail: `the certificate names ${got}` };
+  }
+  return null;
+}
+
 /**
  * The statements gh verified, each only if its predicate type, subject digest
  * and predicate all agree with what was asked for. Returns the predicate of the
  * first one that does, or a refusal.
  */
-export function readVerified(stdout, { digest, version, fromVersion }) {
+export function readVerified(stdout, { digest, version, fromVersion, signerWorkflow }) {
   let rows;
   try {
     rows = JSON.parse(stdout);
@@ -61,6 +87,11 @@ export function readVerified(stdout, { digest, version, fromVersion }) {
   }
   if (!Array.isArray(rows) || rows.length === 0) {
     return { ok: false, reason: 'no-verified-statement', detail: 'gh verified no statement' };
+  }
+  const expectedSan = `https://github.com/${signerWorkflow}@refs/heads/main`;
+  for (const row of rows) {
+    const refusal = certificateRefusal(row, expectedSan);
+    if (refusal) return refusal;
   }
   let last = { ok: false, reason: 'no-verified-statement', detail: 'no statement matched' };
   for (const row of rows) {
@@ -110,7 +141,7 @@ export function verifyPromotion(
         detail: got.stderr.slice(-400),
       };
     }
-    const read = readVerified(got.stdout, { digest, version, fromVersion });
+    const read = readVerified(got.stdout, { digest, version, fromVersion, signerWorkflow });
     if (!read.ok) return read;
     predicate = read.predicate;
   }
@@ -122,11 +153,12 @@ export function verifyPromotion(
     if (got.status === 0) {
       return { ok: false, reason: 'control-accepted', detail: 'a wrong identity verified' };
     }
-    if (!IDENTITY_REFUSAL.test(got.stderr)) {
+    // gh 2.106.0 without a TTY prints the identity refusal on stderr only.
+    if (!IDENTITY_REFUSAL.test(`${got.stdout}\n${got.stderr}`)) {
       return {
         ok: false,
         reason: 'control-failed-for-another-reason',
-        detail: got.stderr.slice(-400),
+        detail: `${got.stdout}${got.stderr}`.slice(-400),
       };
     }
   }

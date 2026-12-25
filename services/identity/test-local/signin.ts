@@ -44,15 +44,17 @@ export async function createUser(options: {
   projectId: string;
   roleKey: string;
   projectGrantId?: string;
+  /** The user's email address and login name; a made-up user name and address when absent. */
+  address?: string;
 }): Promise<TestUser> {
-  const name = `u${randomUUID().slice(0, 8)}`;
+  const name = options.address ?? `u${randomUUID().slice(0, 8)}`;
   const password = `Aa1!${randomBytes(12).toString('hex')}`;
   const created = await api(
     '/management/v1/users/human/_import',
     {
       userName: name,
       profile: { firstName: 'TEST', lastName: 'USER' },
-      email: { email: `${name}@proof.test`, isEmailVerified: true },
+      email: { email: options.address ?? `${name}@proof.test`, isEmailVerified: true },
       password,
       passwordChangeRequired: false,
     },
@@ -121,6 +123,8 @@ export async function signIn(options: {
   redirectUri: string;
   projectId: string;
   user: TestUser;
+  /** Finds the user by what they type; by their id when absent. */
+  loginName?: string;
   extraScopes?: readonly string[];
 }): Promise<SignInOutcome> {
   const verifier = randomBytes(32).toString('base64url');
@@ -161,7 +165,10 @@ export async function signIn(options: {
     '/v2/sessions',
     {
       checks: {
-        user: { userId: options.user.userId },
+        user:
+          options.loginName === undefined
+            ? { userId: options.user.userId }
+            : { loginName: options.loginName },
         password: { password: options.user.password },
       },
     },

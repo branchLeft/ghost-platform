@@ -3,8 +3,8 @@ import { bindTenant } from 'ghost-platform-portal-data/tenant';
 import { TENANT_A, TENANT_B } from '../../data/test/helpers.js';
 import {
   createEssentialsRoutes,
-  type KindReader,
   type RouteSet,
+  type TrialReader,
 } from '../src/tenant/essentialsRoutes.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 import { settingsFor, startMock, type RunningMock } from './promotionRig.js';
@@ -13,7 +13,7 @@ import { clearMutants, importSabotaged } from './sourceSabotage.js';
 interface EssentialsModule {
   readonly createEssentialsRoutes: (
     settings: ProvisioningSettings | undefined,
-    reader: KindReader
+    reader: TrialReader
   ) => RouteSet;
 }
 type CreateRoutes = EssentialsModule['createEssentialsRoutes'];
@@ -35,8 +35,10 @@ afterEach(async () => {
   await api.close();
 });
 
-const demo: KindReader = { ownKind: async () => 'DEMO' };
-const real: KindReader = { ownKind: async () => 'REAL' };
+const fromTrial: TrialReader = {
+  ownTrial: async () => '77777777-7777-4777-8777-777777777777',
+};
+const noTrial: TrialReader = { ownTrial: async () => null };
 
 /**
  * Tenant B signs in and its form carries tenant A's id in every field a
@@ -44,7 +46,7 @@ const real: KindReader = { ownKind: async () => 'REAL' };
  */
 async function postAsBNamingA(create: CreateRoutes): Promise<string[]> {
   const before = api.mock.store.listRequests(undefined).length;
-  const routes = create(settingsFor(api.baseUrl), demo);
+  const routes = create(settingsFor(api.baseUrl), fromTrial);
   const act = routes.actions[SEND];
   if (act === undefined) throw new Error('the action is not registered');
   await act(
@@ -80,10 +82,12 @@ describe('sabotage: the tenant comes from the bound scope and from nothing the r
   });
 });
 
-describe('sabotage: the kind check is what keeps a real tenant out of the promotion', () => {
-  async function postAsReal(create: CreateRoutes): Promise<{ made: number; refused: boolean }> {
+describe('sabotage: the trial check is what keeps a tenant with none out of the promotion', () => {
+  async function postWithNoTrial(
+    create: CreateRoutes
+  ): Promise<{ made: number; refused: boolean }> {
     const before = api.mock.store.listRequests(undefined).length;
-    const act = create(settingsFor(api.baseUrl), real).actions[SEND];
+    const act = create(settingsFor(api.baseUrl), noTrial).actions[SEND];
     if (act === undefined) throw new Error('the action is not registered');
     let refused = false;
     try {
@@ -98,17 +102,20 @@ describe('sabotage: the kind check is what keeps a real tenant out of the promot
     return { made: api.mock.store.listRequests(undefined).length - before, refused };
   }
 
-  it('RED: without the check, a real tenant asks to be promoted and the API records it', async () => {
+  it('RED: without the check, a tenant with no trial asks to be promoted and the API records it', async () => {
     const broken = await importSabotaged<EssentialsModule>(
-      'no-kind-check',
-      "!== 'DEMO') throw",
-      "=== 'NO_SUCH_KIND') throw",
+      'no-trial-check',
+      'if (!(await hasTrial(reader, scope))) throw',
+      'if (false) throw',
       FILE
     );
-    expect(await postAsReal(broken.createEssentialsRoutes)).toEqual({ made: 1, refused: false });
+    expect(await postWithNoTrial(broken.createEssentialsRoutes)).toEqual({
+      made: 1,
+      refused: false,
+    });
   });
 
   it('GREEN: the real module refuses it before the API is asked', async () => {
-    expect(await postAsReal(createEssentialsRoutes)).toEqual({ made: 0, refused: true });
+    expect(await postWithNoTrial(createEssentialsRoutes)).toEqual({ made: 0, refused: true });
   });
 });

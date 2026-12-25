@@ -42,6 +42,62 @@ render_demo_site.py --base BASE --site 0=EDGE0.json --site 1=EDGE1.json \
   there is no default. Without one the renderer refuses; it never falls back
   to a per-name certificate, HTTP-01 or `tls internal`.
 
+## The front door (`--front-door`)
+
+The per-slot form above needs one `--site` per trial, so a trial's name would
+have to reach the edge's config. `--front-door` renders one static site for the
+whole demo from a slot list and a policy, and nothing else:
+
+```text
+render_demo_site.py --front-door --base BASE --slots 0,3 --policy EDGE_JSON \
+    (--dns-directive 'dns PROVIDER {file./ABSOLUTE/PATH}' | --tls 'tls internal') [--out FILE]
+```
+
+- **No name in the output.** There is no host matcher and no trial's name, so
+  the text is the same whatever the trial. `--policy` is any edge JSON of the
+  release; only its policy fields are read (gate kind, `requestBodyMaxSize`,
+  the content policy and its mode), and the output does not change with its
+  `displayHostname`.
+- **Slots.** `--slots` is comma-separated. Refused: a missing `--slots`, a slot
+  given twice, and any number outside the slot table, `render_slot_sudoers.SLOT_NAMES`
+  (`0` to `6`, the broker's seven). Only the listed slots' upstream snippets are
+  rendered.
+- **An empty list** (`--slots ""`) is allowed: the front door is then only the
+  refusal. Every trial request gets a 403 from the route itself and the gate is
+  not asked about it; the gate's own paths and the start page still answer. It
+  is the first front door to run, to prove the certificate with nothing behind
+  it. Its sabotage (an empty list falling back to every slot) is in
+  `sabotage_render_demo_site.py`, and `FrontDoorEmptyCaddyTests` runs it on real
+  Caddy.
+- **The routing.** Caddy removes the visitor's slot header (the hyphen and the
+  underscore spelling, so every case and repeat goes) before the gate is asked.
+  `forward_auth` copies the slot header from the gate's 200 only. Each listed slot
+  is one header match. Anything else (no header, a header the gate did not send,
+  a slot not in the list) reaches a final `respond 403`.
+- **The gate down.** `forward_auth` returns the gate's own status (a 401 or a
+  503), or 502 when the gate drops the connection. No slot is proxied.
+- **The gate's own paths and the start page** are answered before the gate, as
+  in the per-slot form. The site has no `abort`: a name the gate does not know is
+  the gate's to answer.
+- **The refusals** after the gate (members import, theme install and upload,
+  Admin API addresses, uploaded active content), the federation refusal, nosniff,
+  noindex, the upload limit and the policy header are the same text as the
+  per-slot form. Both forms render them through `render_policy`,
+  `render_refusals`, `render_gate_own`, `render_federation_refusal` and
+  `render_error_headers`, so they cannot drift apart.
+
+No caller on main uses `--front-door`. `demo1_build` still calls the per-slot
+form (`ansible/roles/demo1_build/tasks/_site_candidates.yml` in shared-infra), so the per-slot form stays until the carry
+moves to `--front-door`.
+
+Proof: `test_render_demo_site.py` holds `FrontDoorTests` (the text and its order),
+`FrontDoorSlotListTests` and `FrontDoorCommandLineTests`, and `FrontDoorCaddyTests`,
+which runs a real Caddy on the host network against a stub gate and stub colours
+in the test process. The Docker classes run in the `repo-tooling-ci` step on the
+Ubuntu runner, as `FederationCaddyTests` does. The sabotages `front door: the
+visitor's own slot header is not removed` (both spellings) are in
+`sabotage_render_demo_site.py`.
+
 ## The TLS source
 
 - **`--dns-directive`, the production source.** One DNS-challenge directive,
@@ -65,9 +121,10 @@ render_demo_site.py --base BASE --site 0=EDGE0.json --site 1=EDGE1.json \
 ## The gates
 
 - **Every path is gated.** There are exactly two handlers: the gate's own
-  paths, `/__gate/login` and the emailed link's `/__gate/enter` (each carries a
+  paths, `/__gate/login`, the emailed link's `/__gate/enter` (each carries a
   body, which `forward_auth` does not forward, and neither can hold a session
-  yet), and a catch-all that opens with `forward_auth`. No path matcher can stand in front
+  yet) and the public font `/__gate/jost.woff2` (a visitor with no passphrase
+  needs it to draw the page), and a catch-all that opens with `forward_auth`. No path matcher can stand in front
   of the catch-all, so `/ghost/` and `/ghost/api/admin/` cannot be exempted
   without adding a handler, which the unit test counts.
 - **Members import refused, export left alone.** A `POST` to the import
@@ -108,6 +165,14 @@ render_demo_site.py --base BASE --site 0=EDGE0.json --site 1=EDGE1.json \
   strict policy's `script-src 'self'` lets an uploaded `.js` run from a post's
   HTML card. See "Why uploaded active content is refused" below. It does not
   depend on the policy mode: it holds while the policy is report-only.
+- **An upload is capped at 10 MiB, on every slot.** Each slot's `request_body`
+  takes the smaller of its descriptor's `requestBodyMaxSize` and `DEMO_BODY_LIMIT`
+  (`10MiB`, the owner's "10 MB" in binary units). A descriptor's smaller limit is
+  kept as written (`5MiB` stays `5MiB`); a larger one, such as the tenant's `64MiB`,
+  is rendered as `10MiB`. Either unit family is compared in bytes, so `10MB` is kept
+  as `10MB`. A value that is not a Caddy size is refused, and so is zero,
+  which Caddy reads as no limit. `AdminRefusalCaddyTests` checks the byte count
+  Caddy itself makes of the unit.
 - **`nosniff` on every response** (`X-Content-Type-Options`, deferred `>`
   form), so an extension the refusal does not list, served as `text/plain`,
   is not sniffed into script. The slot's `header` block does not reach an
@@ -246,3 +311,34 @@ policy blocked the inline attack and ran the uploaded script
   `verdictSource=in-process-fake`; render-core is unchanged.
 - **`--print-upload-guard`** prints just this block so the Chromium proof
   imports the rule instead of copying it.
+
+## Why the Ghost Admin API addresses are a table
+
+`DEMO_ADMIN_REFUSALS` refuses, on every demo, the Admin API addresses that
+either destroy the demo or reach outside it: whole-site export and import
+(`/db`), CSV post, routes and redirects uploads, custom integrations and their
+API keys, webhooks, Ghost fetching an outside address into the site
+(`/db/media/inline`), deleting all content, backups, exports, a test message to
+Slack, and Stripe Connect. Each row is one address with the methods it names;
+a row that names `GET` also refuses `HEAD`, which Ghost answers with the same handler.
+Some listed pairs are not routes Ghost has (for example `PUT /integrations`);
+they are refused as listed, and the test names them so that a Ghost route
+change shows up.
+
+Each row is a matcher pair followed by a 403, after `forward_auth` and before
+the slot's upstream, so a refused request never reaches Ghost. Matching is the
+same as the members and theme refusals: Caddy's case-insensitive whole-path
+`path` glob, with and without a trailing slash, under the plain admin root and
+any version prefix, plus a `path_regexp` over the path as received.
+
+The route fixture `ghost-admin-routes-v6.78.0.txt` holds the Ghost routes at the
+tag the Dockerfile ships. Refresh it from Ghost's admin routes file at the new
+tag when `ARG GHOST_BASE` changes; a new tag is a new file.
+
+Proven on a running Caddy (`AdminRefusalCaddyTests`, in the Docker proofs of
+`repo-tooling-ci.yml`): every row, method, version prefix and trailing slash is
+refused with 403 and never reaches the Ghost stub; the spellings that
+`AdminRefusalCaddyTests.SPELLINGS` names (upper case, doubled slashes, a
+percent-encoded letter, a dot segment) are refused too; and the kept-open and
+ordinary admin addresses reach the stub. The gate and the upstream are stubs
+in the same Caddy config, so the test checks the routing, not Ghost's answer.

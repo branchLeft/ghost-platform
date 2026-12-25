@@ -37,7 +37,7 @@ export interface DbEntryHostOptions {
 const TENANT_NAME = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
 const MAX_TENANT_NAME_LENGTH = 26;
 /** What the program names the database and the account: `ghost_` and the name with hyphens as underscores. */
-const databaseNameOf = (name: string): string => `ghost_${name.replace(/-/g, '_')}`;
+export const databaseNameOf = (name: string): string => `ghost_${name.replace(/-/g, '_')}`;
 
 const REASON = /reason=([a-z][a-z-]{0,40})(?![a-z-])/;
 const reasonOf = (stderr: string): string => REASON.exec(stderr)?.[1] ?? 'unreadable';

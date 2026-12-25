@@ -4,10 +4,33 @@ import type {
   ExistingSmtp,
   ExistingUser,
   InviteText,
+  LoginPolicyFields,
+  Restrictions,
   ZitadelClient,
 } from '../src/client.js';
 import type { SmtpConfig } from '../src/config.js';
 import type { DesiredApplication } from '../src/desired.js';
+
+/** A stand-in for Zitadel's default login policy, with every field present. */
+export const DEFAULT_LOGIN_POLICY: LoginPolicyFields = {
+  allowUsernamePassword: true,
+  allowRegister: true,
+  allowExternalIdp: true,
+  forceMfa: false,
+  passwordlessType: 'PASSWORDLESS_TYPE_NOT_ALLOWED',
+  hidePasswordReset: false,
+  ignoreUnknownUsernames: false,
+  defaultRedirectUri: '',
+  passwordCheckLifetime: '864000s',
+  externalLoginCheckLifetime: '864000s',
+  mfaInitSkipLifetime: '2592000s',
+  secondFactorCheckLifetime: '64800s',
+  multiFactorCheckLifetime: '43200s',
+  allowDomainDiscovery: false,
+  disableLoginWithEmail: false,
+  disableLoginWithPhone: false,
+  forceMfaLocalOnly: false,
+};
 
 /** An in-memory stand-in with the one behaviour the reconciler depends on:
  * the same name resolves to the same record, and a write is counted. */
@@ -20,6 +43,12 @@ export class FakeZitadel implements ZitadelClient {
   smtp = new Map<string, ExistingSmtp & { password: string }>();
   users = new Map<string, ExistingUser>();
   writes = 0;
+  /** The names of the writes made, in order. */
+  events: string[] = [];
+  /** A write with this name is refused, as an instance that rejects it would. */
+  failWrite: string | null = null;
+  loginPolicy: LoginPolicyFields = { ...DEFAULT_LOGIN_POLICY };
+  restrictions: Restrictions = { disallowPublicOrgRegistration: false };
   private counter = 0;
 
   private next(prefix: string): string {
@@ -33,6 +62,7 @@ export class FakeZitadel implements ZitadelClient {
   }
   async createOrg(name: string, id: string = this.next('org')) {
     this.writes += 1;
+    this.events.push('createOrg');
     this.orgs.set(name, id);
     return { id };
   }
@@ -133,6 +163,24 @@ export class FakeZitadel implements ZitadelClient {
   async deleteSmtp(id: string) {
     this.writes += 1;
     this.smtp.delete(id);
+  }
+  async getLoginPolicy() {
+    return { ...this.loginPolicy };
+  }
+  async setLoginPolicy(policy: LoginPolicyFields) {
+    this.writes += 1;
+    this.events.push('setLoginPolicy');
+    if (this.failWrite === 'setLoginPolicy') throw new Error('refused');
+    this.loginPolicy = { ...policy };
+  }
+  async getRestrictions() {
+    return { ...this.restrictions };
+  }
+  async setRestrictions(restrictions: Restrictions) {
+    this.writes += 1;
+    this.events.push('setRestrictions');
+    if (this.failWrite === 'setRestrictions') throw new Error('refused');
+    this.restrictions = { ...restrictions };
   }
 }
 

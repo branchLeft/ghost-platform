@@ -25,6 +25,8 @@ export interface FakeRelay {
   behaviour: RelayBehaviour;
   /** Messages the relay accepted, parsed. */
   accepted: ParsedMail[];
+  /** The RCPT TO addresses of each accepted message, in the same order. */
+  recipients: string[][];
   /** Every login the relay saw, accepted or not. */
   logins: Array<{ user: string; pass: string }>;
   close(): Promise<void>;
@@ -52,6 +54,7 @@ export function startFakeSweegoRelay(user: string, pass: string): Promise<FakeRe
     port: 0,
     behaviour: {},
     accepted: [],
+    recipients: [],
     logins: [],
     close: () => Promise.resolve(),
   };
@@ -104,6 +107,7 @@ export function startFakeSweegoRelay(user: string, pass: string): Promise<FakeRe
         simpleParser(Buffer.concat(chunks))
           .then((parsed) => {
             relay.accepted.push(parsed);
+            relay.recipients.push(session.envelope.rcptTo.map((r) => r.address));
             callback();
           })
           .catch((err: Error) => callback(err));

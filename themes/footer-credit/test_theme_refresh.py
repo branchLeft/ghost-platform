@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -21,6 +23,8 @@ ROOT = HERE.parent.parent
 WRAPPER = ROOT / "docker-entrypoint.branchleft.sh"
 PARTIAL = Path("partials") / "platform-footer-credit.hbs"
 CREDIT = '<span class="platform-footer-credit">PLATFORM</span>'
+# The credit partial the image shipped before the "Published on" wording.
+OLD_CREDIT = '<span class="platform-footer-credit">Powered by PublicPress. Published with Ghost.</span>'
 GHOST_BOOT = ["node", "current/index.js"]
 # Storage guard settings that pass the wrapper's checks without a real S3 setup.
 STORAGE_OK = {
@@ -109,16 +113,32 @@ class ThemeRefreshTest(unittest.TestCase):
         for rel, text in PRISTINE_OLDER.items():
             write(self.site / "older" / rel, text)
 
-    def run_wrapper(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+    def run_wrapper(
+        self, args: list[str], timeout: float = 20.0
+    ) -> subprocess.CompletedProcess[str]:
         env = {
             "PATH": f"{self.bin}{os.pathsep}/usr/bin{os.pathsep}/bin",
             "GHOST_INSTALL": str(self.install),
             "GHOST_CONTENT": str(self.content),
             **STORAGE_OK,
         }
-        return subprocess.run(
-            ["sh", str(WRAPPER), *args], env=env, capture_output=True, text=True, check=False
+        # Its own process group, so a hung hash child is killed with the wrapper and
+        # never outlives the test (a FIFO or /dev/zero read blocks forever).
+        proc = subprocess.Popen(
+            ["sh", str(WRAPPER), *args],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
         )
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            self.fail(f"the wrapper did not return within {timeout}s")
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
     def assert_no_staged_copies(self) -> None:
         self.assertEqual(list(self.site.glob(".older.refresh-*")), [])
@@ -151,6 +171,33 @@ class ThemeRefreshTest(unittest.TestCase):
                          FONTS_OLDER["assets/platform-fonts/fonts.css"])
         self.assert_no_staged_copies()
 
+    def test_copy_with_an_older_footer_wording_is_replaced(self) -> None:
+        # A shipped image installed "older" with the previous footer wording: its
+        # partial is not the image's own, so the refresh replaces it like an absent one.
+        shipped = {**PRISTINE_OLDER, PARTIAL.as_posix(): OLD_CREDIT}
+        self.write_shipped("older", shipped)
+        for rel, text in shipped.items():
+            write(self.site / "older" / rel, text)
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.site / "older" / "default.hbs").read_text(), "image footer\n")
+        self.assertEqual((self.site / "older" / PARTIAL).read_text(), CREDIT)
+        kept = list((self.content / "theme-backup-pre-footer-credit").glob("older.*"))
+        self.assertEqual(len(kept), 1, "the replaced copy is moved aside, not deleted")
+        self.assertEqual((kept[0] / PARTIAL).read_text(), OLD_CREDIT)
+        self.assert_no_staged_copies()
+
+    def test_older_footer_wording_that_is_not_shipped_is_left_alone(self) -> None:
+        # The same old partial, but the tenant changed the copy: it matches no shipped tree.
+        write(self.site / "older" / "default.hbs", "tenant's own footer\n")
+        write(self.site / "older" / "package.json", PRISTINE_OLDER["package.json"])
+        write(self.site / "older" / PARTIAL, OLD_CREDIT)
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.site / "older" / PARTIAL).read_text(), OLD_CREDIT)
+        self.assertEqual((self.site / "older" / "default.hbs").read_text(), "tenant's own footer\n")
+        self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
+
     def test_modified_bundled_theme_is_left_untouched(self) -> None:
         self.site_older_pristine()
         write(self.site / "older" / "default.hbs", "tenant's own footer\n")
@@ -159,7 +206,29 @@ class ThemeRefreshTest(unittest.TestCase):
         self.assertEqual((self.site / "older" / "default.hbs").read_text(), "tenant's own footer\n")
         self.assertFalse((self.site / "older" / PARTIAL).exists())
         self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
-        self.assertIn("left bundled theme older untouched", result.stderr)
+        # Every start runs this; a customised copy is left with no line at all.
+        self.assertEqual(result.stderr, "")
+
+    def test_partial_that_is_a_symlink_to_a_fifo_or_device_never_blocks(self) -> None:
+        # A symlink whose target blocks a read (a FIFO, or an endless device) must
+        # return promptly and leave the theme alone, not stall the start.
+        fifo = self.tmp / "fifo"
+        os.mkfifo(fifo)
+        for target in (fifo, Path("/dev/zero")):
+            with self.subTest(target=str(target)):
+                self.site_older_pristine()
+                partial = self.site / "older" / PARTIAL
+                partial.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(target, partial)
+                result = self.run_wrapper(GHOST_BOOT, timeout=10.0)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("UPSTREAM", result.stdout)
+                self.assertTrue(partial.is_symlink())
+                self.assertEqual((self.site / "older" / "default.hbs").read_text(), "pristine footer\n")
+                self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
+                self.assert_no_staged_copies()
+                partial.unlink()
+                shutil.rmtree(self.site / "older")
 
     def test_failed_copy_leaves_the_old_theme_live(self) -> None:
         self.site_older_pristine()
@@ -228,6 +297,44 @@ class ThemeRefreshTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FATAL:", result.stderr)
         self.assertEqual((self.site / "older" / "default.hbs").read_text(), "pristine footer\n")
+
+
+# The installed tree of each bundled theme that carries the previous footer wording
+# ("Powered by PublicPress. Published with Ghost."), as the image installed it from
+# e9f16425 until this change. Taken from the generator's output at the PR's base.
+PREVIOUS_WORDING_TREES = {
+    "bulletin": "8b93bdd8e70d74026c2b59c6c376eb17501de1582a5d5ae3565cc0ef2955d035",
+    "digest": "2e22a6efd3a1c7bd1b0e23fd7465f8d4500658a9f14ad5878aa7bb1a355a13a7",
+    "edition": "4ece5afd21fb1a1e08c670e19935de03b67c1e2f10d51faa191762bbf7a6ffba",
+    "episode": "030c9ccaf62c18f24303a9e0b081f3687ce3ba8a082245c8472ae2b6fb25bd5b",
+    "headline": "c9cfe5d0cdb74e11109e6f40afced9f5366adeb2a363194b0b28d53b92f5c5c2",
+    "journal": "907cc2f5436945ef2b4993e0360a66499a65302a442d6d7b43c9c925bae75822",
+    "london": "cacbfd7d7fa30caf0e2cb79779c927f1df6d3cc6503fd4a5e86d5d4b865bdfd0",
+    "ruby": "6b65f75ea17caf036310f23465473591cd5940e7fabeb2554de665c922d4f5cb",
+    "solo": "82ea2f936991e7e73ed48025dda21fb4e3ef0a977420e6e0c14314f38c099217",
+    "starter": "376c8ffb6c6805423a7383e5cca96a4a00f8817969d76615de754e99775ab3ab",
+}
+
+
+class RealShippedList(unittest.TestCase):
+    """The committed themes/shipped-trees.txt, not a list the test writes itself."""
+
+    def test_previous_wording_trees_are_listed(self) -> None:
+        listed = set()
+        for line in (ROOT / "themes" / "shipped-trees.txt").read_text().splitlines():
+            name, _, digest = line.partition(" ")
+            listed.add((name, digest))
+        missing = sorted(
+            f"{name} {digest}"
+            for name, digest in PREVIOUS_WORDING_TREES.items()
+            if (name, digest) not in listed
+        )
+        self.assertEqual(
+            missing,
+            [],
+            "themes/shipped-trees.txt lacks the trees that carry the previous footer "
+            "wording, so a site holding them would never be refreshed",
+        )
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@
   },
   "images": ["ghost-tenant"],
   "required_gates": [
-    "overlay-check",
+    "core-untouched",
     "smoke",
     "storage",
     "theme-scan",

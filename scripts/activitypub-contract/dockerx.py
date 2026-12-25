@@ -63,9 +63,55 @@ def wait_until(
         time.sleep(every)
 
 
+# The lab's public network takes a subnet that upstream's address check counts
+# as public: fedify's isValidPublicIPv4Address refuses only the prefixes in
+# nonPublicIPv4Prefixes, and of 100.x.x.x that list has only 100.64.0.0/10.
+# Production fetches a site only at a public address, so the lab's site name
+# must resolve to one too. The subnet lives on this machine's Docker bridge
+# and these containers use it alone: it hides that range from them, and no
+# traffic leaves the machine. Each run takes the first candidate Docker has
+# free, so two runs on one machine do not collide.
+PUBLIC_SUBNETS = (
+    "100.0.100.0/24",
+    "100.0.101.0/24",
+    "100.0.102.0/24",
+    "100.0.103.0/24",
+)
+
+# A private network the service and the edge also join, for the lookup of a
+# name that resolves to a private address. The name exists only there.
+PRIVATE_SUBNETS = (
+    "10.231.100.0/24",
+    "10.231.101.0/24",
+    "10.231.102.0/24",
+    "10.231.103.0/24",
+)
+
+
+def create_network(name: str, subnets: Sequence[str]) -> None:
+    """Create a labelled network on the first candidate subnet Docker has free."""
+    for subnet in subnets:
+        try:
+            docker(
+                "network",
+                "create",
+                "--label",
+                f"{LABEL_KEY}={LABEL_VALUE}",
+                "--subnet",
+                subnet,
+                name,
+            )
+        except DockerError as error:
+            if "overlap" not in str(error).lower():
+                raise
+        else:
+            return
+    raise DockerError(f"no free subnet for {name} among {', '.join(subnets)}")
+
+
 @dataclass
 class Lab:
-    """One throwaway network and the containers started on it."""
+    """One throwaway network pair and the containers started on it."""
 
     run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     containers: list[str] = field(default_factory=list)
@@ -74,12 +120,29 @@ class Lab:
     def network(self) -> str:
         return f"apc-{self.run_id}"
 
+    @property
+    def private_network(self) -> str:
+        return f"apc-{self.run_id}-private"
+
     def __enter__(self) -> Self:
-        docker("network", "create", "--label", f"{LABEL_KEY}={LABEL_VALUE}", self.network)
+        create_network(self.network, PUBLIC_SUBNETS)
+        try:
+            create_network(self.private_network, PRIVATE_SUBNETS)
+        except DockerError:
+            # __exit__ does not run when __enter__ raises, so the first network goes here.
+            self.cleanup()
+            raise
         return self
 
     def __exit__(self, *_exc: object) -> None:
         self.cleanup()
+
+    def join_private(self, name: str, alias: str | None = None) -> None:
+        """Attach a running container to the private network, optionally under an alias."""
+        argv = ["network", "connect"]
+        if alias is not None:
+            argv += ["--alias", alias]
+        docker(*argv, self.private_network, name)
 
     def name(self, role: str) -> str:
         return f"apc-{self.run_id}-{role}"
@@ -89,6 +152,7 @@ class Lab:
             docker("rm", "-f", "-v", name, check=False)
         self.containers.clear()
         docker("network", "rm", self.network, check=False)
+        docker("network", "rm", self.private_network, check=False)
 
     def start(
         self,

@@ -48,7 +48,12 @@ describe('createTunnelBroker', () => {
   it('freezes a running slot and says the evidence is detached', async () => {
     const { tunnel } = await started();
     await tunnel.reconcile(SLOT, descriptorForSlot(SLOT));
-    expect(await tunnel.freeze(SLOT)).toBe('detached');
+    const answer = await tunnel.freeze(SLOT);
+    expect(answer.reply).toBe('detached');
+    // The receipt names this slot's entry and a digest, and nothing else.
+    expect(answer).toMatchObject({
+      receipt: { entry: expect.stringMatching(new RegExp(`^${SLOT}-\\d+$`)) },
+    });
     // The slot is held, not reset: the reset is a separate, later call.
     expect(await tunnel.status(SLOT)).toMatchObject({ phase: 'error' });
     expect(await tunnel.reset(SLOT)).toBe('free');
@@ -56,7 +61,7 @@ describe('createTunnelBroker', () => {
 
   it('says a slot that is free has nothing to freeze', async () => {
     const { tunnel } = await started();
-    expect(await tunnel.freeze(SLOT)).toBe('nothing-to-freeze');
+    expect((await tunnel.freeze(SLOT)).reply).toBe('nothing-to-freeze');
   });
 
   it('a request signed with a key the broker does not know is refused, with no body read into the reply', async () => {
@@ -71,7 +76,7 @@ describe('createTunnelBroker', () => {
       status: 401,
     });
     expect(await stranger.reset(SLOT)).toBe('refused');
-    expect(await stranger.freeze(SLOT)).toBe('refused');
+    expect((await stranger.freeze(SLOT)).reply).toBe('refused');
   });
 
   it('a stale timestamp is refused by the replay window', async () => {

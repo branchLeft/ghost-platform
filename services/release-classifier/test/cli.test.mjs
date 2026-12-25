@@ -67,7 +67,7 @@ test('every entry the runner would load that is not a regular .js file is refuse
     '.cjs file': { 'x.cjs': DROPS },
     '.txt file': { 'x.txt': DROPS },
     'extensionless file': { x: DROPS },
-    '.ts file': { 'x.ts': DROPS },
+    '.mts file': { 'x.mts': DROPS },
     '.JS file': { 'x.JS': DROPS },
     'directory with an index': { x: { 'index.js': DROPS } },
     'empty directory': { x: {} },
@@ -80,6 +80,30 @@ test('every entry the runner would load that is not a regular .js file is refuse
     assert.match(r.err, /release-classifier: entry the runner would load/, label);
     assert.equal(r.out, '', `${label}: nothing classified`);
   }
+});
+
+test('a .ts migration is read, with its kind, and a next folder with no migration is skipped', () => {
+  const dir = tree({
+    '6.70': {
+      'a.js': REVERSIBLE,
+      'b.ts':
+        "import { addSetting } from '../../utils';\nexport default addSetting({ key: 'b', value: null, type: 'string', group: 'core' });\n",
+    },
+    next: { '.gitkeep': '' },
+  });
+  const read = readTree(dir);
+  assert.deepEqual(read.folders, ['6.70']);
+  assert.deepEqual(read.migrations.map((m) => [m.path, m.kind]).sort(), [
+    ['6.70/a.js', 'js'],
+    ['6.70/b.ts', 'ts'],
+  ]);
+  assert.equal(cli(dir).code, 0);
+});
+
+test('a next folder that holds a migration is refused', () => {
+  const dir = tree({ '6.70': { 'a.js': REVERSIBLE }, next: { 'x.js': DROPS } });
+  assert.throws(() => readTree(dir), /unexpected entry/);
+  assert.equal(cli(dir).code, 1);
 });
 
 test('a symbolic link named like a migration is refused', () => {

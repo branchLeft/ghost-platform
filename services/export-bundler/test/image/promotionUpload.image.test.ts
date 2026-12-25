@@ -115,9 +115,12 @@ describe('a demo media, uploaded through a tenant Ghost', { timeout: 900_000 }, 
   });
 
   it('every referenced file answers at its address; a second run uploads nothing', async () => {
+    // The files store takes the referenced PDF, which only the professional
+    // tier stores (image-kind.md); the images still go through the check.
     const { container, admin } = await freshGhost('owner-clean@example.test', {
       storage__images__verdictSource: 'in-process-fake',
       storage__files__verdictSource: 'in-process-fake',
+      storage__files__tier: 'professional',
     });
     const answersAt = async (url: string): Promise<boolean> =>
       (await container.request('GET', new URL(url).pathname)).status === 200;
@@ -168,6 +171,8 @@ describe('a demo media, uploaded through a tenant Ghost', { timeout: 900_000 }, 
       storage__images__verdictSource: 'in-process-fake',
       storage__images__refuse: refuse,
       storage__files__verdictSource: 'in-process-fake',
+      // The run uploads the PDF before it reaches the refused image.
+      storage__files__tier: 'professional',
     });
     const answersAt = async (url: string): Promise<boolean> =>
       (await container.request('GET', new URL(url).pathname)).status === 200;

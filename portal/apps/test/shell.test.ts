@@ -69,6 +69,47 @@ describe('the shell when its application misbehaves', () => {
     expect(browser.cookie('portal_session')).toBeUndefined();
   });
 
+  it('asks again at each request when told to: gone ends the session, unknown refuses, changed is used', async () => {
+    let answer: () => Promise<string | null> = async () => 'first';
+    const strict = await serve((origin) =>
+      createShell<string>({
+        issuer: ISSUER,
+        clientId: CLIENT_PORTAL,
+        projectId: PROJECT_ID,
+        redirectUri: `${origin}${CALLBACK_PATH}`,
+        publicOrigin: origin,
+        cookiePrefix: 'portal',
+        verifier: { verify: async () => ({ ok: true, orgId: 'org-x', subject: 'user-1' }) },
+        secureCookies: false,
+        title: 'T',
+        nav: [],
+        signOutLabel: 'OUT',
+        clock: () => NOW,
+        fetch: issuer.fetch,
+        bind: () => answer(),
+        rebindEachRequest: true,
+        landing: async (bound) => `<p>${bound}</p>`,
+      })
+    );
+    try {
+      const browser = new Browser(strict.origin);
+      await browser.finish(issuer.issue(token()));
+      expect((await browser.request('/')).body).toContain('first');
+      answer = async () => 'second';
+      expect((await browser.request('/')).body).toContain('second');
+      answer = () => Promise.reject(new Error('secret detail'));
+      const unknown = await browser.request('/');
+      expect([unknown.status, unknown.body]).toEqual([503, 'UNAVAILABLE']);
+      answer = async () => null;
+      expect((await browser.request('/')).location).toBe('/login');
+      // The session is gone, not paused: it does not come back with the answer.
+      answer = async () => 'first';
+      expect((await browser.request('/')).location).toBe('/login');
+    } finally {
+      await strict.close();
+    }
+  });
+
   it('answers a failing landing with a fixed error', async () => {
     bind = async () => 'bound';
     landing = () => Promise.reject(new Error('secret detail'));

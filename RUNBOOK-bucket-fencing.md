@@ -167,10 +167,7 @@ bucket."*
 remaining recovery material is db1's local binlogs, which are retained for 7
 days. Do not rebuild, resize or destroy db1.
 
-**While a lockout on `branchleft-tenant-pulumi-state` lasts,** do not run
-the retired `provision-tenant.yml` is gone, so do not run `pulumi up` on any tenant stack: both
-write to the checkpoint that is unreachable, and a write that half-succeeds is
-worse than a blocked one.
+**While a lockout on `branchleft-tenant-pulumi-state` lasts,** do not run `pulumi up` on any tenant stack: both write to the checkpoint that is unreachable, and a write that half-succeeds is worse than a blocked one.
 
 Six things reduce the chance of ever getting here. The first two are the only
 ones that test the live engine rather than a model of it, which is why they run

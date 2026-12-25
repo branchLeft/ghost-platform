@@ -10,7 +10,13 @@ const path = require('node:path');
 // both together or a rule quietly stops matching.
 const METRIC_PREFIX = 'scanning_storage_';
 
-const REFUSAL_REASONS = Object.freeze(['unconfigured', 'verdict', 'sealed', 'video-audio']);
+const REFUSAL_REASONS = Object.freeze([
+  'unconfigured',
+  'verdict',
+  'sealed',
+  'video-audio',
+  'not-image',
+]);
 const CLASSIFICATIONS = Object.freeze([
   'csam',
   'harmful-abusive-material',
@@ -63,6 +69,11 @@ class ScannerMetrics {
     this.latencyBuckets = LATENCY_BUCKETS_SECONDS.map(() => 0);
     this.latencyCount = 0;
     this.latencySum = 0;
+    // Unix seconds. Set while a tier-two reporting clock runs, null otherwise.
+    this.reportingClockStartedAt = null;
+    this.reportingClockStoppedAt = null;
+    // Returns { items, skipped } from the lasting records; read on every render.
+    this.sealedItemsSource = null;
   }
 
   recordRefusal(reason) {
@@ -75,6 +86,31 @@ class ScannerMetrics {
   recordMatch(tier) {
     this.#safely(() => {
       if (this.matches.has(tier)) this.matches.set(tier, this.matches.get(tier) + 1);
+      // A tier-two match is a seal, and the seal starts the reporting clock.
+      // The first seal sets the start; a later one does not move it.
+      if (tier === 'two' && this.reportingClockStartedAt === null) {
+        this.reportingClockStartedAt = Math.floor(this.now() / 1000);
+      }
+    });
+  }
+
+  // A recorded report stops the reporting clock: the started series is
+  // withdrawn (the alert reads only that series, and time() minus an absent
+  // series is no result), and the stopped series records when it stopped.
+  recordReportMade() {
+    this.#safely(() => {
+      if (this.reportingClockStartedAt === null) return;
+      this.reportingClockStoppedAt = Math.floor(this.now() / 1000);
+      this.reportingClockStartedAt = null;
+    });
+  }
+
+  // Registers `fn()`, which returns `{ items: [{ item, sealedAt }], skipped }`
+  // from the lasting records. render() calls it each time, so nothing about
+  // sealed items is held here: two processes over one directory agree.
+  setSealedItemsSource(fn) {
+    this.#safely(() => {
+      this.sealedItemsSource = typeof fn === 'function' ? fn : null;
     });
   }
 
@@ -129,6 +165,33 @@ class ScannerMetrics {
     }
   }
 
+  // Null when no source is set. Otherwise { failed, items, unreadable }: items
+  // are the usable `{ item, seconds }` entries; unreadable counts the source's
+  // skipped records plus its entries that are not usable. A throwing source
+  // gives failed: true, which writes no item lines and an unreadable count of 1.
+  #sealedReading() {
+    if (this.sealedItemsSource === null) return null;
+    try {
+      const reading = this.sealedItemsSource();
+      const entries = Array.isArray(reading?.items) ? reading.items : [];
+      let unreadable = Number(reading?.skipped) || 0;
+      const items = [];
+      for (const entry of entries) {
+        const item = entry?.item;
+        const sealedAt = entry?.sealedAt;
+        const ms = typeof sealedAt === 'number' ? sealedAt : Date.parse(sealedAt);
+        if (Number.isSafeInteger(item) && item > 0 && Number.isFinite(ms) && ms >= 0) {
+          items.push({ item, seconds: Math.floor(ms / 1000) });
+        } else {
+          unreadable += 1;
+        }
+      }
+      return { failed: false, items, unreadable };
+    } catch {
+      return { failed: true, items: [], unreadable: 1 };
+    }
+  }
+
   #heldTotals() {
     let count = 0;
     let stuck = 0;
@@ -155,6 +218,7 @@ class ScannerMetrics {
   render() {
     const nowMs = this.now();
     const held = this.#heldTotals();
+    const sealed = this.#sealedReading();
     const ageSeconds =
       held.oldestSinceMs === null ? 0 : Math.max(0, (nowMs - held.oldestSinceMs) / 1000);
     const tenant = ['tenant', this.tenant];
@@ -182,6 +246,54 @@ class ScannerMetrics {
     family('matches_total', 'counter', 'Matches acted on, by tier (policy.md).');
     for (const [tier, value] of this.matches) {
       lines.push(`${METRIC_PREFIX}matches_total${labels(['tier', tier])} ${value}`);
+    }
+
+    // Present only while a clock runs: the alert on this series must not read
+    // an unstarted clock as a value of zero.
+    family(
+      'reporting_clock_started_timestamp_seconds',
+      'gauge',
+      'Unix time a tier-two reporting clock started; absent when no clock is running.'
+    );
+    if (this.reportingClockStartedAt !== null) {
+      lines.push(
+        `${METRIC_PREFIX}reporting_clock_started_timestamp_seconds${labels()} ${this.reportingClockStartedAt}`
+      );
+    }
+
+    family(
+      'reporting_clock_stopped_timestamp_seconds',
+      'gauge',
+      'Unix time the last reporting clock was stopped by a recorded report; absent until one is.'
+    );
+    if (this.reportingClockStoppedAt !== null) {
+      lines.push(
+        `${METRIC_PREFIX}reporting_clock_stopped_timestamp_seconds${labels()} ${this.reportingClockStoppedAt}`
+      );
+    }
+
+    family(
+      'tier_two_sealed_timestamp_seconds',
+      'gauge',
+      'Unix time a tier-two item was sealed; one series per sealed item, read from the lasting records.'
+    );
+    if (sealed !== null && !sealed.failed) {
+      for (const { item, seconds } of [...sealed.items].sort((a, b) => a.item - b.item)) {
+        lines.push(
+          `${METRIC_PREFIX}tier_two_sealed_timestamp_seconds${labels(['item', String(item)])} ${seconds}`
+        );
+      }
+    }
+
+    family(
+      'tier_two_sealed_unreadable_records',
+      'gauge',
+      'Refusal records the adapter could not read when it last listed them; above zero means the sealed series may be incomplete.'
+    );
+    if (sealed !== null) {
+      lines.push(
+        `${METRIC_PREFIX}tier_two_sealed_unreadable_records${labels()} ${sealed.unreadable}`
+      );
     }
 
     family(

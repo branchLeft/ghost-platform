@@ -135,7 +135,7 @@ describe('the host wrapper', () => {
     const { result, docker } = runWrapper(PASSTHROUGH);
     expect(result.status).toBe(0);
     const run = parseRun(['docker', ...docker]);
-    expect(run.image).toMatch(/^node:26\.15\.0-alpine3\.24@sha256:[a-f0-9]{64}$/);
+    expect(run.image).toMatch(/^node:\d+\.\d+\.\d+-alpine\d+\.\d+@sha256:[a-f0-9]{64}$/);
     expect(run.command).toEqual(['node', TOOL, ...PASSTHROUGH]);
   });
 

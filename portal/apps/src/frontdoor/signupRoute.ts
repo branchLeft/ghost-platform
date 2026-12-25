@@ -1,19 +1,26 @@
 import {
   InvalidSignupError,
+  InvalidSiteWordsError,
   InvalidTenantNameError,
+  PUBLICATION_NAME_MAX,
   SignupAlreadyOpenError,
   SignupCapacityError,
+  SignupErasureOwedError,
+  TAGLINE_MAX,
   TenantNameLookalikeError,
   TenantNameReservedError,
   TenantNameTakenError,
   type SignupOutcome,
+  type SiteWordsInput,
 } from 'ghost-platform-portal-data/prospect';
+import { SIGNED_OUT_LINKS } from './accountPage.js';
 
 /**
  * The front door's sign-up route: `GET /signup` shows the form and `POST /signup`
  * records the signed-in visitor's sign-up and reserves the site name they chose.
- * The one thing a visitor sends is the name. The subject comes from the session,
- * and the port takes those two values and nothing else, so no field of the form
+ * A visitor sends three things: that name, the publication's own name, and a
+ * tagline if they want one. The subject comes from the session, and the port
+ * takes those values and nothing else, so no field of the form
  * can set a place, a tier, a limit or an identity organisation: any other field a
  * request carries is not read. A name that is taken, reserved, or too like one
  * that is held is answered with the same page, so the page tells a visitor
@@ -24,7 +31,7 @@ import {
  */
 export interface SignupPorts {
   /** Records the sign-up under the session's subject; the data layer holds every rule. */
-  signUp(verifiedSubject: string, name: string): Promise<SignupOutcome>;
+  signUp(verifiedSubject: string, name: string, site: SiteWordsInput): Promise<SignupOutcome>;
 }
 
 export interface SignupRequest {
@@ -33,7 +40,7 @@ export interface SignupRequest {
   readonly verifiedSubject: string | undefined;
   /** The address the identity service verified; undefined when nobody is signed in. */
   readonly verifiedAddress: string | undefined;
-  /** The posted form fields, for a POST. Only `name` is read. */
+  /** The posted form fields, for a POST. Only the form's own three are read. */
   readonly fields: Readonly<Record<string, string | undefined>>;
 }
 
@@ -47,18 +54,30 @@ export interface SignupDeps {
   readonly ports: SignupPorts;
 }
 
-/** The form's one field. */
+/** The form's fields: the site name, the publication's name, and the optional tagline. */
 export const SIGNUP_NAME_FIELD = 'name';
+export const SIGNUP_PUBLICATION_NAME_FIELD = 'publicationName';
+export const SIGNUP_TAGLINE_FIELD = 'tagline';
 
-const SIGN_IN_REQUIRED = '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>';
+const SIGN_IN_REQUIRED =
+  '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>' + SIGNED_OUT_LINKS;
 const FORM =
   '<h1>SIGNUP_HEADING</h1><p>SIGNUP_BODY</p>' +
   `<form method="post" action="/signup"><label>SIGNUP_NAME_LABEL ` +
   `<input type="text" name="${SIGNUP_NAME_FIELD}" maxlength="64" required></label>` +
+  '<label>SIGNUP_PUBLICATION_NAME_LABEL ' +
+  `<input type="text" name="${SIGNUP_PUBLICATION_NAME_FIELD}" ` +
+  `maxlength="${String(PUBLICATION_NAME_MAX)}" required></label>` +
+  '<label>SIGNUP_TAGLINE_LABEL ' +
+  `<input type="text" name="${SIGNUP_TAGLINE_FIELD}" maxlength="${String(TAGLINE_MAX)}">` +
+  '</label>' +
   '<button type="submit">SIGNUP_SUBMIT</button></form>';
 const NAME_INVALID = '<p>SIGNUP_NAME_INVALID</p>' + FORM;
+const PUBLICATION_NAME_INVALID = '<p>SIGNUP_PUBLICATION_NAME_INVALID</p>' + FORM;
+const TAGLINE_INVALID = '<p>SIGNUP_TAGLINE_INVALID</p>' + FORM;
 const NAME_UNAVAILABLE = '<p>SIGNUP_NAME_UNAVAILABLE</p>' + FORM;
 const ALREADY_OPEN = '<h1>SIGNUP_OPEN_HEADING</h1><p>SIGNUP_OPEN_BODY</p>';
+const ERASURE_OWED = '<h1>SIGNUP_ERASURE_OWED_HEADING</h1><p>SIGNUP_ERASURE_OWED_BODY</p>';
 const BUSY = '<h1>SIGNUP_BUSY_HEADING</h1><p>SIGNUP_BUSY_BODY</p>';
 const RECEIVED = '<h1>SIGNUP_RECEIVED_HEADING</h1><p>SIGNUP_RECEIVED_BODY</p>';
 
@@ -75,10 +94,19 @@ export async function handleSignup(
 
   const name = request.fields[SIGNUP_NAME_FIELD];
   if (typeof name !== 'string' || name === '') return { status: 422, body: NAME_INVALID };
+  // A missing publication name goes on as empty, which the data layer refuses.
+  const site: SiteWordsInput = {
+    publicationName: request.fields[SIGNUP_PUBLICATION_NAME_FIELD] ?? '',
+    tagline: request.fields[SIGNUP_TAGLINE_FIELD],
+  };
   try {
-    await deps.ports.signUp(verifiedSubject, name);
+    await deps.ports.signUp(verifiedSubject, name, site);
   } catch (error) {
     if (error instanceof InvalidTenantNameError) return { status: 422, body: NAME_INVALID };
+    if (error instanceof InvalidSiteWordsError) {
+      const body = error.field === 'tagline' ? TAGLINE_INVALID : PUBLICATION_NAME_INVALID;
+      return { status: 422, body };
+    }
     if (
       error instanceof TenantNameTakenError ||
       error instanceof TenantNameReservedError ||
@@ -87,6 +115,8 @@ export async function handleSignup(
       return { status: 409, body: NAME_UNAVAILABLE };
     }
     if (error instanceof SignupAlreadyOpenError) return { status: 409, body: ALREADY_OPEN };
+    // They asked for their records to be erased and that is not finished: no new sign-up until then.
+    if (error instanceof SignupErasureOwedError) return { status: 409, body: ERASURE_OWED };
     // The register is full of waiting sign-ups: not the visitor's fault, and not a name to try again.
     if (error instanceof SignupCapacityError) return { status: 503, body: BUSY };
     // An identity the data layer cannot use is a fault in the session, not the visitor's form.

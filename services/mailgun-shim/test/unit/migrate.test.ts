@@ -2,10 +2,43 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
-import { getTableConfig, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+  getTableConfig,
+  index,
+  integer,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { failureReason, MIGRATIONS_FOLDER, migrateStore } from '../../src/migrate.js';
 import * as schema from '../../src/schema.js';
+
+// events as every release before migration 6 wrote it: no queue_id, no recipient index.
+const eventsBeforeQueueId = sqliteTable(
+  'events',
+  {
+    seq: integer('seq').primaryKey({ autoIncrement: true }),
+    id: text('id').notNull(),
+    domain: text('domain').notNull(),
+    type: text('type').notNull(),
+    severity: text('severity'),
+    recipient: text('recipient').notNull(),
+    emailId: text('email_id'),
+    providerMessageId: text('provider_message_id'),
+    timestamp: real('timestamp').notNull(),
+    errorCode: integer('error_code'),
+    errorMessage: text('error_message'),
+  },
+  (table) => [index('idx_events_domain_seq').on(table.domain, table.seq)]
+);
+// The schema as the shapes older than the ledger had it: no removal table and no
+// queue_id, both of which migration 6 adds to those files.
+const schemaBeforeRemovals = {
+  ...Object.fromEntries(Object.entries(schema).filter(([name]) => name !== 'suppressionRemovals')),
+  events: eventsBeforeQueueId,
+};
 import { createSqliteStore } from '../../src/store.js';
 import * as preDrain from '../helpers/preDrainSchema.js';
 import {
@@ -46,7 +79,7 @@ const tenantsWithoutLease = sqliteTable(
 // The newest shape a database older than the ledger can have: every table as it
 // was before the replay-dedupe index and the demo lease.
 const releaseBeforeReplayIndex = {
-  ...schema,
+  ...schemaBeforeRemovals,
   tenants: tenantsWithoutLease,
   queueBatches: queueBatchesWithoutReplayIndex,
 };
@@ -219,7 +252,7 @@ describe('migrateStore — the demo-lease migration', () => {
     const { client, db } = openFixture(dbPath);
     try {
       await createTables(db, {
-        ...schema,
+        ...schemaBeforeRemovals,
         tenants: previousTenants,
         queueBatches: preDrain.queueBatches,
       });

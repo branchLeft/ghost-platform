@@ -237,9 +237,13 @@ describe('an S3 object written by the decorator is served with its image type', 
   });
 
   it('does not type bytes it cannot place as an image', async () => {
+    // A TIFF header: the image gate recognises it, so a demo may store it, and
+    // the typer does not name TIFF, so it must be stored with no image type.
+    // Non-image bytes are refused on a demo before they reach this path
+    // (scanning-storage-non-image.test.mjs).
     const { instance } = buildS3Adapter();
     const key = 'content/images/2026/09/notes.png';
-    await instance.saveRaw(Buffer.from('<script>alert(1)</script>'), key);
+    await instance.saveRaw(Buffer.concat([Buffer.from('II*\0', 'latin1'), PAD]), key);
     expect(instance.wrapped.bucket.servedContentType(key)).toBe('application/octet-stream');
   });
 

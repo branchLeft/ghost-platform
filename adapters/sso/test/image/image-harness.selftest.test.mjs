@@ -20,6 +20,7 @@ import {
   pollHttp200,
   releasePort,
   runStep,
+  untilSignedIn,
 } from '../../../../test-support/image-harness.mjs';
 import { RecordingDouble } from '../../../scanning-storage/test/helpers/docker-ghost.mjs';
 
@@ -486,5 +487,24 @@ describe('the port registry', () => {
       [],
       'every claim is released when its process exits'
     );
+  });
+});
+
+describe('untilSignedIn', () => {
+  it('waits out a session that is stored after the sign-in answered', async () => {
+    const answers = [403, 403, 200, 403];
+    const last = await untilSignedIn(async () => ({ status: answers.shift() }), { everyMs: 1 });
+    assert.equal(last.status, 200);
+    assert.deepEqual(answers, [403], 'it stops at the first 200');
+  });
+
+  it('returns the refusal of a sign-in that never becomes a session, within its deadline', async () => {
+    const started = Date.now();
+    const last = await untilSignedIn(async () => ({ status: 403 }), {
+      deadlineMs: 100,
+      everyMs: 5,
+    });
+    assert.equal(last.status, 403);
+    assert.ok(Date.now() - started < 5_000);
   });
 });

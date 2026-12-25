@@ -109,14 +109,40 @@ export function replayWindow(requestSeconds: number, windowSeconds: number) {
   };
 }
 
+/**
+ * Counts the requests refused because the erasure caller is absent. Present
+ * exactly when that caller is absent: then no erasure key is held either.
+ */
+export interface AbsentErasureCaller {
+  /** Records one refusal and reports the running total to the logger. */
+  refuse(): void;
+  count(): number;
+}
+
+export function createAbsentErasureCaller(onRefusal: (total: number) => void): AbsentErasureCaller {
+  let total = 0;
+  return {
+    refuse() {
+      total += 1;
+      onRefusal(total);
+    },
+    count: () => total,
+  };
+}
+
 export interface AdminAuthDeps {
-  /** Exactly one public key per named caller. */
-  readonly callerKeys: Readonly<Record<AdminCaller, KeyObject>>;
+  /**
+   * One public key per named caller. The erasure job's is absent only when
+   * {@link absentErasureCaller} is set, and then no request naming it reaches it.
+   */
+  readonly callerKeys: Readonly<Partial<Record<AdminCaller, KeyObject>>>;
   readonly replayWindowSeconds: number;
   readonly nonces: NonceStore;
   /** Captured once at start-up: a request signed before it is a replay across a restart. */
   readonly processStartSeconds: number;
   readonly nowMs: () => number;
+  /** Set exactly when the erasure caller is configured to be absent. */
+  readonly absentErasureCaller?: AbsentErasureCaller;
 }
 
 export type AdminAuthResult =
@@ -141,6 +167,11 @@ export function authenticateAdmin(
   const caller = headers[ADMIN_HEADERS.caller];
   if (!isAdminCaller(caller))
     return { ok: false, reason: 'caller is not one of the named callers' };
+  // Refused before any key, signature or nonce is touched: there is no key to check it against.
+  if (caller === 'erasure-job' && deps.absentErasureCaller !== undefined) {
+    deps.absentErasureCaller.refuse();
+    return { ok: false, reason: 'erasure caller is absent' };
+  }
 
   const timestamp = headers[ADMIN_HEADERS.timestamp];
   const nonce = headers[ADMIN_HEADERS.nonce];
@@ -171,8 +202,10 @@ export function authenticateAdmin(
   if (signatureBytes.length !== ED25519_SIGNATURE_BYTES) {
     return { ok: false, reason: 'signature does not verify' };
   }
+  const key = deps.callerKeys[caller];
+  if (key === undefined) return { ok: false, reason: 'signature does not verify' };
   const payload = adminSigningPayload(caller, method, path, timestamp, nonce, rawBody);
-  if (!cryptoVerify(null, payload, deps.callerKeys[caller], signatureBytes)) {
+  if (!cryptoVerify(null, payload, key, signatureBytes)) {
     return { ok: false, reason: 'signature does not verify' };
   }
 
@@ -187,6 +220,16 @@ export const CALLER_KEY_ENV: Readonly<Record<AdminCaller, string>> = {
   'erasure-job': 'STORAGE_GATEWAY_ADMIN_KEY_ERASURE_JOB',
 };
 
+/** Decodes one caller's base64 public key, failing closed on a missing or malformed value. */
+function rawCallerKey(name: string, value: string | undefined): Buffer {
+  if (value === undefined || value === '') throw new Error(`${name} is not set; refusing to start`);
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.length !== ED25519_PUBLIC_KEY_BYTES || bytes.toString('base64') !== value) {
+    throw new Error(`${name} is not a base64 Ed25519 public key`);
+  }
+  return bytes;
+}
+
 /**
  * Reads both callers' public keys. This reads the process environment, which
  * pins nothing: anything able to set the gateway's environment chooses who
@@ -200,15 +243,7 @@ export function loadCallerKeys(
 ): Record<AdminCaller, KeyObject> {
   const raw = {} as Record<AdminCaller, Buffer>;
   for (const caller of ADMIN_CALLERS) {
-    const name = CALLER_KEY_ENV[caller];
-    const value = env[name];
-    if (value === undefined || value === '')
-      throw new Error(`${name} is not set; refusing to start`);
-    const bytes = Buffer.from(value, 'base64');
-    if (bytes.length !== ED25519_PUBLIC_KEY_BYTES || bytes.toString('base64') !== value) {
-      throw new Error(`${name} is not a base64 Ed25519 public key`);
-    }
-    raw[caller] = bytes;
+    raw[caller] = rawCallerKey(CALLER_KEY_ENV[caller], env[CALLER_KEY_ENV[caller]]);
   }
   if (raw['provisioning-controller'].equals(raw['erasure-job'])) {
     throw new Error('the two admin callers must hold different keys');
@@ -222,7 +257,12 @@ export function loadCallerKeys(
 export interface PinnedKeysOptions {
   /** The only owner the pinned files may have; root by default. */
   readonly trustedUid?: number;
+  /** When true the keys file holds the provisioning controller's key only, and must name no erasure-job entry. */
+  readonly erasureCallerAbsent?: boolean;
 }
+
+/** The keys a pinned file yields: both, or the provisioning controller's alone when the erasure caller is absent. */
+export type PinnedCallerKeys = Partial<Record<AdminCaller, KeyObject>>;
 
 /** Reads a file through one descriptor, refusing one a non-owner could have changed. */
 function readTrustedFile(path: string, trustedUid: number): Buffer {
@@ -250,7 +290,7 @@ function readTrustedFile(path: string, trustedUid: number): Buffer {
 export function loadPinnedCallerKeys(
   path: string,
   options: PinnedKeysOptions = {}
-): Record<AdminCaller, KeyObject> {
+): PinnedCallerKeys {
   const trustedUid = options.trustedUid ?? 0;
   const keysBytes = readTrustedFile(path, trustedUid);
   const pinned = readTrustedFile(`${path}.sha256`, trustedUid).toString('utf8').trim();
@@ -269,6 +309,19 @@ export function loadPinnedCallerKeys(
     throw new Error('the admin keys file must be a JSON object');
   }
   const record = parsed as Record<string, unknown>;
+  if (options.erasureCallerAbsent === true) {
+    if (Object.prototype.hasOwnProperty.call(record, 'erasure-job')) {
+      throw new Error(
+        'the admin keys file names an erasure-job key, but the erasure caller is set to be absent; the two contradict each other, refusing to start'
+      );
+    }
+    const provisioningValue = record['provisioning-controller'];
+    const provisioningKey = rawCallerKey(
+      CALLER_KEY_ENV['provisioning-controller'],
+      typeof provisioningValue === 'string' ? provisioningValue : undefined
+    );
+    return { 'provisioning-controller': publicKeyFromRaw(provisioningKey) };
+  }
   const env: Record<string, string | undefined> = {};
   for (const caller of ADMIN_CALLERS) {
     const value = record[caller];
