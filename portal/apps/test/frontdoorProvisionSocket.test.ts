@@ -21,16 +21,21 @@ interface Reply {
 }
 
 /** Reads text frames from a server socket until the socket ends, returning their payloads. */
-function readFrames(socket: Duplex, into: string[], ended: Promise<void>): Promise<void> {
-  let buffer = Buffer.alloc(0);
-  socket.on('data', (chunk: Buffer) => {
-    buffer = Buffer.concat([buffer, chunk]);
+function readFrames(socket: Duplex, into: string[], ended: Promise<void>, head: Buffer): Promise<void> {
+  let buffer = head;
+  const parse = (): void => {
     while (buffer.length >= 2) {
       const length = buffer[1]! & 0x7f;
       if (buffer.length < 2 + length) break;
       if ((buffer[0]! & 0x0f) === 0x1) into.push(buffer.subarray(2, 2 + length).toString('utf8'));
       buffer = buffer.subarray(2 + length);
     }
+  };
+  // A frame sent with the handshake arrives in the upgrade's head, not in the socket's data.
+  parse();
+  socket.on('data', (chunk: Buffer) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    parse();
   });
   return ended;
 }
@@ -100,6 +105,8 @@ describe('the provisioning socket', () => {
       });
       req.on('upgrade', (_res, socket, head) => {
         closers.push(() => socket.destroy());
+        // Consume the socket so its end is seen, as a browser would.
+        socket.resume();
         resolve({ status: 101, socket, head });
       });
       req.on('error', reject);
@@ -121,7 +128,7 @@ describe('the provisioning socket', () => {
     const reply = await connect({ 'x-test-address': 'a@example.test' });
     expect(reply.status).toBe(101);
     const got: string[] = [];
-    await readFrames(reply.socket!, got, waitFor(reply.socket!, 300));
+    await readFrames(reply.socket!, got, waitFor(reply.socket!, 300), reply.head);
     expect(got).toEqual([
       '{"state":"CLAIMED"}',
       '{"state":"PROVISIONING"}',
@@ -143,7 +150,7 @@ describe('the provisioning socket', () => {
     script('b@example.test', [{ state: 'CLAIMED', address: null }]);
     const b = await connect({ 'x-test-address': 'b@example.test' });
     const got: string[] = [];
-    await readFrames(b.socket!, got, waitFor(b.socket!, 300));
+    await readFrames(b.socket!, got, waitFor(b.socket!, 300), b.head);
     expect(got).toEqual(['{"state":"CLAIMED"}']);
     expect(asked.every((address) => address === 'b@example.test')).toBe(true);
   });
@@ -183,7 +190,10 @@ describe('the provisioning socket', () => {
         path: PROVISION_SOCKET_PATH,
         headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': KEY, origin: ORIGIN },
       });
-      req.on('upgrade', (_r, socket, head) => resolve({ status: 101, socket, head }));
+      req.on('upgrade', (_r, socket, head) => {
+        socket.resume();
+        resolve({ status: 101, socket, head });
+      });
       req.on('error', reject);
       req.end();
     });
