@@ -51,6 +51,7 @@ export async function baseBrokerEnv(): Promise<{
       BROKER_PLATFORM_ZONE: TEST_ZONES.platformZone,
       BROKER_OWNED_DOMAINS: TEST_ZONES.ownedDomains.join(','),
       BROKER_DEMO_MAIL_DOMAIN: TEST_ZONES.demoMailDomain,
+      BROKER_VERDICT_HOP_GID: '31200',
       BROKER_WRAPPER_COMMAND: join(process.cwd(), 'test/helpers/fakeWrapper.mjs'),
       BROKER_WRAPPER_PREFIX: process.execPath,
       BROKER_SLOT_LITERALS: '0,1,2,3,4,5,6',

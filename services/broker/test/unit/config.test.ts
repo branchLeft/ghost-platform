@@ -20,6 +20,7 @@ function validEnv(overrides: Partial<BrokerEnv> = {}): BrokerEnv {
     BROKER_PLATFORM_ZONE: 'platform-domain.example.test',
     BROKER_OWNED_DOMAINS: 'demo-domain.example.test,platform-domain.example.test',
     BROKER_DEMO_MAIL_DOMAIN: 'demo-mail.example.test',
+    BROKER_VERDICT_HOP_GID: '31200',
     ...overrides,
   };
 }
@@ -83,11 +84,21 @@ describe('loadConfig', () => {
     'BROKER_PLATFORM_ZONE',
     'BROKER_OWNED_DOMAINS',
     'BROKER_DEMO_MAIL_DOMAIN',
+    'BROKER_VERDICT_HOP_GID',
   ])('refuses to start with %s unset', (name) => {
     const env = validEnv({ [name]: undefined });
     expect(() => loadConfig(env, readKey32)).toThrow(
       new RegExp(`Missing required environment variable ${name}`)
     );
+  });
+
+  it('refuses to start without BROKER_VERDICT_HOP_GID, and never defaults it', () => {
+    const env = validEnv({ BROKER_VERDICT_HOP_GID: undefined });
+    expect(() => loadConfig(env, readKey32)).toThrow(/BROKER_VERDICT_HOP_GID/);
+  });
+
+  it('carries the hop group it read onto the config', () => {
+    expect(loadConfig(validEnv(), readKey32).verdictHopGid).toBe(31200);
   });
 
   it('respects explicit overrides for every optional field', () => {

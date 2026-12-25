@@ -34,6 +34,8 @@ export interface BrokerConfig {
   /** The longer bound `detach` runs under: it hashes a whole tenancy. */
   readonly wrapperDetachTimeoutMs: number;
   readonly zones: ZoneConfig;
+  /** The machine's hop group gid, read from `BROKER_VERDICT_HOP_GID` (see `verdictHopGidFromEnv`). */
+  readonly verdictHopGid: number;
   /**
    * The closed set of legal slot literals -- LLD-2 §02's whole point is
    * that this set is finite and known before any request arrives, mirrored
@@ -244,6 +246,7 @@ export function loadConfig(
     wrapperTimeoutMs: wrapper.timeoutMs,
     wrapperDetachTimeoutMs: wrapper.detachTimeoutMs ?? wrapper.timeoutMs,
     zones: zonesFromEnv(env),
+    verdictHopGid: verdictHopGidFromEnv(env),
     slotLiterals: (env.BROKER_SLOT_LITERALS ?? '0,1,2,3,4,5,6')
       .split(',')
       .map((s) => s.trim())
