@@ -10,10 +10,13 @@ import { makeRig, type Rig } from '../support/serviceHarness.js';
 
 const ENTRY = fileURLToPath(new URL('../../dist/src/service/main.js', import.meta.url));
 
+// Spelled out instead of NodeJS.ProcessEnv, so this file needs no ambient Node types for lint.
+type ProcessEnv = Record<string, string | undefined>;
+
 let rig: Rig | undefined;
 let child: ChildProcess | undefined;
 
-function environment(files: Rig['files'], stateDir: string): NodeJS.ProcessEnv {
+function environment(files: Rig['files'], stateDir: string): ProcessEnv {
   return {
     PATH: process.env['PATH'] ?? '',
     PORT: '0',
@@ -26,7 +29,7 @@ function environment(files: Rig['files'], stateDir: string): NodeJS.ProcessEnv {
 }
 
 /** Starts the entry and resolves with its base URL once it prints the listening line. */
-function start(env: NodeJS.ProcessEnv): Promise<{ baseUrl: string; output: () => string }> {
+function start(env: ProcessEnv): Promise<{ baseUrl: string; output: () => string }> {
   child = spawn(process.execPath, [ENTRY], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   let err = '';

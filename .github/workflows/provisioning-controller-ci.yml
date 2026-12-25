@@ -77,11 +77,12 @@ jobs:
       - name: Type check
         run: pnpm run typecheck
 
-      - name: Test with coverage
-        run: pnpm run coverage
-
+      # Build first: the process test starts the built entry in dist/ and fails without it.
       - name: Build
         run: pnpm run build
+
+      - name: Test with coverage
+        run: pnpm run coverage
 
       # The release bundle's packer: its layout, its fixed bytes and its refusals.
       - name: Test the bundle packer
