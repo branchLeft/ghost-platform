@@ -182,11 +182,7 @@ describe('DbHostDepartEntry: drop-database', () => {
   });
 
   it('reads a session-held refusal as busy for a later pass, with its reason kept', async () => {
-    const connected = reply(
-      4,
-      '',
-      'branchleft-tenant-db-depart-entry: refused reason=connected\n'
-    );
+    const connected = reply(4, '', 'branchleft-tenant-db-depart-entry: refused reason=connected\n');
     const transport = new FakeDepart<'drop-tenant-db'>(connected);
     const host = new DbHostDepartEntry({ transport, fallback: new FakeFallback() });
     const error = await host.run(dbStep('tenant-a')).catch((e: unknown) => e);
