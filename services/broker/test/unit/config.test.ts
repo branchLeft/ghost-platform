@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { loadConfig, type BrokerEnv } from '../../src/config.js';
+import { loadConfig, verdictHopGidFromEnv, type BrokerEnv } from '../../src/config.js';
 
 const GOLDEN_PORTS_PATH = fileURLToPath(
   new URL('../../../../demo-host/provision/slot-ports.golden.json', import.meta.url)
@@ -153,4 +153,22 @@ describe('loadConfig', () => {
     });
     expect(calls).toEqual(['/custom/path']);
   });
+});
+
+describe('verdictHopGidFromEnv', () => {
+  it('reads a whole number of 1 or more', () => {
+    expect(verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: '31200' })).toBe(31200);
+  });
+
+  it('refuses a missing or empty value, naming it, and never defaults', () => {
+    expect(() => verdictHopGidFromEnv({})).toThrow(/BROKER_VERDICT_HOP_GID/);
+    expect(() => verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: '' })).toThrow(/BROKER_VERDICT_HOP_GID/);
+  });
+
+  it.each(['0', '-1', '1.5', 'abc', ' 31200', '031200', '2147483648'])(
+    'refuses the malformed value %j',
+    (raw) => {
+      expect(() => verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: raw })).toThrow(/BROKER_VERDICT_HOP_GID/);
+    }
+  );
 });
