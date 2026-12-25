@@ -294,6 +294,7 @@ describe('the demo reaper sweep', () => {
     const { slots, broker } = fakeBroker('free');
     let pings = 0;
     const deps = {
+      places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
