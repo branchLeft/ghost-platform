@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from demo_path_e2e.edge import COOKIE_NAME, LogScan, Recycled, Reply
 from demo_path_e2e.stages import ARRIVAL_PATH, LANDING_PATH
 
-LANDING_HTML = "<h1>HEADLINE_TEXT</h1><a href='/front-door'>CTA_LABEL</a>"
+TRIAL_FORM_URL = "https://trial-form.example.test/start-form"
 
 
 class FakeEdge:
@@ -120,7 +120,7 @@ class FakeEdge:
         if path.startswith(ARRIVAL_PATH + "?") or (method == "POST" and path == ARRIVAL_PATH):
             return self._arrival(method, path, form)
         if method == "GET" and path == LANDING_PATH and self._landing_served:
-            return Reply(200, {"content-type": ("text/html; charset=utf-8",)}, LANDING_HTML)
+            return Reply(302, {"location": (TRIAL_FORM_URL,)}, "")
         if method == "POST" and path == "/__gate/login":
             if form is not None and form.get("passphrase") == self._on_file:
                 line = (
