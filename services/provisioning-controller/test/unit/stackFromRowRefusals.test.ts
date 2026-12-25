@@ -143,9 +143,7 @@ describe('stackFromRow names what it cannot build, and builds nothing', () => {
     ]);
     expect(
       refusalsOf({ ...ROW, hostnames: ['site.example.test', 'other.example.test'] }, FACTS)
-    ).toEqual([
-      { field: 'hostnames', reason: 'more than one connected domain is not built yet' },
-    ]);
+    ).toEqual([{ field: 'hostnames', reason: 'more than one connected domain is not built yet' }]);
   });
 
   it('names every field at once when nothing is supplied, in one answer', () => {
