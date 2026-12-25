@@ -57,6 +57,8 @@ import {
   endRequestedDemoIds,
   eventsOf,
   expiredTermRows,
+  stopRequestExists,
+  stopRequestedDemoIds,
   heldSlotBindings,
   hostnameOf,
   latestEvent,
@@ -66,7 +68,14 @@ import {
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
 import { isReservedTestAddress } from '../reservedTestAddress.js';
-import { demoExtensionRequest, demoRequest, demoSlotBinding, demoStateEvent } from '../schema.js';
+import {
+  demoExtensionRequest,
+  demoRequest,
+  demoSlotBinding,
+  demoStateEvent,
+  demoStopRequest,
+} from '../schema.js';
+import { RUNNING_STATES } from '../demoStates.js';
 
 export * from '../demoLifecycle.js';
 export { isReservedTestAddress } from '../reservedTestAddress.js';
@@ -396,6 +405,54 @@ export class ProvisionerDb {
         endsAt: sql`least(now(), ${term.endsAt})`,
       };
       return this.append(tx, latest, 'EXPIRING', now, 0);
+    });
+  }
+
+  /** The demos the owner has put on record to stop and that are not yet KILLED, oldest stop first. */
+  stopRequested(): Promise<string[]> {
+    return this.run((tx) => stopRequestedDemoIds(tx));
+  }
+
+  /**
+   * The stop worker's atomic recheck, in one transaction with the demo's row
+   * locked. True only while the demo is on the stop table, its latest state is
+   * LIVE or EXTENDED and its binding still names `slot`. Otherwise false, and
+   * nothing is written. The worker resets a slot only after this answers true.
+   */
+  claimStop(demoId: string, slot: string): Promise<boolean> {
+    return this.run(async (tx) => {
+      const [locked] = await tx
+        .select({ demoId: demoRequest.demoId })
+        .from(demoRequest)
+        .where(eq(demoRequest.demoId, demoId))
+        .for('update');
+      if (locked === undefined) return false;
+      if (!(await stopRequestExists(tx, demoId))) return false;
+      const latest = await latestEvent(tx, demoId);
+      if (latest === undefined || !RUNNING_STATES.includes(latest.toState)) return false;
+      const [bound] = await tx
+        .select({ slot: demoSlotBinding.slot })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.demoId, demoId));
+      return bound !== undefined && String(bound.slot) === slot;
+    });
+  }
+
+  /**
+   * Moves a slot-holding demo to KILLED, in the same transaction that checks it
+   * holds a slot. Refuses any other state.
+   *
+   * @throws UnknownDemoError
+   * @throws ConcurrentTransitionError
+   */
+  async markKilled(demoId: string): Promise<DemoEventView> {
+    return this.run(async (tx) => {
+      const latest = await this.latestOrThrow(tx, demoId);
+      if (!SLOT_HOLDING_STATES.includes(latest.toState)) {
+        throw new Error(`demo ${demoId} does not hold a slot (${latest.toState}), not killed`);
+      }
+      assertTransitionAllowed({ state: latest.toState, origin: latest.fromState }, 'KILLED');
+      return this.append(tx, latest, 'KILLED', carried(tx, latest), 0);
     });
   }
 
