@@ -1,0 +1,35 @@
+# Ghost Admin API route lines (method + path) from TryGhost/Ghost at v6.78.0,
+# the tag the Dockerfile's ARG GHOST_BASE ships: ghost/core/server/web/api/endpoints/admin/routes.js.
+# Express paths: :name is one id segment. Lines are the routes the demo edge's
+# refusals and kept-open checks depend on, not the whole file.
+# Refresh: gh api -H 'Accept: application/vnd.github.raw' 'repos/TryGhost/Ghost/contents/ghost/core/server/web/api/endpoints/admin/routes.js?ref=v6.78.0'
+# then copy the matching router.<method>('...') lines here. A new Ghost tag means a new file, not an edit.
+GET /db
+POST /db
+DELETE /db
+POST /db/backup
+POST /db/media/inline
+POST /posts/upload
+GET /posts/export
+GET /settings
+GET /settings/routes/yaml
+POST /settings/routes/yaml
+POST /redirects/upload
+GET /redirects/download
+GET /integrations
+POST /integrations
+GET /integrations/:id
+PUT /integrations/:id
+DELETE /integrations/:id
+POST /integrations/:id/api_key/:keyid/refresh
+POST /webhooks
+PUT /webhooks/:id
+DELETE /webhooks/:id
+POST /exports
+GET /exports/download
+POST /slack/test
+GET /members/stripe_connect
+GET /members/upload
+POST /members/upload
+POST /session
+GET /oembed

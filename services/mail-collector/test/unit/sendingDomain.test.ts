@@ -94,6 +94,74 @@ describe('COLLECTOR_DEMO_MAIL_DOMAIN', () => {
   });
 });
 
+describe('a tenant descriptor whose identity names a parent for many sites', () => {
+  let dir: string;
+  const lines: string[] = [];
+
+  beforeEach(() => {
+    lines.length = 0;
+    dir = mkdtempSync(join(tmpdir(), 'collector-sites-identity-'));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function targetsOf(identity: unknown, kind: 'demo' | 'tenant' = 'tenant') {
+    writeFileSync(
+      join(dir, 'host-a.json'),
+      JSON.stringify({
+        slug: 'host-a',
+        kind,
+        appHostIp: '127.0.0.1',
+        expiresAt: null,
+        mail: { identity },
+      })
+    );
+    const store = new DescriptorTargetStore({
+      descriptorDir: dir,
+      shimScheme: 'http',
+      shimPort: 8080,
+      maxStalenessMs: 60_000,
+      log: createLogger((line) => lines.push(line)),
+      demoMailDomain: 'demo.example',
+    });
+    await store.refresh();
+    return store.targets;
+  }
+
+  const logged = () =>
+    lines.map((line) => JSON.parse(line) as { level: string; event: string; fields: unknown });
+
+  it('drains the host, carrying its parent normalised and no sending domain', async () => {
+    const targets = await targetsOf({ kind: 'sites', parent: 'Hosts.Example.' });
+    expect(targets.map((t) => [t.id, t.sitesParent, t.sendingDomain])).toEqual([
+      ['host-a', 'hosts.example', undefined],
+    ]);
+    expect(logged()).toEqual([]);
+  });
+
+  it.each([
+    ['an extra key', { kind: 'sites', parent: 'hosts.example', domain: 'x.example' }],
+    ['no parent', { kind: 'sites' }],
+    ['a parent that is not a hostname', { kind: 'sites', parent: 'not a host' }],
+    ['a single-label parent', { kind: 'sites', parent: 'example' }],
+    ['a parent with an empty label', { kind: 'sites', parent: 'hosts..example' }],
+    ['a non-string parent', { kind: 'sites', parent: 42 }],
+  ])('drains no host for a sites identity with %s', async (_label, identity) => {
+    expect(await targetsOf(identity)).toEqual([]);
+    expect(logged().map((entry) => entry.event)).toEqual(['descriptor_tenant_identity_missing']);
+  });
+
+  it('drains a demo whose identity says sites, with neither a parent nor a domain of its own', async () => {
+    const [target] = await targetsOf({ kind: 'sites', parent: 'hosts.example' }, 'demo');
+    expect(target).toBeDefined();
+    expect(target?.sitesParent).toBeUndefined();
+    expect(target?.sendingDomain).toBeUndefined();
+    expect(logged()).toEqual([]);
+  });
+});
+
 describe('a tenant descriptor with no sendable identity is refused loudly, never held silently', () => {
   let dir: string;
   const lines: string[] = [];

@@ -27,10 +27,10 @@ const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const WORKFLOW = read(WORKFLOW_PATH);
 const DOCKERFILE = read('services/demo-gate/Dockerfile');
 
-// The base the image scan judged: node:26.15.0-alpine3.24, linux/amd64 manifest.
+// The base the image scan judged: node:26.15.1-alpine3.24, multi-architecture index.
 // The same digest portal/Dockerfile pins.
 const BASE =
-  'node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392';
+  'node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f';
 const PNPM = 'pnpm@11.17.0';
 
 // Whole-line comments and trailing ones (a `#` after whitespace) both go, so
@@ -317,7 +317,7 @@ test('the workflow checker reports each way the publish workflow can go wrong', 
 test('the Dockerfile checker reports each way the image can go wrong', () => {
   const cases = [
     [swap(DOCKERFILE, `FROM ${BASE}`, 'FROM node:26.13.0-alpine'), 'base image'],
-    [swap(DOCKERFILE, `FROM ${BASE}`, `FROM ${BASE.replace('5ad993', 'c5ad993')}`), 'base image'],
+    [swap(DOCKERFILE, `FROM ${BASE}`, `FROM ${BASE.replace('256:', '256:c')}`), 'base image'],
     [
       swap(
         DOCKERFILE,

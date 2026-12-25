@@ -1,3 +1,4 @@
+import { pngBytes } from '../helpers/real-images.mjs';
 // Ghost core asks the bucket for resized icons directly.
 //
 // With an object-storage adapter every stored image has an absolute bucket
@@ -65,7 +66,7 @@ interface Adapter {
   hold: { isPending(digest: string): boolean };
 }
 
-const UPLOAD_BYTES = Buffer.from('uploaded-image-bytes');
+const UPLOAD_BYTES = pngBytes('uploaded-image-bytes');
 const UPLOAD_DIGEST: string = digestBytes(UPLOAD_BYTES);
 const DAY_DIR = '2026/11';
 const WAIT = { timeout: 1500, interval: 10 };
@@ -83,7 +84,7 @@ function makeImageTransform(calls: ResizeOptions[]) {
     canTransformToFormat: (format: string) => FORMATS.has(format),
     async resizeFromBuffer(_buffer: Buffer, options: ResizeOptions) {
       calls.push(options);
-      return Buffer.from(`resized:${options.width}x${options.height}:${options.format}`);
+      return pngBytes(`resized:${options.width}x${options.height}:${options.format}`);
     },
   };
 }
@@ -162,9 +163,9 @@ describe('the image a Ghost admin icon save asks the bucket for', () => {
       [`size/w256h256/${stored}`, `${DAY_DIR}/${path.posix.basename(stored)}`].sort()
     );
     // The variant is the resized bytes, not a copy of the upload.
-    expect(adapter.wrapped.files.get(`size/w256h256/${stored}`)?.toString()).toBe(
-      'resized:256x256:null'
-    );
+    expect(
+      adapter.wrapped.files.get(`size/w256h256/${stored}`)?.equals(pngBytes('resized:256x256:null'))
+    ).toBe(true);
     // The resize is asked for exactly as Ghost's own middleware asks.
     expect(calls).toEqual([
       { width: 256, height: 256, format: null, withoutEnlargement: true, timeout: 10 },
@@ -219,7 +220,7 @@ describe('the image a Ghost admin icon save asks the bucket for', () => {
   it('does not make a variant of a variant: Ghost writes size keys through saveRaw', async () => {
     const calls: ResizeOptions[] = [];
     const { adapter } = build({ imageTransform: makeImageTransform(calls) });
-    await adapter.saveRaw(Buffer.from('a resized body'), '/size/w600/2026/11/photo.png');
+    await adapter.saveRaw(pngBytes('a resized body'), '/size/w600/2026/11/photo.png');
     expect(calls).toEqual([]);
     expect(storedKeys(adapter)).toEqual(['size/w600/2026/11/photo.png']);
   });

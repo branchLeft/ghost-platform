@@ -3,6 +3,7 @@ import type { ApprovalReadiness, EstateSettings, OwnerDb } from 'ghost-platform-
 import type { DocumentsGate } from '../../../services/provisioning-controller/src/service/documentsGate.js';
 import { createMock, type Mock } from '../../../services/provisioning-controller/mock/server.js';
 import { createOwnerConsole } from '../src/console/app.js';
+import type { ApprovedMove } from '../src/console/moveRecord.js';
 import type { SignupLock } from '../src/console/signupLock.js';
 import { Browser, serve, type Running } from './browser.js';
 import {
@@ -46,8 +47,12 @@ export interface Rig {
     approvedAt: string;
     scopes: readonly string[];
   }[];
+  /** Every move the console wrote with an approval, in order (repeats included). */
+  readonly moves: ApprovedMove[];
   /** Every tenant the console marked paid, with the reference it was given, in order. */
   readonly paid: { tenantId: string; reference: string }[];
+  /** Every invoice reference the console recorded when an invoice was sent, in order. */
+  readonly references: { tenantId: string; reference: string }[];
   /** A browser signed in to the console as the owner. */
   ownerBrowser(): Promise<Browser>;
   /** A POST with this console's origin, as a form submit from its own page. */
@@ -76,6 +81,10 @@ export interface RigOptions {
   readonly documents?: DocumentsGate;
   /** Replaces the console's own check of which tenants the register holds, e.g. with the real owner role's. */
   readonly registeredAmong?: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+  /** The names each tenant chose; left out, no tenant has a name held. */
+  readonly namesOf?: (
+    ids: readonly string[]
+  ) => Promise<ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>>;
   /** The lock the console shares with the expiry tick; left out, the console keeps its own. */
   readonly signupLock?: SignupLock;
   /** Tenants whose register row has gone (a sign-up that lapsed): the register no longer holds them. */
@@ -84,16 +93,19 @@ export interface RigOptions {
   readonly recordFails?: boolean;
   /** Replaces the approval writer, e.g. with the real owner role's, or one that fails once. */
   readonly recordApproval?: (approval: Rig['recorded'][number]) => Promise<unknown>;
+  /** Replaces the console's read of a trial's verified address, e.g. with the real owner role's. */
+  readonly demoRequest?: OwnerDb['demoRequest'];
   /** The estate's placement settings the console is given; left out, it only records approvals. */
   readonly estate?: EstateSettings;
   /** What the console reads of a tenant before approving, when `estate` is given; ready by default. */
-  readonly readiness?: (tenantId: string) => Promise<ApprovalReadiness | null>;
+  readonly readiness?: (tenantId: string, demoId: string) => Promise<ApprovalReadiness | null>;
   /** Replaces the console's mark-paid write, e.g. with the real owner role's; recorded either way. */
   readonly markPaid?: (tenantId: string, reference: string) => Promise<unknown>;
-  /** The writer, e.g. the real owner role's `approveAndPlace`; it gets the estate, or undefined. */
+  /** The writer, e.g. the real owner role's `approveAndPlace`; it gets the estate, or undefined, and the move. */
   readonly approveAndPlace?: (
     approval: Rig['recorded'][number],
-    estate: EstateSettings | undefined
+    estate: EstateSettings | undefined,
+    move: ApprovedMove | undefined
   ) => Promise<unknown>;
 }
 
@@ -160,7 +172,9 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
 
   const errors: string[] = [];
   const recorded: Rig['recorded'] = [];
+  const moves: ApprovedMove[] = [];
   const paid: Rig['paid'] = [];
+  const references: Rig['references'] = [];
   const issuer = new FakeIssuer();
   const build = options.build ?? createOwnerConsole;
   const console_ = await serve((origin) =>
@@ -178,43 +192,59 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         listSupportRequests: () => Promise.resolve([]),
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
+        erasuresWaiting: () => Promise.resolve({ count: 0, oldest: null }),
         waitingCount: () => Promise.resolve(0),
         registeredAmong:
           options.registeredAmong ??
           ((ids: readonly string[]) =>
             Promise.resolve(new Set(ids.filter((id) => !(options.lapsed ?? []).includes(id))))),
+        setBillingReference: (tenantId: string, reference: string) => {
+          references.push({ tenantId, reference });
+          return Promise.resolve({});
+        },
+        namesOf:
+          options.namesOf ??
+          ((): Promise<
+            ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>
+          > => Promise.resolve(new Map())),
         // Every approval goes through the checked write; with no estate it only records.
         approveAndPlace: (
           approval: Rig['recorded'][number],
-          estate: EstateSettings | undefined
+          estate: EstateSettings | undefined,
+          move: ApprovedMove | undefined
         ) => {
           if (options.approveAndPlace !== undefined)
-            return options.approveAndPlace(approval, estate);
+            return options.approveAndPlace(approval, estate, move);
           // A test's own writer, such as the real owner role's, in place of the recording stub.
           if (options.recordApproval !== undefined) return options.recordApproval(approval);
           if (options.recordFails === true)
             return Promise.reject(new Error('refused by the table'));
           recorded.push(approval);
+          if (move !== undefined) moves.push(move);
           return Promise.resolve(approval);
         },
-        approvalReadinessOf: (tenantId: string) =>
-          options.readiness === undefined ? Promise.resolve(READY) : options.readiness(tenantId),
+        approvalReadinessOf: (tenantId: string, _estate: unknown, demoId: string) =>
+          options.readiness === undefined
+            ? Promise.resolve(READY)
+            : options.readiness(tenantId, demoId),
         markPaid: (tenantId: string, reference: string) => {
           paid.push({ tenantId, reference });
           return options.markPaid === undefined
             ? Promise.resolve({})
             : options.markPaid(tenantId, reference);
         },
-        // The move an approval starts is named by the demo's label; the rig names every demo alike.
-        // The move's own writes are tested in moveRecorder.test.ts against a fake, not through this rig.
-        demoHostname: () => Promise.resolve('rig-demo-label'),
-        recordMoveApproval: () => Promise.resolve(0),
-        demoRequest: (demoId: string) =>
-          Promise.resolve(
-            (options.demosWithoutRequest ?? []).includes(demoId)
-              ? undefined
-              : { demoId, verifiedAddress: signupAddressFor(demoId) }
-          ),
+        recordReference: (tenantId: string, reference: string) => {
+          references.push({ tenantId, reference });
+          return Promise.resolve({});
+        },
+        demoRequest:
+          options.demoRequest ??
+          ((demoId: string) =>
+            Promise.resolve(
+              (options.demosWithoutRequest ?? []).includes(demoId)
+                ? undefined
+                : { demoId, verifiedAddress: signupAddressFor(demoId) }
+            )),
       } as unknown as OwnerDb,
       secureCookies: false,
       ...(options.estate === undefined ? {} : { estate: options.estate }),
@@ -244,7 +274,9 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     departureCalls,
     errors,
     recorded,
+    moves,
     paid,
+    references,
     async ownerBrowser() {
       const browser = new Browser(console_.origin);
       const token = mint({ org: OWNER_ORG, client: CLIENT_CONSOLE, role: 'owner' });

@@ -14,10 +14,10 @@
 # binary inside its npm package, so no compiler is needed; the build smoke
 # check in the publish workflow loads it from the built image.
 # Pinned by digest as well as tag: the digest is the multi-architecture index
-# of node:26.15.0-alpine3.24, so a re-pointed tag cannot change what ships.
-# Re-read it when the tag is bumped. node 26.13.1 carried high CVEs fixed in
-# 26.15.0, so the base moved there.
-FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS build
+# of node:26.15.1-alpine3.24, so a re-pointed tag cannot change what ships.
+# Re-read it when the tag is bumped. node 26.15.0 carried a critical CVE fixed in
+# 26.15.1, so the base moved there.
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS build
 
 # zlib carries a critical finding whose fixed release is newer than the base.
 RUN apk upgrade --no-cache zlib
@@ -57,7 +57,7 @@ COPY drizzle ./drizzle
 RUN pnpm prune --prod
 
 
-FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS runtime
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS runtime
 
 # libcrypto3 and libssl3 3.5.9-r0 carry high CVEs fixed in 3.5.10-r0.
 # busybox, busybox-binsh and ssl_client 1.37.0-r31 carry high CVE-2026-140044,

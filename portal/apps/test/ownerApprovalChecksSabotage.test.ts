@@ -4,6 +4,7 @@ import { TenantNotPaidError, type ApprovalReadiness } from 'ghost-platform-porta
 import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
 import { createOwnerConsole } from '../src/console/app.js';
 import { approvalRecorder, createRequestsScreen } from '../src/console/requestsScreen.js';
+import { createSignupLock, type SignupLock } from '../src/console/signupLock.js';
 import {
   OWNER_CREDENTIAL,
   READY,
@@ -11,6 +12,7 @@ import {
   startRig,
   TENANT_ONE,
   TENANT_ORG,
+  TENANT_TWO,
   type Rig,
 } from './ownerRequestsRig.js';
 import { OWNER_ORG } from './idp.js';
@@ -63,7 +65,8 @@ async function drive(
   path: string,
   fields: Record<string, string>,
   org = OWNER_ORG,
-  record?: () => Promise<unknown>
+  record?: () => Promise<unknown>,
+  lock?: SignupLock
 ): Promise<Drive> {
   rig = await startRig();
   rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
@@ -74,9 +77,10 @@ async function drive(
     () => Promise.resolve('someone@example.test'),
     record,
     undefined,
-    undefined,
+    lock,
     {
       readinessOf: () => Promise.resolve(readiness),
+      recordReference: () => Promise.resolve({}),
       markPaid: () => {
         paid += 1;
         return Promise.resolve({});
@@ -104,7 +108,7 @@ describe('sabotage: the rules run before the API is asked', () => {
   it('RED: without the check an unpaid tenant is approved at the API; GREEN: nothing is sent', async () => {
     const copy = await broken(
       'requests-no-pre-check',
-      `      const stopped = await stoppedBy(waiting.tenant_id, reference);
+      `      const stopped = await stoppedBy(waiting, reference);
       if (stopped !== undefined) return stopped;
 `,
       ''
@@ -120,6 +124,27 @@ describe('sabotage: the rules run before the API is asked', () => {
       approved: 0,
       paid: 0,
     });
+  });
+});
+
+describe('sabotage: a customer with no trial is refused before anything is recorded', () => {
+  const NO_TRIAL: ApprovalReadiness = { ...UNPAID, blockers: ['no-trial', 'not-paid'] };
+  const click = { reference: 'INV-2026-0042' };
+
+  it('RED: without the check the click pays and the API holds the approval; GREEN: neither', async () => {
+    const copy = await broken(
+      'requests-no-trial-ignored',
+      "readiness.blockers.filter((blocker) => blocker !== 'not-paid')",
+      "readiness.blockers.filter((blocker) => blocker !== 'not-paid' && blocker !== 'no-trial')"
+    );
+    expect(
+      await drive(copy.createRequestsScreen, NO_TRIAL, '/requests/pay-and-approve', click)
+    ).toEqual({ outcome: '/requests', approved: 1, paid: 1 });
+    await rig?.close();
+    rig = undefined;
+    expect(await drive(createRequestsScreen, NO_TRIAL, '/requests/pay-and-approve', click)).toEqual(
+      { outcome: '/requests/blocked/no-trial', approved: 0, paid: 0 }
+    );
   });
 });
 
@@ -150,8 +175,8 @@ describe('sabotage: the one click pays only when nothing else stands in the way'
   it('RED: a card-like reference is written as paid; GREEN: it is refused and nothing is written', async () => {
     const copy = await broken(
       'requests-no-reference-check',
-      "    if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;\n",
-      ''
+      "    // Without the database's rules in this process there is nothing to mark paid in.\n    if (checks === undefined) return NOT_APPROVABLE_PATH;\n    if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;\n",
+      "    // Without the database's rules in this process there is nothing to mark paid in.\n    if (checks === undefined) return NOT_APPROVABLE_PATH;\n"
     );
     const fields = { reference: '4242 4242 4242 4242' };
     const red = await drive(copy.createRequestsScreen, UNPAID, '/requests/pay-and-approve', fields);
@@ -188,6 +213,43 @@ describe('sabotage: the one click pays only when nothing else stands in the way'
       await drive(createRequestsScreen, UNPAID, '/requests/pay-and-approve', fields, TENANT_ORG)
     ).toEqual({ outcome: 'ProvisioningError:not-owner', approved: 0, paid: 0 });
   });
+
+  it('RED: outside the lock, paying and approving goes on while the expiry decides; GREEN: it waits', async () => {
+    const copy = await broken(
+      'requests-pay-outside-lock',
+      "return exclusive(() => approve(form.get('request_id') ?? '', reference));",
+      "return approve(form.get('request_id') ?? '', reference);"
+    );
+    /** What the click had done while the expiry's tick still held the lock. */
+    const whileHeld = async (make: typeof createRequestsScreen): Promise<Drive['paid']> => {
+      const lock = createSignupLock();
+      let release!: () => void;
+      const tick = lock.exclusive(() => new Promise<void>((resolve) => (release = resolve)));
+      let finished = 0;
+      const clicked = drive(
+        make,
+        UNPAID,
+        '/requests/pay-and-approve',
+        { reference: 'INV-2026-0042' },
+        OWNER_ORG,
+        undefined,
+        lock
+      ).then((result) => {
+        finished = result.paid;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const before = finished;
+      release();
+      await tick;
+      await clicked;
+      expect(finished).toBe(1);
+      return before;
+    };
+    expect(await whileHeld(copy.createRequestsScreen)).toBe(1);
+    await rig?.close();
+    rig = undefined;
+    expect(await whileHeld(createRequestsScreen)).toBe(0);
+  });
 });
 
 describe('sabotage: Approve is off when a rule stands in the way', () => {
@@ -201,7 +263,11 @@ describe('sabotage: Approve is off when a rule stands in the way', () => {
       undefined,
       undefined,
       undefined,
-      { readinessOf: () => Promise.resolve(UNPAID), markPaid: () => Promise.resolve({}) }
+      {
+        readinessOf: () => Promise.resolve(UNPAID),
+        recordReference: () => Promise.resolve({}),
+        markPaid: () => Promise.resolve({}),
+      }
     );
     return (await screen.pages['/requests']?.(true, { subject: 'user-1', orgId: OWNER_ORG })) ?? '';
   };
@@ -286,6 +352,7 @@ describe('sabotage: an approval the database holds back is waiting, not failed',
       recorded: 0,
       failed: 0,
       missing: 0,
+      tenants: [TENANT_ONE],
       waiting: { 'not-paid': 1 },
     });
   });
@@ -326,8 +393,8 @@ describe('sabotage: the rules hold with no estate settings', () => {
   it('RED: a recorder that only records when there is no file lets an unpaid tenant in; GREEN: the checked write refuses it', async () => {
     const copy = await broken(
       'requests-recorder-plain-without-file',
-      'return (approval) => db.approveAndPlace(approval, estate);',
-      'return (approval) =>\n    estate === undefined ? Promise.resolve(approval) : db.approveAndPlace(approval, estate);'
+      'return ({ move, ...approval }) => db.approveAndPlace(approval, estate, move);',
+      'return ({ move, ...approval }) =>\n    estate === undefined ? Promise.resolve(approval) : db.approveAndPlace(approval, estate, move);'
     );
     const write = async (make: typeof approvalRecorder): Promise<string> => {
       const record = make(
@@ -348,5 +415,52 @@ describe('sabotage: the rules hold with no estate settings', () => {
     };
     expect(await write(copy.approvalRecorder)).toBe('recorded');
     expect(await write(approvalRecorder)).toBe('TenantNotPaidError');
+  });
+});
+
+describe('sabotage: each waiting row shows its own customer names', () => {
+  const NAMES = new Map([
+    [TENANT_ONE, { siteName: 'SWAP_SITE_ONE', publicationName: 'SWAP_PUB_ONE' }],
+    [TENANT_TWO, { siteName: 'SWAP_SITE_TWO', publicationName: 'SWAP_PUB_TWO' }],
+  ]);
+  const queue = async (make: typeof createRequestsScreen): Promise<string> => {
+    rig = await startRig({ registered: [TENANT_ONE, TENANT_TWO] });
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
+    const screen = make(
+      { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
+      OWNER_ORG,
+      () => Promise.resolve(undefined),
+      undefined,
+      undefined,
+      undefined,
+      {
+        readinessOf: () => Promise.resolve(READY),
+        recordReference: () => Promise.resolve({}),
+        markPaid: () => Promise.resolve({}),
+      },
+      (ids) =>
+        Promise.resolve(
+          new Map(ids.flatMap((id) => (NAMES.has(id) ? [[id, NAMES.get(id)!] as const] : [])))
+        )
+    );
+    return (await screen.pages['/requests']?.(true, { subject: 'user-1', orgId: OWNER_ORG })) ?? '';
+  };
+  const rowFor = (page: string, n: number) =>
+    page.split('<tr>').find((row) => row.includes(requestId(n))) ?? '';
+
+  it('RED: the names are taken from the row beside it; GREEN: each row shows its own', async () => {
+    const copy = await broken(
+      'requests-names-swapped',
+      'namesHtml(names.get(request.tenant_id))',
+      "namesHtml(names.get(pending[pending.length - 1 - index]?.tenant_id ?? ''))"
+    );
+    const red = await queue(copy.createRequestsScreen);
+    expect(rowFor(red, 1)).not.toContain('SWAP_SITE_ONE');
+    await rig?.close();
+    rig = undefined;
+    const green = await queue(createRequestsScreen);
+    expect(rowFor(green, 1)).toContain('SWAP_SITE_ONE');
+    expect(rowFor(green, 2)).toContain('SWAP_SITE_TWO');
   });
 });

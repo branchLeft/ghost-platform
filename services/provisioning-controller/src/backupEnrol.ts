@@ -15,9 +15,11 @@ import type { HostEntryPoint, StepRequest } from './executePorts.js';
  * it reports "requested, not complete" and looks again on its next pass.
  *
  * Contract (shared with shared-infra's `branchleft-enrol-tenant-backup-entry`; the same golden
- * file is pinned in both repositories, see test/unit/backupEnrolContract.test.ts):
- *   request  requests/<slug>.json  {"id": "<32 lowercase hex>", "slug": "<slug>"}
- *   result   results/<slug>.json   {"code": <int>, "id": "<same id>", "slug": "<slug>",
+ * file is pinned in both repositories, see test/unit/backupEnrolContract.test.ts). The key in the
+ * `slug` field and in the file names is the tenant's slot name (`app-t1-7`), the name the db host
+ * makes the database under; it is not the publication's name, which the key never carries:
+ *   request  requests/<key>.json  {"id": "<32 lowercase hex>", "slug": "<key>"}
+ *   result   results/<key>.json   {"code": <int>, "id": "<same id>", "slug": "<key>",
  *                                   "status": "enrolled" | "already-enrolled" | "incomplete" | "refused",
  *                                   "dump"?: "<copy>:<key>", "recipient"?: "<age1...>"}
  * Only `enrolled` with a verified dump counts as done. `already-enrolled` and `incomplete` mean
@@ -188,7 +190,7 @@ function isId(value: unknown): value is string {
   return typeof value === 'string' && ID_PATTERN.test(value);
 }
 
-/** The `enrol-backups` entry point. Refuses without a slug; never waits for a dump. */
+/** The `enrol-backups` entry point. Refuses a key of the wrong shape; never waits for a dump. */
 export class BackupEnrolHost implements HostEntryPoint {
   constructor(
     private readonly requests: BackupRequests,
@@ -199,7 +201,7 @@ export class BackupEnrolHost implements HostEntryPoint {
     const slug = request.inputs['tenantSlug'];
     if (typeof slug !== 'string' || slug.length > MAX_SLUG_LENGTH || !SLUG_PATTERN.test(slug)) {
       throw new PermanentStepError(
-        'the step has no valid tenant slug, so no backup enrolment was requested; the register must hold the slug'
+        'the step has no valid tenant key (the slot name), so no backup enrolment was requested; the plan must name the slot'
       );
     }
     const id = await this.requests.currentId(slug);

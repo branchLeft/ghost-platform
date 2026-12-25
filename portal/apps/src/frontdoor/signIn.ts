@@ -2,6 +2,8 @@ import {
   CALLBACK_PATH,
   createTokenVerifier,
   ROLE_PROSPECT,
+  type TokenVerifierOptions,
+  withConfirmedAddress,
 } from 'ghost-platform-identity/dist/index.js';
 import { createShell, type Shell } from '../shell/app.js';
 import type { FrontDoorConfig } from './config.js';
@@ -10,12 +12,18 @@ import type { FrontDoorConfig } from './config.js';
  * The front door's sign-in: the shell's own `/login` and callback, with the
  * prospect application's verifier. The verifier admits only the prospect
  * organisation holding the prospect role, and refuses any address the sign-in
- * service has not verified. The shell keeps the session; the front door reads it
- * through `signedIn`, as the console reads its session through its landing.
+ * service, asked with the token, does not say is confirmed. The shell keeps the
+ * session; the front door reads it through `signedIn`, as the console reads its
+ * session through its landing.
  */
 export function createFrontDoorSignIn(
   config: FrontDoorConfig,
-  options: { readonly onError?: (line: string) => void } = {}
+  options: {
+    readonly onError?: (line: string) => void;
+    readonly fetch?: typeof fetch;
+    readonly fetchKeys?: TokenVerifierOptions['fetchKeys'];
+    readonly clock?: () => number;
+  } = {}
 ): Shell {
   const verifier = createTokenVerifier({
     issuer: config.issuer,
@@ -23,7 +31,12 @@ export function createFrontDoorSignIn(
     requiredRole: ROLE_PROSPECT,
     allowedOrgIds: new Set([config.prospectOrgId]),
     leewaySeconds: 30,
-    requireVerifiedAddress: true,
+    clock: options.clock,
+    fetchKeys: options.fetchKeys,
+  });
+  const confirmed = withConfirmedAddress(verifier, {
+    issuer: config.issuer,
+    fetch: options.fetch,
   });
   return createShell<true>({
     issuer: config.issuer,
@@ -31,15 +44,16 @@ export function createFrontDoorSignIn(
     projectId: config.projectId,
     redirectUri: `${config.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: config.publicOrigin,
-    // The address comes from the `email` claim; the identity service sets
-    // `email_verified` and the verifier refuses an unverified one.
+    // Without this scope the sign-in service gives no address, and nobody is admitted.
     extraScopes: ['email'],
-    verifier,
+    verifier: confirmed,
+    clock: options.clock,
+    fetch: options.fetch,
     cookiePrefix: 'frontdoor',
     secureCookies: config.secureCookies,
-    title: 'FRONT_DOOR_TITLE',
+    title: 'PublicPress',
     nav: [],
-    signOutLabel: 'SIGN_OUT',
+    signOutLabel: 'Log out',
     bind: () => Promise.resolve(true),
     // The front door serves its own pages; the shell's landing is never routed.
     landing: () => Promise.resolve(''),

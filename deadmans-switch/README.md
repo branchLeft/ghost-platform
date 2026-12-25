@@ -3,7 +3,8 @@
 The estate's dead-man's switch for drain workers: one small module that pings
 Healthchecks once per period in which every expected target has completed a
 poll cycle. It never pings on a timer of its own, because a timer keeps ticking
-while the loop is wedged.
+while the loop is wedged. It pings at most once a minute (`minIntervalMs`), because
+Healthchecks takes at most five pings a minute for one check.
 
 Consumers depend on it through a relative `link:` dependency, the same pattern
 as `services/demo-gate` and `render-core`:

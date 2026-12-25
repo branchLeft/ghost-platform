@@ -17,14 +17,21 @@ const ROOT = import.meta.dirname;
 const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'activitypub-image.yml');
 const PIN = path.join(ROOT, 'services', 'activitypub', 'UPSTREAM');
 const OVERLAY = path.join(ROOT, 'services', 'activitypub', 'licence.Dockerfile');
+const HARNESS = path.join(ROOT, 'scripts', 'activitypub-contract', 'harness.py');
 const LICENCE = path.join(ROOT, 'services', 'activitypub', 'LICENSE');
 const REGISTER = path.join(ROOT, 'registers', 'packages.json');
 
 const IMAGE_SCAN =
-  'branchLeft/github-workflows/.github/workflows/image-scan.yml@2a3dec60864abc9e30bf5099b3554713aa6027b2';
+  'branchLeft/github-workflows/.github/workflows/image-scan.yml@a470586af6f978a45fa43e7c518820ccd520f86b';
 const ATTEST =
-  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@2a3dec60864abc9e30bf5099b3554713aa6027b2';
+  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@a470586af6f978a45fa43e7c518820ccd520f86b';
 const SIGNER = 'branchLeft/ghost-platform/.github/workflows/activitypub-image.yml';
+// The upstream Dockerfile's Node base at the pinned commit, and the 26.15.1 image
+// that replaces it at build time. Both are full references, digests included.
+const UPSTREAM_BASE =
+  'node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5';
+const NODE_OVERRIDE =
+  'docker-image://docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33';
 
 // Whole-line comments go, so text inside a comment can never satisfy a check.
 export const withoutComments = (text: string): string => text.replace(/^[ \t]*#.*$/gm, '');
@@ -126,9 +133,12 @@ export function problems(workflow: string): string[] {
   ) {
     found.push('the migrate binary is not rebuilt from source on the licensed image');
   }
+  if (!build.includes(`${UPSTREAM_BASE}=${NODE_OVERRIDE}`)) {
+    found.push('the build does not override the upstream Node base to 26.15.1');
+  }
   if (!/--platform linux\/amd64/.test(build))
     found.push('the images are not built for linux/amd64');
-  if (!/--entrypoint node activitypub:ci --version \| grep -qx 'v26\.13\.1'/.test(build)) {
+  if (!/--entrypoint node activitypub:ci --version \| grep -qx 'v26\.15\.1'/.test(build)) {
     found.push('the proof does not check the pinned Node runtime');
   }
   if (!/--entrypoint migrate activitypub-migrate:ci -version/.test(build))
@@ -241,6 +251,25 @@ test('the upstream licence ships in each image through the overlay', () => {
   assert.match(overlay, /rm -rf \/usr\/local\/lib\/node_modules\/npm \/usr\/local\/bin\/npm/);
 });
 
+test('the overlay moves the two flagged packages to pinned, checked releases', () => {
+  const overlay = fs.readFileSync(OVERLAY, 'utf8');
+  assert.match(
+    overlay,
+    /wget -qO \/tmp\/domutils\.tgz https:\/\/registry\.npmjs\.org\/domutils\/-\/domutils-4\.1\.1\.tgz;/
+  );
+  assert.match(overlay, /echo "[0-9a-f]{128} {2}\/tmp\/domutils\.tgz" \| sha512sum -c -;/);
+  // An old copy that is not there stops the build: the step is stale and has to go.
+  for (const old of ['domutils@3.2.2', 'domutils@4.0.2', 'es-toolkit@1.46.1']) {
+    assert.ok(overlay.includes(`test -d ${old};`), `${old} is looked for`);
+  }
+  assert.match(
+    overlay,
+    /rm -rf domutils@4\.1\.1\/node_modules\/domutils domutils@3\.2\.2 es-toolkit@1\.46\.1;/
+  );
+  const harness = fs.readFileSync(HARNESS, 'utf8');
+  assert.match(harness, /str\(OVERLAY \/ "licence\.Dockerfile"\)/, 'the contract runs on it');
+});
+
 test('the migrate source build pins the six flagged modules and never runs go get -u', () => {
   const tool = fs.readFileSync(
     path.join(ROOT, 'services', 'activitypub', 'migrate-tool.Dockerfile'),
@@ -249,9 +278,9 @@ test('the migrate source build pins the six flagged modules and never runs go ge
   assert.doesNotMatch(tool, /go get\s+(-\S+\s+)*-u\b/, 'go get -u upgrades unflagged modules');
   assert.doesNotMatch(tool, /go get[^\n]*\s-u(\s|$)/, 'go get -u upgrades unflagged modules');
   for (const pin of [
-    'golang.org/x/net@v0.63.0',
+    'golang.org/x/net@v0.64.0',
     'golang.org/x/text@v0.44.0',
-    'golang.org/x/crypto@v0.59.0',
+    'golang.org/x/crypto@v0.60.0',
     'google.golang.org/grpc@v1.85.0',
     'github.com/klauspost/compress@v1.20.5',
     'github.com/go-jose/go-jose/v4@v4.1.9',
@@ -289,12 +318,16 @@ test('the checker reports each way the workflow can drift', () => {
     ],
     [
       real.replace(
-        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v1\.7\.0\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
+        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v2\.5\.0\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
         'run: echo none'
       ),
       'does not scan the pushed migrate image',
     ],
     [real.replace('--target production', ''), 'not the upstream production target'],
+    [
+      real.replace(`${UPSTREAM_BASE}=${NODE_OVERRIDE}`, NODE_OVERRIDE),
+      'does not override the upstream Node base to 26.15.1',
+    ],
     [
       real.replace('ref: ${{ steps.pin.outputs.commit }}', 'ref: main'),
       'not fetched at the pinned commit',

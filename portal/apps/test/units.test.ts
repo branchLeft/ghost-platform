@@ -55,6 +55,19 @@ describe('configuration', () => {
     expect(config.port).toBe(9000);
   });
 
+  it('gives the tenant portal the prospect organisation only when the outputs name one', () => {
+    const env = {
+      PORTAL_OUTPUTS_FILE: '/outputs.json',
+      PORTAL_PUBLIC_ORIGIN: 'https://portal.example.test',
+      PORTAL_ISSUER_URL: 'https://id.example.test',
+      PORTAL_DATABASE_URL_FILE: '/db-url',
+    };
+    expect('prospectOrgId' in loadTenantConfig(env, read)).toBe(false);
+    const named = JSON.stringify({ ...JSON.parse(OUTPUTS), prospectOrgId: 'org-prospects' });
+    const withProspects = (path: string) => (path === '/outputs.json' ? named : read(path));
+    expect(loadTenantConfig(env, withProspects).prospectOrgId).toBe('org-prospects');
+  });
+
   it('builds the owner console from its own variables, using only the console client', () => {
     const config = loadConsoleConfig(
       {

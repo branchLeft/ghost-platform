@@ -25,7 +25,9 @@ Ghost containers. It touches no host and uses no secret.
 3. Read the old image's own schema module out of the old image, and compare it
    with the migrated database, using the column catalogue read before the new
    image ran as the baseline (see Schema contract).
-4. Boot the old image again, on the migrated database, and run the smoke set.
+4. Boot the old image again, on the migrated database, and run the smoke set:
+   sign in, publish a post, upload a picture, create a member and create an
+   integration.
 
 The old image is started fresh, not left running: a rollback re-provisions the
 old image against migrated data, which is the operation nobody had run.
@@ -35,17 +37,19 @@ old image against migrated data, which is the operation nobody had run.
 Every one of these is recorded once. `new-boots` and `data-intact` are the gate: red
 refuses the candidate. The other seven are the rollback test: red is a warning.
 
-| Check                   | Class    | Red when                                                                 |
-| ----------------------- | -------- | ------------------------------------------------------------------------ |
-| `new-boots`             | gate     | the new image does not serve, or cannot take a first write               |
-| `data-intact`           | gate     | through the new image, the seed post or its own is missing or not served |
-| `schema-contract`       | rollback | the migrated database breaks the old image's schema (below)              |
-| `old-boots-on-migrated` | rollback | the old image does not answer 200 on the migrated database               |
-| `session-survives`      | rollback | an owner session opened before the upgrade no longer authenticates       |
-| `sign-in`               | rollback | a fresh owner sign-in fails                                              |
-| `old-reads-data`        | rollback | through the old image, either post is missing or does not render         |
-| `publish`               | rollback | a post published on the old image does not render                        |
-| `member-create`         | rollback | a member cannot be created                                               |
+| Check                   | Class    | Red when                                                                       |
+| ----------------------- | -------- | ------------------------------------------------------------------------------ |
+| `new-boots`             | gate     | the new image does not serve, or cannot take a first write                     |
+| `data-intact`           | gate     | through the new image, the seed post or its own is missing or not served       |
+| `schema-contract`       | rollback | the migrated database breaks the old image's schema (below)                    |
+| `old-boots-on-migrated` | rollback | the old image does not answer 200 on the migrated database                     |
+| `session-survives`      | rollback | an owner session opened before the upgrade no longer authenticates             |
+| `sign-in`               | rollback | a fresh owner sign-in fails                                                    |
+| `old-reads-data`        | rollback | through the old image, either post is missing or does not render               |
+| `publish`               | rollback | a post published on the old image does not render                              |
+| `member-create`         | rollback | a member cannot be created (created by the admin API, not a visitor's sign-up) |
+| `upload-picture`        | rollback | a picture uploaded on the old image does not serve (HTTP 200)                  |
+| `integration-create`    | rollback | an integration cannot be created on the old image                              |
 
 `data-intact` is a gate because lost data after an upgrade is broken behaviour,
 not a missing way back. It reads through the new image, so whether data was lost
@@ -104,7 +108,7 @@ run that did not finish). A caller must treat every non-zero exit as a refusal.
 `run` needs Docker and writes the record; `verify` is what a gate calls on a
 stored record. It recomputes the verdict and the warnings from the checks and
 never trusts the record's own `ok`. It refuses a record of another version
-(version 2 is the one where `data-intact` reads through the new image), another
+(version 3 adds `upload-picture` and `integration-create`; version 2 is the one where `data-intact` reads through the new image), another
 pair's record, a red or unrun gate check, a missing, repeated or unknown check,
 an unfinished or errored run, schema findings next to a green `schema-contract`,
 and a record that warns without naming the rollback route.
@@ -125,10 +129,12 @@ image took to boot on the migrated data, and the total.
 `.github/workflows/rollback-proof-ci.yml` has three jobs.
 
 - `proof`: the unit tests and `prove-sabotage.mjs`, no Docker.
-- `live`: two real pairs. The image on its own migrated data must be accepted
+- `live`: three real pairs. The image on its own migrated data must be accepted
   clean. The first real bump range (the old image writes a column a later
   release renames) must be accepted with a warning that names that column and
-  the restore route. A warning is only evidence next to a clean acceptance.
+  the restore route. A warning is only evidence next to a clean acceptance. The
+  6.78 to 6.85 pair (`warned-6.78-to-6.85`) runs the 6.78 image on data the 6.85
+  image migrated; its expected outcome is `warned`, a prediction until CI runs it.
 - `candidate`: a reusable call (`workflow_call` with `old-image` and
   `new-image`) that fails unless the pair is accepted, with or without
   warnings. A workflow that has a release candidate calls it with the two

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ApprovalScope, RegisterEntry } from './ports.js';
+import { SITES_DOMAIN } from './sitesDomain.js';
 
 /** Where a step is carried out; each is a narrow entry point, never a shell. */
 export const ENTRY_POINTS = [
@@ -70,12 +71,14 @@ export type StepId = OnboardingStepId | DepartureStepId;
 
 /**
  * Why a step has nothing to do for this tenant. Each is a fact the register states: an empty
- * hostname list, mail off, s3 media, backups off. A step with one of these is recorded complete as
- * not applicable, never run and never failed for want of a program.
+ * hostname list, mail off, every name on our sites zone (which shares one mail key), s3 media,
+ * backups off. A step with one of these is recorded complete as not applicable, never run and
+ * never failed for want of a program.
  */
 export const NOT_APPLICABLE_REASONS = [
   'no-hostnames',
   'mail-off',
+  'shared-mail-key',
   's3-media',
   'backups-off',
 ] as const;
@@ -142,6 +145,12 @@ export interface StepSpec {
   /** Secret names filled with placeholders when the step is not applicable, named in its inputs. */
   readonly placeholders?: readonly string[];
   /**
+   * Inputs the request carries and the digest leaves out, as a move's `approval_id` is. For a value
+   * a host needs to act on that is not part of the step's identity: a run recorded without it keeps
+   * its digest.
+   */
+  readonly sent?: (e: RegisterEntry) => StepInputs;
+  /**
    * The host numbers this step's inputs carried before they left the plan. Only for a step that
    * had them; it exists so a run recorded then is still recognised, and changes no input.
    */
@@ -157,6 +166,28 @@ export interface StepSpec {
 
 export const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.hostnames.length === 0 ? 'no-hostnames' : undefined;
+
+const ZONE_SUFFIX = `.${SITES_DOMAIN}`;
+/** One label with no dot, directly under the sites zone. Lower case only, as the register holds it. */
+const isOwnSiteName = (name: string): boolean => {
+  if (name !== name.toLowerCase() || !name.endsWith(ZONE_SUFFIX)) return false;
+  const label = name.slice(0, -ZONE_SUFFIX.length);
+  return label !== '' && !label.includes('.');
+};
+
+/**
+ * Every name is one label directly under our sites zone. Such a tenant shares the one signing key
+ * the owner set for that zone, so it has no mail records of its own. Any other name keeps the step.
+ */
+export const sharedMailKey = (e: RegisterEntry): NotApplicableReason | undefined =>
+  e.hostnames.length > 0 && e.hostnames.every(isOwnSiteName) ? 'shared-mail-key' : undefined;
+
+/**
+ * Why the mail DNS steps (publish and withdraw) do not apply, shared by both plans. The order is
+ * fixed: no hostnames, then mail off, then the shared key. A recorded digest depends on it.
+ */
+export const mailDnsNotApplicable = (e: RegisterEntry): NotApplicableReason | undefined =>
+  noHostnames(e) ?? (e.mail === false ? 'mail-off' : undefined) ?? sharedMailKey(e);
 export const s3Media = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.mediaMode === 's3' ? 's3-media' : undefined;
 /** The promotion's id, carried by the steps that import it; absent for a direct sign-up. */
@@ -213,6 +244,8 @@ const SPECS: readonly StepSpec[] = [
     scope: 'setup',
     dependsOn: ['confirm-register-assignment'],
     inputs: (e) => ({ bucket: e.mediaBucket, prefix: e.mediaFolder }),
+    // The app host's status is asked by slot before a key is disabled. Sent, never digested.
+    sent: slotOf,
     notApplicable: s3Media,
     placeholders: MEDIA_PLACEHOLDER_NAMES,
   },
@@ -257,7 +290,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'web-address',
     dependsOn: ['create-app-host-slot'],
     inputs: (e) => ({ hostnames: e.hostnames }),
-    notApplicable: (e) => noHostnames(e) ?? (e.mail === false ? 'mail-off' : undefined),
+    notApplicable: mailDnsNotApplicable,
   },
   {
     id: 'first-deploy',
@@ -358,13 +391,14 @@ const SPECS: readonly StepSpec[] = [
     dependsOn: ['first-deploy'],
     // A promotion's first dump is of the imported site: it waits for the import status check.
     promotionDependsOn: ['confirm-import-status'],
-    // The tenant's slug is the key the root enrolment looks the tenant up by (its own record on ops1);
-    // a tenant the register holds no slug for is refused by the host, never guessed.
+    // The key is the slot's name, which names the database the db host makes. Only a tenant whose
+    // publication name differs from its slot changes: such a tenant could never match its database,
+    // so no finished run was ever recorded under the old key.
     inputs: (e) => ({
       slot: e.appHostSlot,
       escrowName: `BACKUP_IDENTITY_${e.appHostSlot}`,
       ...promotionOf(e),
-      ...(e.slug !== undefined && { tenantSlug: e.slug }),
+      ...(e.slug !== undefined && { tenantSlug: e.appHostSlot }),
     }),
     notApplicable: (e) => (e.backups === false ? 'backups-off' : undefined),
   },
@@ -403,8 +437,12 @@ export function buildFromSpecs(
     const prior = priorInputs(entry, spec, inputs);
     // A move's steps carry the approval the run is under, so a step can check it is still the live one. It is
     // sent with the request and left out of the digest: a fresh approval must be able to run the steps an older one completed.
+    // A `sent` value is carried the same way and is not digested either.
+    const sent = spec.sent?.(entry) ?? {};
     const carried: StepInputs =
-      promoted && approvalId !== undefined ? { ...inputs, approval_id: approvalId } : inputs;
+      promoted && approvalId !== undefined
+        ? { ...inputs, ...sent, approval_id: approvalId }
+        : { ...inputs, ...sent };
     return {
       key: `${entry.tenantId}/${spec.id}`,
       id: spec.id,

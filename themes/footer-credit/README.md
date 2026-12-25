@@ -1,6 +1,6 @@
 # The platform's footer credit in the bundled themes
 
-Every bundled theme prints the platform's default footer credit, the owner's wording "Powered by PublicPress. Published with Ghost." with PublicPress and Ghost as links, in place of Ghost's own credit line. The credit already carries a "Published with Ghost" link to ghost.org, so Ghost's own line is removed and the credit shows once. `render-core` names the credit for every tenant in `ghost-settings.json` as `footerCredit` (`segments`, each a `text` and an optional `url`, and `keepGhostCredit: false`; `render-core/src/settings.md`). Ghost has no setting that holds it and a theme cannot read that file, so the image build puts it in the themes.
+Every bundled theme prints the platform's default footer credit, the owner's wording "Published on PublicPress. Powered by Ghost." with PublicPress and Ghost as links, in place of Ghost's own credit line. The credit already carries a "Powered by Ghost" link to ghost.org, so Ghost's own line is removed and the credit shows once. `render-core` names the credit for every tenant in `ghost-settings.json` as `footerCredit` (`segments`, each a `text` and an optional `url`, and `keepGhostCredit: false`; `render-core/src/settings.md`). Ghost has no setting that holds it and a theme cannot read that file, so the image build puts it in the themes.
 
 ## What is here
 

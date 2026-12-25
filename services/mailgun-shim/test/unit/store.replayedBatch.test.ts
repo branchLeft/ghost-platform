@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createSqliteStore, type QueueBatchPayload, type ShimStore } from '../../src/store.js';
+import { assertReplayRefused } from '../helpers/replayScenario.js';
 
 const DOMAIN = 'tenant.example.com';
 const EMAIL_ID = 'newsletter-1';
@@ -44,9 +45,7 @@ describe('createSqliteStore — a replayed newsletter batch is refused (enqueueB
   });
 
   it('refuses a recipient already queued for the same domain and email id', () => {
-    enqueue('first', ['a@example.com', 'b@example.com']);
-    enqueue('replay', ['a@example.com', 'b@example.com']);
-    expect(drainedRecipients()).toEqual(['a@example.com', 'b@example.com']);
+    assertReplayRefused(store);
   });
 
   it('queues only the recipients not already queued when a batch is partly replayed', () => {

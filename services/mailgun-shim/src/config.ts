@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import type { DrainTokenCheck } from './drainAuth.js';
 import { DEFAULT_ALLOWED_SOURCE_CIDRS } from './smtpFrontDoor.js';
 
 export interface SmtpFrontDoorConfig {
@@ -34,7 +35,8 @@ export interface ShimConfig {
   messagesPerHour: number;
   /** SHIM_EVENT_RETENTION_DAYS: how long event rows are kept. Defaults to 30. */
   eventRetentionDays: number;
-  drainToken: string;
+  /** The raw SHIM_DRAIN_TOKEN, or { sha256 } from SHIM_DRAIN_TOKEN_SHA256. Exactly one is set. */
+  drainToken: DrainTokenCheck;
   drainHoldMs: number;
   drainLeaseSeconds: number;
   drainBatchLimit: number;
@@ -123,14 +125,6 @@ const DEFAULT_MAX_RECIPIENTS_PER_MESSAGE = 50;
 // plain (non-type-aware) config doesn't resolve.
 export type ShimEnv = Record<string, string | undefined>;
 
-function requireEnv(env: ShimEnv, name: string): string {
-  const value = env[name];
-  if (!value) {
-    throw new Error(`Missing required environment variable ${name}`);
-  }
-  return value;
-}
-
 function positiveIntEnv(env: ShimEnv, name: string, fallback: number): number {
   const raw = Number(env[name]);
   return Number.isFinite(raw) && raw > 0 ? raw : fallback;
@@ -196,6 +190,32 @@ function drainHostFrom(env: ShimEnv): string {
   return raw;
 }
 
+const DRAIN_TOKEN_SHA256_PATTERN = /^[0-9a-f]{64}$/;
+
+/**
+ * Exactly one of SHIM_DRAIN_TOKEN and SHIM_DRAIN_TOKEN_SHA256 must be set.
+ * The token guards the one check between queued mail and anyone who can reach
+ * the drain port, so neither form has a default: no token, or two, stops
+ * startup. The hash form lets the host hold only a SHA-256 of the token. Every
+ * message names the variables and never a value.
+ */
+function drainCredentialFrom(env: ShimEnv): DrainTokenCheck {
+  const token = env.SHIM_DRAIN_TOKEN || undefined;
+  const sha256 = env.SHIM_DRAIN_TOKEN_SHA256 || undefined;
+  if ((token === undefined) === (sha256 === undefined)) {
+    throw new Error(
+      'Set exactly one of SHIM_DRAIN_TOKEN and SHIM_DRAIN_TOKEN_SHA256 (both are set, or neither)'
+    );
+  }
+  if (token !== undefined) return token;
+  if (sha256 === undefined || !DRAIN_TOKEN_SHA256_PATTERN.test(sha256)) {
+    throw new Error(
+      'SHIM_DRAIN_TOKEN_SHA256 must be 64 lowercase hexadecimal characters (a SHA-256 digest)'
+    );
+  }
+  return { sha256 };
+}
+
 /**
  * SHIM_DB_PATH has no safe default. An unset value or ":memory:" means
  * every restart silently drops the queue, tenant keys and suppression
@@ -228,12 +248,7 @@ export function loadConfig(env: ShimEnv = process.env): ShimConfig {
     throttlePath: env.SHIM_THROTTLE_PATH,
     messagesPerHour,
     eventRetentionDays,
-    // No default: an empty or guessable drain token defeats the one
-    // authentication check standing between "queued mail" and "anyone who
-    // can reach this port" (LLD-6 — "the drain endpoint hands out mail, so
-    // it needs authentication"). requireEnv fails startup rather than let
-    // the service come up silently unauthenticated.
-    drainToken: requireEnv(env, 'SHIM_DRAIN_TOKEN'),
+    drainToken: drainCredentialFrom(env),
     drainHoldMs: positiveIntEnv(env, 'SHIM_DRAIN_HOLD_MS', 30_000),
     drainLeaseSeconds: positiveIntEnv(env, 'SHIM_DRAIN_LEASE_SECONDS', 30),
     drainBatchLimit: positiveIntEnv(env, 'SHIM_DRAIN_BATCH_LIMIT', 25),

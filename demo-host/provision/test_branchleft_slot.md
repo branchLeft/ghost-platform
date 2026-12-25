@@ -195,6 +195,19 @@ A slot never started has no volumes. `reset` of it, run for real against a
 scratch tree, must empty the slot directory, create nothing under the volume
 root and run only `systemctl`.
 
+## The held-evidence tests
+
+`PerformDispatchTests` pins the order: the check comes after both stops and
+before any purge or removal, and is not run when no content volume is named.
+`VolumeEmptyingResetTests` runs `reset` on the real scratch tree against a
+refusal record, a leftover temporary record name, a sealed-item claim with no
+record, an empty quarantine and one
+holding only the scanner's sidecars, a quarantine that is a symlink or a plain
+file, one that cannot be opened or listed, and a content volume with no `_data`.
+Each refusal leaves every file in the three trees byte for byte as it was.
+`QuarantineContractTests` holds the suffix, the claim name and the directory name to the
+scanner's source and to the golden compose that mounts the content volume.
+
 ## The occupancy tests
 
 `FakeSlotOps` keeps two logs: `calls` holds the calls that predate the

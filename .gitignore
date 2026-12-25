@@ -35,3 +35,6 @@ services/provisioning-controller/test/.mutants/
 # Screenshots of the portal journey (portal/apps `pnpm run journey`)
 portal/apps/journey-screenshots/
 .mypy_cache/
+
+# The replay-refusal sabotage copy of src/store.ts (a test removes it; a crash leaves it).
+services/mailgun-shim/test/.sabotage-tmp/

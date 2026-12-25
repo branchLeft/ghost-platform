@@ -235,6 +235,37 @@ describe('retiring a hostname', () => {
   });
 });
 
+describe('the runtime role cannot change or remove a register row', () => {
+  // The portal's runtime role is the one ProvisionerDb connects as. The grant
+  // gives it SELECT and column INSERT only, so both writes are refused by the
+  // database's permission check (SQLSTATE 42501) before any constraint runs.
+  it('refuses an UPDATE of a register row, and the row is left as it was', async () => {
+    const label = await provisioner.allocateHostname(await claimed());
+    const before = await registerRows();
+    const error = await refusal(
+      provisioner.run((tx) =>
+        tx
+          .update(hostnameRegister)
+          .set({ demoId: randomUUID() })
+          .where(eq(hostnameRegister.label, label))
+      )
+    );
+    expect(error).toMatchObject({ code: '42501' });
+    expect(await registerRows()).toEqual(before);
+  });
+
+  it('refuses a DELETE of a register row, and the row is left as it was', async () => {
+    const label = await provisioner.allocateHostname(await claimed());
+    const before = await registerRows();
+    const error = await refusal(
+      provisioner.run((tx) => tx.delete(hostnameRegister).where(eq(hostnameRegister.label, label)))
+    );
+    expect(error).toMatchObject({ code: '42501' });
+    expect(await registerRows()).toEqual(before);
+    expect(await registerCount(label)).toBe(1);
+  });
+});
+
 describe('what the register holds', () => {
   it('is a label, an opaque demo id and the allocation time, and nothing a prospect typed', async () => {
     expect(await portalColumns(fx.adminDb, ['hostname_register'])).toEqual([

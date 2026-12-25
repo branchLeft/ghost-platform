@@ -1,4 +1,9 @@
-import { createEssentialsRoutes, type KindReader, type RouteSet } from './essentialsRoutes.js';
+import {
+  createEssentialsRoutes,
+  type KindReader,
+  type RouteSet,
+  type TrialReader,
+} from './essentialsRoutes.js';
 import { createProfessionalRoutes, type EnquiryRecorder } from './professionalRoutes.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 import type { SupportSettings } from './supportMailer.js';
@@ -14,7 +19,7 @@ import type { TicketRecorder } from './ticketRecorder.js';
 export function createPromotionRoutes(
   provisioning: ProvisioningSettings | undefined,
   support: SupportSettings | undefined,
-  reader: KindReader,
+  reader: KindReader & TrialReader,
   clock: () => number,
   enquiries: EnquiryRecorder,
   thirdPartyOff?: ThirdPartyOff,

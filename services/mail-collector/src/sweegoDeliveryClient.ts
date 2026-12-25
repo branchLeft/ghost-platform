@@ -3,6 +3,7 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import type { DeliveryClient } from './deliveryClient.js';
 import type { WireMessage } from './drainClient.js';
 import { outcomeIdFor } from './sentJournal.js';
+import { singleRecipientEnvelope } from './singleRecipient.js';
 import { SweegoSubmissionError, classifySweegoError } from './sweegoFailure.js';
 
 export interface SweegoTransportOptions {
@@ -97,6 +98,7 @@ export function createSweegoDeliveryClient(opts: SweegoDeliveryClientOptions): D
     const headers = withOutcomeHeader(message, opts.outcomeHeader);
     try {
       await transporter.sendMail({
+        envelope: singleRecipientEnvelope(message.from, message.to),
         from: message.from,
         to: message.toName ? { name: message.toName, address: message.to } : message.to,
         replyTo: message.replyTo,

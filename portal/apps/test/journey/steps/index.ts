@@ -24,7 +24,8 @@ import {
   visitorExplainer,
   visitorFaq,
 } from './explainer.js';
-import { signInPage, tenantHome } from './signIn.js';
+import { noTrialBlocked, noTrialQueue, noTrialRefused, noTrialPage } from './noTrial.js';
+import { customerHome, signInPage, tenantHome } from './signIn.js';
 import { supportForm, supportSent } from './support.js';
 import { askForEssentials, essentialsRequested, essentialsSite, seeMyDemo } from './tenant.js';
 
@@ -38,7 +39,7 @@ import { askForEssentials, essentialsRequested, essentialsSite, seeMyDemo } from
  */
 export const JOURNEY: readonly JourneyStep[] = [
   signInPage,
-  tenantHome,
+  customerHome,
   seeMyDemo,
   askForEssentials,
   essentialsRequested,
@@ -46,6 +47,20 @@ export const JOURNEY: readonly JourneyStep[] = [
   approvalQueue,
   approved,
   essentialsSite,
+];
+
+/**
+ * A tenant with no trial to promote, here a demo slot the operator registered: its Essentials page
+ * offers nothing, and a request it made earlier is refused at the owner's Approve, by name.
+ */
+export const NO_TRIAL_JOURNEY: readonly JourneyStep[] = [
+  signInPage,
+  tenantHome,
+  noTrialPage,
+  consoleSignIn,
+  noTrialQueue,
+  noTrialRefused,
+  noTrialBlocked,
 ];
 
 /** The journey with the owner's Approve left out: the Essentials site screen must then fail. */

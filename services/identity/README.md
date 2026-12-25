@@ -16,19 +16,23 @@ points it at one.
   and `prospect-front-door` are separate public PKCE clients with separate
   hostnames and redirect URIs. There is no client secret to create or custody.
 - **Three roles in one project.** `owner` (the console), `tenant-admin` (the
-  portal) and `prospect` (the front door). A tenant organisation is granted
+  portal, for a user of a tenant's own organisation) and `prospect` (the front door,
+  and the portal for the customer who signed up). A tenant organisation is granted
   `tenant-admin` only, so `owner` is unobtainable for a tenant's user rather than
   merely unchecked. The prospect organisation (`branchleft-prospects`) is granted
   `prospect` only and is neither the owner's nor a tenant's. One tenant role
   serves MVP (one login per tenant); a second role is a new entry in
   `src/desired.ts` and one grant row, not a new shape.
-- **A verified address for prospects.** The prospect application's verifier is
-  built with `requireVerifiedAddress`: the token must carry `email` with
-  `email_verified` true, or it is refused. The other applications never read an
-  address.
+- **A confirmed address for prospects.** An access token carries no address, so the
+  prospect application's verifier is wrapped in `withConfirmedAddress`: once the token
+  has passed, the sign-in service is asked who it belongs to (`/oidc/v1/userinfo`), and
+  the answer must hold the same subject and an address with `email_verified` true, or
+  the sign-in is refused. The tenant portal asks the same of a customer who signs in as
+  a prospect, and keeps no address. The console never reads one.
 - **One organisation per tenant**, named `tenant-<slug>`, plus the owner's own
-  organisation. The tenant a request belongs to is the organisation its token
-  carries, and nothing else.
+  organisation. The tenant a request belongs to comes from its verified token and
+  nothing else: the organisation it carries or, for a customer who signed up (all in
+  the one prospect organisation), its subject.
 
 ## Hostnames are inputs
 
@@ -73,9 +77,10 @@ summary 1 as-wanted, 1 would-create, 1 differs
 ```
 
 Exit status: 0 every object is as wanted; 3 something would be created or differs
-(on an instance nobody has set up, every object would be created, so the first
-check exits 3); 4 the instance could not be read (stderr says the status or that
-there was no answer, never a path); 2 the command line or configuration is
+(on an instance nobody has set up, every object would be created except the two
+sign-up settings, which differ, so the first check exits 3); 4 the instance could
+not be read (stderr says the status or that there was no answer, never a path); 2
+the command line or configuration is
 unusable. It runs the reconciler itself against a client that reads the instance
 and stops every write, so what it says is what a run would decide; any client
 method not named as a read is stopped by default.
@@ -97,7 +102,7 @@ rows become tenants (`src/register.ts`). The export is the only place customer
 names exist, so the file never goes in the repository.
 
 The credential is read from a file, never argv or the environment. Output per
-action is `created`, `unchanged` or `drift`; a second run against an unchanged
+action is `created`, `updated`, `unchanged` or `drift`; a second run against an unchanged
 list writes nothing. **Drift is reported, never overwritten** (exit status 1): a
 redirect URI or a grant that differs from the list was changed by someone.
 Nothing is ever deleted; removing a tenant's organisation is a person's call.
@@ -163,103 +168,49 @@ from anywhere that can reach the sign-in service.
 The owner's procedure, and how the credential is stored and rotated, is in
 `ghost-platform-docs`, `owner-console-recovery-runbook.md`.
 
-## Attaching a customer's login
+## One login per customer
 
-`attach` turns a sign-up into somewhere to sign in: for each item it finds or
-makes the organisation `tenant-<site>`, its `tenant-admin` project grant, one
-login inside it for the person who signed up, that login's own `tenant-admin`
-grant, and sends them the invitation. It reports the organisation id for each
-item, for a separate program to record. It never reads or writes the tenant
-register, and it never uses `--register`.
+A customer makes one login, with their email address, when they sign up at the front
+door. It lives in the prospect organisation for as long as they are a customer, and it
+is what they sign in to the tenant portal with: there is no second login, no second
+password, no invitation to accept and no organisation of their own to make. It works
+from the moment they sign up, before the owner has approved anything.
 
-```bash
-ZITADEL_URL=https://<identity hostname> ZITADEL_TOKEN_FILE=/path/to/token \
-  IDENTITY_AWAITING_FILE=/path/to/awaiting.json IDENTITY_RESULTS_FILE=/path/to/results.json \
-  [ZITADEL_INVITE_URL_TEMPLATE='https://<identity hostname>/...{{.Code}}...{{.UserID}}...'] \
-  node dist/attach-cli.js
-```
+- **What names the tenant.** Every customer shares the prospect organisation, so the
+  portal never reads a tenant from it. It takes the token's verified subject and asks
+  its register for the tenant that subject signed up (`portal/apps/README.md`, "How the
+  tenant is bound").
+- **What the login may do.** It holds `prospect` and nothing else. The console asks for
+  `owner` in the owner's organisation, so a customer's login is refused there.
+- **The organisations of the tenant list** (`tenant-<slug>`, role `tenant-admin`) are the
+  other way in, unchanged: a tenant whose register row names an organisation is
+  reached by that organisation's own users.
 
-**Input**, `IDENTITY_AWAITING_FILE`, one JSON document, at most 100 entries, each
-exactly these three fields and no others (the key is the SHA-256 of the visitor's
-subject, as the sign-up function stores it after `pending:`, `src/signupKey.ts`):
+`test-local/oneLogin.local.test.ts` proves it against a real instance: one user, whose
+login name is an email address, signs in to the front door and the portal as the same
+subject, and is refused by the console's check.
 
-```json
-{"version":1,"awaiting":[{"accountId":"<uuid, lower-case>","siteName":"<site name>","signupKey":"<64 lower-case hex>"}]}
-```
+**Sign-up forms are off.** The reconciler sets two things before it makes any
+organisation or user: the default login policy's `allowRegister` is false, and the
+instance restriction `disallowPublicOrgRegistration` is true. Accounts are made for
+approved customers, by the step that attaches a customer to their site; the sign-in
+service's own sign-up forms are not used. Both settings sit together as
+`SIGN_UP_FORMS_OFF` in `src/desired.ts`, so a later change to either is one deliberate
+edit there.
 
-**Output**, `IDENTITY_RESULTS_FILE`, written whole (a temporary file beside it,
-synced, renamed; mode 0600; the temporary name is new on every run, so a file a
-killed run left never blocks the next), one entry per account in list order, only after
-every entry has been tried:
-
-```json
-{"version":1,"results":[
-  {"accountId":"<uuid>","outcome":"attached","organisationId":"<id>"},
-  {"accountId":"<uuid>","outcome":"failed","code":"NO_MATCH"}]}
-```
-
-`organisationId` is the organisation's id, whether this run made it or found it
-there. A failure is one of these fixed codes and carries no free text:
-`INVALID_ITEM`, `INSTANCE_NOT_READY` (the reconciler has not run), `NO_MATCH`,
-`AMBIGUOUS_MATCH`, `ADDRESS_NOT_VERIFIED`, `PERSON_NOT_ACTIVE`,
-`SIGNUP_ALREADY_ATTACHED` (that person already has another site), `ORG_DRIFT`,
-`GRANT_DRIFT`, `USER_DRIFT`, `USERNAME_TAKEN`, `IDENTITY_SERVICE_ERROR`,
-`INTERNAL_ERROR`. Exit status 0 when every entry is attached, 1 when any failed,
-2 when it would not start (bad JSON, `version` not 1, an account id, site name or
-sign-up key that appears twice, more than 100 entries, a variable missing): then no results file is written. A failed
-entry never stops the rest, and no output holds an address, a subject or a key. An
-entry with no usable account id has nowhere to be filed and gets no result (counted
-on stderr, exit 1).
-
-- **No database login.** It holds the identity credential only, read from a file,
-  and refuses to start if any variable naming a database (`PG*`, `*DATABASE*`,
-  `*POSTGRES*`, `*_DB_*`) is set, or any variable, under any name, holds a database
-  connection address or string (`postgres://`, `jdbc:`, `host=... password=...`).
-  Only the variable's name is ever printed.
-- **Finding the person.** It lists the prospect organisation's human users, all
-  pages, hashes each id and matches the whole key. None, or more than one, is a
-  refusal and nothing is made. The address comes from the identity service, only
-  when a login is still to be made, only if verified, and goes into the new
-  login's request body and nowhere else.
-- **Safe to repeat.** Each step looks before it makes. The organisation is made
-  with an id its account fixes (`acct-<account id>`); Zitadel refuses a second
-  organisation of the same name or id, so an organisation of that name with any
-  other id was made by someone else and is refused as `ORG_DRIFT`, never adopted,
-  however it came to exist (a crash, a race, a second account naming the same
-  site). One person is attached to one account and site: that is noted on the
-  visitor's own user (metadata `attach-site`, the account id and the site name),
-  and a second account naming the same person is `SIGNUP_ALREADY_ATTACHED`. The
-  invitation is sent after the grants and noted on the new login
-  (`attach-invited`); a run that finds the login without the note sends it, so a
-  crash before the invitation is healed, and a crash in the instant between
-  sending and noting it mails the customer once more.
-- **The login name** is `<site>-admin`. Zitadel keeps login names unique across the
-  whole instance, so someone who registers that name first makes it `USERNAME_TAKEN`
-  until it is removed; it is looked for, across every organisation, before anything
-  is made. No address is accepted as a login name here.
-- **The invitation link** goes to Zitadel's own page unless
-  `ZITADEL_INVITE_URL_TEMPLATE` names the sign-in service's page for accepting an
-  invitation (https, with `{{.Code}}` and `{{.UserID}}`).
-- **The invitation mail has a footer.** Zitadel's default invitation text has none,
-  and its mail template then logs a "missing translation" warning on every
-  invitation whose fields include the code and the address. The reconciler
-  (`text invite_user`) therefore sets a blank footer on the english text when it has
-  none, and leaves a footer someone wrote alone.
-
-**What the customer sees.** The visitor already has a login in the prospect
-organisation, and a Zitadel user cannot move organisations, so this makes a second
-login, in their own organisation, with the same verified address. They get one
-invitation email, follow it to set a password, and sign in to the portal as that
-login. Their sign-up login is not a way into the portal. They now hold two
-passwords for the same address.
-
-**Registration policy.** Zitadel's default login policy has self-registration on
-for every organisation (read on v4.19.4). Pinning it (off at the instance default,
-on only in `branchleft-prospects`) is not done here: it is a read-modify-write of
-the whole instance policy through the admin API plus a custom policy for the
-prospect organisation, both accepted by v4.19.4, and whether the sign-in page then
-shows or hides registration cannot be checked without the sign-in service's own
-pages.
+- **The login policy write replaces the whole policy.** The reconciler reads it and
+  sends back every request field exactly as read (the list is typed over every
+  field of the policy), changing only `allowRegister`. Fields the read carries that
+  the request does not take (details, isDefault, the second and multi factors, the
+  identity providers) are not sent.
+- **The restriction write sends only its flag.** An absent allowed-languages list
+  leaves the languages as they are (v4.19.4 `language_converter.go`).
+- **No organisation has a login policy of its own.** Neither the reconciler nor
+  `attach` creates one, so every organisation follows the default.
+- **The prospect organisation follows the default too.** `branchleft-prospects` has
+  no policy of its own, so with the default closed, self-registration into it is
+  closed as well. Whether the front door needs that is not decided here.
+- The check reports each setting as `differs` until it is set, and writes nothing.
 
 ## Outbound mail
 
@@ -312,14 +263,39 @@ ZITADEL_SMTP_PASSWORD_FILE=/path/to/password \
 
 ## Proof against real containers
 
-`local/prove.sh` starts a throwaway Zitadel and PostgreSQL in Docker, then:
-reconciles a two-tenant list and asserts the second run changed nothing and each
-tenant holds `tenant-admin` only; signs real users in through the code-and-PKCE
+`local/prove.sh` starts a throwaway Zitadel and PostgreSQL in Docker. It first
+rehearses an upgrade on one database. The previous Zitadel version (both versions
+are pinned by digest in `prove.sh`) makes the database and a person signs in. A copy of the
+database is taken the way production's backup takes it. That version stops; the
+pinned version starts on the same database with `start-from-setup`, login only,
+as production runs it; then the reconciler's check, a sign-in, a password reset
+and an invitation are proven again (`test-local/upgrade.local.test.ts`). The log
+records how long each start took.
+
+A probe then starts the previous version on the upgraded database, with nothing
+restored. If it becomes ready, the proof runs a sign-in, the reconciler's check, a
+password reset and an invitation there, one line each, and a last line that says
+whether all four were yes. Each answer is recorded; none of them fails the script.
+
+The rehearsal then goes back: it restores the copy, starts the previous version
+on it, and proves that the person made before the upgrade signs in while the
+people invited after the upgrade, and during the probe, are gone. The pinned
+version starts again on the restored copy. The rest of the proof then runs on
+the pinned version, on a new and empty instance (made without the restriction on
+public organisation registration that 4.23.2 sets by default, so that the
+reconciler is seen to set it): it reconciles a two-tenant list and asserts the second run
+changed nothing and each tenant holds `tenant-admin` only; signs real users in through the code-and-PKCE
 flow; checks that Zitadel refuses organisation A's user a token for organisation
 B; and checks that a real console token is refused by the portal check and the
 reverse. Tokens are signature-verified against the instance's published keys.
 It then removes the containers and volumes. It needs Docker and creates nothing
-in any cloud.
+in any cloud. CI runs it in the `real-zitadel` job of `identity-ci.yml`.
+
+### Going back to the previous version
+
+The rehearsal goes back by restoring the copy taken before the upgrade, and
+that restore is proven in CI. The operator's own steps for going back are kept
+outside this repository.
 
 ## Known limits
 

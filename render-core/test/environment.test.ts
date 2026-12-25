@@ -161,6 +161,28 @@ describe('tenantEnvironment() — Ghost mail transport timeouts', () => {
     expect(Object.keys(rendered).filter((key) => key.startsWith('mail__options__'))).toEqual([]);
   });
 
+  it('a held queue transport renders the stub transport and no SMTP key', () => {
+    const rendered = tenantEnvironment(
+      tenantDescriptor(),
+      LIMITS,
+      secretsEnvPath(tenantDescriptor().slug),
+      TEST_ZONES,
+      'cdn',
+      true,
+      true
+    );
+    expect(rendered.mail__transport).toBe('stub');
+    // The auth password stays a secret reference: the secrets file keeps its shape, and stub ignores it.
+    expect(Object.keys(rendered).filter((key) => key.startsWith('mail__options__'))).toEqual([
+      'mail__options__auth__pass',
+    ]);
+  });
+
+  it('a queue transport not held renders SMTP, as before', () => {
+    const rendered = env(tenantDescriptor());
+    expect(rendered.mail__transport).toBe('SMTP');
+  });
+
   it("the smtp transport keeps nodemailer's defaults for now", () => {
     const rendered = env(validate(entryTenantDescriptor(), TEST_ZONES));
     expect(rendered.mail__options__connectionTimeout).toBeUndefined();
@@ -182,6 +204,35 @@ describe('tenantEnvironment() — Gravatar off', () => {
     ['professional tenant', professionalTenantDescriptor],
     ['tenant fixture', tenantDescriptor],
   ] as const)('renders %s with Gravatar off', (_label, fixture) => {
+    expect(env(fixture())[KEY]).toBe(false);
+  });
+
+  it.each(['cdn', 'own-origin'] as const)('renders it off with the %s widget source', (source) => {
+    const descriptor = tenantDescriptor();
+    const rendered = tenantEnvironment(
+      descriptor,
+      LIMITS,
+      secretsEnvPath(descriptor.slug),
+      TEST_ZONES,
+      source
+    );
+    expect(rendered[KEY]).toBe(false);
+  });
+});
+
+// Ghost's set-up route sends its own welcome email ("Your New Ghost Site")
+// unless its config key `sendWelcomeEmail` is false. A site's owner is sent
+// that message only when the platform, not the owner, set the password, so the
+// key is off for every kind of tenant, the trial (demo) site included.
+describe('tenantEnvironment() — Ghost welcome email off', () => {
+  const KEY = 'sendWelcomeEmail';
+
+  it.each([
+    ['trial (demo)', demoDescriptor],
+    ['tenant fixture', tenantDescriptor],
+    ['entry tenant', entryTenantDescriptor],
+    ['professional tenant', professionalTenantDescriptor],
+  ] as const)('renders the %s with the welcome email off', (_label, fixture) => {
     expect(env(fixture())[KEY]).toBe(false);
   });
 

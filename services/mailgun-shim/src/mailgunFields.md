@@ -144,3 +144,11 @@ point every HTTP-side delivery mechanism this shim could route a
 message through has to pass, so the guarantee "no tenant-supplied
 Sender or From header is ever stored" doesn't depend on which
 one is currently wired up.
+
+## A header never names a recipient
+
+`To`, `Cc`, `Bcc` and their `Resent-` forms are dropped the same way. The
+recipients of a send are its `to` fields: each is checked, counted and queued as
+a message of its own. An SMTP client that is given no explicit envelope builds
+its delivery list from those headers, so one kept here could send a message to
+addresses nobody checked. Ghost's own request carries none of them.

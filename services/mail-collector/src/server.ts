@@ -2,9 +2,11 @@ import { dirname, join } from 'node:path';
 import { createApp } from './app.js';
 import { loadConfig, sweegoUsable } from './config.js';
 import { createCollectorRuntime } from './collectorLoop.js';
+import { installShutdown } from './shutdown.js';
 import { createSubmittedTracker, type SubmittedTracker } from './dedupe.js';
 import { DescriptorTargetStore } from './descriptorTargets.js';
 import { createDrainClient } from './drainClient.js';
+import { createDrainTokenSource } from './drainTokens.js';
 import { createDroppedOutcomes } from './droppedOutcomes.js';
 import { createDeliveryClient } from './deliveryClient.js';
 import { createDemoCeilings } from './demoCeilings.js';
@@ -22,6 +24,13 @@ import { createSweegoDeliveryClient } from './sweegoDeliveryClient.js';
 import { createStateWitness } from './stateWitness.js';
 import { createSweegoSuspension } from './sweegoSuspension.js';
 import { createSweegoUsage } from './sweegoUsage.js';
+import {
+  createSweegoWaits,
+  DEFAULT_PAUSE_INITIAL_MS,
+  DEFAULT_PAUSE_MAX_MS,
+  DEFAULT_SINGLE_WAIT_MAX_MS,
+  DEFAULT_WAIT_MAX_MS,
+} from './sweegoWaits.js';
 import { createThrottle } from './throttle.js';
 import { createIp2Lane } from './ip2Lane.js';
 import { createBulkCap } from './lanes.js';
@@ -87,7 +96,7 @@ const loginThrottle = createThrottle({
 });
 
 const drainClient = createDrainClient({
-  drainToken: config.drainToken,
+  tokenFor: createDrainTokenSource({ dir: config.drainTokenDir, sharedToken: config.drainToken }),
   drainTimeoutMs: config.drainTimeoutMs,
 });
 
@@ -203,6 +212,15 @@ const sweegoUsage = sweegoConfig
     })
   : undefined;
 
+// A Sweego customer's mail that cannot go now waits here, between tries, and
+// the gauge in /healthz reads the same queue the collector loop uses.
+const sweegoWaits = createSweegoWaits({
+  initialPauseMs: DEFAULT_PAUSE_INITIAL_MS,
+  maxPauseMs: DEFAULT_PAUSE_MAX_MS,
+  maxWaitMs: DEFAULT_WAIT_MAX_MS,
+  maxSingleWaitMs: DEFAULT_SINGLE_WAIT_MAX_MS,
+});
+
 const health = createHealthState();
 
 // Ping only once every host the descriptor currently names has reported a
@@ -300,6 +318,7 @@ const runtime = createCollectorRuntime({
   demoContainment,
   sweegoQuota: sweegoUsage,
   sweegoSuspension,
+  sweegoWaits,
   mx1Pins,
   sweegoPins,
   sweegoAmbiguous,
@@ -322,24 +341,24 @@ const runtime = createCollectorRuntime({
 await store.refresh();
 runtime.start();
 
-const app = createApp(store);
+const app = createApp(
+  store,
+  () => sweegoWaits.snapshot(Date.now()),
+  sweegoUsage ? () => sweegoUsage.capState() : undefined
+);
 const server = app.listen(config.port, () => {
   log.info('worker_lifecycle', { event: 'listening', port: config.port });
 });
 
-function shutdown(signal: string): void {
-  log.info('worker_lifecycle', { event: 'shutdown_start', signal });
-  // Nothing to stop here -- createDeadMansSwitch runs no timer of its own;
-  // it simply stops being called once runtime.stop() below retires every
-  // target loop.
-  server.close(() => {
-    void runtime.stop().then(() => {
-      deliveryClient.close();
-      sweegoDeliveryClient?.close();
-      log.info('worker_lifecycle', { event: 'shutdown_complete' });
-      process.exit(0);
-    });
-  });
-}
-
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+// Nothing to stop here -- createDeadMansSwitch runs no timer of its own;
+// it simply stops being called once runtime.stop() retires every target loop.
+installShutdown(process, {
+  runtime,
+  server,
+  closeClients: () => {
+    deliveryClient.close();
+    sweegoDeliveryClient?.close();
+  },
+  log,
+  exit: (code) => process.exit(code),
+});

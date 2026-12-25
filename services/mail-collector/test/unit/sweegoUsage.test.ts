@@ -214,6 +214,49 @@ describe('the sweego usage counter', () => {
     );
   });
 
+  describe('the account cap as /healthz reads it', () => {
+    it('reads not reached, with no instant and nothing above, while the total is under the cap', () => {
+      allowances = { 'tenant-a': 50 };
+      const usage = open({ accountCap: 3 });
+      send(usage, 'tenant-a', 2);
+      expect(usage.capState()).toEqual({ reached: false, sinceMs: undefined, sentAboveCap: 0 });
+    });
+
+    it('gives the instant the total first reached the cap, and counts each message sent above it', () => {
+      allowances = { 'tenant-a': 50 };
+      const usage = open({ accountCap: 2 });
+      send(usage, 'tenant-a');
+      clock += 60_000;
+      send(usage, 'tenant-a');
+      const reachedAt = clock;
+      expect(usage.capState()).toEqual({ reached: true, sinceMs: reachedAt, sentAboveCap: 0 });
+      clock += 5_000;
+      send(usage, 'tenant-a', 2);
+      expect(usage.capState()).toEqual({ reached: true, sinceMs: reachedAt, sentAboveCap: 2 });
+    });
+
+    it('keeps the instant and the count across a restart', () => {
+      allowances = { 'tenant-a': 50 };
+      const reachedAt = clock;
+      send(open({ accountCap: 2 }), 'tenant-a', 3);
+      clock += 3_600_000;
+      expect(open({ accountCap: 2 }).capState()).toEqual({
+        reached: true,
+        sinceMs: reachedAt,
+        sentAboveCap: 1,
+      });
+    });
+
+    it('clears at the month change: not reached, no instant, nothing above', () => {
+      allowances = { 'tenant-a': 50 };
+      const usage = open({ accountCap: 1 });
+      send(usage, 'tenant-a', 2);
+      expect(usage.capState().reached).toBe(true);
+      clock = at('2026-12-01T00:00:00.000Z');
+      expect(usage.capState()).toEqual({ reached: false, sinceMs: undefined, sentAboveCap: 0 });
+    });
+  });
+
   describe('the UTC calendar month', () => {
     it('names the month from the UTC instant, not the local one', () => {
       expect(utcMonthOf(at('2026-11-30T23:59:59.999Z'))).toBe('2026-11');

@@ -11,7 +11,11 @@ export function parseSignupName(value: unknown): string {
   return normaliseTenantName(value);
 }
 
-/** The prefix of an identity organisation that does not exist yet: a sign-up the owner has not approved and placed. */
+/**
+ * The prefix of a sign-up's own mark, held where a tenant's identity organisation would be. A
+ * customer keeps the login they signed up with, in the organisation every customer shares, so no
+ * organisation of their own is ever made and the mark is what their sign-in finds them by.
+ */
 export const PENDING_ORGANISATION_PREFIX = 'pending:';
 
 /** The key of a sign-up: the SHA-256 of the verified subject's UTF-8 bytes, 64 lower-case hex characters. */
@@ -20,8 +24,8 @@ export function signupKeyFor(subject: string): string {
 }
 
 /**
- * The placeholder `portal.accept_signup` stores as the identity organisation: `pending:` and the
- * subject's signup key. Another program recomputes it to match a visitor to a sign-up, so the exact
+ * The mark `portal.accept_signup` stores as the identity organisation: `pending:` and the subject's
+ * signup key. The tenant portal recomputes it to find a signed-in customer's tenant, so the exact
  * format is pinned by a test against the database function's own output.
  */
 export function pendingOrganisationFor(subject: string): string {
@@ -30,7 +34,7 @@ export function pendingOrganisationFor(subject: string): string {
 
 const PENDING_ORGANISATION = /^pending:[0-9a-f]{64}$/;
 
-/** True for exactly the placeholder's format, and for no real organisation id. */
+/** True for exactly the mark's format, and for no real organisation id. */
 export function isPendingOrganisation(value: unknown): value is string {
   return typeof value === 'string' && PENDING_ORGANISATION.test(value);
 }
@@ -73,6 +77,14 @@ export class SignupCapacityError extends Error {
   }
 }
 
+/** This identity has asked for its records to be erased, so it may not sign up again. Carries nothing of the sign-up. */
+export class SignupErasureOwedError extends Error {
+  constructor() {
+    super('this identity has asked for its records to be erased');
+    this.name = 'SignupErasureOwedError';
+  }
+}
+
 /** This identity already has an open sign-up under another name. Carries no name. */
 export class SignupAlreadyOpenError extends Error {
   constructor() {
@@ -99,6 +111,8 @@ export function signupRefusal(error: unknown): unknown {
       return new SignupCapacityError();
     case 'signup_already_open':
       return new SignupAlreadyOpenError();
+    case 'signup_erasure_owed':
+      return new SignupErasureOwedError();
     case 'signup_subject_known':
       return new InvalidSignupError();
     case 'tenant_register_tenant_name_unique':

@@ -93,4 +93,36 @@ describe('loadPinnedCallerKeys', () => {
     if (ME === 0) expect(loadPinnedCallerKeys(path)).toBeDefined();
     else expect(() => loadPinnedCallerKeys(path)).toThrow(/not owned/);
   });
+
+  it('with the erasure caller absent, loads the controller key alone', () => {
+    const controllerKey = raw().toString('base64');
+    install(JSON.stringify({ 'provisioning-controller': controllerKey }));
+    const keys = loadPinnedCallerKeys(path, { ...options, erasureCallerAbsent: true });
+    expect(Object.keys(keys)).toEqual(['provisioning-controller']);
+  });
+
+  it('with the erasure caller absent, refuses a file that names an erasure-job entry of any value', () => {
+    const controllerKey = raw().toString('base64');
+    const absent = { ...options, erasureCallerAbsent: true };
+    for (const value of [raw().toString('base64'), null, '', 42, 'not-a-key']) {
+      install(JSON.stringify({ 'provisioning-controller': controllerKey, 'erasure-job': value }));
+      expect(() => loadPinnedCallerKeys(path, absent)).toThrow(/contradict each other/);
+    }
+  });
+
+  it('with the erasure caller absent, still refuses a missing or malformed controller key', () => {
+    const absent = { ...options, erasureCallerAbsent: true };
+    install(JSON.stringify({}));
+    expect(() => loadPinnedCallerKeys(path, absent)).toThrow(/is not set/);
+    install(JSON.stringify({ 'provisioning-controller': 'AAAA' }));
+    expect(() => loadPinnedCallerKeys(path, absent)).toThrow(/not a base64/);
+  });
+
+  it('without the erasure caller absent, a file with no erasure-job key still refuses', () => {
+    install(JSON.stringify({ 'provisioning-controller': raw().toString('base64') }));
+    expect(() => loadPinnedCallerKeys(path, { ...options, erasureCallerAbsent: false })).toThrow(
+      /is not set/
+    );
+    expect(() => loadPinnedCallerKeys(path, options)).toThrow(/is not set/);
+  });
 });

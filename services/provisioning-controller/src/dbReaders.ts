@@ -1,3 +1,4 @@
+import { SITES_DOMAIN } from './sitesDomain.js';
 import {
   ALL_APPROVAL_SCOPES,
   MEDIA_MODES,
@@ -15,7 +16,8 @@ import {
  * is one read-only transaction that drops to that role first, so a login that
  * holds more still reads with what the role holds (SELECT on the approvals,
  * the register columns the plan takes and two columns of the connected
- * domains). Nothing here writes, and no statement is built from a value.
+ * domains). The provisioning API's login is no member of that role: its reads
+ * run as `portal_provisioning_api`, the same reads and no write at all. Nothing here writes, and no statement is built from a value.
  *
  * Like the file readers, each call reads again, so an approval is seen at the
  * step that checks it. Anything unreadable or malformed throws, and a throw
@@ -27,6 +29,9 @@ import {
 
 /** The role every read runs as. The login that connects is a member of it and inherits nothing. */
 export const CONTROLLER_ROLE = 'portal_controller';
+
+/** The role the provisioning API's reads run as, which its login alone is a member of. */
+export const PROVISIONING_API_ROLE = 'portal_provisioning_api';
 
 /** One statement's rows. */
 export interface SqlResult {
@@ -72,9 +77,12 @@ type Query = (
   values?: readonly unknown[]
 ) => Promise<readonly Record<string, unknown>[]>;
 
-/** Runs reads as the controller role, each in its own read-only transaction. */
+/** Runs reads as one fixed role, the controller's unless told otherwise, each in its own read-only transaction. */
 export class PortalDbReader {
-  constructor(private readonly pool: SqlPool) {}
+  constructor(
+    private readonly pool: SqlPool,
+    private readonly role: typeof CONTROLLER_ROLE | typeof PROVISIONING_API_ROLE = CONTROLLER_ROLE
+  ) {}
 
   async read<T>(work: (query: Query) => Promise<T>): Promise<T> {
     let session: SqlSession;
@@ -86,7 +94,7 @@ export class PortalDbReader {
     let discard: Error | undefined;
     try {
       await session.query('BEGIN READ ONLY');
-      await session.query(`SET LOCAL ROLE ${CONTROLLER_ROLE}`);
+      await session.query(`SET LOCAL ROLE ${this.role}`);
       const result = await work(async (text, values) => (await session.query(text, values)).rows);
       await session.query('COMMIT');
       return result;
@@ -156,7 +164,7 @@ export class DbApprovalLedger implements ApprovalLedger {
 const REGISTER_QUERY = `
 SELECT r.tenant_id, r.tenant_name, r.kind, r.host, r.slot, r.state_folder,
        r.media_folder, r.media_bucket, r.image_digest, r.mail_enabled, r.backups_enabled,
-       r.media_mode,
+       r.media_mode, r.publication_name, r.tagline,
        ARRAY(SELECT d.fqdn FROM portal.connected_domain d
               WHERE d.tenant_id = r.tenant_id ORDER BY d.fqdn) AS hostnames
   FROM portal.tenant_register r
@@ -172,11 +180,7 @@ export function slotNameOf(host: unknown, slot: unknown): string {
   return typeof host === 'string' && typeof slot === 'number' ? `${host}-${String(slot)}` : '';
 }
 
-/**
- * The zone a real tenant without a domain of its own is given an address in: the tenant's name
- * under it, `<tenant name>.sites.publicpress.co.uk`.
- */
-export const SITES_DOMAIN = 'sites.publicpress.co.uk';
+export { SITES_DOMAIN };
 
 /**
  * A real tenant with no connected domain of its own is given its sites address, so the plan asks
@@ -213,6 +217,8 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     media_mode: mode,
     hostnames,
     tenant_name: name,
+    publication_name: publicationName,
+    tagline,
     kind,
   } = row;
   if (!isText(tenantId)) throw unexpected('a tenant id');
@@ -224,6 +230,10 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
   if (host !== null && typeof host !== 'string') throw unexpected('the host');
   if (slot !== null && typeof slot !== 'number') throw unexpected('the slot');
   if (name !== null && typeof name !== 'string') throw unexpected('the tenant name');
+  if (publicationName !== null && typeof publicationName !== 'string') {
+    throw unexpected('the publication name');
+  }
+  if (tagline !== null && typeof tagline !== 'string') throw unexpected('the tagline');
   return {
     tenantId,
     mediaFolder: text(row['media_folder'], 'the media folder'),
@@ -237,6 +247,8 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     ...(digest !== null && { imageDigest: text(digest, 'the image digest') }),
     // The tenant's slug is its name as the register stores it. A demo slot has none.
     ...(name !== null && { slug: name }),
+    ...(publicationName !== null && { publicationName }),
+    ...(tagline !== null && { tagline }),
   };
 }
 
@@ -249,6 +261,21 @@ export class DbRegisterReader implements TenantRegisterReader {
     if (rows.length > 1) throw unexpected('a tenant that appears twice');
     const [row] = rows;
     return row === undefined ? undefined : asEntry(row);
+  }
+
+  /** Every tenant the register holds, each read through `read`. Used to find a site by its slug. */
+  async list(): Promise<RegisterEntry[]> {
+    const ids = await this.reader.read((query) =>
+      query('SELECT r.tenant_id FROM portal.tenant_register r ORDER BY r.tenant_id')
+    );
+    const entries: RegisterEntry[] = [];
+    for (const row of ids) {
+      const id = row['tenant_id'];
+      if (typeof id !== 'string') throw unexpected('a tenant id');
+      const entry = await this.read(id);
+      if (entry !== undefined) entries.push(entry);
+    }
+    return entries;
   }
 }
 
@@ -269,8 +296,8 @@ export async function countReadableApprovals(reader: PortalDbReader): Promise<nu
 }
 
 /**
- * Which tenants the register holds and whether each has a place: the four columns the API's
- * admission needs (`tenant_id`, `kind`, `host`, `slot`), every row, at most `limit` + 1 so a caller
+ * Which tenants the register holds, whether each has a place and which trial each came from: the
+ * five columns the API needs (`tenant_id`, `kind`, `host`, `slot`, `demo_id`), every row, at most `limit` + 1 so a caller
  * can tell the register is too big to take whole. One fixed statement with no value in it.
  */
 export async function readRegisterRows(
@@ -280,7 +307,7 @@ export async function readRegisterRows(
   if (!Number.isInteger(limit) || limit < 1) throw unexpected('the register read limit');
   return reader.read((query) =>
     query(
-      `SELECT r.tenant_id, r.kind, r.host, r.slot FROM portal.tenant_register r
+      `SELECT r.tenant_id, r.kind, r.host, r.slot, r.demo_id FROM portal.tenant_register r
         ORDER BY r.tenant_id LIMIT ${String(limit + 1)}`
     )
   );

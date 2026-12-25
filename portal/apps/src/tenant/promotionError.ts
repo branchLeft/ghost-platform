@@ -6,6 +6,7 @@
 export type PromotionRefusal =
   /** The signed-in tenant is not a demo: only a demo is promoted or asks about Professional. */
   | 'NOT_A_DEMO'
+  | 'NO_TRIAL'
   /** The provisioning API refused the portal's own credential (401, 403) or the request itself (400). */
   | 'PROVISIONING_REFUSED'
   /** The provisioning API did not answer in time, or at all, or answered with a server error. */
@@ -19,6 +20,7 @@ export type PromotionRefusal =
 
 const MESSAGES: Readonly<Record<PromotionRefusal, string>> = {
   NOT_A_DEMO: 'the signed-in tenant is not a demo',
+  NO_TRIAL: 'the signed-in tenant came from no trial',
   PROVISIONING_REFUSED: 'the provisioning API refused the request',
   PROVISIONING_UNREACHABLE: 'the provisioning API could not be reached',
   UNEXPECTED_ANSWER: 'the provisioning API answered with something the contract does not allow',

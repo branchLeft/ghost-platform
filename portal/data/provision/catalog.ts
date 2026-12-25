@@ -12,6 +12,7 @@ import {
   SETTINGS,
   TABLE_SHAPES,
   grantsAt,
+  inForce,
   manifest,
   rowSecurityEnabled,
   type ManifestObject,
@@ -24,6 +25,29 @@ import {
   BASELINE_ACL_CATALOGS,
   KNOWN_SHDEPEND_DEPTYPES,
 } from './catalogSnapshot.js';
+
+/**
+ * The read-only login the host's database look connects as. It is not a
+ * principal the manifest makes. Its three grants in `lookGrants` are allowed,
+ * not required: it may hold any subset of them, and nothing else: no attribute
+ * beyond a plain login, no membership, and no other privilege on any object.
+ * When it is absent the check expects nothing of it.
+ */
+export const LOOK_LOGIN = 'look';
+
+interface LookGrant {
+  kind: 'database' | 'schema' | 'table';
+  identity: string;
+  privilege: string;
+}
+
+function lookGrants(database: string): readonly LookGrant[] {
+  return [
+    { kind: 'database', identity: database, privilege: 'CONNECT' },
+    { kind: 'schema', identity: 'drizzle', privilege: 'USAGE' },
+    { kind: 'table', identity: 'drizzle.__drizzle_migrations', privilege: 'SELECT' },
+  ];
+}
 
 // The closed-world enumeration. Each mechanism yields the tuples the server
 // actually holds and the tuples the manifest expects at this checkpoint; any
@@ -79,6 +103,7 @@ const PRINCIPALS: readonly Principal[] = [
   'provisionerRole',
   'prospectRole',
   'controllerRole',
+  'provisioningApiRole',
   'documentsReaderRole',
   'tenantLogin',
   'ownerLogin',
@@ -154,7 +179,7 @@ export function expectedObjects(checkpoint: Checkpoint): ManifestObject[] {
 /** Whether the manifest expects `object` to exist at this checkpoint. */
 export function isExpected(object: ManifestObject, checkpoint: Checkpoint): boolean {
   if (checkpoint.databaseState === 'absent') return false;
-  return object.since === INIT || checkpoint.applied.includes(object.since);
+  return object.since === INIT || inForce(object, checkpoint.applied);
 }
 
 interface Scope {
@@ -184,6 +209,8 @@ interface Scope {
   publicOwner: string | null;
   ownerDefaults: Record<string, string[]>;
   databaseOid: number | null;
+  /** Whether the look login exists; when it does it is in scope like a principal. */
+  lookExists: boolean;
 }
 
 const ACL_GRANTEE = "CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END";
@@ -207,7 +234,16 @@ async function rows<T>(client: ClientBase, text: string, values: unknown[] = [])
 }
 
 async function scopeOf(client: ClientBase, checkpoint: Checkpoint): Promise<Scope> {
-  const names = PRINCIPALS.map((p) => checkpoint.names[p]);
+  const lookRows = await rows<{ oid: number }>(
+    client,
+    'SELECT oid::int AS oid FROM pg_roles WHERE rolname = $1',
+    [LOOK_LOGIN]
+  );
+  const lookExists = lookRows.length > 0;
+  const names = [
+    ...PRINCIPALS.map((p) => checkpoint.names[p]),
+    ...(lookExists ? [LOOK_LOGIN] : []),
+  ];
   const reach = await rows<{ oid: number; rolname: string }>(
     client,
     `SELECT r.oid::int AS oid, r.rolname FROM pg_roles r
@@ -281,6 +317,7 @@ async function scopeOf(client: ClientBase, checkpoint: Checkpoint): Promise<Scop
     publicOwner: publicSchema[0]?.owner ?? null,
     ownerDefaults,
     databaseOid: database[0]?.oid ?? null,
+    lookExists,
   };
 }
 
@@ -399,10 +436,25 @@ async function manifestAcls(
       checkpoint.databaseState === 'created-empty' && object.since === INIT
         ? createdEmptyGrants(object, checkpoint.major)
         : grantsAt(object, checkpoint.applied);
+    // The look grants are allowed, not required: a login that exists with none is accepted.
+    const lookLines =
+      wanted && scope.lookExists
+        ? lookGrants(checkpoint.database)
+            .filter((g) => g.kind === object.kind && g.identity === object.identity)
+            .map((g) =>
+              aclText(object.kind, object.identity, {
+                grantor: ownerOf(object, scope, checkpoint),
+                grantee: LOOK_LOGIN,
+                privilege: g.privilege,
+                grantable: false,
+              })
+            )
+            .filter((line) => actual.includes(line))
+        : [];
     out.push({
       mechanism: ACL_MECHANISM[object.kind]!,
       actual,
-      expected: wanted ? expectedAcl(object, checkpoint, scope, grants) : [],
+      expected: [...(wanted ? expectedAcl(object, checkpoint, scope, grants) : []), ...lookLines],
     });
   }
   return out;
@@ -429,7 +481,7 @@ async function roleAttributes(
                 : 'NULL::text'
             } AS password
        FROM ${passwords ? 'pg_authid' : 'pg_roles'} WHERE rolname = ANY($1) ORDER BY rolname`,
-    [PRINCIPALS.map((p) => checkpoint.names[p])]
+    [[...PRINCIPALS.map((p) => checkpoint.names[p]), ...(scope.lookExists ? [LOOK_LOGIN] : [])]]
   );
   const text = (r: Record<string, unknown>): string =>
     `role ${String(r['rolname'])}: superuser=${String(r['rolsuper'])} inherit=${String(r['rolinherit'])} ` +
@@ -454,7 +506,41 @@ async function roleAttributes(
       password: want.canLogin ? 'scram' : 'none',
     });
   });
+  // The look login is the module's own: a plain login, no inherit, no connection limit.
+  if (scope.lookExists) {
+    expected.push(
+      text({
+        rolname: LOOK_LOGIN,
+        rolsuper: false,
+        rolinherit: false,
+        rolcreaterole: false,
+        rolcreatedb: false,
+        rolcanlogin: true,
+        rolreplication: false,
+        rolbypassrls: false,
+        rolconnlimit: -1,
+        validuntil: null,
+        password: 'scram',
+      })
+    );
+  }
   return { mechanism: 'M01', actual: found.map(text), expected };
+}
+
+/** The membership edge the manifest expects of `login` in `role`, as the catalog reports it. */
+function membershipEdge(
+  checkpoint: Checkpoint,
+  login: Principal,
+  role: Principal
+): Record<string, unknown> {
+  return {
+    member: checkpoint.names[login],
+    role: checkpoint.names[role],
+    admin_option: false,
+    inherit_option: false,
+    set_option: true,
+    grantor: 'a superuser',
+  };
 }
 
 async function membership(
@@ -484,18 +570,30 @@ async function membership(
   const expectedReach: string[] = [];
   for (const [login, role] of MEMBERSHIPS) {
     if (!checkpoint.present.has(login) || !checkpoint.present.has(role)) continue;
-    expectedEdges.push(
-      edgeText({
-        member: checkpoint.names[login],
-        role: checkpoint.names[role],
-        admin_option: false,
-        inherit_option: false,
-        set_option: true,
-        grantor: 'a superuser',
-      })
-    );
+    expectedEdges.push(edgeText(membershipEdge(checkpoint, login, role)));
     expectedReach.push(`${checkpoint.names[login]} reaches ${checkpoint.names[role]}`);
     expectedReach.push(`${checkpoint.names[role]} is reached by ${checkpoint.names[login]}`);
+  }
+  // A server main provisioned before the read-only API role existed may have its
+  // API login in portal_controller. That edge is tolerated only while the role is
+  // absent: the run that creates the role revokes it in the same transaction.
+  const legacy =
+    checkpoint.present.has('provisioningApiLogin') &&
+    !checkpoint.present.has('provisioningApiRole') &&
+    checkpoint.present.has('controllerRole') &&
+    edges.some(
+      (e) =>
+        e['member'] === checkpoint.names.provisioningApiLogin &&
+        e['role'] === checkpoint.names.controllerRole
+    );
+  if (legacy) {
+    const login = checkpoint.names.provisioningApiLogin;
+    const controller = checkpoint.names.controllerRole;
+    expectedEdges.push(
+      edgeText(membershipEdge(checkpoint, 'provisioningApiLogin', 'controllerRole'))
+    );
+    expectedReach.push(`${login} reaches ${controller}`);
+    expectedReach.push(`${controller} is reached by ${login}`);
   }
   // Whoever owns the database is a member of `pg_database_owner` there. That
   // is the migrator, and it reaches nothing else.
@@ -749,6 +847,17 @@ async function mentions(
       }
     }
   }
+  if (scope.lookExists) {
+    // Allowed, not required: a dependency on the look login is expected only where the server holds one.
+    const held = new Set(found.map((row) => row.text));
+    const objects = expectedObjects(checkpoint);
+    for (const grant of lookGrants(checkpoint.database)) {
+      if (grant.kind !== 'database' && !inDatabase) continue;
+      if (!objects.some((o) => o.kind === grant.kind && o.identity === grant.identity)) continue;
+      const line = `a ${grant.kind} ${grant.identity} -> ${LOOK_LOGIN}`;
+      if (held.has(line)) expected.push(line);
+    }
+  }
   return [
     { mechanism: 'M19', actual: found.map((row) => row.text), expected },
     { mechanism: 'M19', actual: unknown, expected: [] },
@@ -914,7 +1023,7 @@ async function functionDefinitions(
     [names]
   );
   const expected = names
-    .filter((n) => checkpoint.applied.includes(FUNCTIONS[n]!.since))
+    .filter((n) => inForce(FUNCTIONS[n]!, checkpoint.applied))
     .map((n) => {
       const revision = (FUNCTIONS[n]!.revised ?? []).filter((r) =>
         checkpoint.applied.includes(r.since)
@@ -933,9 +1042,7 @@ async function functionDefinitions(
       mechanism: 'M10',
       actual: definers.map((r) => r.text),
       expected: names
-        .filter(
-          (n) => FUNCTIONS[n]!.definer === true && checkpoint.applied.includes(FUNCTIONS[n]!.since)
-        )
+        .filter((n) => FUNCTIONS[n]!.definer === true && inForce(FUNCTIONS[n]!, checkpoint.applied))
         .map((n) => `SECURITY DEFINER function ${n}`),
     },
   ];
@@ -1139,8 +1246,8 @@ function derivedParams(
     expected.filter((o) => o.kind === 'function').map((o) => o.identity),
     expected.filter((o) => o.kind === 'schema').map((o) => o.identity),
     policiesAt(checkpoint.applied).map((p) => `${p.table}:${p.name}`),
-    NAMED_INDEXES.filter((i) => checkpoint.applied.includes(i.since)).map((i) => i.identity),
-    NAMED_TRIGGERS.filter((t) => checkpoint.applied.includes(t.since)).map((t) => t.identity),
+    NAMED_INDEXES.filter((i) => inForce(i, checkpoint.applied)).map((i) => i.identity),
+    NAMED_TRIGGERS.filter((t) => inForce(t, checkpoint.applied)).map((t) => t.identity),
   ];
 }
 
@@ -1274,6 +1381,8 @@ async function baselineDrift(
     );
     actual.push(...found.map((r) => r.text));
   }
+  // The baseline reads only system objects (OID below 16384); the look login's grants are on
+  // portal objects, which it never reports.
   return { mechanism: only === 'pg_language' ? 'M12' : 'M29', actual, expected: [] };
 }
 

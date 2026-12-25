@@ -322,7 +322,7 @@ export async function admitState(
 ): Promise<AdmitStateResult> {
   const refuse = (
     code: RefusalCode,
-    context: { keyId?: string; folder?: string; operation?: string } = {}
+    context: { keyId?: string; folder?: string; operation?: string; reason?: string } = {}
   ): AdmitStateResult => {
     const r = refusal(code);
     deps.logger.refusal({
@@ -333,6 +333,7 @@ export async function admitState(
       ...(context.keyId === undefined ? {} : { keyId: context.keyId }),
       ...(context.folder === undefined ? {} : { folder: context.folder }),
       ...(context.operation === undefined ? {} : { operation: context.operation }),
+      ...(context.reason === undefined ? {} : { reason: context.reason }),
     });
     return { ok: false, refusal: r };
   };
