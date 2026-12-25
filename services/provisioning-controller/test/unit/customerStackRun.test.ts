@@ -242,11 +242,16 @@ async function runApproval(config: string, approvalId: string, pool: FakePool) {
  * and what the run printed to stderr, rather than only the exit status.
  */
 function expectCompleted(outcome: Awaited<ReturnType<typeof runApproval>>): void {
-  expect({
-    code: outcome.code,
-    stoppedAt: outcome.result?.stoppedAt,
-    stderr: outcome.stderr,
-  }).toMatchObject({ code: EXIT.complete });
+  if (outcome.code !== EXIT.complete) {
+    // One whole line, not a truncated diff: the step, its reason and what the run printed.
+    throw new Error(
+      `approval run did not complete: ${JSON.stringify({
+        code: outcome.code,
+        stoppedAt: outcome.result?.stoppedAt,
+        stderr: outcome.stderr,
+      })}`
+    );
+  }
 }
 
 const readJson = async (name: string): Promise<Record<string, unknown>> =>
