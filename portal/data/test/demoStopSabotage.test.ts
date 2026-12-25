@@ -200,7 +200,7 @@ describe('the TypeScript guards, sabotaged one at a time', () => {
     const demo = await liveDemo('sabotage-e1');
     await askStop(demo.demoId);
     await goesRed(/claimStop must wait for the demo lock/, async () => {
-      const attempt = await attemptAgainstDemoLock(fx.admin, demo.demoId, () =>
+      const attempt = await attemptAgainstDemoLock(fx.adminDb, demo.demoId, () =>
         mutant.claimStop(demo.demoId, String(demo.slot))
       );
       expect(attempt.settledWhileHeld, 'claimStop must wait for the demo lock').toBe(false);
@@ -214,7 +214,7 @@ describe('the TypeScript guards, sabotaged one at a time', () => {
     );
     const demo = await liveDemo('sabotage-e2');
     await goesRed(/markKilled must wait for the demo lock/, async () => {
-      const attempt = await attemptAgainstDemoLock(fx.admin, demo.demoId, () =>
+      const attempt = await attemptAgainstDemoLock(fx.adminDb, demo.demoId, () =>
         mutant.markKilled(demo.demoId)
       );
       expect(attempt.settledWhileHeld, 'markKilled must wait for the demo lock').toBe(false);
@@ -301,7 +301,7 @@ describe('the trigger guard, sabotaged one at a time on the fixture database', (
         'NULL;',
         async () => {
           const demo = await liveDemo('sabotage-d');
-          const attempt = await attemptAgainstDemoLock(fx.admin, demo.demoId, () =>
+          const attempt = await attemptAgainstDemoLock(fx.adminDb, demo.demoId, () =>
             approve(demo.tenantId, demo.demoId)
           );
           expect(

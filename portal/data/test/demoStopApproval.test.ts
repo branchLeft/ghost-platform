@@ -138,7 +138,9 @@ describe('a move approval and the owner stop exclude each other', () => {
 
   it('holds an approval insert while another session holds the demo lock, then lets it through', async () => {
     const { tenantId, demoId } = await trial(3, 'lock-approval');
-    const attempt = await attemptAgainstDemoLock(fx.admin, demoId, () => approve(tenantId, demoId));
+    const attempt = await attemptAgainstDemoLock(fx.adminDb, demoId, () =>
+      approve(tenantId, demoId)
+    );
     expect(attempt.settledWhileHeld, 'the approval insert must wait for the demo lock').toBe(false);
     expect(
       attempt.outcome.status,
@@ -149,7 +151,7 @@ describe('a move approval and the owner stop exclude each other', () => {
   it('holds a stop claim while another session holds the demo lock, then lets it through', async () => {
     const { demoId } = await trial(4, 'lock-claim');
     await askStop(demoId);
-    const attempt = await attemptAgainstDemoLock(fx.admin, demoId, () =>
+    const attempt = await attemptAgainstDemoLock(fx.adminDb, demoId, () =>
       provisioner.claimStop(demoId, '4')
     );
     expect(attempt.settledWhileHeld, 'claimStop must wait for the demo lock').toBe(false);
