@@ -239,7 +239,7 @@ describe('the name and address held with an acceptance', () => {
   }
 
   async function heldFor(subject: string, kind: string) {
-    const { rows } = await fixture.owner.query(
+    const { rows } = await fixture.admin.query(
       'SELECT accepted_by, accepted_name, accepted_address FROM portal.document_acceptance WHERE accepted_by = $1 AND kind = $2',
       [subject, kind]
     );
