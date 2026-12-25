@@ -43,6 +43,8 @@ services:
       - '127.0.0.1:9300:2368'
     environment:
       url: 'https://slot-0.trypublicpress.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/slot-0/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'
@@ -59,10 +61,13 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      BRANCHLEFT_DEMO_SLUG: 'slot-0'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
+      privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
     volumes:
       - 'ghost-slot-0-content:/var/lib/ghost/content'
@@ -113,6 +118,8 @@ services:
       - '127.0.0.1:9301:2368'
     environment:
       url: 'https://slot-0.trypublicpress.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/slot-0/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'
@@ -129,10 +136,13 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      BRANCHLEFT_DEMO_SLUG: 'slot-0'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
+      privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
     volumes:
       - 'ghost-slot-0-content:/var/lib/ghost/content'
