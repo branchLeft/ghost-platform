@@ -472,7 +472,8 @@ function scan(program, source) {
   // whose name has no verdict in NAME_TABLE is unknown: the file is held by that name.
   const callSiteNames = new Set();
   for (const s of program.body) {
-    if (s.type !== 'ImportDeclaration' || !Object.hasOwn(CALL_SITE_MODULES, s.source.value)) continue;
+    if (s.type !== 'ImportDeclaration' || !Object.hasOwn(CALL_SITE_MODULES, s.source.value))
+      continue;
     for (const sp of s.specifiers) {
       callSiteNames.add(sp.local.name);
       if (sp.type === 'ImportSpecifier' && sp.imported.type === 'Identifier') {
