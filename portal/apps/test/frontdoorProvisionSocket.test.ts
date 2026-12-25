@@ -1,6 +1,6 @@
-import { createServer, request as httpRequest, type Server } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { Duplex } from 'node:stream';
+import { PassThrough, type Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptKey,
@@ -200,6 +200,70 @@ describe('the provisioning socket', () => {
     await new Promise<void>((resolve) => reply.socket!.on('close', () => resolve()));
     expect(sockets.open()).toBe(0);
     await new Promise<void>((resolve) => aged.close(() => resolve()));
+  });
+
+  it('survives a reset during the session lookup without an unhandled error', async () => {
+    let releaseLookup: (value: undefined) => void = () => undefined;
+    const sockets = createProvisionSockets({
+      publicOrigin: ORIGIN,
+      session: () => new Promise((resolve) => (releaseLookup = resolve)),
+      status: () => Promise.resolve(undefined),
+    });
+    const fake = new PassThrough();
+    const request = {
+      method: 'GET',
+      url: PROVISION_SOCKET_PATH,
+      headers: {
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-version': '13',
+        'sec-websocket-key': KEY,
+        origin: ORIGIN,
+      },
+    } as unknown as IncomingMessage;
+    const handled = sockets.handleUpgrade(request, fake, Buffer.alloc(0));
+    // A connection reset while the session is looked up: with no listener this throws and the process dies.
+    expect(() => fake.emit('error', Object.assign(new Error('reset'), { code: 'ECONNRESET' }))).not.toThrow();
+    releaseLookup(undefined);
+    await handled;
+    expect(sockets.open()).toBe(0);
+    expect(fake.destroyed).toBe(true);
+  });
+
+  it('frees the slot when the visitor half-closes, without waiting for the age limit', async () => {
+    const sockets = createProvisionSockets({
+      publicOrigin: ORIGIN,
+      session: () => Promise.resolve({ address: 'a@example.test' }),
+      status: () => Promise.resolve(undefined),
+      limits: { maxAgeMs: 60_000, pollMs: 5 },
+    });
+    const halfClosing = createServer();
+    halfClosing.on('upgrade', (req, socket, head) => {
+      void sockets.handleUpgrade(req, socket, head);
+    });
+    await new Promise<void>((resolve) => halfClosing.listen(0, '127.0.0.1', resolve));
+    const halfPort = (halfClosing.address() as AddressInfo).port;
+    const socket = await new Promise<Duplex>((resolve, reject) => {
+      const req = httpRequest({
+        host: '127.0.0.1',
+        port: halfPort,
+        path: PROVISION_SOCKET_PATH,
+        headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': KEY, origin: ORIGIN },
+      });
+      req.on('upgrade', (_r, up) => {
+        up.resume();
+        resolve(up);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sockets.open()).toBe(1);
+    // The visitor's FIN with no close frame: the slot must free now, not at the 60-second age limit.
+    (socket as unknown as { end: () => void }).end();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(sockets.open()).toBe(0);
+    await new Promise<void>((resolve) => halfClosing.close(() => resolve()));
   });
 
   it('frames a payload longer than 125 bytes with the 16-bit length', () => {

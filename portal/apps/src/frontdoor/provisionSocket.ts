@@ -175,6 +175,11 @@ export function createProvisionSockets(options: ProvisionSocketOptions): Provisi
 
     socket.on('error', () => finish());
     socket.on('close', () => finish());
+    // The visitor's browser half-closes without a close frame: stop polling and free the slot now.
+    socket.on('end', () => {
+      finish();
+      if (!socket.destroyed) socket.destroy();
+    });
     socket.on('data', (chunk: Buffer) => {
       if (chunk.length === 0) return;
       const opcode = chunk[0]! & 0x0f;
@@ -190,6 +195,10 @@ export function createProvisionSockets(options: ProvisionSocketOptions): Provisi
   return {
     open: () => live.size,
     async handleUpgrade(request, socket, head) {
+      // Listen from the moment of the upgrade: a reset during the session lookup must not be an unhandled 'error'.
+      socket.on('error', () => {
+        if (!socket.destroyed) socket.destroy();
+      });
       let path: string;
       try {
         path = new URL(request.url ?? '/', options.publicOrigin).pathname;
@@ -223,7 +232,11 @@ export function createProvisionSockets(options: ProvisionSocketOptions): Provisi
         return refuse(socket, 503, 'Service Unavailable');
       }
       if (session === undefined) return refuse(socket, 401, 'Unauthorized');
-      if (socket.destroyed) return;
+      // Gone while the session was looked up: the 'end' and 'close' listeners are not yet attached, so drop it here.
+      if (socket.destroyed || socket.readableEnded) {
+        if (!socket.destroyed) socket.destroy();
+        return;
+      }
 
       const mine = perAccount.get(session.address) ?? 0;
       if (live.size >= limits.total || mine >= limits.perAccount) {
