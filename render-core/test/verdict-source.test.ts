@@ -192,9 +192,9 @@ describe('a demo', () => {
   });
 
   it('is refused when it names the in-process fake, with the field named', () => {
-    expect(() =>
-      validate(withVerdictSource(demoDescriptor, 'fake' as never), TEST_ZONES)
-    ).toThrow(expect.objectContaining({ name: 'FieldValidationError', field: 'safety.verdictSource' }));
+    expect(() => validate(withVerdictSource(demoDescriptor, 'fake' as never), TEST_ZONES)).toThrow(
+      expect.objectContaining({ name: 'FieldValidationError', field: 'safety.verdictSource' })
+    );
   });
 
   it('may say "none" outright', () => {
