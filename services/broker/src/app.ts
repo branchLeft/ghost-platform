@@ -67,7 +67,7 @@ import {
 } from './stateStore.js';
 import { clearFreezeOwed, markFreezeOwed, readFreezeOwed } from './freezeOwed.js';
 import { errorLogText, isDetachReceipt, type DetachReceipt, type SlotWrapper } from './wrapper.js';
-import { slotNamesProductionVerdictSource } from './verdictSourceReport.js';
+import { slotNamesProductionVerdictSource, type ClaimProbe } from './verdictSourceReport.js';
 import { writeArtefacts } from './writeArtefacts.js';
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -104,6 +104,9 @@ export interface BrokerDeps {
   readonly appPortBase: number;
   readonly uidBase: number;
   readonly slotDirBase: string;
+  /** Renders what a claim on an unclaimed slot would get, for `/status`.
+   * Absent: an unclaimed slot reads `false`. */
+  readonly claimProbe?: ClaimProbe;
   readonly stateDir: string;
   /** Where `slot-records.json` is written. Defaults to `<stateDir>/records`. */
   readonly slotRecordsDir?: string;
@@ -1048,7 +1051,11 @@ async function handleStatus(deps: BrokerDeps, slotParam: string): Promise<Status
     healthy,
     notReal: deps.seamReadiness.notReal.slice(),
     interim: deps.seamReadiness.interim.slice(),
-    productionVerdictSource: await slotNamesProductionVerdictSource(deps.slotDirBase, slot),
+    productionVerdictSource: await slotNamesProductionVerdictSource(
+      deps.slotDirBase,
+      slot,
+      deps.claimProbe
+    ),
   });
 }
 

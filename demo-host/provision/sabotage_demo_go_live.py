@@ -148,7 +148,7 @@ SABOTAGES: list[tuple[str, ...]] = [
      "    if own_trial is not None:\n        check_routes(content, own_trial)\n    write_generated_file(install_path, content)\n",
      "    write_generated_file(install_path, content)\n    if own_trial is not None:\n        check_routes(content, own_trial)\n"),
     ("the broker's status answer drops the verdict field",
-     "    productionVerdictSource: await slotNamesProductionVerdictSource(deps.slotDirBase, slot),\n",
+     "    productionVerdictSource: await slotNamesProductionVerdictSource(\n      deps.slotDirBase,\n      slot,\n      deps.claimProbe\n    ),\n",
      "",
      "services/broker/src/app.ts"),
     ("the broker's spec stops requiring the verdict field",
