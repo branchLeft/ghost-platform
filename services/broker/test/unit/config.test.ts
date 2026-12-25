@@ -173,13 +173,17 @@ describe('verdictHopGidFromEnv', () => {
 
   it('refuses a missing or empty value, naming it, and never defaults', () => {
     expect(() => verdictHopGidFromEnv({})).toThrow(/BROKER_VERDICT_HOP_GID/);
-    expect(() => verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: '' })).toThrow(/BROKER_VERDICT_HOP_GID/);
+    expect(() => verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: '' })).toThrow(
+      /BROKER_VERDICT_HOP_GID/
+    );
   });
 
   it.each(['0', '-1', '1.5', 'abc', ' 31200', '031200', '2147483648'])(
     'refuses the malformed value %j',
     (raw) => {
-      expect(() => verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: raw })).toThrow(/BROKER_VERDICT_HOP_GID/);
+      expect(() => verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: raw })).toThrow(
+        /BROKER_VERDICT_HOP_GID/
+      );
     }
   );
 });
