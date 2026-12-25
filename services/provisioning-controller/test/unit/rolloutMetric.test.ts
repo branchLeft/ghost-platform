@@ -72,9 +72,7 @@ describe('rolloutMetricText', () => {
   it('starts again for a different stop, and when the file names no stop', () => {
     const stopped = { ...base, state: 'stopped' as const, reason: 'release-refused' };
     const earlier = rolloutMetricText(stopped, 100);
-    expect(
-      standingFirstStopped(earlier, { ...stopped, reason: 'pass-error' })
-    ).toBeUndefined();
+    expect(standingFirstStopped(earlier, { ...stopped, reason: 'pass-error' })).toBeUndefined();
     expect(standingFirstStopped(rolloutMetricText(base, 100), stopped)).toBeUndefined();
   });
 

@@ -56,7 +56,10 @@ export function parseRolloutConfig(raw: unknown, problems: string[]): RolloutCon
   const uid = raw['controllerUid'];
   if (!isWhole(uid, 0)) problems.push('rollout.controllerUid is not a whole uid');
   const metricsFile = raw['metricsFile'];
-  if (metricsFile !== undefined && (typeof metricsFile !== 'string' || !metricsFile.startsWith('/'))) {
+  if (
+    metricsFile !== undefined &&
+    (typeof metricsFile !== 'string' || !metricsFile.startsWith('/'))
+  ) {
     problems.push('rollout.metricsFile is not an absolute path');
   }
   if (problems.length > 0) return undefined;
