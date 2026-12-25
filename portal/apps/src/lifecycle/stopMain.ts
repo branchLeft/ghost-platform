@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createTunnelBroker } from 'ghost-platform-broker/demo-broker';
 import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createPortalPool } from '../shell/pool.js';
-import { LifecycleConfigError, loadLifecycleConfig, type LifecycleConfig } from './config.js';
+import { LifecycleConfigError, loadStopConfig, type StopConfig } from './config.js';
 import { runStopPass } from './stopPass.js';
 
 // One pass of the owner's stop requests, then exit: a systemd timer runs it again.
@@ -17,8 +17,8 @@ const writeLine = (line: string): void => void process.stderr.write(`${line}\n`)
 
 const nameOf = (error: unknown): string => (error instanceof Error ? error.name : 'non-error');
 
-function loadInputs(): { config: LifecycleConfig; key: Buffer } {
-  const config = loadLifecycleConfig(process.env);
+function loadInputs(): { config: StopConfig; key: Buffer } {
+  const config = loadStopConfig(process.env);
   const key = readFileSync(config.brokerKeyFile);
   if (key.length !== SIGNING_KEY_BYTES) throw new Error('the broker signing key is not 32 bytes');
   return { config, key };

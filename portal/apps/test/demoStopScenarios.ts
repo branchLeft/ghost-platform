@@ -154,3 +154,76 @@ export async function secondPassWhileStopHeld(
     await release();
   }
 }
+
+/** The facts a stop of a LIVE trial leaves: the Facts, and whether its hostname is retired. */
+export interface StopTrialFacts extends Facts {
+  readonly retired: boolean;
+}
+
+/** Whether a hostname label has a retirement row: the stop must write one before KILLED. */
+async function retiredOf(fx: Fixture, label: string | null): Promise<boolean> {
+  if (label === null) return false;
+  const { rows } = await fx.admin.query<{ n: string }>(
+    'select count(*)::text as n from portal.hostname_retirement where label = $1',
+    [label]
+  );
+  return rows[0]?.n !== '0';
+}
+
+/** A stop on a LIVE trial, run once. The trial's hostname is read before the pass, so its retirement is checked by label. */
+export async function stopOfLiveTrial(
+  ctx: Ctx,
+  prospect: ProspectDb,
+  provisioner: ProvisionerDb,
+  slot: number
+): Promise<StopTrialFacts> {
+  const demoId = await liveTrial(prospect, provisioner, slot);
+  const label = await provisioner.hostname(demoId);
+  await askStop(ctx.fx, demoId);
+  const broker = fakeBroker();
+  const summary = await ctx.run({
+    db: ctx.db,
+    broker: broker.broker,
+    writeLine: () => undefined,
+  });
+  return {
+    ...(await factsOf(ctx, demoId, slot, broker.resets, summary.skipped)),
+    retired: await retiredOf(ctx.fx, label),
+  };
+}
+
+/**
+ * What a stop of a promoted trial leaves. A promoted trial holds no slot, so it is not
+ * in `boundSlots`; its place is its binding, which must still name the slot.
+ */
+export interface PromotedFacts {
+  readonly skipped: boolean;
+  readonly state: string | undefined;
+  readonly resets: readonly string[];
+  readonly bindingKept: boolean;
+}
+
+/** A promoted trial, with a stop on record, run once: it must keep its state and its binding, and get no reset. */
+export async function stopOfPromotedTrial(
+  ctx: Ctx,
+  prospect: ProspectDb,
+  provisioner: ProvisionerDb,
+  slot: number
+): Promise<PromotedFacts> {
+  const demoId = await liveTrial(prospect, provisioner, slot);
+  await provisioner.transition(demoId, 'PROMOTING');
+  await provisioner.transition(demoId, 'PROMOTED');
+  await askStop(ctx.fx, demoId);
+  const broker = fakeBroker();
+  const summary = await ctx.run({
+    db: ctx.db,
+    broker: broker.broker,
+    writeLine: () => undefined,
+  });
+  return {
+    skipped: summary.skipped,
+    state: (await ctx.db.currentState(demoId))?.toState,
+    resets: broker.resets,
+    bindingKept: (await ctx.db.boundSlot(demoId)) === slot,
+  };
+}

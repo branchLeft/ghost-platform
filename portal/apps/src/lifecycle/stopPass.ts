@@ -5,8 +5,10 @@ import type { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 // One pass of the owner's stop requests: each recorded stop on a running trial is
 // carried out by the broker's stop worker. The pass takes the stop lock, not the
 // build lock, so a stop never waits behind a build that is provisioning a trial.
-// It logs one line per demo outcome and never a value: no demo id, slot, hostname,
-// address or response body. Only the outcome code reaches the log.
+// Each line the worker logs is passed on as a `stop_detail` event with its demo id
+// and slot removed, so the reason (a reset reply, an error's class name) reaches the
+// log. A line of any other shape is replaced by a fixed code. Never a demo id, slot,
+// hostname, address or response body.
 
 /** The slot names the broker takes: the same type the broker's own reset takes. */
 type SlotName = Parameters<DemoBroker['reset']>[0];
@@ -38,6 +40,18 @@ export interface StopPassSummary {
 
 const OUTCOMES: readonly StopOutcome[] = ['killed', 'held', 'slot-unknown', 'stale', 'failed'];
 
+/** The worker's line: `stop demo <id>: <detail>`, or with `slot <n>` before the colon. Only the detail is kept. */
+const WORKER_LINE = /^stop demo \S+?(?: slot \d+)?: (.+)$/;
+
+/** What a worker line that does not have the expected shape is logged as. */
+export const UNRECOGNISED_DETAIL = 'unrecognised_detail';
+
+/** One `stop_detail` line for one worker line: the detail with its demo id and slot removed. */
+export function stopDetailLine(workerLine: string): string {
+  const detail = WORKER_LINE.exec(workerLine)?.[1] ?? UNRECOGNISED_DETAIL;
+  return JSON.stringify({ event: 'stop_detail', detail });
+}
+
 /** Makes the stop store the worker uses from the provisioner, with the stop lock as its guard. */
 export function stopStoreOf(db: StopDb): StopStore {
   return {
@@ -63,8 +77,7 @@ export async function runStopPass(deps: StopPassDeps): Promise<StopPassSummary> 
       const slot = await db.boundSlot(demoId);
       return slot === undefined ? undefined : (String(slot) as SlotName);
     },
-    // The worker's own detail lines name a demo and a slot: they are not logged. The outcomes below are.
-    log: () => undefined,
+    log: (line) => writeLine(stopDetailLine(line)),
   });
 
   const outcomes = Object.fromEntries(OUTCOMES.map((code) => [code, 0])) as Record<

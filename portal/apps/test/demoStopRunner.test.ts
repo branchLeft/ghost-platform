@@ -2,12 +2,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ProspectDb } from 'ghost-platform-portal-data/prospect';
 import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createFixture, type Fixture } from '../../data/test/helpers.js';
-import { runStopPass } from '../src/lifecycle/stopPass.js';
+import { runStopPass, stopDetailLine } from '../src/lifecycle/stopPass.js';
 import {
   askStop,
   fakeBroker,
   liveTrial,
   secondPassWhileStopHeld,
+  stopOfLiveTrial,
+  stopOfPromotedTrial,
   stopWhileBuildHeld,
   type Ctx,
 } from './demoStopScenarios.js';
@@ -121,5 +123,76 @@ describe('the stop runner', () => {
     expect(summary.outcomes.failed).toBe(1);
     expect((await provisioner.currentState(demoId))?.toState).toBe('LIVE');
     expect(await provisioner.boundSlots()).toContain(0);
+  });
+
+  it('a stop on a LIVE trial retires its hostname before the trial is KILLED', async () => {
+    const facts = await stopOfLiveTrial(ctx, prospect, provisioner, 3);
+    expect(facts).toEqual({
+      skipped: false,
+      state: 'KILLED',
+      resets: ['3'],
+      slotHeld: false,
+      retired: true,
+    });
+  });
+
+  it('a worker line reaches the log as a stop_detail with its reason, and never a demo id or hostname', async () => {
+    const demoId = await liveTrial(prospect, provisioner, 1);
+    const label = await provisioner.hostname(demoId);
+    await askStop(fx, demoId);
+    const lines: string[] = [];
+    const refused = fakeBroker(() => 'refused');
+    await runStopPass({
+      db: provisioner,
+      broker: refused.broker,
+      writeLine: (line) => lines.push(line),
+    });
+    const details = lines
+      .map((line) => JSON.parse(line) as { event: string; detail?: string })
+      .filter((entry) => entry.event === 'stop_detail')
+      .map((entry) => entry.detail);
+    expect(details).toEqual(['reset answered refused, retried next run']);
+    const shown = lines.join('\n');
+    expect(shown).not.toContain(demoId);
+    expect(label).not.toBeNull();
+    expect(shown).not.toContain(label as string);
+  });
+
+  it('a broker error reaches the log as its class name, and never its message', async () => {
+    const demoId = await liveTrial(prospect, provisioner, 0);
+    await askStop(fx, demoId);
+    const lines: string[] = [];
+    const unreachable = Object.assign(new Error('connect to 10.0.0.1 refused'), {
+      name: 'UnreachableError',
+    });
+    await runStopPass({
+      db: provisioner,
+      broker: fakeBroker(() => unreachable).broker,
+      writeLine: (line) => lines.push(line),
+    });
+    expect(lines).toContain('{"event":"stop_detail","detail":"failed (UnreachableError)"}');
+    expect(lines.join('\n')).not.toContain('10.0.0.1');
+    expect(lines.join('\n')).not.toContain(demoId);
+  });
+
+  it('a worker line of another shape is replaced by a fixed code, not passed through', () => {
+    expect(stopDetailLine('stop demo abc slot 2: killed')).toBe(
+      '{"event":"stop_detail","detail":"killed"}'
+    );
+    expect(stopDetailLine('stop demo abc: slot binding unknown, left for the next run')).toBe(
+      '{"event":"stop_detail","detail":"slot binding unknown, left for the next run"}'
+    );
+    expect(stopDetailLine('stop demo abc slot x: killed')).toBe(
+      '{"event":"stop_detail","detail":"unrecognised_detail"}'
+    );
+    expect(stopDetailLine('a line naming 203.0.113.7 with no prefix')).toBe(
+      '{"event":"stop_detail","detail":"unrecognised_detail"}'
+    );
+  });
+
+  // Last on purpose: a promoted trial holds its slot record and no stop can end it, so it stays bound to slot 5.
+  it('a promoted trial on the stop table gets no reset and keeps its state and its place', async () => {
+    const facts = await stopOfPromotedTrial(ctx, prospect, provisioner, 5);
+    expect(facts).toEqual({ skipped: false, state: 'PROMOTED', resets: [], bindingKept: true });
   });
 });

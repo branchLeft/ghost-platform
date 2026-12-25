@@ -19,9 +19,11 @@ function fakeStore(
   terms: ExpiredTerm[],
   hostnames: Record<string, string | null> = {},
   ended: string[] = [],
-  bindings: Map<string, number> = new Map(terms.map((t) => [t.demoId, 2]))
+  bindings: Map<string, number> = new Map(terms.map((t) => [t.demoId, 2])),
+  stopHeld = false
 ) {
   const writes: string[] = [];
+  const counts = { stopAttempts: 0 };
   const asked = new Set(ended);
   const retired = new Set<string>();
   const state = new Map(terms.map((t) => [t.demoId, t.state]));
@@ -87,8 +89,12 @@ function fakeStore(
         sweeping = false;
       }
     },
+    async exclusiveStop(work) {
+      counts.stopAttempts += 1;
+      return stopHeld ? undefined : work();
+    },
   };
-  return { store, writes, state, due, bindings };
+  return { store, writes, state, due, bindings, counts };
 }
 
 function fakeBroker(reply: ResetReply) {
@@ -349,6 +355,9 @@ describe('the demo reaper sweep', () => {
       async exclusive(work) {
         return work();
       },
+      async exclusiveStop(work) {
+        return work();
+      },
     };
     let pings = 0;
     await expect(
@@ -398,5 +407,66 @@ describe('the reaper reads the slot binding', () => {
     });
     expect(report.outcomes.get('d1')).toBe('purged');
     expect(slots).toEqual(['4']);
+  });
+});
+
+describe('the reaper and the stop lock', () => {
+  it('a sweep that finds the stop lock held resets nothing, writes nothing and does not ping', async () => {
+    const { store, writes, counts } = fakeStore([EXPIRED], {}, [], new Map([['d1', 2]]), true);
+    const { slots, broker } = fakeBroker('free');
+    let pings = 0;
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: async () => SLOT,
+      ping: async () => {
+        pings += 1;
+      },
+      log: () => {},
+    });
+    expect(counts.stopAttempts).toBe(1);
+    expect(report.skipped).toBe(true);
+    expect(report.outcomes.size).toBe(0);
+    expect(slots).toEqual([]);
+    expect(writes).toEqual([]);
+    expect(pings).toBe(0);
+  });
+
+  it('a sweep that finds the build lock held never tries the stop lock', async () => {
+    const { store, writes, counts } = fakeStore([EXPIRED], {}, [], new Map([['d1', 2]]));
+    const buildHeld: ReaperStore = {
+      ...store,
+      async exclusive() {
+        return undefined;
+      },
+    };
+    const { slots, broker } = fakeBroker('free');
+    const report = await sweepOnce({
+      store: buildHeld,
+      broker,
+      slotOf: async () => SLOT,
+      ping: async () => {},
+      log: () => {},
+    });
+    expect(report.skipped).toBe(true);
+    expect(counts.stopAttempts).toBe(0);
+    expect(slots).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it('with both locks free, the sweep takes the stop lock once and purges the expired term', async () => {
+    const { store, counts } = fakeStore([EXPIRED], {}, [], new Map([['d1', 2]]));
+    const { slots, broker } = fakeBroker('free');
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: async () => SLOT,
+      ping: async () => {},
+      log: () => {},
+    });
+    expect(report.skipped).toBe(false);
+    expect(counts.stopAttempts).toBe(1);
+    expect(report.outcomes.get('d1')).toBe('purged');
+    expect(slots).toEqual([SLOT]);
   });
 });

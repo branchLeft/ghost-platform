@@ -51,6 +51,12 @@ export interface ReaperStore {
    * `work`, when another sweep holds the guard.
    */
   exclusive<T>(work: () => Promise<T>): Promise<T | undefined>;
+  /**
+   * Runs `work` while no stop pass does. The sweep takes it inside `exclusive`,
+   * so a purge never frees a slot that a stop pass is about to reset. Resolves
+   * undefined, without running `work`, when a stop pass holds it.
+   */
+  exclusiveStop<T>(work: () => Promise<T>): Promise<T | undefined>;
   /** The slot a demo's binding names; undefined when none was recorded. */
   boundSlot(demoId: string): Promise<number | undefined>;
   /** Deletes a demo's binding. The database allows it only once the demo is PURGED. */
@@ -165,11 +171,12 @@ async function runSweep(deps: ReaperDeps): Promise<SweepReport> {
 }
 
 /**
- * One sweep over every expired term. At most one sweep runs at a time: a sweep
- * that finds another running returns `skipped` and sends nothing. Throws only
- * when the query itself fails, and then does not ping.
+ * One sweep over every expired term. At most one sweep runs at a time, and it
+ * runs only while no stop pass does: the sweep takes the build lock, then the
+ * stop lock inside it. If either is held elsewhere, the sweep answers `skipped`
+ * and sends nothing. Throws only when the query itself fails, and then does not ping.
  */
 export async function sweepOnce(deps: ReaperDeps): Promise<SweepReport> {
-  const report = await deps.store.exclusive(() => runSweep(deps));
+  const report = await deps.store.exclusive(() => deps.store.exclusiveStop(() => runSweep(deps)));
   return report ?? { outcomes: new Map(), skipped: true };
 }
