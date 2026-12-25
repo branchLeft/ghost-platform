@@ -106,8 +106,8 @@ describe('stackFromRow names what it cannot build, and builds nothing', () => {
     expect(refusalsOf(noMode, FACTS)).toEqual([
       { field: 'mediaMode', reason: 'the register row holds no media mode' },
     ]);
-    expect(refusalsOf({ ...ROW, mediaMode: 'gateway' }, FACTS)).toEqual([
-      { field: 'mediaMode', reason: 'media mode "gateway" is not built yet (slice 2a is s3)' },
+    expect(refusalsOf({ ...ROW, mediaMode: 'local' }, FACTS)).toEqual([
+      { field: 'mediaMode', reason: 'media mode "local" is not built yet (s3 and gateway are)' },
     ]);
   });
 
@@ -116,8 +116,10 @@ describe('stackFromRow names what it cannot build, and builds nothing', () => {
     expect(refusalsOf(noMail, FACTS)).toEqual([
       { field: 'mail', reason: 'the register row holds no mail switch' },
     ]);
-    expect(refusalsOf({ ...ROW, mail: true }, FACTS)).toEqual([
-      { field: 'mail', reason: 'a tenant that sends mail is not built yet (slice 2b)' },
+    expect(stackFromRow({ ...ROW, mail: true }, FACTS).ok).toBe(true);
+    const pathFacts = { ...FACTS, siteUrl: 'https://site.example.test/blog' };
+    expect(refusalsOf({ ...ROW, mail: true }, pathFacts)).toEqual([
+      { field: 'facts.siteUrl', reason: 'the site address is not an https address with no path' },
     ]);
   });
 
@@ -130,12 +132,18 @@ describe('stackFromRow names what it cannot build, and builds nothing', () => {
     ]);
   });
 
-  it('refuses a row with a connected domain', () => {
-    expect(refusalsOf({ ...ROW, hostnames: ['site.example.test'] }, FACTS)).toEqual([
+  it('builds a row whose one connected domain is the site address host, and refuses any other', () => {
+    expect(stackFromRow({ ...ROW, hostnames: ['site.example.test'] }, FACTS).ok).toBe(true);
+    expect(refusalsOf({ ...ROW, hostnames: ['other.example.test'] }, FACTS)).toEqual([
       {
         field: 'hostnames',
-        reason: 'a connected domain is not mapped yet (slice 2a is no domain)',
+        reason: 'the connected domain is not the host the site address names',
       },
+    ]);
+    expect(
+      refusalsOf({ ...ROW, hostnames: ['site.example.test', 'other.example.test'] }, FACTS)
+    ).toEqual([
+      { field: 'hostnames', reason: 'more than one connected domain is not built yet' },
     ]);
   });
 
