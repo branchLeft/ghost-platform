@@ -142,5 +142,36 @@ describe('deliveryClient', () => {
         await new Promise<void>((resolve) => silent.close(() => resolve()));
       }
     }, 20_000);
+
+    it('gives up on an address that never accepts the connection', async () => {
+      // 10.255.255.1 is a non-routable address: the SYN is never answered.
+      const silentClient = createDeliveryClient({
+        host: '10.255.255.1',
+        port: 25,
+        secure: false,
+        user: 'collector',
+        pass: 'sink-secret',
+      });
+      const started = Date.now();
+      try {
+        await expect(
+          silentClient.deliver({
+            id: 'm2',
+            domain: 'tenant-a.example',
+            emailId: null,
+            from: 'noreply@tenant-a.example',
+            to: 'reader@example.com',
+            subject: 'Hello',
+            html: '<p>hi</p>',
+            text: 'hi',
+            headers: {},
+            drainCount: 1,
+          })
+        ).rejects.toThrow();
+        expect(Date.now() - started).toBeLessThan(SILENT_LIMIT_MS);
+      } finally {
+        silentClient.close();
+      }
+    }, 20_000);
   });
 });
