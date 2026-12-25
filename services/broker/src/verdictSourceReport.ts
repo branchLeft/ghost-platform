@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import { slotDir } from './slotPorts.js';
+import type { Artefact } from './render.js';
 
 /** Ghost's three separate storage adapters; every one must name the source. */
 const STORAGE_FEATURES = ['images', 'media', 'files'] as const;
@@ -44,17 +45,45 @@ export function composeNamesProductionVerdictSource(compose: string): boolean {
 }
 
 /**
- * What `/status` reports as `productionVerdictSource` for one slot: read from
- * the `compose.yml` render-core wrote into the slot's directory, never from a
- * flag. A slot never rendered, or a file that cannot be read, is `false`.
+ * What a claim on one slot would render, as `/reconcile` would write it: the
+ * same descriptor builder and the same renderer. Supplied by the caller; the
+ * reader only ever reads what it returns.
+ */
+export type ClaimProbe = (slot: SlotName) => Promise<readonly Artefact[]>;
+
+/**
+ * Whether the slot's `compose.yml` names the production source, or, for a slot
+ * nobody has claimed (no file yet), whether a claim on it would name it.
+ *
+ * A rendered file is read as it is. A missing file is answered only by the
+ * probe, and only when the probe renders a `compose.yml` that names production
+ * for every feature; a probe that throws, renders no compose file or names
+ * anything else is `false`. With no probe a missing file is `false`. A file
+ * that exists but cannot be read is `false`.
  */
 export async function slotNamesProductionVerdictSource(
   slotDirBase: string,
+  slot: SlotName,
+  probe?: ClaimProbe
+): Promise<boolean> {
+  let compose: string;
+  try {
+    compose = await readFile(join(slotDir(slotDirBase, slot), 'compose.yml'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || probe === undefined) return false;
+    return probeNamesProductionVerdictSource(probe, slot);
+  }
+  return composeNamesProductionVerdictSource(compose);
+}
+
+async function probeNamesProductionVerdictSource(
+  probe: ClaimProbe,
   slot: SlotName
 ): Promise<boolean> {
   try {
-    const compose = await readFile(join(slotDir(slotDirBase, slot), 'compose.yml'), 'utf8');
-    return composeNamesProductionVerdictSource(compose);
+    const artefacts = await probe(slot);
+    const compose = artefacts.find((a) => a.path === 'compose.yml');
+    return compose !== undefined && composeNamesProductionVerdictSource(compose.content);
   } catch {
     return false;
   }
