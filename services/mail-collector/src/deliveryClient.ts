@@ -34,10 +34,9 @@ export interface DeliveryClientOptions {
 export interface DeliveryClient {
   /**
    * `targetId` names the spool the message came from; only used when outcomes
-   * are on. `context.demo` marks mail from a demo host, which rides the
-   * newsletter lane; only the mx1 client reads it.
+   * are on.
    */
-  deliver(message: WireMessage, targetId?: string, context?: { demo: boolean }): Promise<void>;
+  deliver(message: WireMessage, targetId?: string): Promise<void>;
   close(): void;
 }
 
@@ -61,16 +60,12 @@ export function createDeliveryClient(opts: DeliveryClientOptions): DeliveryClien
   }
   const transporter = makeTransporter(opts);
 
-  async function deliver(
-    message: WireMessage,
-    targetId?: string,
-    context?: { demo: boolean }
-  ): Promise<void> {
+  async function deliver(message: WireMessage, targetId?: string): Promise<void> {
     // The lane return path is the envelope sender of every submission, outcome
     // path or not. Without lanes, the outcome path's single return path is
     // used when a spool is named, as before.
     const sender = opts.lanes
-      ? laneReturnPath(opts.lanes, mailClassOf(message.emailId), context?.demo === true)
+      ? laneReturnPath(opts.lanes, mailClassOf(message.emailId))
       : opts.outcomes && targetId !== undefined
         ? opts.outcomes.returnPath
         : undefined;

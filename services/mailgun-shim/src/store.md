@@ -291,7 +291,10 @@ newsletter. The rule is the mail collector's own (`mailClassOf`), so the shim
 and the collector's login lane agree on what a message is. Inside each class
 candidates come oldest batch first and, within a batch (or between batches
 enqueued at the same moment), in enqueue order: SQLite's `rowid`, the one
-ordering key the schema does not otherwise carry. A row already claimed stays
+ordering key the schema does not otherwise carry. Inside a class, a row never
+offered before (`drain_count` 0) comes ahead of every row offered before, so a
+row a drainer keeps refusing cannot hold back the rest of its class: the rest
+are claimed first, and the refused rows follow on their own longer holds. A row already claimed stays
 with its drainer until its lease lapses; this orders what is claimed next, it
 does not take a claim back.
 
@@ -316,8 +319,14 @@ does not take a claim back.
   throttle: they were never going to consume a send. Omitting `canSend` means
   unthrottled.
 - A claimed row becomes `held` with `drain_count` incremented and
-  `held_until = now + leaseSeconds`. Being handed out again is not itself an
-  error; only an unacked row left forever would be.
+  `held_until = now + hold`. The first hold is the caller's `leaseSeconds`, as
+  before. Each later offer doubles it (30 s, 60 s, 120 s with a 30 s lease), to at
+  most 5 minutes for a single email (no email id) and 15 minutes for a newsletter
+  (`holdSecondsAfter` in [`store.ts`](store.ts)). So after a drainer that refused
+  for a while starts taking mail again, a held row is offered again within at most
+  that cap. An ack is taken whenever it names the current claim, even after its
+  hold has lapsed and it was not yet re-offered. Being handed out again is not
+  itself an error; only an unacked row left forever would be.
 - A batch is stamped complete, with the caller's `now`, the moment its last
   recipient reaches a terminal state, and only once.
 

@@ -349,13 +349,11 @@ describe('the IP2 newsletter lane in the collector loop', () => {
         const controlNl = control.sent.filter((mail) => mail.envelope?.from === NL);
         const controlTx = control.sent.filter((mail) => mail.envelope?.from === TX);
         await control.runtime.stop();
-        // Only the sign-in address of a non-demo sign-in message is ever used for TX.
-        expect(controlTx.length === 0 || (!bulk && !demo)).toBe(true);
+        // Only the sign-in address is ever used for TX, and only by sign-in mail.
+        expect(controlTx.length === 0 || !bulk).toBe(true);
         const onNewsletterLane = controlNl.length === 1;
         // Mail that rides the newsletter lane on mx1 is what the hold is for.
-        expect(onNewsletterLane).toBe(
-          (bulk || demo) && !(route === 'sweego-fallback' && bulk && !demo)
-        );
+        expect(onNewsletterLane).toBe(bulk && (route === 'mx1' || demo));
 
         // Fresh spool and files, same message, now held.
         await shim.close();

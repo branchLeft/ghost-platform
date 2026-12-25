@@ -278,8 +278,8 @@ describe('verify (the forward_auth target)', () => {
     expect(reply.status).toBe(200);
   });
 
-  it('refuses an unknown host, and a request with no host at all', async () => {
-    expect((await verifyAs('unknown.demo.example', cookieFor(SLOT, LEASE_1))).status).toBe(401);
+  it('answers 404 for an unknown host, and never 2xx for a request with no host at all', async () => {
+    expect((await verifyAs('unknown.demo.example', cookieFor(SLOT, LEASE_1))).status).toBe(404);
     const noHost = await new Promise<number>((resolve, reject) => {
       const req = request(`${h.base}${VERIFY_PATH}`, { setHost: false }, (res) => {
         res.resume();
@@ -288,7 +288,8 @@ describe('verify (the forward_auth target)', () => {
       req.on('error', reject);
       req.end();
     });
-    expect([400, 401]).toContain(noHost);
+    // Node's own parser answers a request with no Host header 400 before the gate sees it.
+    expect([400, 404]).toContain(noHost);
   });
 
   it('ignores the port on the host header', async () => {
@@ -942,5 +943,93 @@ describe('the font route', () => {
 
   it('does not answer a POST to the font path with the font', async () => {
     expect((await send('POST', FONT_PATH, { host: HOST })).status).not.toBe(200);
+  });
+});
+
+describe('the slot a 200 names (X-Demo-Slot)', () => {
+  it("carries the slot the host name maps to, on each trial's own host", async () => {
+    const ours = await verifyAs(HOST, cookieFor(SLOT, LEASE_1));
+    expect(ours.status).toBe(200);
+    expect(ours.headers['x-demo-slot']).toBe('0');
+    const theirs = await verifyAs(OTHER_HOST, cookieFor(OTHER_SLOT, LEASE_1));
+    expect(theirs.status).toBe(200);
+    expect(theirs.headers['x-demo-slot']).toBe('1');
+  });
+
+  it('carries it on HEAD too', async () => {
+    const reply = await send('HEAD', VERIFY_PATH, { host: HOST, cookie: cookieFor(SLOT, LEASE_1) });
+    expect(reply.headers['x-demo-slot']).toBe('0');
+  });
+
+  it('never takes the slot from the request', async () => {
+    const reply = await verifyAs(HOST, cookieFor(SLOT, LEASE_1), { 'X-Demo-Slot': '1' });
+    expect(reply.status).toBe(200);
+    expect(reply.headers['x-demo-slot']).toBe('0');
+  });
+
+  it("a cookie made for one trial's slot gets no header on another trial's host", async () => {
+    const onOtherHost = await verifyAs(OTHER_HOST, cookieFor(SLOT, LEASE_1));
+    expect(onOtherHost.status).toBe(401);
+    expect(onOtherHost.headers['x-demo-slot']).toBeUndefined();
+    const onThisHost = await verifyAs(HOST, cookieFor(OTHER_SLOT, LEASE_1));
+    expect(onThisHost.status).toBe(401);
+    expect(onThisHost.headers['x-demo-slot']).toBeUndefined();
+  });
+
+  it('with cookies for two trials, names only the slot of the host it was asked on', async () => {
+    const both = `${cookieFor(SLOT, LEASE_1)}; ${cookieFor(OTHER_SLOT, LEASE_1)}`;
+    const reply = await verifyAs(OTHER_HOST, both);
+    expect(reply.status).toBe(200);
+    expect(reply.headers['x-demo-slot']).toBe('1');
+  });
+
+  it('no other answer carries it: refusals, the unknown host, and a login', async () => {
+    const refusals = [
+      await verifyAs(HOST, undefined),
+      await verifyAs('unknown.demo.example', cookieFor(SLOT, LEASE_1)),
+      await login('wrong'),
+      await login(PASSPHRASE),
+    ];
+    expect(refusals.map((r) => r.status)).toEqual([401, 404, 401, 303]);
+    for (const reply of refusals) expect(reply.headers['x-demo-slot']).toBeUndefined();
+  });
+
+  it('a slots file that does not exist answers 404 for every host', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'demo-gate-app-'));
+    try {
+      h = await start({ slots: createSlotsSource(join(dir, 'missing.json')) });
+      expect((await verifyAs(HOST, cookieFor(SLOT, LEASE_1))).status).toBe(404);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('a bad entry refuses only its own host; the good entry is still admitted with its slot', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'demo-gate-app-'));
+    try {
+      const path = join(dir, 'slots.json');
+      writeFileSync(
+        path,
+        JSON.stringify({
+          slots: [
+            { host: HOST, slot: '0', gate: { kind: 'passphrase', argon2idHash: slotHashPhc } },
+            {
+              host: 'bad.demo.example',
+              slot: '1',
+              gate: { kind: 'none' },
+            },
+          ],
+        })
+      );
+      const skips: string[] = [];
+      h = await start({ slots: createSlotsSource(path, (line) => skips.push(line)) });
+      const good = await verifyAs(HOST, cookieFor(SLOT, LEASE_1));
+      expect(good.status).toBe(200);
+      expect(good.headers['x-demo-slot']).toBe('0');
+      expect((await verifyAs('bad.demo.example', cookieFor(OTHER_SLOT, LEASE_1))).status).toBe(404);
+      expect(skips).toEqual(['slots entry 1 skipped: bad gate']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

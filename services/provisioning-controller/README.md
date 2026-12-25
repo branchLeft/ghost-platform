@@ -743,3 +743,32 @@ the compiled controller under `lib/src`, and its production dependencies as real
 times and owners, no gzip name or time), the workflow packs twice and compares, and
 `release/test_pack_bundle.py` tests the layout and the refusals
 (`python3 -m unittest discover -s release -p 'test_*.py'`).
+
+## The site rollout (off by default)
+
+With `rollout.enabled: true` and a list of site slugs, each run moves the listed sites, one at a
+time, to the newest accepted Ghost release, and sends a site back when it is unhealthy after its
+move. The rules the pass keeps (`src/siteRollout.ts`, `src/nextMove.ts`):
+
+- **A move needs the offline proof of both digests.** Before a move opens, the proof of the digest
+  it goes to and the proof of the digest it comes from must both be stored and confirmed by the host.
+  A site that cannot be moved from is skipped with `from-unproven`, and nothing is written. Until
+  both versions carry a proof, no site moves by itself. That is intended.
+- **Going back needs no newer release.** An open move is read before anything about the newest
+  release. A going-back uses the digest it returns to and that digest's proof, and it runs even when
+  no release can be read. If it cannot be done (its proof is missing), the state is `stopped` with
+  `go-back-unavailable` on every pass until it can.
+- **The history decides, not the list.** One function, `releasesHeldBack` in `src/siteRollout.ts`,
+  says which release is held back, from the step file alone: a `sent-back` of it; a going-back from
+  it still open, listed or not; a move to it still open on a site the list does not name. The verdict
+  that a release went wrong on a site is written before the proof of its going-back is checked, so a
+  going-back that cannot be done still holds the release. An
+  erasure does not free it: a going-back that began is a verdict on its release, whatever becomes of
+  the site. A held release moves no listed site until a newer release exists (stop `release-refused`).
+  Taking a site off the list holds it; it does not free its release.
+- **An open move is never left unread for ever.** Every open move older than the limit that no row
+  closes, waits on, or sends back stops the pass `move-too-long`, and nothing is deployed on that
+  site. This covers a busy site (an unfinished step, never read) and a ready site whose proof is
+  gone, so its prepare fails before its step is written and its attempts never count.
+- The release key file is read through the trusted-file check, as every other file the controller
+  takes orders from.

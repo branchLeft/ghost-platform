@@ -1,7 +1,12 @@
 import { isAbsolute } from 'node:path';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { isPlatformZone } from './edgeEntryHost.js';
-import { invalidSshSettings, type SshEndpoint, type SshEntryConfig } from './sshEntryTransport.js';
+import {
+  invalidSshSettings,
+  type ReleaseRecordSettings,
+  type SshEndpoint,
+  type SshEntryConfig,
+} from './sshEntryTransport.js';
 import type { AttestationStoreSettings } from './offlineProof.js';
 
 /**
@@ -60,6 +65,7 @@ const OPTIONAL_KEYS = [
   'maxPayloadBytes',
   'requireImageBeforeDeploy',
   'offlineAttestation',
+  'releaseRecord',
 ] as const;
 const ENDPOINT_KEYS = ['user', 'host', 'port'];
 
@@ -129,6 +135,9 @@ export function parseSshEntry(raw: unknown, problems: string[]): ParsedSshEntry 
     }),
     ...(raw['offlineAttestation'] !== undefined && {
       offlineAttestation: raw['offlineAttestation'] as AttestationStoreSettings,
+    }),
+    ...(raw['releaseRecord'] !== undefined && {
+      releaseRecord: raw['releaseRecord'] as ReleaseRecordSettings,
     }),
     ...(raw['requireImageBeforeDeploy'] !== undefined && {
       requireImageBeforeDeploy: raw['requireImageBeforeDeploy'] as boolean,

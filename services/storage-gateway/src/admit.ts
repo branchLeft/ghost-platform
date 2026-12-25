@@ -7,6 +7,7 @@ import {
   type RefusalCode,
   type SignatureVerifier,
 } from './contracts.js';
+import { contentTypeOf, nameOrTypeKindReason } from './kind-refusal.js';
 import { refusal } from './refusal.js';
 import { guardTenant, routeRequest, type RoutedRequest } from './router.js';
 import type { TenantLimits } from './limits/index.js';
@@ -31,6 +32,22 @@ export interface GatewayLogger {
   refusal(entry: RefusalLogEntry): void;
 }
 
+/**
+ * True when the request declares any Content-Encoding other than identity. Every header
+ * line and every comma-separated token is checked, so a second line or a list cannot hide
+ * an encoding behind a leading identity. Empty tokens and identity, in any letter case, are absent.
+ */
+function declaresContentEncoding(headers: GatewayRequest['headers']): boolean {
+  const raw = headers['content-encoding'];
+  const lines: readonly string[] = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+  return lines.some((line) =>
+    line.split(',').some((token: string) => {
+      const value = token.trim().toLowerCase();
+      return value !== '' && value !== 'identity';
+    })
+  );
+}
+
 export interface AdmitDependencies {
   readonly verifier: SignatureVerifier;
   readonly credentials: CredentialStore;
@@ -41,6 +58,11 @@ export interface AdmitDependencies {
    * never spends a tenant's allowance.
    */
   readonly limits?: TenantLimits;
+  /**
+   * True only with the picture check on. Off, admission judges no kind of
+   * file and no content encoding, exactly as before the picture check existed.
+   */
+  readonly kindGate?: boolean;
 }
 
 export type AdmitResult =
@@ -70,7 +92,12 @@ export async function admit(
   const method = request.method;
   const refuse = (
     code: RefusalCode,
-    context: { keyId?: string; folder?: string; operation?: AllowedOperation } = {},
+    context: {
+      keyId?: string;
+      folder?: string;
+      operation?: AllowedOperation;
+      reason?: string;
+    } = {},
     retryAfterMs?: number
   ): AdmitResult => {
     const r = refusal(code);
@@ -82,6 +109,7 @@ export async function admit(
       ...(context.keyId === undefined ? {} : { keyId: context.keyId }),
       ...(context.folder === undefined ? {} : { folder: context.folder }),
       ...(context.operation === undefined ? {} : { operation: context.operation }),
+      ...(context.reason === undefined ? {} : { reason: context.reason }),
     });
     return retryAfterMs === undefined
       ? { ok: false, refusal: r }
@@ -130,6 +158,31 @@ export async function admit(
   const denied = guardTenant(routed.route, credential);
   if (denied !== undefined) {
     return refuse(denied.code, { keyId, folder, operation: routed.route.operation });
+  }
+
+  // With the picture check on, an SVG or icon upload is refused by its name or
+  // declared type, and a content-encoded upload by its header, before any body is read.
+  if (deps.kindGate === true && routed.route.operation === 'PutObject') {
+    if (declaresContentEncoding(request.headers)) {
+      return refuse('file-kind-refused', {
+        keyId,
+        folder,
+        operation: routed.route.operation,
+        reason: 'content-encoding',
+      });
+    }
+    const kindReason = nameOrTypeKindReason({
+      name: routed.route.key,
+      contentType: contentTypeOf(request.headers),
+    });
+    if (kindReason !== undefined) {
+      return refuse('file-kind-refused', {
+        keyId,
+        folder,
+        operation: routed.route.operation,
+        reason: kindReason,
+      });
+    }
   }
 
   if (deps.limits !== undefined) {

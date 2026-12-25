@@ -9,6 +9,7 @@ import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createPortalPool } from '../shell/pool.js';
 import { LifecycleConfigError, loadLifecycleConfig, type LifecycleConfig } from './config.js';
 import { EstateFileError, parseEstate } from './estate.js';
+import { createTrialArrivalSender } from './arrivalMail.js';
 import { createOwnerMailer } from './ownerMailer.js';
 
 // One pass of the demo lifecycle worker, then exit: a systemd timer runs it again.
@@ -61,13 +62,28 @@ async function main(): Promise<number> {
   const pool = createPortalPool({ connectionString: config.databaseUrl, onError: writeLine });
   try {
     const store = new ProvisionerDb(pool);
+    const ownerMailer = createOwnerMailer(config.smtp);
+    // Nothing is passed for a real prospect unless the setting names someone: then
+    // a real address is refused before anything is sent.
+    const prospect =
+      config.arrivalAccepts !== undefined && config.trialPageUrl !== undefined
+        ? {
+            sendToProspect: createTrialArrivalSender({
+              mailer: ownerMailer,
+              demoZone: estate.zones.demoZone,
+              trialPageUrl: config.trialPageUrl,
+            }),
+            acceptsProspect: config.arrivalAccepts,
+          }
+        : {};
     const sendArrival = createSendArrival({
       sink: new FileMailSink(config.sinkDir, Date.now),
       ownerCopy: {
-        mailer: createOwnerMailer(config.smtp),
+        mailer: ownerMailer,
         ownerEmail: assertOwnerDueDiligenceEmail(config.ownerEmail),
         log: writeLine,
       },
+      ...prospect,
       log: writeLine,
     });
     await runLifecyclePass({

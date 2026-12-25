@@ -838,3 +838,150 @@ test('the options object is not the definition: a nullable definition stays reve
   const opts = `${HEAD}module.exports = createAddColumnMigration('posts', 'x', { type: 'string', nullable: true }, { algorithm: 'auto' });`;
   assert.deepEqual(classifySource(opts).schemaChange, []);
 });
+
+// Undo step: a removal found only inside `down` is
+// not destructive, contracting or constraint. What `up` or a helper that `up` names
+// removes is still read; a helper that both call still counts.
+test('undo: a removal only in a combinator down argument is not read; the same removal in up is', () => {
+  const wrap = (up, down) => `const { createNonTransactionalMigration } = require('../../utils');
+module.exports = createNonTransactionalMigration(
+  async function up(knex) { ${up} },
+  async function down(knex) { ${down} },
+);`;
+  const removal = "await knex('t').del();";
+  const inDown = classifySource(wrap("await knex('t');", removal));
+  const inUp = classifySource(wrap(removal, "await knex('t');"));
+  assert.deepEqual(inDown.contracting, []);
+  assert.deepEqual(inUp.contracting, ['data-delete']);
+});
+test('undo: a removal only in an exports.down assignment is not read', () => {
+  const src = `exports.up = async function up(knex) { await knex('t').where('a', 1); };
+exports.down = async function down(knex) { await deleteTable(knex, 'x'); };`;
+  assert.deepEqual(classifySource(src).destructive, []);
+});
+test('undo: a removal only in a top-level down function, passed by name, is not read', () => {
+  const src = `async function up(knex) { await knex('t'); }
+async function down(knex) { await deleteTable(knex, 'x'); }
+module.exports = { up, down };`;
+  assert.deepEqual(classifySource(src).destructive, []);
+});
+test('undo: a removal in up only is still read, with an empty-looking down', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function up(knex) { await deleteTable(knex, 'x'); },
+  async function down(knex) { await knex('t'); },
+);`;
+  assert.deepEqual(classifySource(src).destructive, ['delete-table']);
+});
+test('undo: a removal in both up and down is still read, from up', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function up(knex) { await deleteTable(knex, 'x'); },
+  async function down(knex) { await deleteTable(knex, 'x'); },
+);`;
+  assert.deepEqual(classifySource(src).destructive, ['delete-table']);
+});
+test('undo: a helper called by up but defined after down is still read', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function up(knex) { await clearIt(knex); },
+  async function down(knex) { await knex('t'); },
+);
+async function clearIt(knex) { await deleteTable(knex, 'x'); }`;
+  assert.deepEqual(classifySource(src).destructive, ['delete-table']);
+});
+test('undo: a helper that both up and down call still counts', () => {
+  const src = `async function wipe(knex) { await knex.schema.dropColumn('y'); }
+module.exports = createNonTransactionalMigration(
+  async function up(knex) { await wipe(knex); },
+  async function down(knex) { await wipe(knex); },
+);`;
+  assert.deepEqual(classifySource(src).contracting, ['drop-column']);
+});
+test('undo: a helper that only down calls is not read', () => {
+  const src = `async function wipe(knex) { await deleteTable(knex, 'x'); }
+module.exports = createNonTransactionalMigration(
+  async function up(knex) { await knex('t'); },
+  async function down(knex) { await wipe(knex); },
+);`;
+  assert.deepEqual(classifySource(src).destructive, []);
+});
+test('undo: a property named down inside up is not the undo, and is read', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function up(knex) { const cfg = { down: async () => deleteTable(knex, 'x') }; await cfg.down(); },
+  async function down(knex) { await knex('t'); },
+);`;
+  assert.deepEqual(classifySource(src).destructive, ['delete-table']);
+});
+test('undo: a top-level object named down that is not the undo is read', () => {
+  const src = `const cfg = { down: async () => { await deleteTable(knex, 'x'); } };
+module.exports = { async up(knex) { await knex('t'); } };`;
+  assert.deepEqual(classifySource(src).destructive, ['delete-table']);
+});
+test('undo: a removal in a down nested inside up is read', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function up(knex) {
+    async function down() { await deleteTable(knex, 'x'); }
+    await down();
+  },
+  async function down(knex) { await knex('t'); },
+);`;
+  assert.deepEqual(classifySource(src).destructive, ['delete-table']);
+});
+test('undo: noop-rollback still refuses a removal in up with an empty down', () => {
+  const src = `module.exports = {
+  async up(knex) { await deleteTable(knex, 'x'); },
+  async down() {},
+};`;
+  assert.deepEqual(classifySource(src).destructive, ['delete-table', 'noop-rollback']);
+});
+test('undo: an unreadable down still refuses', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function up(knex) { await knex('t'); },
+  async function down(knex) { const ö = 1; await knex('t'); },
+);`;
+  assert.deepEqual(classifySource(src).unclassified, ['non-ascii-identifier']);
+});
+test('undo: a contracting drop-column only in down is not read; a constraint drop only in down is not read', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function up(knex) { await knex('t'); },
+  async function down(knex) { await knex.schema.dropColumn('y'); await knex.schema.table('t', (t) => t.dropUnique(['a'])); },
+);`;
+  const f = classifySource(src);
+  assert.deepEqual(f.contracting, []);
+  assert.deepEqual(f.constraint, []);
+});
+
+// Undo step, the other way round: a removal is skipped only when it sits in a positively
+// identified undo and nothing else reaches it. Anything in doubt counts.
+const DEL = "await knex('t').del();";
+test('doubt: a removal in an exported up (export const) counts', () => {
+  const src = `export const up = async function up(knex) { ${DEL} };
+export const down = async function down(knex) { await knex('t'); };`;
+  assert.deepEqual(classifySource(src, 'ts').contracting, ['data-delete']);
+});
+test('doubt: a removal in an exported up (export function) counts', () => {
+  const src = `export async function up(knex) { ${DEL} }
+export async function down(knex) { await knex('t'); }`;
+  assert.deepEqual(classifySource(src, 'ts').contracting, ['data-delete']);
+});
+test('doubt: exports.up = exports.down counts the removal in down', () => {
+  const src = `exports.down = async function down(knex) { ${DEL} };
+exports.up = exports.down;`;
+  assert.deepEqual(classifySource(src).contracting, ['data-delete']);
+});
+test('doubt: this.down() inside up counts the removal in down', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function up(knex) { await this.down(knex); },
+  async function down(knex) { ${DEL} },
+);`;
+  assert.deepEqual(classifySource(src).contracting, ['data-delete']);
+});
+test('doubt: a chained assignment, exports.down = exports.up = fn, counts the removal', () => {
+  const src = `exports.down = exports.up = async function f(knex) { ${DEL} };`;
+  assert.deepEqual(classifySource(src).contracting, ['data-delete']);
+});
+test('doubt: down passed where up is, before up, counts the removal', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function down(knex) { ${DEL} },
+  async function up(knex) { await knex('t'); },
+);`;
+  assert.deepEqual(classifySource(src).contracting, ['data-delete']);
+});

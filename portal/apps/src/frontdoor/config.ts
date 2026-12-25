@@ -1,3 +1,4 @@
+import { parseAcceptance } from '../shell/acceptance.js';
 import {
   ConfigError,
   parseOrigin,
@@ -39,15 +40,10 @@ export function parseAccepted(
   env: Readonly<Record<string, string | undefined>>,
   read: FileReader
 ): (address: string) => boolean {
-  const who = env['FRONTDOOR_ACCOUNTS'] ?? '';
-  if (who === '') return () => false;
-  if (who === 'everyone') return () => true;
-  if (who !== 'listed') {
-    throw new ConfigError("FRONTDOOR_ACCOUNTS must be empty, 'listed' or 'everyone'");
-  }
-  const lines = read(requireEnv(env, 'FRONTDOOR_ACCOUNT_LIST_FILE')).split('\n');
-  const listed = new Set(lines.map((line) => line.trim().toLowerCase()));
-  return (address) => listed.has(address);
+  return parseAcceptance(env, read, {
+    who: 'FRONTDOOR_ACCOUNTS',
+    listFile: 'FRONTDOOR_ACCOUNT_LIST_FILE',
+  });
 }
 
 /** Everything the front door needs, from its own variables and the reconciler's outputs file. */

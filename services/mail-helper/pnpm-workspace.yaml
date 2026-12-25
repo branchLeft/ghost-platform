@@ -1,0 +1,21 @@
+# Moved from package.json's `overrides`, which pnpm does not read.
+overrides:
+  nodemailer: ^10.1.0
+  deepmerge-ts: ^8.0.2
+  # body-parser 2.3.0 (via express) has GHSA-27r3-jxmh-p828, fixed in 2.4.0.
+  body-parser: ^2.4.0
+  # htmlparser2 10 (via mailparser and html-to-text) asks for ^3.2.2. It uses getFeed,
+  # which 4.x still exports, and re-exports the module as DomUtils. Nothing here uses either.
+  domutils: ^4.1.0
+
+# pnpm 11 blocks dependency build scripts unless named here. esbuild runs
+# from its platform binary package without its postinstall.
+allowBuilds:
+  esbuild: false
+  better-sqlite3: false
+
+# src/auth.ts augments `express-serve-static-core`, which npm hoisted to the
+# top level and pnpm keeps private to @types/express.
+publicHoistPattern:
+  - '@types/express-serve-static-core'
+minimumReleaseAgeExclude: ['@branchleft/*']

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0
+
+### Minor
+
+- The controller can read the newest accepted Ghost release from the release records in our own storage, when a `releaseRecord` block is configured. Off by default; nothing is read without the block, and it refuses to start if its trusted keys file is missing or holds no key.
+- Storage gateway settings: the controller refuses to start when `storageGateway.uploadCeilingMib` is above 128 (it is required, with no default), and each tenant's split threshold is the upload ceiling plus one byte. Tenants are re-rendered before the gateway that refuses their split uploads is deployed.
+- An opt-in site rollout: with `rollout.enabled: true` and a list of site slugs, each run that completes its own work moves the listed sites, one at a time, to the newest accepted Ghost release, and sends a site back when it is unhealthy after its move. Off by default; with it off nothing is read, no host is asked, and output is unchanged.
+- A customer's site is built with Ghost's own welcome email off (`sendWelcomeEmail: false`). Do not run this version until the tenant host's entry program accepts that name: an older one refuses it, and the site stops at its stack step.
+
 ## v0.2.0
 
 ### Minor
