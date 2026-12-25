@@ -5,7 +5,7 @@
  * transform.md#the-falsifying-test.
  */
 import { afterAll, describe, expect, it } from 'vitest';
-import type { Port, Slug } from '../src/brand.js';
+import type { Port, SiteTitle, Slug } from '../src/brand.js';
 import type { TenantDescriptor } from '../src/descriptor.js';
 import type { renderEdgeSiteBlock as RenderEdgeSiteBlockFn } from '../src/edge.js';
 import { renderEdgeSiteBlock } from '../src/edge.js';
@@ -338,6 +338,32 @@ describe.each([
 );
 
 describe('transform() itself', () => {
+  it('a demo carrying siteTitle promotes to a valid tenant with no siteTitle key', () => {
+    const titled = validate(
+      { ...demoDescriptor(), siteTitle: 'Harbour Weekly' as SiteTitle },
+      TEST_ZONES
+    );
+    const tenant = transform(titled, TEST_ZONES, PROMOTION_TARGETS_BY_TIER.professional);
+    expect(Object.keys(tenant)).not.toContain('siteTitle');
+    expect(() => validate(tenant, TEST_ZONES)).not.toThrow();
+    expect(() => assertAttributablePromotionDiff(titled, tenant)).not.toThrow();
+  });
+
+  it('a demo without siteTitle promotes exactly as a titled demo does, title aside', () => {
+    const untitled = transform(
+      validate(demoDescriptor(), TEST_ZONES),
+      TEST_ZONES,
+      PROMOTION_TARGETS_BY_TIER.professional
+    );
+    const titled = transform(
+      validate({ ...demoDescriptor(), siteTitle: 'Harbour Weekly' as SiteTitle }, TEST_ZONES),
+      TEST_ZONES,
+      PROMOTION_TARGETS_BY_TIER.professional
+    );
+    expect(titled).toEqual(untitled);
+    expect(Object.keys(untitled)).not.toContain('siteTitle');
+  });
+
   it("refuses to promote a demo whose declared kind is already 'tenant'", () => {
     const demo = validate(demoDescriptor(), TEST_ZONES);
     expect(() =>
