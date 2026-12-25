@@ -36,6 +36,7 @@ REPOSITORY = pathlib.Path(__file__).parents[2]
 GOLDEN = REPOSITORY / "render-core" / "test" / "golden" / "demo.edge.json"
 IMAGE_CONTEXT = REPOSITORY / "services" / "demo-edge"
 BASE = "demo-domain.example.test"
+TRIAL_FORM = "https://trial.demo-domain.example.test/trial"
 WILDCARD = f"*.{BASE}"
 FIRST_HOST = f"k7m-vale-bright.{BASE}"
 SECOND_HOST = f"p4q-rowan-quiet.{BASE}"
@@ -330,7 +331,7 @@ def edge_for(host: str) -> JsonObject:
 
 def render_wildcard_caddyfile(dns_directive: str | None = None, tls: str | None = None) -> str:
     sites = [(str(index), edge_for(host)) for index, host in enumerate(HOSTS)]
-    return rds.render_caddyfile(BASE, sites, tls=tls, dns_directive=dns_directive)
+    return rds.render_caddyfile(BASE, sites, tls=tls, dns_directive=dns_directive, trial_form=TRIAL_FORM)
 
 
 def per_host_caddyfile() -> str:
