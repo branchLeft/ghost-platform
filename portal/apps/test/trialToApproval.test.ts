@@ -1,7 +1,19 @@
+import { spawn } from 'node:child_process';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
-import { createFixture, signUpFromTrial, type Fixture } from '../../data/test/helpers.js';
+import {
+  CONTROLLER_LOGIN,
+  createFixture,
+  FIXTURE_DATABASE,
+  LOGIN_PASSWORD,
+  signUpFromTrial,
+  type Fixture,
+} from '../../data/test/helpers.js';
 import { moveApproval } from '../../data/src/schema.js';
 import {
   PortalDbReader,
@@ -38,6 +50,101 @@ const ESTATE: EstateSettings = {
   imageDigest: `sha256:${'a'.repeat(64)}`,
   mediaMode: 'gateway',
 };
+
+// The provisioning controller as its own process: the built CLI, run with `--plan` over a
+// configuration file. Plan mode reads and never writes or executes, so it is the one controller
+// run a test can make against the database with no host to act on.
+const CONTROLLER_BIN = fileURLToPath(
+  new URL('../../../services/provisioning-controller/dist/src/bin.js', import.meta.url)
+);
+
+interface PlanReport {
+  readonly source: 'file' | 'database';
+  readonly register_rows: number;
+  readonly approvals: number;
+  readonly planned: readonly (readonly string[])[];
+  readonly refused: readonly { readonly index: number; readonly error: string }[];
+}
+
+interface PlanRun {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** The controller's CLI as a child process, with only the PATH in its environment. */
+function runController(config: string): Promise<PlanRun> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CONTROLLER_BIN, '--config', config, '--plan'], {
+      env: { PATH: process.env['PATH'] ?? '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+/** A configuration that reads the fixture database as the controller's own login. */
+async function databaseConfig(dir: string): Promise<string> {
+  const url = new URL(process.env['PORTAL_TEST_DATABASE_URL'] ?? '');
+  const passwordFile = join(dir, 'login');
+  await writeFile(passwordFile, `${LOGIN_PASSWORD}\n`);
+  await chmod(passwordFile, 0o600);
+  const config = join(dir, 'database.json');
+  await writeFile(
+    config,
+    JSON.stringify({
+      stateFile: join(dir, 'state.jsonl'),
+      source: 'database',
+      database: {
+        host: url.hostname,
+        port: Number(url.port),
+        name: FIXTURE_DATABASE,
+        user: CONTROLLER_LOGIN,
+        passwordFile,
+        tls: 'off',
+      },
+      hosts: {},
+    })
+  );
+  return config;
+}
+
+/** A configuration that reads empty files, the other source the controller can be given. */
+async function emptyFileConfig(dir: string): Promise<string> {
+  const approvalsFile = join(dir, 'approvals.json');
+  const registerFile = join(dir, 'register.json');
+  await writeFile(approvalsFile, JSON.stringify({ approvals: [] }));
+  await writeFile(registerFile, JSON.stringify({ entries: [] }));
+  const config = join(dir, 'files.json');
+  await writeFile(
+    config,
+    JSON.stringify({
+      stateFile: join(dir, 'state.jsonl'),
+      approvalsFile,
+      registerFile,
+      hosts: {},
+    })
+  );
+  return config;
+}
+
+async function planOf(config: string): Promise<PlanReport> {
+  const run = await runController(config);
+  expect(run.stderr).toBe('');
+  expect(run.code).toBe(0);
+  return JSON.parse(run.stdout) as PlanReport;
+}
 
 let fx: Fixture;
 let owner: OwnerDb;
@@ -138,6 +245,20 @@ describe('a customer who signed up from a trial', () => {
       expect(readOwners(files.files.state)).toEqual([
         { tenantId, address: trial?.verifiedAddress },
       ]);
+      // The database-backed controller, as its own process, reads that approval from the same
+      // database and plans it: nothing refused, and every planned step is named.
+      const dir = await mkdtemp(join(tmpdir(), 'trial-to-approval-'));
+      try {
+        const report = await planOf(await databaseConfig(dir));
+        expect(report.source).toBe('database');
+        expect(report.approvals).toBe(1);
+        expect(report.refused).toEqual([]);
+        expect(report.planned).toHaveLength(1);
+        expect(report.planned[0]?.length ?? 0).toBeGreaterThan(0);
+        expect(report.planned[0]?.every((step) => step.length > 0)).toBe(true);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
       // The same login still opens the same tenant once the site is approved and placed.
       const later = await signedInAsCustomer(portal.origin, subject);
       expect((await later.request('/')).body).toContain(tenantId);
@@ -156,6 +277,30 @@ describe('a customer who signed up from a trial', () => {
     expect(api.service.store.listRequests('approved')).toEqual([]);
     expect(await owner.approvalsOf(tenantId)).toEqual([]);
     expect(await fx.adminDb.select().from(moveApproval)).toEqual([]);
+  });
+
+  it('is seen by the database-backed controller and not by one reading empty files', async () => {
+    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'seen-by-controller');
+    const customer = await signedInAsCustomer(portal.origin, subject);
+    await postForm(customer, portal.origin, '/essentials/request', { consent: 'yes' });
+    const [request] = api.service.store.listRequests('pending');
+    await owner.markPaid(tenantId, 'INV-2');
+    const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {
+      request_id: request?.request_id ?? '',
+    });
+    expect(reply.location).toBe('/requests');
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+
+    const dir = await mkdtemp(join(tmpdir(), 'trial-to-approval-'));
+    try {
+      const fromDatabase = await planOf(await databaseConfig(dir));
+      expect(fromDatabase).toMatchObject({ source: 'database', approvals: 1, refused: [] });
+      // The same controller given empty files has no approval to plan: the difference is the source.
+      const fromFiles = await planOf(await emptyFileConfig(dir));
+      expect(fromFiles).toMatchObject({ source: 'file', approvals: 0, planned: [], refused: [] });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
