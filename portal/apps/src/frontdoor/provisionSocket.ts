@@ -71,7 +71,9 @@ export interface ProvisionSockets {
 
 /** The Sec-WebSocket-Accept value for a client's key (RFC 6455, section 4.2.2). */
 export function acceptKey(key: string): string {
-  return createHash('sha1').update(key + HANDSHAKE_GUID).digest('base64');
+  return createHash('sha1')
+    .update(key + HANDSHAKE_GUID)
+    .digest('base64');
 }
 
 /** One unmasked server text frame carrying `text`, with the RFC 6455 length forms. */

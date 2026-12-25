@@ -21,7 +21,12 @@ interface Reply {
 }
 
 /** Reads text frames from a server socket until the socket ends, returning their payloads. */
-function readFrames(socket: Duplex, into: string[], ended: Promise<void>, head: Buffer): Promise<void> {
+function readFrames(
+  socket: Duplex,
+  into: string[],
+  ended: Promise<void>,
+  head: Buffer
+): Promise<void> {
   let buffer = head;
   const parse = (): void => {
     while (buffer.length >= 2) {
@@ -157,7 +162,9 @@ describe('the provisioning socket', () => {
 
   it('refuses a signed-out visitor, a wrong origin and another path', async () => {
     expect((await connect({})).status).toBe(401);
-    expect((await connect({ 'x-test-address': 'a@example.test', origin: 'https://evil.example' })).status).toBe(403);
+    expect(
+      (await connect({ 'x-test-address': 'a@example.test', origin: 'https://evil.example' })).status
+    ).toBe(403);
     expect((await connect({ 'x-test-address': 'a@example.test' }, '/provision')).status).toBe(404);
   });
 
@@ -188,7 +195,13 @@ describe('the provisioning socket', () => {
         host: '127.0.0.1',
         port: agedPort,
         path: PROVISION_SOCKET_PATH,
-        headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': KEY, origin: ORIGIN },
+        headers: {
+          connection: 'Upgrade',
+          upgrade: 'websocket',
+          'sec-websocket-version': '13',
+          'sec-websocket-key': KEY,
+          origin: ORIGIN,
+        },
       });
       req.on('upgrade', (_r, socket, head) => {
         socket.resume();
@@ -223,7 +236,9 @@ describe('the provisioning socket', () => {
     } as unknown as IncomingMessage;
     const handled = sockets.handleUpgrade(request, fake, Buffer.alloc(0));
     // A connection reset while the session is looked up: with no listener this throws and the process dies.
-    expect(() => fake.emit('error', Object.assign(new Error('reset'), { code: 'ECONNRESET' }))).not.toThrow();
+    expect(() =>
+      fake.emit('error', Object.assign(new Error('reset'), { code: 'ECONNRESET' }))
+    ).not.toThrow();
     releaseLookup(undefined);
     await handled;
     expect(sockets.open()).toBe(0);
@@ -248,7 +263,13 @@ describe('the provisioning socket', () => {
         host: '127.0.0.1',
         port: halfPort,
         path: PROVISION_SOCKET_PATH,
-        headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': KEY, origin: ORIGIN },
+        headers: {
+          connection: 'Upgrade',
+          upgrade: 'websocket',
+          'sec-websocket-version': '13',
+          'sec-websocket-key': KEY,
+          origin: ORIGIN,
+        },
       });
       req.on('upgrade', (_r, up) => {
         up.resume();
