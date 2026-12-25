@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseRolloutConfig } from '../../src/rolloutConfig.js';
-import { rolloutMetricText, writeRolloutMetricsFile } from '../../src/rolloutMetric.js';
+import {
+  rolloutMetricText,
+  standingFirstStopped,
+  writeRolloutMetricsFile,
+  writeRolloutPassMetrics,
+} from '../../src/rolloutMetric.js';
 import type { RolloutResult } from '../../src/siteRollout.js';
 
 const DIGEST = `sha256:${'ab'.repeat(32)}`;
@@ -42,6 +47,52 @@ describe('rolloutMetricText', () => {
       10
     );
     expect(text).toContain('reason="bad--reason-",release="-"} 1');
+  });
+
+  it('starts the first-stopped time at now when no earlier file names the stop', () => {
+    const stopped = { ...base, state: 'stopped' as const, reason: 'release-refused' };
+    const text = rolloutMetricText(stopped, 500.7);
+    expect(text).toContain(
+      'ghost_platform_rollout_stopped_first_timestamp_seconds{reason="release-refused",release="abababababab"} 500\n'
+    );
+  });
+
+  it('keeps the first-stopped time from the previous file while the same stop lasts', () => {
+    const stopped = { ...base, state: 'stopped' as const, reason: 'release-refused' };
+    const earlier = rolloutMetricText(stopped, 100);
+    const first = standingFirstStopped(earlier, stopped);
+    expect(first).toBe(100);
+    const later = rolloutMetricText(stopped, 4000, first);
+    expect(later).toContain(
+      'ghost_platform_rollout_stopped_first_timestamp_seconds{reason="release-refused",release="abababababab"} 100\n'
+    );
+    expect(later).toContain('ghost_platform_rollout_pass_timestamp_seconds 4000\n');
+  });
+
+  it('starts again for a different stop, and when the file names no stop', () => {
+    const stopped = { ...base, state: 'stopped' as const, reason: 'release-refused' };
+    const earlier = rolloutMetricText(stopped, 100);
+    expect(
+      standingFirstStopped(earlier, { ...stopped, reason: 'pass-error' })
+    ).toBeUndefined();
+    expect(standingFirstStopped(rolloutMetricText(base, 100), stopped)).toBeUndefined();
+  });
+
+  it('a restarted controller keeps the first time on disk, and clears it after a clean pass', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rollout-first-'));
+    const path = join(dir, 'rollout.prom');
+    const stopped = { ...base, state: 'stopped' as const, reason: 'release-refused' };
+    writeRolloutPassMetrics(path, stopped, 100);
+    // A new process reads the file the old one left.
+    writeRolloutPassMetrics(path, stopped, 4000);
+    expect(readFileSync(path, 'utf8')).toContain(
+      'ghost_platform_rollout_stopped_first_timestamp_seconds{reason="release-refused",release="abababababab"} 100\n'
+    );
+    writeRolloutPassMetrics(path, base, 4100);
+    writeRolloutPassMetrics(path, stopped, 4200);
+    expect(readFileSync(path, 'utf8')).toContain(
+      'ghost_platform_rollout_stopped_first_timestamp_seconds{reason="release-refused",release="abababababab"} 4200\n'
+    );
   });
 
   it('writes the textfile in place, leaving no temporary file beside it', () => {

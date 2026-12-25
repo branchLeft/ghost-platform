@@ -52,7 +52,7 @@ import type { PromotionConfig } from './promotionConfig.js';
 import { PromotionStoreError } from './promotionStores.js';
 import { BrokerAddressError } from './brokerDrainClient.js';
 import type { RolloutConfig } from './rolloutConfig.js';
-import { writeRolloutMetricsFile } from './rolloutMetric.js';
+import { writeRolloutPassMetrics } from './rolloutMetric.js';
 import {
   loadTrustedKeys,
   releaseRecordStartupProblems,
@@ -77,7 +77,7 @@ import {
   stateLine,
   type ListableRegister,
 } from './rolloutWiring.js';
-import type { RolloutPorts, RolloutSettings } from './siteRollout.js';
+import type { RolloutPorts, RolloutResult, RolloutSettings } from './siteRollout.js';
 
 /** What the caller sees: 0 the run is complete, 1 it stopped, 2 the approval refused it, 3 bad input, 4 anything else. */
 export const EXIT = { complete: 0, stopped: 1, refused: 2, usage: 3, failed: 4 } as const;
@@ -113,7 +113,7 @@ interface RolloutRun {
   readonly settings: RolloutSettings;
   readonly ports: RolloutPorts;
   /** Writes the pass's textfile, when the configuration names one. */
-  readonly writeMetrics?: (text: string) => void;
+  readonly writeMetrics?: (result: RolloutResult, nowSeconds: number) => void;
 }
 
 /**
@@ -142,7 +142,8 @@ async function rolloutRunFor(
     sites,
     settings: rolloutSettings(),
     ...(metricsFile !== undefined && {
-      writeMetrics: (text: string) => writeRolloutMetricsFile(metricsFile, text),
+      writeMetrics: (result, nowSeconds) =>
+        writeRolloutPassMetrics(metricsFile, result, nowSeconds),
     }),
     ports: {
       host: sshRolloutHost(
