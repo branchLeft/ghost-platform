@@ -153,7 +153,7 @@ function mailEnvironmentOf(domain: string): Record<string, EnvironmentValue> {
     mail__options__host: MAIL_SPOOL_SERVICE,
     mail__options__port: MAIL_SPOOL_SMTP_PORT,
     mail__options__secure: false,
-    mail__options__auth__user: 'the-mailer.sites.publicpress.co.uk',
+    mail__options__auth__user: domain,
     mail__options__connectionTimeout: MAIL_CONNECTION_TIMEOUT_MS,
     mail__options__greetingTimeout: MAIL_GREETING_TIMEOUT_MS,
     mail__options__socketTimeout: MAIL_SOCKET_TIMEOUT_MS,
