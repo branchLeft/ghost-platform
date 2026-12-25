@@ -261,7 +261,6 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     environment[`${p}__wrappedConfig__endpoint`] = endpoint;
     environment[`${p}__wrappedConfig__forcePathStyle`] = true;
     // A tenant's objects sit under its own folder, since every row names the one shared bucket.
-    environment[`${p}__wrappedConfig__tenantPrefix`] = folder;
     environment[`${p}__wrappedConfig__staticFileURLPrefix`] = `content/${kind}`;
     environment[`${p}__wrappedConfig__cdnUrl`] = cdnUrl;
     environment[`${p}__wrappedConfig__multipartUploadThresholdBytes`] = gateway
