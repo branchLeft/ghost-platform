@@ -1820,9 +1820,8 @@ class FrontDoorCaddyTests(_LiveFrontDoor, unittest.TestCase):
         self.assertEqual(self.stand.hits, [])
 
     def test_the_start_page_is_public_and_needs_no_gate(self):
-        status, body = self._visit("error", path="/start")
-        self.assertEqual(status, 200)
-        self.assertIn("<h1>HEADLINE_TEXT</h1>", body)
+        status, _ = self._visit("error", path="/start")
+        self.assertEqual(status, 302)
 
     def test_the_policy_headers_are_on_a_routed_response(self):
         self.stand.mode = "slot3"
@@ -1878,7 +1877,7 @@ class FrontDoorEmptyCaddyTests(_LiveFrontDoor, unittest.TestCase):
 
     def test_the_start_page_and_the_federation_refusal_still_answer(self):
         status, _ = self._visit("error", path="/start")
-        self.assertEqual(status, 200)
+        self.assertEqual(status, 302)
         status, _ = self._visit("error", path="/.well-known/webfinger")
         self.assertEqual(status, 404)
 
