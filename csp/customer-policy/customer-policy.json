@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "policy": "script-src 'self' 'sha256-F3sUOTY6+WxCzXNxzKKN57OhnJik9HZ7idOktHtg25E=' 'sha256-GBq79jGaVHxIY8EduK9zRTU1a5fk7G2F9owy6eM5F8U=' 'sha256-H+h75n/GKcH6MyrlNSDfC6ELZJddjfxP+2pQWqNo8XI=' 'sha256-IlpmGUzQaamXb17Mty+p4sBCiPloeDmyR6//eWCi190=' 'sha256-Ou2xEOPPBHzYb3wgkPo1vF61aJIUc+rEOzOwRwjUJro=' 'sha256-PtaQx3g627FB2UCQI6BQ42gkMQQqzlXhoKm2KbQGUTU=' 'sha256-r2ttV07T2feALZDJgQy/VOJNbiwvepytCFbDZN19hYg=' https://js.stripe.com; object-src 'none'; base-uri 'self'",
+  "policy": "script-src 'self' 'sha256-AbpHGcgLb+kRsJGnwFEktk7uzpZOCcBY74+YBdrKVGs=' 'sha256-F3sUOTY6+WxCzXNxzKKN57OhnJik9HZ7idOktHtg25E=' 'sha256-GBq79jGaVHxIY8EduK9zRTU1a5fk7G2F9owy6eM5F8U=' 'sha256-H+h75n/GKcH6MyrlNSDfC6ELZJddjfxP+2pQWqNo8XI=' 'sha256-IlpmGUzQaamXb17Mty+p4sBCiPloeDmyR6//eWCi190=' 'sha256-Ou2xEOPPBHzYb3wgkPo1vF61aJIUc+rEOzOwRwjUJro=' 'sha256-PtaQx3g627FB2UCQI6BQ42gkMQQqzlXhoKm2KbQGUTU=' 'sha256-r2ttV07T2feALZDJgQy/VOJNbiwvepytCFbDZN19hYg=' https://js.stripe.com; object-src 'none'; base-uri 'self'",
   "scripts": [
     {
       "sha256": "sha256-F3sUOTY6+WxCzXNxzKKN57OhnJik9HZ7idOktHtg25E=",
@@ -36,6 +36,11 @@
       "sha256": "sha256-r2ttV07T2feALZDJgQy/VOJNbiwvepytCFbDZN19hYg=",
       "from": "ghost/core/frontend/helpers/tpl/gift-toast.hbs (Ghost v6.78.0)",
       "note": "Ghost's own gift message toast: its inline script"
+    },
+    {
+      "sha256": "sha256-AbpHGcgLb+kRsJGnwFEktk7uzpZOCcBY74+YBdrKVGs=",
+      "from": "ghost/core comment-count helper (Ghost v6.85.0, emitted by ghost_head on every post page): a data-ghost-comment-count script whose body is one newline",
+      "note": "Found by the gate's own run on the candidate image (gate-set run 51798234456 diagnostic): the body is exactly \"\\n\", so the hash covers it. Not in any theme template, so the template scan cannot see it."
     }
   ],
   "dynamic": [

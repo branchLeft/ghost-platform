@@ -19,7 +19,6 @@ type Reported = Omit<Violation, 'frame'>;
 declare global {
   interface Window {
     __reportCsp: (violation: Reported) => void;
-    __cspDiag: (line: string) => void;
   }
 }
 
@@ -31,15 +30,7 @@ export async function listenForViolations(
   await context.exposeBinding('__reportCsp', (source, violation: Reported) => {
     sink.push({ ...violation, frame: source.frame.url() });
   });
-  await context.exposeBinding('__cspDiag', (_source, line: string) => {
-    process.stderr.write(`CSP-DIAG ${line}\n`);
-  });
   await context.addInitScript(() => {
-    // DIAGNOSTIC (throwaway): name each inline script the policy refuses.
-    const digest = async (text: string): Promise<string> => {
-      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-      return btoa(String.fromCharCode(...new Uint8Array(buf)));
-    };
     document.addEventListener('securitypolicyviolation', (e) => {
       window.__reportCsp({
         directive: e.violatedDirective,
@@ -47,14 +38,6 @@ export async function listenForViolations(
         disposition: e.disposition,
         documentURI: e.documentURI,
       });
-      window.__cspDiag(`violation blocked=${e.blockedURI} directive=${e.violatedDirective} doc=${e.documentURI} policy=${e.originalPolicy}`);
-      if (e.blockedURI !== 'inline') return;
-      for (const el of Array.from(document.querySelectorAll('script:not([src])'))) {
-        const text = el.textContent ?? '';
-        void digest(text).then((h) => {
-          window.__cspDiag(`script sha256-${h} listed=${e.originalPolicy.includes(h)} tag=${JSON.stringify(el.outerHTML.slice(0, 160))} head=${JSON.stringify(text.slice(0, 200))}`);
-        });
-      }
     });
   });
 }
