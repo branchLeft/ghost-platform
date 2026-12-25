@@ -47,12 +47,27 @@ const MAILER = {
   hostnames: ['the-mailer.sites.publicpress.co.uk'],
 };
 
+// A mail-on customer on `gateway` media: its media is written into the shared shard, not a bucket of its own.
+const GAZETTE = {
+  ...HERALD,
+  tenant_id: '66666666-6666-4666-8666-666666666666',
+  tenant_name: 'the-gazette',
+  slot: 5,
+  state_folder: 'Gz5Qr6St7Uv8',
+  media_folder: 'gazette-media-opaque',
+  media_bucket: 'hel1-shard-01',
+  media_mode: 'gateway',
+  mail_enabled: true,
+  hostnames: ['the-gazette.sites.publicpress.co.uk'],
+};
+
 const APPROVALS = [
   { approval_id: '55555555-5555-4555-8555-555555555551', tenant_id: HERALD.tenant_id },
   { approval_id: '55555555-5555-4555-8555-555555555552', tenant_id: TRIBUNE.tenant_id },
   { approval_id: '55555555-5555-4555-8555-555555555553', tenant_id: MAILER.tenant_id },
+  { approval_id: '55555555-5555-4555-8555-555555555554', tenant_id: GAZETTE.tenant_id },
 ];
-const ROWS = [HERALD, TRIBUNE, MAILER];
+const ROWS = [HERALD, TRIBUNE, MAILER, GAZETTE];
 
 const DATABASE = {
   host: '127.0.0.1',
@@ -68,6 +83,9 @@ const CUSTOMER = {
   databasePort: 3306,
   s3Region: 'hel1',
   s3Endpoint: 'https://hel1.your-objectstorage.com',
+  gatewayAddress: 'https://gateway.example.test',
+  gatewayRegion: 'gateway-region',
+  mediaAddress: 'https://media.example.test',
 };
 
 const KEY = '/CONTROLLER_PLACEHOLDER/entry_key';
@@ -169,6 +187,7 @@ async function configFor(ssh: string): Promise<string> {
         { tenantId: HERALD.tenant_id, address: 'owner-herald@example.test' },
         { tenantId: TRIBUNE.tenant_id, address: 'owner-tribune@example.test' },
         { tenantId: MAILER.tenant_id, address: 'owner-mailer@example.test' },
+        { tenantId: GAZETTE.tenant_id, address: 'owner-gazette@example.test' },
       ],
     })
   );
@@ -356,5 +375,83 @@ describe('a database customer is built from its own register row', () => {
     });
 
     expect(await sentTemplate('secrets-app-t1-9.json')).toMatch(/^GHOST_BULK_EMAIL_API_KEY=$/m);
+  });
+});
+
+describe('two mail-on customers on different media never share their settings', () => {
+  it("keeps each customer's mail sender, sign-in and media keys to its own stack", async () => {
+    const ssh = await fakeSsh();
+    const config = await configFor(ssh);
+    const pool = portal();
+    expect((await runApproval(config, '55555555-5555-4555-8555-555555555553', pool)).code).toBe(
+      EXIT.complete
+    );
+    expect((await runApproval(config, '55555555-5555-4555-8555-555555555554', pool)).code).toBe(
+      EXIT.complete
+    );
+
+    const mailer = (await readJson('stack-app-t1-9.json')) as {
+      mail: boolean;
+      environment: Record<string, unknown>;
+    };
+    const gazette = (await readJson('stack-app-t1-5.json')) as {
+      mail: boolean;
+      environment: Record<string, unknown>;
+    };
+    expect(mailer.mail).toBe(true);
+    expect(gazette.mail).toBe(true);
+
+    // Mail: each sender and sign-in is its own site's domain.
+    expect(mailer.environment['mail__from']).toBe('hello@the-mailer.sites.publicpress.co.uk');
+    expect(gazette.environment['mail__from']).toBe('hello@the-gazette.sites.publicpress.co.uk');
+    expect(mailer.environment['mail__options__auth__user']).toBe(
+      'the-mailer.sites.publicpress.co.uk'
+    );
+    expect(gazette.environment['mail__options__auth__user']).toBe(
+      'the-gazette.sites.publicpress.co.uk'
+    );
+
+    // Media: the s3 customer writes its own bucket through the shared store; the gateway customer writes the shard.
+    expect(mailer.environment['storage__media__wrappedConfig__bucket']).toBe(
+      'branchleft-media-herald'
+    );
+    expect(mailer.environment['storage__media__wrappedConfig__endpoint']).toBe(
+      CUSTOMER.s3Endpoint
+    );
+    expect(gazette.environment['storage__media__wrappedConfig__bucket']).toBe('hel1-shard-01');
+    expect(gazette.environment['storage__media__wrappedConfig__endpoint']).toBe(
+      CUSTOMER.gatewayAddress
+    );
+    expect(gazette.environment['storage__media__wrappedConfig__cdnUrl']).toBe(
+      CUSTOMER.mediaAddress
+    );
+    expect(mailer.environment['storage__media__wrappedConfig__tenantPrefix']).toBe(
+      'mailer-media-opaque'
+    );
+    expect(gazette.environment['storage__media__wrappedConfig__tenantPrefix']).toBe(
+      'gazette-media-opaque'
+    );
+
+    // Nothing of one customer appears in the other's stack.
+    const mailerText = JSON.stringify(mailer);
+    const gazetteText = JSON.stringify(gazette);
+    for (const v of ['the-gazette', 'gazette-media-opaque', 'hel1-shard-01', 'gateway.example.test']) {
+      expect(mailerText).not.toContain(v);
+    }
+    for (const v of ['the-mailer', 'mailer-media-opaque', 'branchleft-media-herald', 'hel1.your-objectstorage.com']) {
+      expect(gazetteText).not.toContain(v);
+    }
+
+    // Keys: each template names only its own media pair, and both name the one bulk-mail key.
+    const mailerTemplate = await sentTemplate('secrets-app-t1-9.json');
+    const gazetteTemplate = await sentTemplate('secrets-app-t1-5.json');
+    expect(mailerTemplate).toMatch(/^GHOST_S3_ACCESS_KEY_ID=$/m);
+    expect(mailerTemplate).not.toMatch(/GHOST_STORAGE_GATEWAY_/);
+    expect(gazetteTemplate).toMatch(/^GHOST_STORAGE_GATEWAY_KEY_ID=$/m);
+    expect(gazetteTemplate).toMatch(/^GHOST_STORAGE_GATEWAY_SECRET=$/m);
+    expect(gazetteTemplate).not.toMatch(/GHOST_S3_/);
+    for (const t of [mailerTemplate, gazetteTemplate]) {
+      expect(t).toMatch(/^GHOST_BULK_EMAIL_API_KEY=$/m);
+    }
   });
 });
