@@ -38,6 +38,8 @@ export interface Rig {
   readonly approveAddresses: (string | undefined)[];
   /** Every departure approval the mock was asked to record, whether or not it changed anything. */
   readonly departureCalls: string[];
+  /** The demo ids the owner's stop was recorded for, in order. */
+  readonly stops: string[];
   /** The lines the console wrote through `onError`. */
   readonly errors: string[];
   /** Every approval the console wrote to the portal database, in order (repeats included). */
@@ -93,6 +95,8 @@ export interface RigOptions {
   readonly recordFails?: boolean;
   /** Replaces the approval writer, e.g. with the real owner role's, or one that fails once. */
   readonly recordApproval?: (approval: Rig['recorded'][number]) => Promise<unknown>;
+  /** The trials the console's stop list shows, by demo id; none when left out. */
+  readonly running?: readonly string[];
   /** Replaces the console's read of a trial's verified address, e.g. with the real owner role's. */
   readonly demoRequest?: OwnerDb['demoRequest'];
   /** The estate's placement settings the console is given; left out, it only records approvals. */
@@ -175,6 +179,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   const moves: ApprovedMove[] = [];
   const paid: Rig['paid'] = [];
   const references: Rig['references'] = [];
+  const stops: string[] = [];
   const issuer = new FakeIssuer();
   const build = options.build ?? createOwnerConsole;
   const console_ = await serve((origin) =>
@@ -237,6 +242,20 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
           references.push({ tenantId, reference });
           return Promise.resolve({});
         },
+        runningDemos: () =>
+          Promise.resolve(
+            (options.running ?? []).map((demoId) => ({
+              demoId,
+              state: 'LIVE',
+              leaseIssuedAt: null,
+              leaseEndsAt: new Date(Date.UTC(2026, 0, 8)),
+              hostname: 'trial-host',
+            }))
+          ),
+        requestDemoStop: (demoId: string) => {
+          stops.push(demoId);
+          return Promise.resolve();
+        },
         demoRequest:
           options.demoRequest ??
           ((demoId: string) =>
@@ -272,6 +291,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     approveCalls,
     approveAddresses,
     departureCalls,
+    stops,
     errors,
     recorded,
     moves,
