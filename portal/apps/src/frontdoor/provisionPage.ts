@@ -94,7 +94,10 @@ export const PROGRESS_STEPS: readonly string[] = [
  * ALL_CAPS placeholder: a heading and body pair per panel. The count is fixed
  * by this list.
  */
-export const CONTENT_PANELS: readonly { readonly heading: string; readonly body: string }[] = [
+export const CONTENT_PANELS: readonly {
+  readonly heading: string;
+  readonly body: string;
+}[] = [
   { heading: 'PANEL_ONE_HEADING', body: 'PANEL_ONE_BODY' },
   { heading: 'PANEL_TWO_HEADING', body: 'PANEL_TWO_BODY' },
   { heading: 'PANEL_THREE_HEADING', body: 'PANEL_THREE_BODY' },
@@ -130,10 +133,13 @@ export function renderProvisioningPage(
   state: string,
   contact: ProspectContact,
   address: string | null,
-  panel = 0
+  panel = 0,
 ): ProspectDemoPage | undefined {
   if (state === 'FAILED')
-    return { body: renderFailed(parseProspectContact(contact)), refreshSeconds: null };
+    return {
+      body: renderFailed(parseProspectContact(contact)),
+      refreshSeconds: null,
+    };
   if (IN_PROGRESS.includes(state)) {
     const active = state === 'CLAIMED' ? 0 : 1;
     return {
@@ -146,7 +152,9 @@ export function renderProvisioningPage(
       address === null
         ? PROVISION_COPY.demoNoAddressYet
         : `<a href="https://${escapeHtml(address)}/">${escapeHtml(address)}</a>`;
-    const restated = RESTATED_EXPECTATIONS.map((text) => `<li>${text}</li>`).join('');
+    const restated = RESTATED_EXPECTATIONS.map(
+      (text) => `<li>${text}</li>`,
+    ).join('');
     return {
       body:
         `<h1>${PROVISION_COPY.demoReadyHeading}</h1><p>${PROVISION_COPY.demoReadyBody}</p><p>${where}</p>` +
@@ -159,14 +167,17 @@ export function renderProvisioningPage(
 
 function renderInProgress(activeStep: number, position: number): string {
   const steps = PROGRESS_STEPS.map((label, index) => {
-    const mark = index < activeStep ? 'DONE' : index === activeStep ? 'ACTIVE' : 'TODO';
+    const mark =
+      index < activeStep ? 'DONE' : index === activeStep ? 'ACTIVE' : 'TODO';
     return `<li data-step="${mark}">${label}</li>`;
   }).join('');
   const panel = CONTENT_PANELS[position]!;
   const isLast = position === CONTENT_PANELS.length - 1;
   // A next link only when there is a next panel. The refresh of this page
   // keeps the same position, because the position is in the URL.
-  const next = isLast ? '' : `<p><a href="?panel=${position + 1}">${PROVISION_COPY.nextPanelLabel}</a></p>`;
+  const next = isLast
+    ? ''
+    : `<p><a href="?panel=${position + 1}">${PROVISION_COPY.nextPanelLabel}</a></p>`;
   return (
     `<h1>${PROVISION_COPY.provisioningHeading}</h1><p>${PROVISION_COPY.provisioningBody}</p>` +
     `<ol>${steps}</ol>` +
