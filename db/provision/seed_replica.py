@@ -52,6 +52,12 @@ class Replica(Protocol):
 
     def replica_status(self) -> dict[str, str]: ...
 
+    def server_uuid(self) -> str: ...
+
+    def read_only(self) -> bool: ...
+
+    def replication_source_uuid(self) -> str: ...
+
 
 @dataclasses.dataclass(frozen=True)
 class SeedReport:
@@ -70,6 +76,28 @@ def check_schema(schema: str) -> str:
 
 def _sql_string(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def _like_literal(schema: str) -> str:
+    """A schema name as a literal in a replication filter pattern: `_` matches any
+    single character there, so it is escaped. `check_schema` admits no other wildcard."""
+    return schema.replace("_", "\\_")
+
+
+def _run_mysql(factory: bounded_snapshot.ClientFactory, sql: str, args: Sequence[str] = ("--batch",)) -> str:
+    process = factory.spawn(
+        "mysql",
+        list(args),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    out: bytes
+    err: bytes
+    out, err = process.communicate(sql.encode(), timeout=LOAD_TIMEOUT_SECONDS)
+    if process.returncode != 0:
+        raise SeedError(f"mysql exited {process.returncode}: {err.decode(errors='replace')[-400:]!r}")
+    return str(out.decode(errors="replace"))
 
 
 class MysqlReplica:
@@ -91,19 +119,7 @@ class MysqlReplica:
         self._replication_password = replication_password
 
     def _run(self, sql: str, args: Sequence[str] = ("--batch",)) -> str:
-        process = self._factory.spawn(
-            "mysql",
-            list(args),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        out: bytes
-        err: bytes
-        out, err = process.communicate(sql.encode(), timeout=LOAD_TIMEOUT_SECONDS)
-        if process.returncode != 0:
-            raise SeedError(f"mysql exited {process.returncode}: {err.decode(errors='replace')[-400:]!r}")
-        return str(out.decode(errors="replace"))
+        return _run_mysql(self._factory, sql, args)
 
     def schema_exists(self, schema: str) -> bool:
         out = self._run(
@@ -125,7 +141,7 @@ class MysqlReplica:
         if not isinstance(source_log_pos, int) or source_log_pos < 0:
             raise SeedError(f"refusing binary-log position {source_log_pos!r}")
         self._run(
-            f"CHANGE REPLICATION FILTER REPLICATE_WILD_DO_TABLE = ({_sql_string(schema + '.%')});"
+            f"CHANGE REPLICATION FILTER REPLICATE_WILD_DO_TABLE = ({_sql_string(_like_literal(schema) + '.%')});"
             f" CHANGE REPLICATION SOURCE TO SOURCE_HOST = {_sql_string(self._source_host)},"
             f" SOURCE_USER = {_sql_string(self._replication_user)},"
             f" SOURCE_PASSWORD = {_sql_string(self._replication_password)},"
@@ -139,6 +155,39 @@ class MysqlReplica:
         if len(lines) < 2:
             return {}
         return dict(zip(lines[0].split("\t"), lines[1].split("\t"), strict=False))
+
+    def server_uuid(self) -> str:
+        return read_server_uuid(self._factory)
+
+    def read_only(self) -> bool:
+        out = self._run("SELECT @@global.read_only;", ("--batch", "--skip-column-names")).strip()
+        if out not in ("0", "1"):
+            raise SeedError(f"cannot read the replica's read_only flag: {out!r}")
+        return out == "1"
+
+    def replication_source_uuid(self) -> str:
+        # Empty when no replication is configured (a promoted or never-started server).
+        return self.replica_status().get("Source_UUID", "")
+
+
+def read_server_uuid(factory: bounded_snapshot.ClientFactory) -> str:
+    """Fails closed: any error, or an empty answer, raises."""
+    out = _run_mysql(factory, "SELECT @@server_uuid;", ("--batch", "--skip-column-names")).strip()
+    if not out:
+        raise SeedError("the server's @@server_uuid could not be read")
+    return out
+
+
+def prove_replica_of(replica: Replica, source_uuid: str) -> None:
+    """Refuses unless the target is a read-only replica still configured to follow
+    the source. Run before any destructive statement on the replica."""
+    if replica.read_only() is not True:
+        raise SeedError("refusing reset: the target is not read-only, so it is not a replica")
+    followed = replica.replication_source_uuid()
+    if not followed:
+        raise SeedError("refusing reset: the target has no replication configured (not a replica of the source)")
+    if followed != source_uuid:
+        raise SeedError("refusing reset: the target is not a replica of the source (it follows another server)")
 
 
 def wait_for_catch_up(
@@ -184,11 +233,19 @@ def seed(
         bounded_snapshot.take_bounded_snapshot
     ),
     catch_up_deadline_seconds: float = CATCH_UP_DEADLINE_SECONDS,
+    read_source_uuid: Callable[[], str] | None = None,
 ) -> SeedReport:
     check_schema(schema)
+    # Identity first, on every path: fails closed if either server cannot be read.
+    source_uuid = (read_source_uuid or (lambda: read_server_uuid(source_factory)))()
+    if not source_uuid:
+        raise SeedError("refusing: the source's @@server_uuid is empty")
+    if replica.server_uuid() == source_uuid:
+        raise SeedError("refusing: the target has the same @@server_uuid as the source")
     if replica.schema_exists(schema):
         if not reset:
             raise SeedError(f"schema {schema} already exists on the replica; pass --reset to replace it")
+        prove_replica_of(replica, source_uuid)
         replica.reset(schema)
 
     dump, report = snapshot(

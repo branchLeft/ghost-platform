@@ -40,13 +40,41 @@ def _report() -> bs.SnapshotReport:
     )
 
 
+SOURCE_UUID = "11111111-1111-1111-1111-111111111111"
+REPLICA_UUID = "22222222-2222-2222-2222-222222222222"
+
+
 class FakeReplica:
-    def __init__(self, *, exists: bool = False, status: list[dict[str, str]] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        exists: bool = False,
+        status: list[dict[str, str]] | None = None,
+        server_uuid: str = REPLICA_UUID,
+        read_only: bool = True,
+        following: str = SOURCE_UUID,
+        identity_error: bool = False,
+    ) -> None:
         self.exists = exists
         self.calls: list[str] = []
         self.loaded = b""
         self.started: tuple[str, str, int] | None = None
         self._status = status if status is not None else [CAUGHT_UP]
+        self.server_uuid_value = server_uuid
+        self.read_only_value = read_only
+        self.following = following
+        self.identity_error = identity_error
+
+    def server_uuid(self) -> str:
+        if self.identity_error:
+            raise sr.SeedError("mysql exited 1: access denied")
+        return self.server_uuid_value
+
+    def read_only(self) -> bool:
+        return self.read_only_value
+
+    def replication_source_uuid(self) -> str:
+        return self.following
 
     def schema_exists(self, schema: str) -> bool:
         self.calls.append("exists")
@@ -104,7 +132,7 @@ def _snapshot_fake(dump: bs.StartedDump, report: bs.SnapshotReport, seen: list[d
 
 
 class SeedTests(unittest.TestCase):
-    def run_seed(self, replica: FakeReplica, *, reset: bool = False, dump=None, report=None):  # type: ignore[no-untyped-def]
+    def run_seed(self, replica: FakeReplica, *, reset: bool = False, dump=None, report=None, source_uuid: str = SOURCE_UUID):  # type: ignore[no-untyped-def]
         clock = _Clock()
         seen: list[dict[str, object]] = []
         dump = dump or _dump()
@@ -114,6 +142,7 @@ class SeedTests(unittest.TestCase):
             source_factory=None,  # type: ignore[arg-type]
             replica=replica,
             reset=reset,
+            read_source_uuid=lambda: source_uuid,
             clock=clock,
             sleep=clock.sleep,
             snapshot=_snapshot_fake(dump, report or _report(), seen),
@@ -155,6 +184,49 @@ class SeedTests(unittest.TestCase):
             )
         self.assertEqual(replica.calls, [])
 
+    def assert_reset_refused(self, replica: FakeReplica, pattern: str, **kwargs) -> None:  # type: ignore[no-untyped-def]
+        with self.assertRaisesRegex(sr.SeedError, pattern):
+            self.run_seed(replica, reset=True, **kwargs)
+        self.assertNotIn("reset", replica.calls)
+        self.assertNotIn("load", replica.calls)
+
+    def test_reset_refused_when_target_is_the_source_server(self) -> None:
+        # Swapped endpoints: the "replica" is the source itself.
+        replica = FakeReplica(exists=True, server_uuid=SOURCE_UUID)
+        self.assert_reset_refused(replica, "same @@server_uuid")
+
+    def test_reset_refused_when_replica_was_promoted(self) -> None:
+        # Promotion clears replication configuration: nothing to prove it follows the source.
+        replica = FakeReplica(exists=True, following="")
+        self.assert_reset_refused(replica, "not a replica of the source")
+
+    def test_reset_refused_when_replica_follows_another_server(self) -> None:
+        replica = FakeReplica(exists=True, following="33333333-3333-3333-3333-333333333333")
+        self.assert_reset_refused(replica, "not a replica of the source")
+
+    def test_reset_refused_when_replica_is_writable(self) -> None:
+        replica = FakeReplica(exists=True, read_only=False)
+        self.assert_reset_refused(replica, "not read-only")
+
+    def test_reset_refused_when_identity_cannot_be_read(self) -> None:
+        replica = FakeReplica(exists=True, identity_error=True)
+        self.assert_reset_refused(replica, "access denied")
+
+    def test_reset_refused_when_source_identity_is_empty(self) -> None:
+        replica = FakeReplica(exists=True)
+        self.assert_reset_refused(replica, "empty", source_uuid="")
+
+    def test_reset_proceeds_only_after_proof(self) -> None:
+        replica = FakeReplica(exists=True)
+        self.run_seed(replica, reset=True)
+        self.assertEqual(replica.calls[:3], ["exists", "reset", "load"])
+
+    def test_fresh_seed_refused_when_target_is_the_source_server(self) -> None:
+        replica = FakeReplica(server_uuid=SOURCE_UUID)
+        with self.assertRaisesRegex(sr.SeedError, "same @@server_uuid"):
+            self.run_seed(replica)
+        self.assertNotIn("load", replica.calls)
+
     def test_dump_failure_stops_before_replication_starts(self) -> None:
         replica = FakeReplica()
         with self.assertRaisesRegex(sr.SeedError, "mysqldump exited 3"):
@@ -180,6 +252,45 @@ class SeedTests(unittest.TestCase):
 
     def test_missing_environment_fails_before_connecting(self) -> None:
         self.assertEqual(sr.main(["ghost_blog"], environ={}), 1)
+
+
+class _FakeProcess:
+    returncode = 0
+
+    def communicate(self, data: bytes = b"", timeout: float | None = None) -> tuple[bytes, bytes]:
+        return b"", b""
+
+
+class _RecordingFactory:
+    def __init__(self) -> None:
+        self.sql: list[str] = []
+
+    def spawn(self, binary: str, args, **kwargs):  # type: ignore[no-untyped-def]
+        proc = _FakeProcess()
+        original = proc.communicate
+
+        def communicate(data: bytes = b"", timeout: float | None = None):  # type: ignore[no-untyped-def]
+            self.sql.append(data.decode())
+            return original(data, timeout)
+
+        proc.communicate = communicate  # type: ignore[method-assign]
+        return proc  # type: ignore[return-value]
+
+
+class FilterEscapeTests(unittest.TestCase):
+    def test_underscore_in_schema_is_escaped_in_replication_filter(self) -> None:
+        factory = _RecordingFactory()
+        replica = sr.MysqlReplica(
+            factory,  # type: ignore[arg-type]
+            source_host="db1.internal",
+            replication_user="repl",
+            replication_password="pw",
+        )
+        replica.start_from("ghost_a_b", "mysql-bin.000007", 4321)
+        sql = factory.sql[0]
+        # Literal SQL: \\_ inside the string literal means the filter sees ghost\_a\_b.%
+        self.assertIn("REPLICATE_WILD_DO_TABLE = ('ghost\\\\_a\\\\_b.%')", sql)
+        self.assertNotIn("('ghost_a_b.%')", sql)
 
 
 class SqlQuotingTests(unittest.TestCase):
