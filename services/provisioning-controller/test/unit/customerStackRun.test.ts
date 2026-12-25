@@ -1,9 +1,16 @@
+import { execFile as execFileCb } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EXIT, FileTenantEntryInputs, runCli, type Env, type RunResult } from '../../src/index.js';
 import { FakePool } from '../support/fakePool.js';
 import { FAKE_HOST, Workdir } from '../support/workdir.js';
+
+const execFile = promisify(execFileCb);
 
 // Customers in the portal's register. Every row names the one shared media bucket and its own folder,
 // as the portal does, so the runs must tell customers apart by folder, sender and sign-in name alone.
@@ -102,14 +109,85 @@ const PINNED = [
 
 let work: Workdir;
 let dir: string;
+let gateway: { readonly port: number; readonly caFile: string; readonly keyFile: string };
+let gatewayServer: HttpsServer;
 beforeEach(async () => {
   work = await Workdir.create();
   dir = work.dir;
   await mkdir(join(dir, 'hand-over'), { mode: 0o700 });
+  gateway = await fakeGateway();
 });
 afterEach(async () => {
+  await new Promise<void>((resolve) => gatewayServer.close(() => resolve()));
   await work.remove();
 });
+
+/**
+ * A stand-in for the storage gateway's admin listener, over HTTPS. The certificate and the controller's
+ * signing key are made at run time, so no key is committed. A folder disable answers 200; a mint answers
+ * 201 with a fresh key id and secret, as the gateway does.
+ */
+async function fakeGateway(): Promise<{ port: number; caFile: string; keyFile: string }> {
+  const certPath = join(dir, 'gateway-cert.pem');
+  const certKeyPath = join(dir, 'gateway-cert-key.pem');
+  await execFile('openssl', [
+    'req',
+    '-x509',
+    '-newkey',
+    'ec',
+    '-pkeyopt',
+    'ec_paramgen_curve:prime256v1',
+    '-nodes',
+    '-keyout',
+    certKeyPath,
+    '-out',
+    certPath,
+    '-days',
+    '1',
+    '-subj',
+    '/CN=localhost',
+    '-addext',
+    'subjectAltName=DNS:localhost',
+  ]);
+  const keyFile = join(dir, 'controller-ed25519.pem');
+  const { privateKey } = generateKeyPairSync('ed25519');
+  await writeFile(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  await chmod(keyFile, 0o600);
+  gatewayServer = createHttpsServer(
+    { key: await readFile(certKeyPath), cert: await readFile(certPath) },
+    (req, res) => {
+      req.resume();
+      req.on('end', () => {
+        if (req.method === 'POST' && /^\/folders\/[^/]+\/disable$/.test(req.url ?? '')) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end('{}');
+          return;
+        }
+        if (req.method === 'POST' && req.url === '/credentials') {
+          const keyId = `KEY${randomHex(13)}`;
+          res.writeHead(201, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ keyId, secret: randomSecret() }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    }
+  );
+  await new Promise<void>((resolve) => gatewayServer.listen(0, 'localhost', resolve));
+  return {
+    port: (gatewayServer.address() as AddressInfo).port,
+    caFile: certPath,
+    keyFile,
+  };
+}
+
+const randomHex = (n: number): string =>
+  Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16).toUpperCase()).join('');
+const randomSecret = (): string =>
+  Array.from({ length: 43 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[
+    Math.floor(Math.random() * 64)
+  ]).join('');
 
 /**
  * A stand-in for the ssh client that answers the app host's and the database host's verbs the way
@@ -218,7 +296,13 @@ async function configFor(ssh: string): Promise<string> {
       handOverDir: join(dir, 'hand-over'),
     },
     customerStack: CUSTOMER,
-    retry: { maxAttempts: 2, baseDelayMs: 1, maxDelayMs: 2 },
+    storageGateway: {
+      adminUrl: `https://localhost:${gateway.port}`,
+      caFile: gateway.caFile,
+      keyFile: gateway.keyFile,
+      uploadCeilingMib: 128,
+    },
+    retry:{ maxAttempts: 2, baseDelayMs: 1, maxDelayMs: 2 },
   });
 }
 
@@ -235,23 +319,6 @@ async function runApproval(config: string, approvalId: string, pool: FakePool) {
   });
   const result = stdout[0] === undefined ? undefined : (JSON.parse(stdout[0]) as RunResult);
   return { code, stdout, stderr, result };
-}
-
-/**
- * Expects a run to complete. When it stopped, the failure shows the step that stopped it, its reason
- * and what the run printed to stderr, rather than only the exit status.
- */
-function expectCompleted(outcome: Awaited<ReturnType<typeof runApproval>>): void {
-  if (outcome.code !== EXIT.complete) {
-    // One whole line, not a truncated diff: the step, its reason and what the run printed.
-    throw new Error(
-      `approval run did not complete: ${JSON.stringify({
-        code: outcome.code,
-        stoppedAt: outcome.result?.stoppedAt,
-        stderr: outcome.stderr,
-      })}`
-    );
-  }
 }
 
 const readJson = async (name: string): Promise<Record<string, unknown>> =>
@@ -400,8 +467,12 @@ describe('two mail-on customers on different media never share their settings', 
     const ssh = await fakeSsh();
     const config = await configFor(ssh);
     const pool = portal();
-    expectCompleted(await runApproval(config, '55555555-5555-4555-8555-555555555553', pool));
-    expectCompleted(await runApproval(config, '55555555-5555-4555-8555-555555555554', pool));
+    expect((await runApproval(config, '55555555-5555-4555-8555-555555555553', pool)).code).toBe(
+      EXIT.complete
+    );
+    expect((await runApproval(config, '55555555-5555-4555-8555-555555555554', pool)).code).toBe(
+      EXIT.complete
+    );
 
     const mailer = (await readJson('stack-app-t1-9.json')) as {
       mail: boolean;
