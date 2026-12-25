@@ -71,6 +71,7 @@ function fakeStore(
     async boundSlot(demoId) {
       return bindings.get(demoId);
     },
+    async promoteWaiting() { return []; },
     async unbindSlot(demoId) {
       writes.push(`unbind:${demoId}`);
       bindings.delete(demoId);
@@ -110,7 +111,7 @@ describe('the demo reaper sweep', () => {
     const { slots, broker } = fakeBroker('free');
     const logs: string[] = [];
     let pings = 0;
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
@@ -131,7 +132,7 @@ describe('the demo reaper sweep', () => {
     const { store, writes, due } = fakeStore([inTerm], {}, ['d9']);
     due.delete('d9');
     const { slots, broker } = fakeBroker('free');
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
@@ -148,7 +149,7 @@ describe('the demo reaper sweep', () => {
     const { store, writes, due } = fakeStore([inTerm]);
     due.delete('d8');
     const { slots, broker } = fakeBroker('free');
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
@@ -170,7 +171,7 @@ describe('the demo reaper sweep', () => {
       return ended.call(store, demoId);
     };
     store.endRequested = async () => ['d1', 'ghost'];
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
@@ -185,7 +186,7 @@ describe('the demo reaper sweep', () => {
   it('a lease in term is untouched: it is not offered to the reaper, so nothing is written', async () => {
     const { store, writes } = fakeStore([]);
     const { slots, broker } = fakeBroker('free');
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
@@ -200,7 +201,7 @@ describe('the demo reaper sweep', () => {
   it('a reset that ends error (refused) does not retire, and the demo is not PURGED', async () => {
     const { store, writes, state } = fakeStore([EXPIRED]);
     const { broker } = fakeBroker('refused');
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
@@ -217,7 +218,7 @@ describe('the demo reaper sweep', () => {
     async (reply) => {
       const { store, writes } = fakeStore([{ demoId: 'd1', state: 'EXPIRING' }]);
       const { broker } = fakeBroker(reply);
-      const report = await sweepOnce({
+      const report = await sweepOnce({ places: 6,
         store,
         broker,
         slotOf: async () => SLOT,
@@ -232,7 +233,7 @@ describe('the demo reaper sweep', () => {
   it('a demo whose slot binding is unknown is left alone', async () => {
     const { store, writes } = fakeStore([EXPIRED]);
     const { slots, broker } = fakeBroker('free');
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: async () => undefined,
@@ -250,7 +251,7 @@ describe('the demo reaper sweep', () => {
     await store.retireHostname('abc');
     writes.length = 0;
     const { broker } = fakeBroker('free');
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
@@ -274,7 +275,7 @@ describe('the demo reaper sweep', () => {
         if (to === 'EXTENDED') due.delete('d1');
         return found;
       };
-      const report = await sweepOnce({
+      const report = await sweepOnce({ places: 6,
         store,
         broker,
         slotOf: async () => SLOT,
@@ -328,6 +329,7 @@ describe('the demo reaper sweep', () => {
       async boundSlot() {
         return undefined;
       },
+      async promoteWaiting() { return []; },
       async unbindSlot() {},
       async exclusive(work) {
         return work();
@@ -335,7 +337,7 @@ describe('the demo reaper sweep', () => {
     };
     let pings = 0;
     await expect(
-      sweepOnce({
+      sweepOnce({ places: 6,
         store,
         broker: fakeBroker('free').broker,
         slotOf: async () => SLOT,
@@ -353,7 +355,7 @@ describe('the reaper reads the slot binding', () => {
   it('a demo with no binding is never reset: the store-backed slotOf answers undefined', async () => {
     const { store, writes, bindings } = fakeStore([EXPIRED], {}, [], new Map());
     const { slots, broker } = fakeBroker('free');
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: slotOfBinding(store),
@@ -369,7 +371,7 @@ describe('the reaper reads the slot binding', () => {
   it('a demo with a binding is reset on exactly the bound slot', async () => {
     const { store } = fakeStore([EXPIRED], {}, [], new Map([['d1', 4]]));
     const { slots, broker } = fakeBroker('free');
-    const report = await sweepOnce({
+    const report = await sweepOnce({ places: 6,
       store,
       broker,
       slotOf: slotOfBinding(store),
