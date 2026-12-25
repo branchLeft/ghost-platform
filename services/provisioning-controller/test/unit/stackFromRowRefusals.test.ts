@@ -14,7 +14,19 @@ const ROW: RegisterEntry = {
   mediaMode: 's3',
 };
 
-const FACTS: Required<StackFacts> = {
+/** The facts every row of this register needs; the gateway and media ones are optional. */
+type CoreFact =
+  | 'size'
+  | 'siteUrl'
+  | 'databaseHost'
+  | 'databasePort'
+  | 'databaseName'
+  | 'databaseUser'
+  | 's3Region'
+  | 's3Endpoint'
+  | 'mailFrom';
+
+const FACTS: StackFacts & Required<Pick<StackFacts, CoreFact>> = {
   size: 'small',
   siteUrl: 'https://site.example.test',
   databaseHost: '192.0.2.10',
@@ -40,7 +52,7 @@ describe('stackFromRow names what it cannot build, and builds nothing', () => {
     if (result.ok) expect(result.entry.size).toBe('small');
   });
 
-  const factReasons: Record<keyof StackFacts, string> = {
+  const factReasons: Record<CoreFact, string> = {
     size: 'the stack size is not in the register',
     siteUrl: 'the site address is not in the register',
     databaseHost: 'the database host is not in the register',
@@ -51,7 +63,7 @@ describe('stackFromRow names what it cannot build, and builds nothing', () => {
     s3Endpoint: 'the object storage endpoint is not in the register',
     mailFrom: 'the sender address is not in the register',
   };
-  for (const [name, reason] of Object.entries(factReasons) as [keyof StackFacts, string][]) {
+  for (const [name, reason] of Object.entries(factReasons) as [CoreFact, string][]) {
     it(`refuses a missing facts.${name} alone, by name, and never defaults it`, () => {
       expect(refusalsOf(ROW, { ...FACTS, [name]: undefined })).toEqual([
         { field: `facts.${name}`, reason },
