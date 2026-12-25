@@ -15,12 +15,7 @@ import { escapeHtml, type NavItem } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
 import { createShell } from '../shell/app.js';
 import { createAdmission } from './admission.js';
-import {
-  explainerLinks,
-  guideBody,
-  payingOnlyBody,
-  renderFaqPage,
-} from './explainerPages.js';
+import { explainerLinks, guideBody, payingOnlyBody, renderFaqPage } from './explainerPages.js';
 import { createDemoRoutes } from './demoScreen.js';
 import { federationBody } from './federationSettings.js';
 import { moderationBody, saveModeration } from './moderationSettings.js';
