@@ -78,8 +78,13 @@ describe('AppHostDepartEntry: remove-app-host-slot', () => {
   });
 
   it('refuses an answer it cannot read: exit 0 with no result line is not done', async () => {
-    for (const bad of [reply(0, ''), reply(0, 'result=maybe\n'), reply(0, 'result=removed\nresult=removed\n')]) {
-      const transport = new FakeDepart<'depart'>(bad);
+    const bad = [
+      reply(0, ''),
+      reply(0, 'result=maybe\n'),
+      reply(0, 'result=removed\nresult=removed\n'),
+    ];
+    for (const answer of bad) {
+      const transport = new FakeDepart<'depart'>(answer);
       const host = new AppHostDepartEntry({ transport, fallback: new FakeFallback() });
       const error = await host.run(appStep('tenant-a')).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(Error);
@@ -156,6 +161,21 @@ describe('DbHostDepartEntry: drop-database', () => {
     const error = await host.run(dbStep('tenant-a')).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(PermanentStepError);
+  });
+
+  it('is not done when the database line is right but the result line is missing or bad', async () => {
+    const answers = [
+      reply(0, 'database=ghost_tenant_a\n'),
+      reply(0, 'database=ghost_tenant_a\nresult=maybe\n'),
+      reply(0, 'database=ghost_tenant_a\nresult=dropped\nresult=dropped\n'),
+    ];
+    for (const answer of answers) {
+      const transport = new FakeDepart<'drop-tenant-db'>(answer);
+      const host = new DbHostDepartEntry({ transport, fallback: new FakeFallback() });
+      const error = await host.run(dbStep('tenant-a')).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(PermanentStepError);
+    }
   });
 
   it('refuses an account or database the onboarding did not make, permanently', async () => {

@@ -120,13 +120,11 @@ export async function composeHostPorts(
   const depart = config.departEntry;
   if (depart !== undefined) {
     // The departure accounts are reached as the others are: no hop is trusted on its word.
+    const appSsh = { ...ssh, keyFile: depart.keyFile, target: depart.appTarget };
+    const dbSsh = { ...ssh, keyFile: depart.keyFile, target: depart.dbTarget };
     problems.push(
-      ...(await hopConfigProblems({ ...ssh, keyFile: depart.keyFile, target: depart.appTarget }, env)).map(
-        (p) => `departEntry.appHost: ${p}`
-      ),
-      ...(await hopConfigProblems({ ...ssh, keyFile: depart.keyFile, target: depart.dbTarget }, env)).map(
-        (p) => `departEntry.dbHost: ${p}`
-      )
+      ...(await hopConfigProblems(appSsh, env)).map((p) => `departEntry.appHost: ${p}`),
+      ...(await hopConfigProblems(dbSsh, env)).map((p) => `departEntry.dbHost: ${p}`)
     );
   }
   if (edge !== undefined && edgeSsh !== undefined) {

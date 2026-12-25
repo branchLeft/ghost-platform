@@ -158,6 +158,7 @@ function settleDbHost(name: string, reply: EntryReply): void {
   if (reply.code === DB_DEPART_EXIT.refused && reason !== undefined) {
     throw new PermanentStepError(`the db host refused drop-tenant-db with ${reason}`);
   }
-  const what = reply.code === DB_DEPART_EXIT.busy ? 'is busy' : `failed (${reason ?? 'unreadable'})`;
+  const what =
+    reply.code === DB_DEPART_EXIT.busy ? 'is busy' : `failed (${reason ?? 'unreadable'})`;
   throw new Error(`the db host drop-tenant-db ${what}`);
 }

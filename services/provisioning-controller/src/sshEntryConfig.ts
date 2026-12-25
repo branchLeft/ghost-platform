@@ -294,7 +294,9 @@ export function parseDepartEntry(
       ? undefined
       : parseEndpoint('departEntry.appHost', raw['appHost'], problems);
   const dbTarget =
-    raw['dbHost'] === undefined ? undefined : parseEndpoint('departEntry.dbHost', raw['dbHost'], problems);
+    raw['dbHost'] === undefined
+      ? undefined
+      : parseEndpoint('departEntry.dbHost', raw['dbHost'], problems);
   if (raw['appHost'] === undefined) problems.push('departEntry.appHost is required');
   if (raw['dbHost'] === undefined) problems.push('departEntry.dbHost is required');
   for (const [label, target] of [
