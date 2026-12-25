@@ -1,5 +1,10 @@
 name: Promote candidate
 
+# The run is titled with the candidate it promoted or held and who dispatched it:
+# "Promote candidate vX.Y.Z [promote-candidate-trigger]". The promotion trigger reads its
+# from-version only from runs titled with its own origin (scripts/promote_baseline.py),
+# so a hand dispatch (origin by-hand) never sets a baseline. The title must stay this form.
+run-name: Promote candidate ${{ inputs.version }} [${{ inputs.origin }}]
 # Independent classification attestation for one candidate image digest. It runs
 # the six gates on the digest, reads the migrations new since the pinned Ghost
 # tag, and signs the verdict onto the digest as a promotion attestation: version,
@@ -33,6 +38,11 @@ on:
       version:
         description: 'The Ghost release the candidate carries, as a tag such as v6.66.0.'
         required: true
+        type: string
+      origin:
+        description: 'Who dispatched the run. Only the promotion trigger sets promote-candidate-trigger; it names the run in its title.'
+        required: false
+        default: 'by-hand'
         type: string
       policy-file:
         description: 'The promotion policy file in this repository, whose hash the predicate carries.'

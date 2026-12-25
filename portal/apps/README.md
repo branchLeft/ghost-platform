@@ -532,6 +532,25 @@ never stored, logged or sent to the database. Every well-formed request gets the
 same page, no sooner than one second after it was sent, so the page tells nobody
 who is on the list or who already has an account.
 
+## Trial mail to a real prospect
+
+The lifecycle worker mails a trial site's passphrase to a real prospect address
+only when these are set. With none of them set the worker behaves as before, and
+a real address is refused.
+
+| Variable                           | Needed                          | Value                                                                                   |
+| ---------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------- |
+| `LIFECYCLE_ARRIVAL_ACCOUNTS`       | optional                        | not set or empty: nobody; `listed`: the addresses in the file below; `everyone`: anybody |
+| `LIFECYCLE_ARRIVAL_ACCOUNT_LIST_FILE` | only for `listed`            | an absolute path to a file of addresses, one on each line, read once at start           |
+| `LIFECYCLE_TRIAL_PAGE_URL`         | when the first is set           | an https address with no user name, password, query or fragment                         |
+
+A wrong or missing value stops the worker at start, and the error names the
+variable, never its value or the file path. The mail goes to the prospect's
+address alone; the owner still gets their own separate copy, with the
+passphrase. Addresses that are never mailed a
+trial site: any address on `.invalid` (held in the test sink), and any address
+the setting does not accept.
+
 ## Running
 
 Each application reads its own variables; secrets are read from files.
