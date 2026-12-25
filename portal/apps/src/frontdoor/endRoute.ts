@@ -36,12 +36,12 @@ export interface EndDeps {
   readonly ports: EndPorts;
 }
 
-const SIGN_IN_REQUIRED = '<h1>END_DEMO_SIGN_IN_HEADING</h1><p>END_DEMO_SIGN_IN_BODY</p>';
-const CONFIRM =
+export const SIGN_IN_REQUIRED = '<h1>END_DEMO_SIGN_IN_HEADING</h1><p>END_DEMO_SIGN_IN_BODY</p>';
+export const CONFIRM =
   '<h1>END_DEMO_HEADING</h1><p>END_DEMO_BODY</p>' +
   '<form method="post" action="/end"><button type="submit">END_DEMO_CONFIRM</button></form>';
-const DONE = '<h1>END_DEMO_DONE_HEADING</h1><p>END_DEMO_DONE</p>';
-const NO_DEMO = '<h1>END_DEMO_NONE_HEADING</h1><p>END_DEMO_NONE_BODY</p>';
+export const DONE = '<h1>END_DEMO_DONE_HEADING</h1><p>END_DEMO_DONE</p>';
+export const NO_DEMO = '<h1>END_DEMO_NONE_HEADING</h1><p>END_DEMO_NONE_BODY</p>';
 
 export async function handleEnd(request: EndRequest, deps: EndDeps): Promise<EndResponse> {
   if (request.verifiedAddress === undefined) return { status: 401, body: SIGN_IN_REQUIRED };

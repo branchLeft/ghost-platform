@@ -9,6 +9,7 @@ import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 import { unfilledSlots } from './placeholderGuard.js';
+import { FORM_PATHS, ROUTE_COPY, unfilledInCopy, type FormPath } from './copyRegistry.js';
 
 /**
  * The front door's HTTP surface: six paths, one origin check on every post,
@@ -98,6 +99,12 @@ export function createFrontDoor(options: FrontDoorOptions) {
     options.onError(JSON.stringify({ event: 'frontdoor.copy_withheld', slots }));
   };
 
+  // A form is closed when any copy module it can render from holds an unfilled slot. Decided
+  // once, at start, from the copy itself: no handler runs to find out.
+  const closedPaths = new Set<string>(
+    FORM_PATHS.filter((path) => unfilledInCopy(ROUTE_COPY[path]).length > 0)
+  );
+
   return async function frontDoor(
     request: IncomingMessage,
     response: ServerResponse
@@ -142,6 +149,15 @@ export function createFrontDoor(options: FrontDoorOptions) {
     } catch (error) {
       report('session', error);
       return send(response, 503, 'UNAVAILABLE');
+    }
+
+    // A closed form is refused before its body is read and before any handler acts. The session
+    // was read above, so a signed-out caller on a closed form still gets 401.
+    if (closedPaths.has(path) && options.allowPlaceholderCopy !== true) {
+      withheld(unfilledInCopy(ROUTE_COPY[path as FormPath]));
+      return session === undefined && !isAccount
+        ? send(response, 401, 'UNAUTHORIZED')
+        : send(response, 404, 'NOT_FOUND');
     }
 
     try {

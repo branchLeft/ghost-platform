@@ -8,6 +8,7 @@ import {
 } from '../src/frontdoor/app.js';
 import { parseAllowPlaceholderCopy } from '../src/frontdoor/config.js';
 import { unfilledSlots } from '../src/frontdoor/placeholderGuard.js';
+import { FORM_PATHS, ROUTE_COPY, unfilledInCopy } from '../src/frontdoor/copyRegistry.js';
 
 // Every front-door page a visitor can reach, walked signed in and signed out.
 const PAGES = ['/', '/request', '/provision', '/end', '/signup', '/account'];
@@ -139,4 +140,61 @@ describe('the placeholder gate', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+});
+
+describe('the copy registry closes forms before any body is read', () => {
+  it('has one copy entry per form path, and no entry without a path', () => {
+    expect(Object.keys(ROUTE_COPY).sort()).toEqual([...FORM_PATHS].sort());
+    for (const path of FORM_PATHS) expect(ROUTE_COPY[path].length, path).toBeGreaterThan(0);
+  });
+
+  it('finds an unfilled slot in any exported string of a registered module', () => {
+    expect(unfilledInCopy([{ heading: 'ACCOUNT_HEADING', nested: ['Finished words'] }])).toEqual([
+      'ACCOUNT_HEADING',
+    ]);
+    expect(unfilledInCopy([{ name: 'Social Spider CIC' }])).toEqual([]);
+  });
+
+  it.each(FORM_PATHS.filter((path) => path !== '/account'))(
+    'POST %s runs no handler action while its copy is unfilled and the switch is off',
+    async (path) => {
+      const calls: string[] = [];
+      // Every port records its name, so any side effect a handler reaches shows up here.
+      const recording = new Proxy(
+        {},
+        {
+          get: (_target, port: string) => () => {
+            calls.push(port);
+            return Promise.resolve(undefined);
+          },
+        }
+      ) as unknown as FrontDoorOptions['demo'];
+      const handler = createFrontDoor({
+        publicOrigin: 'https://front.example.test',
+        session: () => Promise.resolve(SIGNED_IN),
+        demo: recording,
+        acceptsAccount: () => false,
+        choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
+        logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+        allowPlaceholderCopy: false,
+      });
+      const server: Server = createServer((request, response) => void handler(request, response));
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      try {
+        const response = await fetch(base + path, {
+          method: 'POST',
+          headers: {
+            origin: 'https://front.example.test',
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+          body: 'publicationName=Example&description=' + 'x'.repeat(120) + '&go=send',
+        });
+        expect(response.status).toBe(404);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+      expect(calls, path).toEqual([]);
+    }
+  );
 });

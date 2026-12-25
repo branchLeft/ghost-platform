@@ -29,7 +29,7 @@ export interface ProvisionDeps {
   readonly ports: ProvisionPorts;
 }
 
-const SIGN_IN_REQUIRED = '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>';
+export const SIGN_IN_REQUIRED = '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>';
 
 export async function handleProvision(
   request: ProvisionRequest,
