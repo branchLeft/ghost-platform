@@ -256,7 +256,7 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     environment[`${p}__quarantinePath`] = QUARANTINE_PATH;
     environment[`${p}__metricsTextfilePath`] = SCANNER_METRICS_PATH;
     environment[`${p}__metricsTenant`] = row.appHostSlot;
-    environment[`${p}__wrappedConfig__bucket`] = gateway ? 'branchleft-media-herald' : bucket; // SABOTAGE
+    environment[`${p}__wrappedConfig__bucket`] = bucket;
     environment[`${p}__wrappedConfig__region`] = region;
     environment[`${p}__wrappedConfig__endpoint`] = endpoint;
     environment[`${p}__wrappedConfig__forcePathStyle`] = true;
