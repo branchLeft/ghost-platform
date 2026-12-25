@@ -61,6 +61,8 @@
   "paid-tagline.bad": "That line is too long. Shorten it, or leave it out.",
   "paid-owed.1": "You asked us to erase your data.",
   "paid-owed.2": "We have not finished yet. Until we have, you cannot sign up again with this log-in.",
+  "trial-owed.1": "You asked us to erase your data.",
+  "trial-owed.2": "We have not finished yet. Until we have, you cannot start a trial with this log-in.",
   "bad-address.1": "We could not read that address.",
   "bad-address.2": "Check it for a typing mistake, then try again."
 }

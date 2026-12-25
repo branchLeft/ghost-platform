@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DemoRequestErasureOwedError,
   InvalidSiteWordsError,
   InvalidTenantNameError,
   NoDemoToEndError,
@@ -9,6 +10,7 @@ import {
   TenantNameTakenError,
 } from 'ghost-platform-portal-data/prospect';
 import { ACCOUNT_RECEIVED, renderAccountForm } from '../src/frontdoor/accountPage.js';
+import { DESCRIPTION_MIN } from '../src/frontdoor/demoRequestPage.js';
 import { handleDemoRequest } from '../src/frontdoor/demoRequestRoute.js';
 import { handleEnd } from '../src/frontdoor/endRoute.js';
 import { handleProvision } from '../src/frontdoor/provisionRoute.js';
@@ -31,6 +33,26 @@ const said = (...keys: Key[]): string => keys.map((key) => words[key]).join(' ')
 
 const WHO = { verifiedSubject: 'subject', verifiedAddress: 'visitor@example.test' };
 const NOBODY = { verifiedSubject: undefined, verifiedAddress: undefined };
+// A trial form filled in well enough to be submitted.
+const TRIAL_CHOICES = {
+  themes: [{ slug: 'casper', label: 'Casper' }],
+  fonts: [{ slug: 'inter', label: 'Inter' }],
+  outletTypes: [{ slug: 'local-news', label: 'Local news' }],
+  platforms: [{ slug: 'substack', label: 'Substack' }],
+  logos: false,
+};
+const TRIAL_FIELDS = {
+  go: 'send',
+  publicationName: 'NAME',
+  description: 'D'.repeat(DESCRIPTION_MIN),
+  accentColour: '#112233',
+  theme: 'casper',
+  font: 'inter',
+  newToGhost: 'yes',
+  importSource: 'substack',
+  outletType: 'local-news',
+  consent: 'yes',
+};
 
 const signUp = async (method: string, outcome?: Error, who: typeof WHO | typeof NOBODY = WHO) =>
   (
@@ -163,6 +185,18 @@ describe('the front door pages say what the owner approved', () => {
   it('the page for somebody whose erasure is not finished', async () => {
     const page = await signUp('POST', new SignupErasureOwedError());
     expect(seen(page)).toBe(said('paid-owed.1', 'paid-owed.2'));
+  });
+
+  it('the same page for somebody asking for a trial', async () => {
+    const { body } = await handleDemoRequest(
+      { method: 'POST', ...WHO, fields: TRIAL_FIELDS },
+      {
+        ports: { submit: () => Promise.reject(new DemoRequestErasureOwedError()) },
+        choices: TRIAL_CHOICES,
+        logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+      }
+    );
+    expect(seen(body)).toBe(said('trial-owed.1', 'trial-owed.2'));
   });
 
   it('the page for a full register, with each place to follow behind its logo', async () => {
