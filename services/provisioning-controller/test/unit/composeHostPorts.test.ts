@@ -402,9 +402,7 @@ describe('composeHostPorts: the departure programs', () => {
 
   it('refuses a departure target that lists the entry key as an identity, by name', async () => {
     const program = await fakeSsh([...pinnedFor(DEPART_KEY), `identityfile ${KEY}`]);
-    await expect(
-      composeHostPorts(departing(program, DEPART), ENV, WITH_INPUTS)
-    ).rejects.toThrow(
+    await expect(composeHostPorts(departing(program, DEPART), ENV, WITH_INPUTS)).rejects.toThrow(
       /departEntry\.appHost: lists sshEntry\.keyFile \(the entry key\) as an identity/
     );
   });
