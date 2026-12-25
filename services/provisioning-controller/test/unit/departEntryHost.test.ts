@@ -11,7 +11,7 @@ import {
 
 const reply = (code: number, stdout = '', stderr = ''): EntryReply => ({ code, stdout, stderr });
 
-/** Records what was sent; answers with the given reply. Asserts nothing was sent when it is never used. */
+/** Records what was sent and answers with the given reply. */
 class FakeDepart<V extends string> {
   readonly sent: { verb: V; slug: string }[] = [];
   constructor(private readonly answer: EntryReply | Error) {}
@@ -149,7 +149,9 @@ describe('DbHostDepartEntry: drop-database', () => {
   it('serves no other step: it passes them to the fallback', async () => {
     const transport = new FakeDepart<'drop-tenant-db'>(DB_DONE('tenant-a', 'dropped'));
     const fallback = new FakeFallback();
-    await new DbHostDepartEntry({ transport, fallback }).run(request('create-database', 'tenant-a'));
+    await new DbHostDepartEntry({ transport, fallback }).run(
+      request('create-database', 'tenant-a')
+    );
     expect(fallback.ran).toEqual(['create-database']);
     expect(transport.sent).toEqual([]);
   });
@@ -163,7 +165,7 @@ describe('DbHostDepartEntry: drop-database', () => {
     expect(error).not.toBeInstanceOf(PermanentStepError);
   });
 
-  it('is not done when the database line is right but the result line is missing or bad', async () => {
+  it('is not done when the result line is missing or bad', async () => {
     const answers = [
       reply(0, 'database=ghost_tenant_a\n'),
       reply(0, 'database=ghost_tenant_a\nresult=maybe\n'),
@@ -190,9 +192,8 @@ describe('DbHostDepartEntry: drop-database', () => {
     const refused = new FakeDepart<'drop-tenant-db'>(
       reply(2, '', 'branchleft-tenant-db-depart-entry: refused reason=bad-name\n')
     );
-    await expect(
-      new DbHostDepartEntry({ transport: refused, fallback: new FakeFallback() }).run(dbStep('tenant-a'))
-    ).rejects.toBeInstanceOf(PermanentStepError);
+    const host = new DbHostDepartEntry({ transport: refused, fallback: new FakeFallback() });
+    await expect(host.run(dbStep('tenant-a'))).rejects.toBeInstanceOf(PermanentStepError);
 
     for (const code of [4, 5]) {
       const transport = new FakeDepart<'drop-tenant-db'>(reply(code, '', 'something\n'));

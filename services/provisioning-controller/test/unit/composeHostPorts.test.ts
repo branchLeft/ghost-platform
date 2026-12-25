@@ -330,6 +330,13 @@ describe('composeHostPorts: the departure programs', () => {
     jumpHops: [],
   };
   const HOP = { user: 'depart-jumper', host: 'edge1.example.test' };
+  const EDGE_KEY = '/etc/controller/edge_key';
+  const EDGE = {
+    target: { user: 'edge', host: 'edge1.example.test' },
+    jumpHops: [],
+    platformZone: 'sites.example.test',
+    keyFile: EDGE_KEY,
+  };
   /** The pinned output with the identity the departure key's hops must have. */
   const pinnedFor = (key: string): string[] =>
     PINNED.map((line) => (line === `identityfile ${KEY}` ? `identityfile ${key}` : line));
@@ -341,15 +348,16 @@ describe('composeHostPorts: the departure programs', () => {
       departEntry: depart,
     });
 
-  it('sends depart to the app host account and drop-tenant-db to the database host account, each on its own port and the departure key', async () => {
-    const program = await fakeSsh(PINNED);
+  it('routes each departure to its own account, port and key', async () => {
+    const program = await fakeSsh(pinnedFor(DEPART_KEY));
     const hosts = await composeHostPorts(departing(program, DEPART), ENV, WITH_INPUTS);
 
-    // The fake prints no result line, so each call is read as not done; what matters is where it went.
+    // The fake prints no result line, so each call reads as not done. What matters is the route.
     await expect(hosts['app-host'].run(APP_STEP)).rejects.toThrow(/no readable result/);
     await expect(hosts['db-host'].run(DB_STEP)).rejects.toThrow(/no readable result/);
 
-    const calls = await sshCalls();
+    // The identity check adds one `ssh -G` per target before these; only the two calls are routed.
+    const calls = (await sshCalls()).filter((c) => !c.startsWith('-G '));
     expect(calls).toHaveLength(2);
     expect(calls[0]).toContain('-p 2201');
     expect(calls[0]).toContain(`-i ${DEPART_KEY}`);
@@ -361,7 +369,7 @@ describe('composeHostPorts: the departure programs', () => {
     );
   });
 
-  it('starts with its own hops when each hop takes the departure key, and reaches both accounts through them', async () => {
+  it('starts with its own hops when each takes the departure key', async () => {
     const program = await fakeSsh(pinnedFor(DEPART_KEY));
     const hosts = await composeHostPorts(
       departing(program, { ...DEPART, jumpHops: [HOP] }),
@@ -384,7 +392,7 @@ describe('composeHostPorts: the departure programs', () => {
     }
   });
 
-  it('refuses to start when a departure hop takes another identity, naming the hop and the departure', async () => {
+  it('refuses a departure hop with another identity, by name', async () => {
     // The fake answers every hop check with the entry key: the departure's hop must refuse it.
     const program = await fakeSsh(PINNED);
     await expect(
@@ -392,7 +400,63 @@ describe('composeHostPorts: the departure programs', () => {
     ).rejects.toThrow(/departEntry\.appHost: jumpHops\[0\]: IdentityFile is not the key/);
   });
 
-  it('refuses the removal steps when no departEntry is configured, and starts no removal', async () => {
+  it('refuses a departure target that lists the entry key as an identity, by name', async () => {
+    const program = await fakeSsh([...pinnedFor(DEPART_KEY), `identityfile ${KEY}`]);
+    await expect(
+      composeHostPorts(departing(program, DEPART), ENV, WITH_INPUTS)
+    ).rejects.toThrow(
+      /departEntry\.appHost: lists sshEntry\.keyFile \(the entry key\) as an identity/
+    );
+  });
+
+  it('refuses a departure hop that lists the entry key beside the departure key', async () => {
+    // The hop check passes here (the departure key is listed); the entry key beside it must refuse.
+    const program = await fakeSsh([...pinnedFor(DEPART_KEY), `identityfile ${KEY}`]);
+    await expect(
+      composeHostPorts(departing(program, { ...DEPART, jumpHops: [HOP] }), ENV, WITH_INPUTS)
+    ).rejects.toThrow(/departEntry\.appHost: jumpHops\[0\]: lists sshEntry\.keyFile/);
+  });
+
+  it('refuses a departure target that lists the edge key, by name', async () => {
+    const program = await fakeSsh([...pinnedFor(DEPART_KEY), `identityfile ${EDGE_KEY}`]);
+    const config = parseRunConfig({
+      ...configBase,
+      sshEntry: sshNoHops(program),
+      dbEntry: dbEntry(),
+      edgeEntry: EDGE,
+      departEntry: DEPART,
+    });
+    const composition = {
+      ...WITH_INPUTS,
+      edgeHostnames: {} as unknown as NonNullable<HostComposition['edgeHostnames']>,
+    };
+    await expect(composeHostPorts(config, ENV, composition)).rejects.toThrow(
+      /departEntry\.appHost: lists edgeEntry\.keyFile \(the edge key\) as an identity/
+    );
+  });
+
+  it('refuses a departure key that is the entry key or the edge key, as resolved paths', () => {
+    const ssh = sshNoHops('/usr/bin/ssh');
+    expect(() =>
+      parseRunConfig({
+        ...configBase,
+        sshEntry: ssh,
+        dbEntry: dbEntry(),
+        departEntry: { ...DEPART, keyFile: KEY },
+      })
+    ).toThrow(/departEntry\.keyFile is the same key as sshEntry\.keyFile/);
+    expect(() =>
+      parseRunConfig({
+        ...configBase,
+        sshEntry: ssh,
+        dbEntry: dbEntry(),
+        edgeEntry: EDGE,
+        departEntry: { ...DEPART, keyFile: '/etc/controller/./edge_key' },
+      })
+    ).toThrow(/departEntry\.keyFile is the same key as edgeEntry\.keyFile/);
+  });
+
+  it('refuses the removal steps when no departEntry is configured', async () => {
     const program = await fakeSsh(PINNED);
     const config = parseRunConfig({
       ...configBase,

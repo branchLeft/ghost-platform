@@ -18,6 +18,9 @@ import {
   DB_ENTRY_VERBS,
   SshEntryTransport,
   hopConfigProblems,
+  forbiddenIdentityProblems,
+  type ForbiddenKey,
+  type NamedEndpoint,
   type SshEndpoint,
   type SshEntryConfig,
 } from './sshEntryTransport.js';
@@ -138,12 +141,40 @@ export async function composeHostPorts(
   const depart = config.departEntry;
   if (depart !== undefined) {
     // The departure accounts are reached as the others are: no hop is trusted on its word. Each
-    // hop must take the departure key alone, so a hop that accepts the entry key is refused here.
+    // hop must take the departure key, and no target or hop may list the entry key or the edge
+    // key as an identity. The entry and departure share one ssh config, so a key listed on a
+    // target or hop is reachable from it. A hop shared with the entry is named by its own Host
+    // alias for departures, with the departure key alone as its identity.
+    const forbidden: ForbiddenKey[] = [
+      { name: 'sshEntry.keyFile (the entry key)', path: ssh.keyFile },
+      ...(edge !== undefined && edge.keyFile !== undefined
+        ? [{ name: 'edgeEntry.keyFile (the edge key)', path: edge.keyFile }]
+        : []),
+    ];
     const appSsh = departSsh(ssh, depart, depart.appTarget);
     const dbSsh = departSsh(ssh, depart, depart.dbTarget);
+    const endpointsOf = (label: string, target: SshEndpoint): NamedEndpoint[] => [
+      { name: `departEntry.${label}`, endpoint: target },
+      ...depart.jumpHops.map((hop, i) => ({
+        name: `departEntry.${label}: jumpHops[${String(i)}]`,
+        endpoint: hop,
+      })),
+    ];
     problems.push(
       ...(await hopConfigProblems(appSsh, env)).map((p) => `departEntry.appHost: ${p}`),
-      ...(await hopConfigProblems(dbSsh, env)).map((p) => `departEntry.dbHost: ${p}`)
+      ...(await hopConfigProblems(dbSsh, env)).map((p) => `departEntry.dbHost: ${p}`),
+      ...(await forbiddenIdentityProblems(
+        appSsh,
+        endpointsOf('appHost', depart.appTarget),
+        forbidden,
+        env
+      )),
+      ...(await forbiddenIdentityProblems(
+        dbSsh,
+        endpointsOf('dbHost', depart.dbTarget),
+        forbidden,
+        env
+      ))
     );
   }
   if (edge !== undefined && edgeSsh !== undefined) {

@@ -10,18 +10,19 @@ import type { EntryReply } from './tenantEntryHost.js';
  * - `remove-app-host-slot` on `app-host`: `depart SLUG`, the app host's departure program (the
  *   `tenant_depart_entry` role in branchLeft/shared-infra). It undoes the slot in one order and
  *   reads each part back; a slot already gone says `result=nothing-to-remove`.
- * - `drop-database` on `db-host`: `drop-tenant-db NAME`, the database host's departure program (the
- *   `db_t1_tenant_depart_entry` role). It drops `ghost_NAME` and its one account, and reads both back;
- *   a tenant already gone says `result=absent`.
+ * - `drop-database` on `db-host`: `drop-tenant-db NAME`, the database host's departure program
+ *   (the `db_t1_tenant_depart_entry` role). It drops `ghost_NAME` and its one account, and reads
+ *   both back; a tenant already gone says `result=absent`.
  *
- * Both programs are idempotent by looking first, so a step asked again after it took effect changes
- * nothing. The approval is not checked here: the planner checks the departure's approval before any
- * step, and the executor checks the departure scope before each one, so these adapters are only
- * asked inside a departure that was approved.
+ * Both programs are idempotent by looking first, so a step asked again after it took effect
+ * changes nothing. The approval is not checked here: the planner checks the departure's approval
+ * before any step, and the executor checks the departure scope before each one, so these adapters
+ * are only asked inside a departure that was approved.
  *
- * The answer is read, not assumed: a reply is done only when the program's own result line is there.
- * A refusal the program names, and a usage error, stop the step; a busy host, a host's failure, a
- * status this adapter does not know, or an answer it cannot read, is tried again and is never done.
+ * The answer is read, not assumed: a reply is done only when the program's own result line is
+ * there. A refusal the program names, and a usage error, stop the step; a busy host, a host's
+ * failure, a status this adapter does not know, or an answer it cannot read, is tried again and
+ * is never done.
  */
 
 /** The verb the app host's departure program accepts. */
@@ -29,14 +30,14 @@ export const APP_DEPART_VERBS = ['depart'] as const;
 /** The verb the database host's departure program accepts. */
 export const DB_DEPART_VERBS = ['drop-tenant-db'] as const;
 
-/** One request to a departure program. In production the controller's key running its forced command. */
+/** One request to a departure program. In production, the controller's key and forced command. */
 export interface DepartTransport<V extends string> {
   send(verb: V, slug: string): Promise<EntryReply>;
 }
 
-/** The app host's `depart` exit codes: done, refused (`refused: WORD` on stderr), usage, busy, a step failed. */
+/** The app host's `depart` exit codes: done, refused (`refused: WORD`), usage, busy, failed. */
 export const APP_DEPART_EXIT = { done: 0, refused: 1, usage: 2, busy: 3, failed: 4 } as const;
-/** The database host's `drop-tenant-db` exit codes: served, refused, an account it did not make, busy, failed. */
+/** The database host's `drop-tenant-db` exit codes: served, refused, foreign, busy, failed. */
 export const DB_DEPART_EXIT = { served: 0, refused: 2, foreign: 3, busy: 4, failed: 5 } as const;
 
 /** The app host's slot rule, which its program applies to the slug (`SLUG_PATTERN`). */
@@ -56,7 +57,7 @@ const cleanLine = (text: string): string =>
 
 const linesOf = (text: string): string[] => text.split('\n').filter((l) => l !== '');
 
-/** The database name the database host makes for a tenant name: `ghost_` and the name with underscores. */
+/** The database name the database host makes for a tenant name: `ghost_` and underscores. */
 export const departDatabaseNameOf = (name: string): string => `ghost_${name.replace(/-/g, '_')}`;
 
 export interface AppHostDepartEntryOptions {
@@ -87,9 +88,7 @@ function settleAppHost(reply: EntryReply): void {
       return;
     }
     // Exit 0 without one readable result is not taken as done: the next try asks again.
-    throw new Error(
-      'the app host answered depart with no readable result; the slot is not confirmed gone'
-    );
+    throw new Error('the app host answered depart with no readable result; not confirmed gone');
   }
   const [first = ''] = linesOf(reply.stderr);
   if (reply.code === APP_DEPART_EXIT.refused && first.startsWith('refused: ')) {
@@ -131,7 +130,7 @@ export class DbHostDepartEntry implements HostEntryPoint {
 /** The database host's refusal line: `branchleft-tenant-db-depart-entry: refused reason=WORD`. */
 const DB_REFUSAL = /^branchleft-tenant-db-depart-entry: refused reason=([a-z][a-z-]{0,40})$/;
 
-/** Reads the database host's answer. Returns only when the database and its account are confirmed gone. */
+/** Reads the database host's answer. Returns only when the database and account are gone. */
 function settleDbHost(name: string, reply: EntryReply): void {
   const database = departDatabaseNameOf(name);
   if (reply.code === DB_DEPART_EXIT.served) {
@@ -145,14 +144,14 @@ function settleDbHost(name: string, reply: EntryReply): void {
       return;
     }
     throw new Error(
-      'the db host answered drop-tenant-db with no readable result; the database is not confirmed gone'
+      'the db host answered drop-tenant-db with no readable result; not confirmed gone'
     );
   }
   const reason = DB_REFUSAL.exec(linesOf(reply.stderr)[0] ?? '')?.[1];
   if (reply.code === DB_DEPART_EXIT.foreign) {
     // An account or database of this name the onboarding did not make: only a person can clear it.
     throw new PermanentStepError(
-      `the db host refused drop-tenant-db with ${reason ?? 'unreadable'}: the name has an account or database the onboarding did not make`
+      `the db host refused drop-tenant-db with ${reason ?? 'unreadable'}: not made by onboarding`
     );
   }
   if (reply.code === DB_DEPART_EXIT.refused && reason !== undefined) {

@@ -1,8 +1,9 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { isPlatformZone } from './edgeEntryHost.js';
 import {
   invalidSshSettings,
+  type ForbiddenKey,
   type ReleaseRecordSettings,
   type SshEndpoint,
   type SshEntryConfig,
@@ -258,13 +259,13 @@ export function parseEdgeEntry(
   };
 }
 
-/** Where the two departure programs are reached: the app host's and the database host's, each its own account. */
+/** Where the two departure programs are reached: each host's own account, and the hops to them. */
 export interface ParsedDepartEntry {
   readonly appTarget: SshEndpoint;
   readonly dbTarget: SshEndpoint;
-  /** The hops that reach both accounts, empty for a direct host. Their identity must be the departure key. */
+  /** The hops to both accounts, empty for a direct host. Each takes the departure key only. */
   readonly jumpHops: readonly SshEndpoint[];
-  /** The departure key: its own, never `sshEntry`'s, so a key that can remove cannot also set up. */
+  /** The departure key: its own, never `sshEntry`'s, so a key that removes cannot also set up. */
   readonly keyFile: string;
 }
 
@@ -279,7 +280,9 @@ const DEPART_KEYS = ['appHost', 'dbHost', 'jumpHops', 'keyFile'] as const;
 export function parseDepartEntry(
   raw: unknown,
   ssh: SshEntryConfig,
-  problems: string[]
+  problems: string[],
+  /** The keys the departure must not share: the entry key and, when there is one, the edge's. */
+  entryKeys: readonly ForbiddenKey[] = []
 ): ParsedDepartEntry | undefined {
   const before = problems.length;
   if (!isRecord(raw)) {
@@ -291,6 +294,13 @@ export function parseDepartEntry(
   const key = raw['keyFile'];
   if (typeof key !== 'string' || key.length === 0 || key.includes('\0') || !isAbsolute(key)) {
     problems.push('departEntry.keyFile is not an absolute path');
+  } else {
+    // Compared as resolved paths, so a spelling of the same file is the same key.
+    for (const shared of entryKeys) {
+      if (resolve(key) === resolve(shared.path)) {
+        problems.push(`departEntry.keyFile is the same key as ${shared.name}`);
+      }
+    }
   }
   const appTarget =
     raw['appHost'] === undefined
@@ -316,7 +326,7 @@ export function parseDepartEntry(
       if (parsed !== undefined) jumpHops?.push(parsed);
     });
   }
-  // Each target is judged with its own hops, as the edge's is: the hops are the departure's, not sshEntry's.
+  // Each target is judged with its own hops, as the edge's is: they are the departure's own.
   for (const [label, target] of [
     ['appHost', appTarget],
     ['dbHost', dbTarget],

@@ -296,7 +296,12 @@ export function parseRunConfig(value: unknown): RunConfig {
   }
   const depart =
     ssh !== undefined && rawDepart !== undefined
-      ? parseDepartEntry(rawDepart, ssh.transport, problems)
+      ? parseDepartEntry(rawDepart, ssh.transport, problems, [
+          { name: 'sshEntry.keyFile', path: ssh.transport.keyFile },
+          ...(edge !== undefined && edge.keyFile !== undefined
+            ? [{ name: 'edgeEntry.keyFile', path: edge.keyFile }]
+            : []),
+        ])
       : undefined;
 
   // The customer's stack facts: with the database source they are what the register does not hold,
