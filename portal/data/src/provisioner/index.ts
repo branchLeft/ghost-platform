@@ -421,6 +421,8 @@ export class ProvisionerDb {
    */
   claimStop(demoId: string, slot: string): Promise<boolean> {
     return this.run(async (tx) => {
+      // The advisory lock the move-approval trigger takes too, before any check of approvals.
+      await lockDemoApprovals(tx, demoId);
       if (!(await lockDemo(tx, demoId))) return false;
       // A demo the customer has approved a move for is never reset here, stop or no stop.
       if (await moveApprovalExists(tx, demoId)) return false;
@@ -444,6 +446,7 @@ export class ProvisionerDb {
    */
   async markKilled(demoId: string): Promise<DemoEventView> {
     return this.run(async (tx) => {
+      await lockDemoApprovals(tx, demoId);
       if (!(await lockDemo(tx, demoId))) throw new UnknownDemoError(demoId);
       if (await moveApprovalExists(tx, demoId)) {
         throw new Error(`demo ${demoId} has a move approval, not killed`);
@@ -673,6 +676,11 @@ async function lockDemo(tx: Tx, demoId: string): Promise<boolean> {
     .where(eq(demoRequest.demoId, demoId))
     .for('update');
   return locked !== undefined;
+}
+
+/** Takes the advisory lock shared with the move-approval trigger, so a claim and an approval of one demo run one after the other. */
+async function lockDemoApprovals(tx: Tx, demoId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${demoId}::uuid::text, 0))`);
 }
 
 /** Whether the demo has any move approval, live or ended. The provisioner may read its demo_id. */

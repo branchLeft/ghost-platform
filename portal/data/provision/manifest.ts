@@ -244,6 +244,8 @@ const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 const DEMO_END = '0027_demo_end_request';
 /** The owner's stop, on record: the stop worker carries each one out. */
 const DEMO_STOP = '0040_demo_stop_request';
+/** A move approval takes no demo that has a stop on record. */
+const DEMO_STOP_APPROVAL = '0041_move_approval_stop_guard';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
@@ -377,6 +379,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.move_approval_guard()',
       since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.move_approval_stop_guard()',
+      since: DEMO_STOP_APPROVAL,
       grants: [],
     },
     {
@@ -1272,6 +1280,13 @@ export const FUNCTIONS: Record<
       'src=248eb527da621f742982e0e194aeeba98796827538063c350b427edf9f37e5a3 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=null',
   },
+  'portal.move_approval_stop_guard()': {
+    since: DEMO_STOP_APPROVAL,
+    definer: true,
+    fingerprint:
+      'src=157c6d4a03d9caa2d4def7ec9afa6583ad9ba384ac70360def3aa41ec32afd5d lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.tenant_register_promotion_guard()': {
     since: CONTROLLER_FACT,
     fingerprint:
@@ -1482,6 +1497,7 @@ export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   { identity: 'portal.controller_fact:controller_fact_no_truncate', since: CONTROLLER_FACT },
   { identity: 'portal.move_approval:move_approval_guard', since: CONTROLLER_FACT },
   { identity: 'portal.move_approval:move_approval_no_truncate', since: CONTROLLER_FACT },
+  { identity: 'portal.move_approval:move_approval_stop_guard', since: DEMO_STOP_APPROVAL },
   // The register names a promotion once, for an approved request of the tenant.
   { identity: 'portal.tenant_register:tenant_register_promotion_guard', since: CONTROLLER_FACT },
   // The sign-up's register row names the demo its subject asked for, once.
@@ -2282,6 +2298,14 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'index portal.move_approval_pkey CREATE UNIQUE INDEX move_approval_pkey ON portal.move_approval USING btree (approval_id)',
           'trigger move_approval_guard CREATE TRIGGER move_approval_guard BEFORE INSERT OR DELETE OR UPDATE ON portal.move_approval FOR EACH ROW EXECUTE FUNCTION portal.move_approval_guard()',
           'trigger move_approval_no_truncate CREATE TRIGGER move_approval_no_truncate BEFORE TRUNCATE ON portal.move_approval FOR EACH STATEMENT EXECUTE FUNCTION portal.move_approval_guard()',
+        ],
+      },
+      {
+        since: DEMO_STOP_APPROVAL,
+        replaces: 'trigger move_approval_no_truncate',
+        lines: [
+          'trigger move_approval_no_truncate CREATE TRIGGER move_approval_no_truncate BEFORE TRUNCATE ON portal.move_approval FOR EACH STATEMENT EXECUTE FUNCTION portal.move_approval_guard()',
+          'trigger move_approval_stop_guard CREATE TRIGGER move_approval_stop_guard BEFORE INSERT ON portal.move_approval FOR EACH ROW EXECUTE FUNCTION portal.move_approval_stop_guard()',
         ],
       },
     ],

@@ -1,0 +1,92 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ProvisionerDb } from '../src/provisioner/index.js';
+import { demoStopRequest, moveApproval } from '../src/schema.js';
+import { createFixture, signUpFromTrial, type Fixture } from './helpers.js';
+
+// A move approval and the owner's stop exclude each other: the trigger
+// move_approval_stop_guard and claimStop share one advisory lock per demo.
+
+let fx: Fixture;
+let provisioner: ProvisionerDb;
+
+beforeAll(async () => {
+  fx = await createFixture();
+  provisioner = new ProvisionerDb(fx.provisioner);
+}, 60000);
+
+afterAll(async () => {
+  await fx.close();
+});
+
+/** A LIVE demo of a real tenant, on slot `slot`, with the tenant's name and paid state set by the product's own writers. */
+async function trial(slot: number, name: string): Promise<{ tenantId: string; demoId: string }> {
+  return signUpFromTrial(fx, slot, name);
+}
+
+/** Puts the demo on the owner's stop table, as the owner's console does. */
+async function askStop(demoId: string): Promise<void> {
+  await fx.adminDb.insert(demoStopRequest).values({ demoId });
+}
+
+/** Writes one live move approval for the demo, straight into the table: the trigger is what is under test. */
+async function approve(tenantId: string, demoId: string): Promise<void> {
+  await fx.adminDb.insert(moveApproval).values({
+    approvalId: randomUUID(),
+    requestId: randomUUID(),
+    tenantId,
+    demoId,
+    consentId: randomUUID(),
+    consentRecordedAt: new Date('2026-12-20T09:00:00Z'),
+    consentWordingVersion: 'v1',
+    approvedAt: new Date('2026-12-20T10:00:00Z'),
+    expiresAt: new Date('2026-12-21T10:00:00Z'),
+    signature: null,
+    state: 'live',
+  });
+}
+
+describe('a move approval and the owner stop exclude each other', () => {
+  it('refuses an approval for a demo whose stop was claimed', async () => {
+    const { tenantId, demoId } = await trial(0, 'stop-claimed-first');
+    await askStop(demoId);
+    expect(await provisioner.claimStop(demoId, '0')).toBe(true);
+    await expect(approve(tenantId, demoId)).rejects.toThrow(/has a stop/);
+  });
+
+  it('refuses a claim for a demo that already has a move approval', async () => {
+    const { tenantId, demoId } = await trial(1, 'approved-first');
+    await approve(tenantId, demoId);
+    await askStop(demoId);
+    expect(await provisioner.claimStop(demoId, '1')).toBe(false);
+  });
+
+  it('lets no two concurrent sessions both succeed: one stop claim and one approval for the same demo', async () => {
+    const { tenantId, demoId } = await trial(2, 'concurrent');
+    await askStop(demoId);
+    const [claim, approval] = await Promise.allSettled([
+      provisioner.claimStop(demoId, '2'),
+      approve(tenantId, demoId),
+    ]);
+    const claimed = claim.status === 'fulfilled' && claim.value === true;
+    const approved = approval.status === 'fulfilled';
+    expect(claimed && approved).toBe(false);
+  });
+
+  it('grants no role EXECUTE on the guard function', async () => {
+    const roles = [
+      'portal_owner',
+      'portal_provisioner',
+      'portal_tenant',
+      'portal_prospect',
+      'portal_controller',
+    ];
+    for (const role of roles) {
+      const rows = await fx.adminDb.execute<{ granted: boolean }>(
+        sql`select has_function_privilege(${role}, 'portal.move_approval_stop_guard()', 'EXECUTE') as granted`
+      );
+      expect(rows.rows[0]?.granted, role).toBe(false);
+    }
+  });
+});
