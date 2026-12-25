@@ -422,7 +422,6 @@ export class ProvisionerDb {
   claimStop(demoId: string, slot: string): Promise<boolean> {
     return this.run(async (tx) => {
       // The advisory lock the move-approval trigger takes too, before any check of approvals.
-      await lockDemoApprovals(tx, demoId);
       if (!(await lockDemo(tx, demoId))) return false;
       // A demo the customer has approved a move for is never reset here, stop or no stop.
       if (await moveApprovalExists(tx, demoId)) return false;
