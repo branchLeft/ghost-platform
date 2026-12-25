@@ -25,7 +25,10 @@ export interface Page {
 export const STYLESHEET =
   'body{font-family:system-ui,sans-serif;margin:0}' +
   'header{display:flex;flex-wrap:wrap;align-items:center;gap:1rem;padding:1rem;border-bottom:1px solid #ccc;overflow-wrap:anywhere}' +
-  'main{padding:1rem;overflow-wrap:anywhere}nav{display:flex;flex-wrap:wrap;gap:1rem;flex:1 1 auto;min-width:0}form{margin:0}\n';
+  'main{padding:1rem;overflow-wrap:anywhere}nav{display:flex;flex-wrap:wrap;gap:1rem;flex:1 1 auto;min-width:0}form{margin:0}' +
+  '.required{color:#c4122f}' +
+  // A box for somebody's own words waits for the choice that asks for them.
+  'form:not(:has([data-own-words]:checked)) .own-words{display:none}\n';
 
 /** The shell both applications render: navigation, a landing area and sign-out. */
 export function renderPage(page: Page): string {

@@ -111,7 +111,8 @@ export function renderSlot0Descriptor(input: Slot0DescriptorInput): TenantDescri
     gate: { kind: 'passphrase', argon2idHash: input.gateArgon2idHash },
     backup: { kind: 'none' },
     codeInjection: { kind: 'blocked' },
-    limits: { membersCap: 50, staffCap: 1 },
+    // No cap on members or staff for now. Null keeps the keys, so a cap is one changed value.
+    limits: { membersCap: null, staffCap: null },
     caps: { cpus: '1.0', cpuShares: 512, pidsLimit: 256, nofile: 4096 },
     safety: { near: true, exact: true },
     breakGlass: { kind: 'disabled' },

@@ -19,7 +19,6 @@ import { sha256Hex } from './support/reference-signer.js';
 // service behind it and tenants minted through the real admin interface.
 
 const OBJECT = (folder: string, name: string): string => `/${BUCKET}/${folder}/${name}`;
-const PART = 5 * MIB;
 
 describe('the gateway service', () => {
   let rig: Rig;
@@ -75,40 +74,27 @@ describe('the gateway service', () => {
     expect(head.headers.etag).toBe('"abc"');
   });
 
-  it('completes a 12 MiB multipart upload in parts, spooling each and leaving no spool file', async () => {
+  it('refuses every multipart call with multipart-not-allowed, sending nothing upstream', async () => {
     const before = rig.upstream.seen.length;
     const path = OBJECT(tenant.folder, 'video.bin');
-    const created = await rig.s3(tenant, { method: 'POST', path, query: { uploads: '' } });
-    expect(created.status).toBe(200);
-    const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(created.text)?.[1] ?? '';
-    expect(uploadId).not.toBe('');
-
-    const sizes = [PART, PART, 2 * MIB];
-    const parts: string[] = [];
-    for (const [index, size] of sizes.entries()) {
-      const number = index + 1;
-      const part = await rig.s3(tenant, {
-        method: 'PUT',
+    const calls = [
+      { method: 'POST', path, query: { uploads: '' }, body: undefined },
+      { method: 'PUT', path, query: { partNumber: '1', uploadId: 'U1' }, body: 'x' },
+      {
+        method: 'POST',
         path,
-        query: { partNumber: String(number), uploadId },
-        body: String.fromCharCode(97 + index).repeat(size),
-      });
-      expect(part.status).toBe(200);
-      parts.push(`<Part><PartNumber>${number}</PartNumber><ETag>"abc"</ETag></Part>`);
+        query: { uploadId: 'U1' },
+        headers: { 'content-type': 'application/xml' },
+        body: '<CompleteMultipartUpload></CompleteMultipartUpload>',
+      },
+      { method: 'DELETE', path, query: { uploadId: 'U1' }, body: undefined },
+    ] as const;
+    for (const call of calls) {
+      const answer = await rig.s3(tenant, call);
+      expect(answer.status).toBe(403);
+      expect(answer.text).toContain('Multipart uploads are not allowed');
     }
-    const done = await rig.s3(tenant, {
-      method: 'POST',
-      path,
-      query: { uploadId },
-      headers: { 'content-type': 'application/xml' },
-      body: `<CompleteMultipartUpload>${parts.join('')}</CompleteMultipartUpload>`,
-    });
-    expect(done.status).toBe(200);
-    expect(done.text).toContain('CompleteMultipartUploadResult');
-
-    const seen = rig.upstream.seen.slice(before);
-    expect(seen.map((s) => s.method)).toEqual(['POST', 'PUT', 'PUT', 'PUT', 'POST']);
-    expect(seen.slice(1, 4).reduce((sum, s) => sum + s.bytes, 0)).toBe(12 * MIB);
+    expect(rig.upstream.seen.length).toBe(before);
     expect(await rig.spoolFiles()).toEqual([]);
   });
 
@@ -468,7 +454,7 @@ describe('limits on connections and uploads', () => {
     }
   });
 
-  it('answers 503 to an upload past the in-flight limit without reading it, and takes the next once one finishes', async () => {
+  it('a tenant below its cap waits while the gateway is full, and takes a place once one finishes', async () => {
     const rig = await startRig({ env: { STORAGE_GATEWAY_MAX_CONCURRENT_UPLOADS: '1' } });
     try {
       const tenant = await rig.mint(nextFolder(), 16);
@@ -484,16 +470,15 @@ describe('limits on connections and uploads', () => {
         body.slice(MIB)
       );
       await new Promise((r) => setTimeout(r, 150));
-      // Another tenant: the first one is also at its own cap, which answers with its own code.
+      // Another tenant, below its own cap: the gateway is full, so it waits for a place.
       const other = await rig.mint(nextFolder(), 16);
-      const second = await rig.s3(other, {
+      const second = rig.s3(other, {
         method: 'PUT',
         path: OBJECT(other.folder, 'second.bin'),
         body: 'x',
       });
-      expect(second.status).toBe(503);
-      expect(rig.lines.join('\n')).toContain('"code":"upstream-throttled"');
       expect((await slow).status).toBe(200);
+      expect((await second).status).toBe(200);
       const third = await rig.s3(tenant, {
         method: 'PUT',
         path: OBJECT(tenant.folder, 'third.bin'),

@@ -76,8 +76,22 @@ async function proveMailPath(h: ArrivalHarness): Promise<boolean> {
   return false;
 }
 
+/**
+ * Ghost sends its session cookie before the session is stored, so a browser
+ * that holds one is asked again until it answers 200, at most 5 seconds.
+ */
 async function meAs(browser: Browser): Promise<{ status: number; email: string | null }> {
-  const reply = await browser.request('GET', '/ghost/api/admin/users/me/');
+  const ask = () => browser.request('GET', '/ghost/api/admin/users/me/');
+  const deadline = Date.now() + 5_000;
+  let reply = await ask();
+  while (
+    reply.status !== 200 &&
+    browser.cookieNames.includes('ghost-admin-api-session') &&
+    Date.now() < deadline
+  ) {
+    await sleep(25);
+    reply = await ask();
+  }
   const email = (JSON.parse(reply.text || '{}') as { users?: { email?: string }[] }).users?.[0]
     ?.email;
   return { status: reply.status, email: email ?? null };
@@ -179,7 +193,7 @@ describe('the demo owner arrives from the emailed link', () => {
     const stranger = new Browser(realEdge.port, HOST);
     const admin = await stranger.request('GET', '/ghost/');
     expect(admin.status).toBe(401);
-    expect(admin.text).toContain('DEMO_GATE_PASSPHRASE_LABEL');
+    expect(admin.text).toContain('The passphrase you were given');
     expect(await stranger.request('GET', '/ghost/api/admin/users/me/')).toMatchObject({
       status: 401,
     });
@@ -190,7 +204,9 @@ describe('the demo owner arrives from the emailed link', () => {
     const visitor = new Browser(realEdge.port, HOST);
     const page = await visitor.request('GET', `/__gate/enter?t=${encodeURIComponent(token)}`);
     expect(page.status).toBe(503);
-    expect(page.text).toContain('DEMO_ARRIVAL_NOT_READY');
+    expect(page.text).toContain(
+      'Your site is not ready yet. Wait a minute, then open the link again: it has not been used up.'
+    );
     expect(page.text).not.toContain('DEMO_ARRIVAL_READY');
     const refused = await visitor.request('POST', '/__gate/enter', { t: token });
     expect(refused.status).toBe(503);
@@ -247,7 +263,7 @@ describe('the demo owner arrives from the emailed link', () => {
     const replay = new Browser(realEdge.port, HOST);
     const refused = await replay.request('POST', '/__gate/enter', { t: token });
     expect(refused.status).toBe(410);
-    expect(refused.text).toContain('DEMO_ARRIVAL_LINK_USED');
+    expect(refused.text).toContain('That link has already been used. A link works once.');
     expect(replay.cookieNames).toEqual([]);
     expect(
       (await replay.request('GET', `/__gate/enter?t=${encodeURIComponent(token)}`)).status
@@ -299,7 +315,9 @@ describe('the demo owner arrives from the emailed link', () => {
       real.proveMail(SLOT, LEASE_1, gateSeconds(real));
       const late = await visitor.request('POST', '/__gate/enter', { t: token });
       expect(late.status).toBe(401);
-      expect(late.text).toContain('DEMO_ARRIVAL_LINK_EXPIRED');
+      expect(late.text).toContain(
+        'That link has expired. A link to your site lasts a short time and works once.'
+      );
       expect(visitor.cookieNames).toEqual([]);
       expect(sink.messages.length).toBe(mailsBefore);
     } finally {
@@ -340,7 +358,9 @@ describe('the demo owner arrives from the emailed link', () => {
         `/__gate/enter?t=${encodeURIComponent(token)}`
       );
       expect(broken.status).toBe(503);
-      expect(broken.text).toContain('DEMO_ARRIVAL_NOT_READY');
+      expect(broken.text).toContain(
+        'Your site is not ready yet. Wait a minute, then open the link again: it has not been used up.'
+      );
       expect(broken.text).not.toContain('DEMO_ARRIVAL_READY');
 
       // Mended: the prover succeeds again, and the page is ready again.

@@ -28,7 +28,7 @@ export function slotRecordingBroker(): SlotRecordingBroker {
       return 'free';
     },
     async freeze() {
-      return 'detached';
+      return { reply: 'detached', receipt: { entry: '0-1', sha256: '0'.repeat(64) } };
     },
     async demoDrain() {
       return 'drained';

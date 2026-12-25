@@ -121,7 +121,7 @@ handler for.
 ## The container
 
 `grant`, `revoke`, `status` and `expire` run in the same pinned Node image the
-`ops1` minter uses (`node:26.15.0-alpine3.24@sha256:5ad993aa…`, as in
+`ops1` minter uses (`node:26.15.1-alpine3.24@sha256:dd6f241b…`, as in
 `services/drain-sidecar`). The wrapper and the expire unit start it with the
 same options, and a unit test holds the two together:
 

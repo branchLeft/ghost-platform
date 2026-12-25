@@ -3,6 +3,7 @@ import type { KeyObject } from 'node:crypto';
 import type { BlockList } from 'node:net';
 import { MIN_KEY_BYTES } from './cookie.js';
 import { parseInvitationPublicKey } from './invitation.js';
+import { parseTrialPageUrl } from './trialPage.js';
 import { isLoopbackHost, parseTrustedProxies } from 'ghost-platform-request-guard/dist/index.js';
 
 export interface GateConfig {
@@ -34,6 +35,8 @@ export interface GateConfig {
   readonly trafficCounterDir?: string;
   /** Absent unless `GATE_INVITE_PUBLIC_KEY_FILE` is set; see ../README.md#the-arrival-link. */
   readonly invitation?: InvitationConfig;
+  /** Absent unless `GATE_TRIAL_PAGE_URL` is set; see ../README.md#the-arrival-link. */
+  readonly trialPageUrl?: string;
 }
 
 export interface InvitationConfig {
@@ -139,5 +142,6 @@ export function loadConfig(
     argon2MaxQueued: positiveInteger(env, 'GATE_ARGON2_MAX_QUEUED', 64, 10_000),
     trafficCounterDir: env.GATE_TRAFFIC_COUNTER_DIR || undefined,
     invitation: loadInvitation(env, readKey),
+    trialPageUrl: parseTrialPageUrl(env.GATE_TRIAL_PAGE_URL),
   };
 }

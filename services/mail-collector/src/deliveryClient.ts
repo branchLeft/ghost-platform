@@ -3,6 +3,7 @@ import type { WireMessage } from './drainClient.js';
 import { laneReturnPath, type Mx1LaneReturnPaths } from './mx1Lane.js';
 import { signOutcomeMessageId } from './outcomeId.js';
 import { mailClassOf } from './sendingTarget.js';
+import { singleRecipientEnvelope } from './singleRecipient.js';
 
 export interface DeliveryClientOptions {
   host: string;
@@ -22,9 +23,9 @@ export interface DeliveryClientOptions {
    * success, failure and delay. `returnPath` is the envelope sender (where mx1
    * sends delivery status notifications), required without `lanes` and refused
    * beside it: two settings must not name the one envelope sender. Unset, a
-   * submission is exactly what it was before this option existed. The
-   * Message-ID is signed with `messageIdKey` (HMAC, bound to the recipient), so
-   * a bounce that quotes it can be told from a forgery.
+   * submission has no such Message-ID and no DSN request. The Message-ID is
+   * signed with `messageIdKey` (HMAC, bound to the recipient), so a bounce that
+   * quotes it can be told from a forgery.
    */
   outcomes?: { returnPath?: string; messageIdKey: string };
   transporterFactory?: (opts: DeliveryClientOptions) => Transporter;
@@ -33,10 +34,9 @@ export interface DeliveryClientOptions {
 export interface DeliveryClient {
   /**
    * `targetId` names the spool the message came from; only used when outcomes
-   * are on. `context.demo` marks mail from a demo host, which rides the
-   * newsletter lane; only the mx1 client reads it.
+   * are on.
    */
-  deliver(message: WireMessage, targetId?: string, context?: { demo: boolean }): Promise<void>;
+  deliver(message: WireMessage, targetId?: string): Promise<void>;
   close(): void;
 }
 
@@ -60,21 +60,15 @@ export function createDeliveryClient(opts: DeliveryClientOptions): DeliveryClien
   }
   const transporter = makeTransporter(opts);
 
-  async function deliver(
-    message: WireMessage,
-    targetId?: string,
-    context?: { demo: boolean }
-  ): Promise<void> {
+  async function deliver(message: WireMessage, targetId?: string): Promise<void> {
     // The lane return path is the envelope sender of every submission, outcome
     // path or not. Without lanes, the outcome path's single return path is
     // used when a spool is named, as before.
     const sender = opts.lanes
-      ? laneReturnPath(opts.lanes, mailClassOf(message.emailId), context?.demo === true)
+      ? laneReturnPath(opts.lanes, mailClassOf(message.emailId))
       : opts.outcomes && targetId !== undefined
         ? opts.outcomes.returnPath
         : undefined;
-    const envelopeFields =
-      sender !== undefined ? { envelope: { from: sender, to: message.to } } : {};
     const outcomeFields =
       opts.outcomes && targetId !== undefined
         ? {
@@ -92,7 +86,7 @@ export function createDeliveryClient(opts: DeliveryClientOptions): DeliveryClien
           }
         : {};
     await transporter.sendMail({
-      ...envelopeFields,
+      envelope: singleRecipientEnvelope(sender ?? message.from, message.to),
       ...outcomeFields,
       from: message.from,
       to: message.toName ? { name: message.toName, address: message.to } : message.to,
@@ -118,5 +112,11 @@ function defaultTransporterFactory(opts: DeliveryClientOptions): Transporter {
     port: opts.port,
     secure: opts.secure,
     auth: { user: opts.user, pass: opts.pass },
+    // Nothing is handed over before the greeting, so giving up early here
+    // cannot send a message twice. socketTimeout is deliberately left unset:
+    // it covers the wait for our mail server's answer after a message is
+    // handed over (RFC 5321 section 4.5.3.2.6).
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
   });
 }

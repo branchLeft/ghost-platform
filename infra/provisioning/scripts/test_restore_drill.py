@@ -14,6 +14,7 @@ import gc
 import io
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -580,7 +581,77 @@ class RunnerAdapterTests(unittest.TestCase):
         self.assertIsNone(docker.kwargs[1]["timeout"])
 
 
+ISOLATION_SETTINGS = {
+    "mail__transport": "stub",
+    "bulkEmail__mailgun__baseUrl": "http://127.0.0.1:9/v3",
+    "adapters__scheduling__active": "SchedulingDisabled",
+    "backgroundJobs__emailAnalytics": "false",
+    "backgroundJobs__clickTrackingLastSeenAtUpdater": "false",
+}
+
+
+def env_args(argv):
+    """The name=value pairs given with -e, as a dict."""
+    return {argv[i + 1].split("=", 1)[0]: argv[i + 1].split("=", 1)[1]
+            for i in range(len(argv) - 1) if argv[i] == "-e" and "=" in argv[i + 1]}
+
+
 class ContainersTests(unittest.TestCase):
+    def start_drill_colour(self):
+        docker = FakeDocker()
+        containers = rd.Containers(runner=docker, run_id="r")
+        containers.start_mysql(image="m" + DIGEST, password="rootpw", memory="1g")
+        containers.start_colour(ghost_image="g" + DIGEST, sidecar_image="s" + DIGEST, database="ghost_a",
+                                password="rootpw", memory="1g", flag_dir="/run/x")
+        return docker, containers
+
+    def test_restore_target_mysql_runs_under_an_init_so_a_first_boot_zombie_is_reaped(self):
+        docker = FakeDocker()
+        containers = rd.Containers(runner=docker, run_id="r")
+        containers.start_mysql(image="m" + DIGEST, password="rootpw", memory="1g")
+        mysql_run = next(c for c in docker.calls
+                         if c[:3] == ["docker", "run", "-d"] and c[c.index("--name") + 1] == containers.mysql)
+        self.assertIn("--init", mysql_run)
+
+    def ghost_run(self, docker, containers):
+        return next(c for c in docker.calls
+                    if c[:3] == ["docker", "run", "-d"] and c[c.index("--name") + 1] == containers.ghost)
+
+    def test_ghost_is_isolated_from_mail_scheduling_and_jobs(self):
+        docker, containers = self.start_drill_colour()
+        env = env_args(self.ghost_run(docker, containers))
+        for name, value in ISOLATION_SETTINGS.items():
+            self.assertEqual(env.get(name), value, name)
+        self.assertTrue(env.get("bulkEmail__mailgun__apiKey"))
+        self.assertTrue(env.get("bulkEmail__mailgun__domain", "").endswith(".invalid"))
+
+    def test_ghost_address_is_https_because_ghost_refuses_plain_http_with_stripe_connected(self):
+        docker, containers = self.start_drill_colour()
+        env = env_args(self.ghost_run(docker, containers))
+        self.assertEqual(env.get("url"), f"https://127.0.0.1:{rd.GHOST_PORT}")
+
+    def test_webhook_secret_is_named_in_argv_and_valued_in_the_environment_per_run(self):
+        docker, containers = self.start_drill_colour()
+        argv = self.ghost_run(docker, containers)
+        self.assertEqual(argv[argv.index("WEBHOOK_SECRET") - 1], "-e")
+        self.assertFalse(any(a.startswith("WEBHOOK_SECRET=") for a in argv))
+        first = docker.envs[docker.calls.index(argv)]["WEBHOOK_SECRET"]
+        other, other_containers = self.start_drill_colour()
+        second = other.envs[other.calls.index(self.ghost_run(other, other_containers))]["WEBHOOK_SECRET"]
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertNotEqual(first, second)
+
+    def test_only_the_ghost_resolves_stripe_to_loopback(self):
+        docker, containers = self.start_drill_colour()
+        ghost = self.ghost_run(docker, containers)
+        self.assertEqual(ghost.count("--add-host"), 1)
+        self.assertEqual(ghost[ghost.index("--add-host") + 1], "api.stripe.com:127.0.0.1")
+        sidecar = next(c for c in docker.calls if f"container:{containers.ghost}" in c)
+        mysql = next(c for c in docker.calls if c[:3] == ["docker", "run", "-d"] and containers.mysql in c)
+        self.assertNotIn("--add-host", sidecar)
+        self.assertNotIn("--add-host", mysql)
+
     def test_sweep_removes_labelled_leftovers(self):
         docker = FakeDocker(fail={
             "ps -aq": _completed([], out="c1\nc2\n"),
@@ -638,6 +709,40 @@ class ContainersTests(unittest.TestCase):
         docker = FakeDocker(fail={"docker port": _completed([], out="")})
         with self.assertRaisesRegex(rd.DrillError, "publishes nothing"):
             rd.Containers(runner=docker, run_id="r").host_port(2368)
+
+
+# The export colour's overrides, which the drill's isolation mirrors. Read from
+# the source, never copied, so a rename on either side fails a test.
+EXPORT_BUNDLER_ISOLATION = (
+    pathlib.Path(__file__).resolve().parents[3] / "services" / "export-bundler" / "src" / "colourIsolation.ts"
+)
+# Settings where the two sides carry different labels on purpose: the drill's
+# dummy API key and domain name its own sink, so only the names are compared.
+LABEL_ONLY_SETTINGS = {"bulkEmail__mailgun__apiKey", "bulkEmail__mailgun__domain"}
+_TS_CONSTANT = re.compile(r"^export const (\w+) = '([^']*)';", re.M)
+_TS_SETTING = re.compile(r"^[ \t]+(\w+):[ \t]*(?:'([^']*)'|(\w+))[ \t]*,?[ \t]*$", re.M)
+
+
+class ExportBundlerIsolationTests(unittest.TestCase):
+    def test_drill_isolation_names_and_values_match_the_export_colour(self):
+        """Each of the seven GHOST_ISOLATION_ENV names must be set by
+        exportColourOverrides in colourIsolation.ts. Values are compared where
+        both are fixed text; apiKey and domain are compared by name only
+        (LABEL_ONLY_SETTINGS). The test fails, not skips, if the file is missing."""
+        source = EXPORT_BUNDLER_ISOLATION
+        self.assertTrue(source.is_file(), f"{source} is missing, so the isolation cannot be compared")
+        text = source.read_text(encoding="utf-8")
+        self.assertIn("export function exportColourOverrides", text)
+        body = text.split("export function exportColourOverrides", 1)[1].split("\n}\n", 1)[0]
+        constants = dict(_TS_CONSTANT.findall(text))
+        overrides = {name: literal or constants.get(ident, "")
+                     for name, literal, ident in _TS_SETTING.findall(body)}
+        self.assertGreaterEqual(len(overrides), len(rd.GHOST_ISOLATION_ENV))
+        self.assertEqual(len(rd.GHOST_ISOLATION_ENV), 7)
+        for name, value in rd.GHOST_ISOLATION_ENV:
+            self.assertIn(name, overrides, f"{name} is not set by colourIsolation.ts")
+            if name not in LABEL_ONLY_SETTINGS:
+                self.assertEqual(overrides[name], value, name)
 
 
 class WaitForStatusTests(unittest.TestCase):

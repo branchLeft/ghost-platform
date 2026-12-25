@@ -13,7 +13,7 @@ import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 type Expiry = typeof expiryModule;
 const JOIN = 'running ??= tick().finally(() => {';
-const CLEAN: ReconcileOutcome = { seen: 0, recorded: 0, failed: 0, missing: 0 };
+const CLEAN: ReconcileOutcome = { seen: 0, recorded: 0, failed: 0, missing: 0, tenants: [] };
 
 function reconciler(
   outcome: ReconcileOutcome = CLEAN
@@ -31,12 +31,15 @@ function reconciler(
 
 function database(result: { freed: number; heldBack: number }): {
   calls: number;
-  expireSignups(): Promise<{ freed: number; heldBack: number }>;
+  asked: (readonly string[])[];
+  expireSignups(approved: readonly string[]): Promise<{ freed: number; heldBack: number }>;
 } {
   const state = {
     calls: 0,
-    async expireSignups() {
+    asked: [] as (readonly string[])[],
+    async expireSignups(approved: readonly string[]) {
       state.calls += 1;
+      state.asked.push(approved);
       await new Promise((resolve) => setTimeout(resolve, 20));
       return result;
     },
@@ -69,6 +72,19 @@ describe('the console expiry', () => {
       (line) => lines.push(line)
     ).run();
     expect(lines).toEqual([]);
+  });
+
+  it('hands the database every tenant the API names, and a waiting approval does not stop the tick', async () => {
+    const db = database({ freed: 1, heldBack: 0 });
+    const named = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+    const outcome = await createSignupExpiry(
+      db,
+      reconciler({ ...CLEAN, seen: 2, waiting: { 'not-paid': 2 }, tenants: named }),
+      createSignupLock(),
+      () => undefined
+    ).run();
+    expect(outcome).toEqual({ freed: 1, heldBack: 0 });
+    expect(db.asked).toEqual([named]);
   });
 
   it('asks the database nothing when an approval is left unwritten, and says why', async () => {

@@ -24,6 +24,11 @@ export interface KindReader {
   ownKind(scope: TenantScope): Promise<TenantKind>;
 }
 
+/** The trial the bound tenant came from, null when there is none. `TenantDb` satisfies it. */
+export interface TrialReader {
+  ownTrial(scope: TenantScope): Promise<string | null>;
+}
+
 export type PromotionPage = (scope: TenantScope) => Promise<string>;
 export type PromotionAction = (
   scope: TenantScope,
@@ -56,22 +61,34 @@ export async function readKind(reader: KindReader, scope: TenantScope): Promise<
   }
 }
 
+/** Whether the bound tenant came from a trial, read fresh; a failed read is a refusal, as for the kind. */
+async function hasTrial(reader: TrialReader, scope: TenantScope): Promise<boolean> {
+  try {
+    return (await reader.ownTrial(scope)) !== null;
+  } catch (error) {
+    throw new PromotionError('READ_FAILED', error instanceof Error ? { cause: error } : undefined);
+  }
+}
+
 /**
  * The Essentials request. The page is a form with no field; the action asks
  * the provisioning API, through the generated client, to record one request
  * for the tenant bound at sign-in. The tenant is read from the scope and from
- * nothing the request carries, and a tenant that is not a demo is refused
- * before the API is asked. With no settings the screens do not exist.
+ * nothing the request carries. The one who may ask is the customer who came
+ * from a trial: signing up makes them a `REAL` tenant with that trial on their
+ * register row. A tenant with no trial, a demo slot included, is refused before
+ * the API is asked, because the owner's Approve would be. With no settings the
+ * screens do not exist.
  */
 export function createEssentialsRoutes(
   settings: ProvisioningSettings | undefined,
-  reader: KindReader,
+  reader: TrialReader,
   thirdPartyOff?: ThirdPartyOff
 ): RouteSet {
   if (settings === undefined) return NO_ROUTES;
   const pages: Record<string, PromotionPage> = {
     [ESSENTIALS_PATH]: async (scope) =>
-      (await readKind(reader, scope)) === 'DEMO'
+      (await hasTrial(reader, scope))
         ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
         : renderNotForThisTenant(),
     [ESSENTIALS_SENT_PATH]: async () => renderEssentialsSent(),
@@ -83,7 +100,7 @@ export function createEssentialsRoutes(
       const tenant = scope.tenantId;
       // Only the box is read. The consent's id and time are made here, never taken from the browser.
       if (form.get('consent') !== 'yes') throw new PromotionError('CONSENT_NOT_GIVEN');
-      if ((await readKind(reader, scope)) !== 'DEMO') throw new PromotionError('NOT_A_DEMO');
+      if (!(await hasTrial(reader, scope))) throw new PromotionError('NO_TRIAL');
       const consent = {
         id: randomUUID(),
         recorded_at: new Date().toISOString(),

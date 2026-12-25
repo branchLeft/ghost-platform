@@ -71,11 +71,45 @@ function parseGate(gate: unknown, where: string): { hash: Argon2idHash; hashId: 
   }
 }
 
+/** Receives one line per skipped entry. Never carries a host name, a slot's hash or the passphrase. */
+export type SlotsLog = (line: string) => void;
+
+type EntryVerdict =
+  | { readonly ok: true; readonly gated: GatedHost }
+  | { readonly ok: false; readonly reason: string };
+
 /**
- * Parses the whole file or refuses the whole file: one malformed entry must
- * not leave the other entries half-loaded beside it.
+ * Judges one entry on its own. The reasons are fixed labels: they never
+ * carry the entry's values, so a skip line cannot leak a name or a hash.
  */
-export function parseSlots(text: string): ReadonlyMap<string, GatedHost> {
+function readEntry(entry: unknown): EntryVerdict {
+  if (typeof entry !== 'object' || entry === null) return { ok: false, reason: 'not an object' };
+  const { host, slot, gate, ...rest } = entry as Record<string, unknown>;
+  if (Object.keys(rest).length > 0) return { ok: false, reason: 'unknown key' };
+  if (typeof host !== 'string' || !HOST_PATTERN.test(host)) {
+    return { ok: false, reason: 'bad host' };
+  }
+  let slotName: SlotName;
+  try {
+    slotName = validateSlotName(slot as string, 'slot');
+  } catch {
+    return { ok: false, reason: 'bad slot' };
+  }
+  try {
+    return { ok: true, gated: { host, slot: slotName, ...parseGate(gate, 'gate') } };
+  } catch {
+    return { ok: false, reason: 'bad gate' };
+  }
+}
+
+/**
+ * Parses the file. Not JSON, or no slots array, refuses the whole file (it
+ * throws). Otherwise each entry stands or falls alone: a malformed entry is
+ * skipped, and so is every entry whose host or slot another valid entry
+ * also names -- both of a duplicate pair are refused, never one of them.
+ * Each skip writes one line to `log`, with no name and no hash in it.
+ */
+export function parseSlots(text: string, log: SlotsLog = () => {}): ReadonlyMap<string, GatedHost> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -86,32 +120,22 @@ export function parseSlots(text: string): ReadonlyMap<string, GatedHost> {
   if (typeof root !== 'object' || root === null || !Array.isArray(root.slots)) {
     throw new SlotsFormatError('slots file must be an object with a "slots" array.');
   }
+  const verdicts = root.slots.map((entry: unknown) => readEntry(entry));
+  const hostCount = new Map<string, number>();
+  const slotCount = new Map<string, number>();
+  for (const verdict of verdicts) {
+    if (!verdict.ok) continue;
+    hostCount.set(verdict.gated.host, (hostCount.get(verdict.gated.host) ?? 0) + 1);
+    slotCount.set(verdict.gated.slot, (slotCount.get(verdict.gated.slot) ?? 0) + 1);
+  }
   const byHost = new Map<string, GatedHost>();
-  const seenSlots = new Set<string>();
-  root.slots.forEach((entry: unknown, index) => {
-    const where = `slots[${index}]`;
-    if (typeof entry !== 'object' || entry === null) {
-      throw new SlotsFormatError(`${where} must be an object.`);
-    }
-    const { host, slot, gate, ...rest } = entry as Record<string, unknown>;
-    if (Object.keys(rest).length > 0) {
-      throw new SlotsFormatError(`${where} has unknown keys: ${Object.keys(rest).join(', ')}.`);
-    }
-    if (typeof host !== 'string' || !HOST_PATTERN.test(host)) {
-      throw new SlotsFormatError(`${where}.host must be a lowercase hostname.`);
-    }
-    let slotName: SlotName;
-    try {
-      slotName = validateSlotName(slot as string, `${where}.slot`);
-    } catch (err) {
-      throw new SlotsFormatError((err as Error).message);
-    }
-    if (byHost.has(host)) throw new SlotsFormatError(`${where}.host "${host}" appears twice.`);
-    if (seenSlots.has(slotName)) {
-      throw new SlotsFormatError(`${where}.slot "${slotName}" appears twice.`);
-    }
-    seenSlots.add(slotName);
-    byHost.set(host, { host, slot: slotName, ...parseGate(gate, where) });
+  verdicts.forEach((verdict, index) => {
+    const skip = (reason: string): void => log(`slots entry ${index} skipped: ${reason}`);
+    if (!verdict.ok) return skip(verdict.reason);
+    const { gated } = verdict;
+    if ((hostCount.get(gated.host) ?? 0) > 1) return skip('host named twice');
+    if ((slotCount.get(gated.slot) ?? 0) > 1) return skip('slot named twice');
+    byHost.set(gated.host, gated);
   });
   return byHost;
 }
@@ -120,14 +144,24 @@ export function parseSlots(text: string): ReadonlyMap<string, GatedHost> {
  * The slots file, read afresh on every call: a recycled slot gets a new
  * passphrase and often a new host, and the previous visitor's hash must stop
  * working the moment the file changes. A parse is reused only while the
- * file's bytes are identical.
+ * file's bytes are identical. A file that does not exist names no host, so
+ * it yields an empty map; any other read failure throws.
  */
-export function createSlotsSource(path: string): () => Promise<ReadonlyMap<string, GatedHost>> {
+export function createSlotsSource(
+  path: string,
+  log: SlotsLog = () => {}
+): () => Promise<ReadonlyMap<string, GatedHost>> {
   let cached: { text: string; slots: ReadonlyMap<string, GatedHost> } | undefined;
   return async () => {
-    const text = await readFile(path, 'utf8');
+    let text: string;
+    try {
+      text = await readFile(path, 'utf8');
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 'ENOENT') return new Map<string, GatedHost>();
+      throw err;
+    }
     if (text.length > MAX_SLOTS_BYTES) throw new SlotsFormatError('slots file is too large.');
-    if (cached?.text !== text) cached = { text, slots: parseSlots(text) };
+    if (cached?.text !== text) cached = { text, slots: parseSlots(text, log) };
     return cached.slots;
   };
 }

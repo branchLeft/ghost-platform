@@ -9,7 +9,7 @@
   "main": "dist/index.js",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && cp -R src/pictures/shared/. dist/pictures/shared/",
     "start": "node dist/main.js",
     "test:unit": "vitest run",
     "coverage": "vitest run --coverage",
@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",
-    "drizzle-orm": "^0.45.3"
+    "drizzle-orm": "^0.45.3",
+    "sharp": "0.35.5"
   }
 }

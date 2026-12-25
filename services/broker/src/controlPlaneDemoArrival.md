@@ -16,6 +16,10 @@ the process on ops1 that runs it. For one arrival, in order:
    no mail dependency and no prospect mail path exists on main: the portal's SMTP
    mailer carries support tickets only. A real prospect's arrival therefore fails
    closed (the attempt ends `mail`) until a real path is passed in.
+   A real address is also refused (`not-accepted`) unless `acceptsProspect` is
+   given and returns true for it. Missing means nobody. The address is passed
+   trimmed and in lower case. Like the other refusals, this happens before the
+   owner's copy is sent.
 3. The owner's copy of the passphrase is sent (`copyPassphraseToOwner`) for every
    arrival. For a reserved test address the copy goes to the same sink as the
    arrival and never to the owner's mailbox: on a test run the owner gets no mail

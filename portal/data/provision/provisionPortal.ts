@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { sql } from 'drizzle-orm';
-import { bind, connect, enterRole, type Tx } from '../src/db.js';
+import { bind, connect, enterRole, type PortalRole, type Tx } from '../src/db.js';
 import {
   approval,
   demoRequest,
@@ -39,6 +39,7 @@ import {
 } from './migrations.js';
 import {
   addedGrantStatements,
+  asCreated,
   catchUpGrantStatements,
   createPrincipal,
   grantMemberships,
@@ -715,7 +716,8 @@ export async function verifyBoundary(
       read,
       config.provisioningApiLogin,
       config.provisioningApiPassword,
-      'provisioning API'
+      'provisioning API',
+      'portal_provisioning_api'
     );
   }
   // Nor as the documents reader login, which is also checked only when this run holds its
@@ -800,28 +802,32 @@ async function verifyProspectLogin(
 }
 
 /**
- * The boundary of a login that is a member of `portal_controller` alone: the controller's, and the
- * provisioning API's, which holds exactly the same reads under a name of its own.
+ * The boundary of a login that is a member of one read-only role: the controller's (`portal_controller`),
+ * and the provisioning API's (`portal_provisioning_api`), which holds exactly the same reads and no
+ * write. The API's login must not assume `portal_controller`, which holds the marks' insert.
  */
 async function verifyControllerLogin(
   config: ProvisionConfig,
   read: readonly string[],
   login: string,
   password: string,
-  who = 'controller'
+  who = 'controller',
+  assumes: 'portal_controller' | 'portal_provisioning_api' = 'portal_controller'
 ): Promise<void> {
   await withPool(
     urlFor(config, config.database, login),
     async (pool) => {
-      const asController = (tx: Tx): Promise<void> => enterRole(tx, 'portal_controller');
-      await expectOutcome(pool, `${who} login assumes portal_controller`, 'ok', asController);
-      for (const role of [
+      const asController = (tx: Tx): Promise<void> => enterRole(tx, assumes);
+      await expectOutcome(pool, `${who} login assumes ${assumes}`, 'ok', asController);
+      const refused: PortalRole[] = [
         'portal_tenant',
         'portal_owner',
         'portal_provisioner',
         'portal_prospect',
         'portal_documents_reader',
-      ] as const) {
+      ];
+      if (assumes === 'portal_provisioning_api') refused.push('portal_controller');
+      for (const role of refused) {
         await expectOutcome(pool, `${who} login assumes ${role}`, PERMISSION_DENIED, (tx) =>
           enterRole(tx, role)
         );
@@ -1175,6 +1181,7 @@ const PRINCIPALS: readonly Principal[] = [
   'provisionerRole',
   'prospectRole',
   'controllerRole',
+  'provisioningApiRole',
   'documentsReaderRole',
   'tenantLogin',
   'ownerLogin',
@@ -1353,7 +1360,7 @@ async function hbaCheck(client: pg.ClientBase, config: ProvisionConfig, names: N
     ['prospectLogin', 'prospectRole'],
     ['controllerLogin', 'controllerRole'],
     ['documentsReaderLogin', 'documentsReaderRole'],
-    ['provisioningApiLogin', 'controllerRole'],
+    ['provisioningApiLogin', 'provisioningApiRole'],
     // The migrator is a member of no role; it reaches itself alone.
     ['migratorLogin', undefined],
   ] as const) {
@@ -1436,7 +1443,7 @@ async function applyInPortal(
           const pending = migrations.slice(state.checkpoint.applied.length);
           await replayMigrations(client, pending, async (migration) => {
             for (const object of objects.filter((o) => o.since === migration.tag)) {
-              for (const statement of grantStatements(object, names, major)) {
+              for (const statement of grantStatements(asCreated(object), names, major)) {
                 await client.query(statement);
               }
             }
@@ -1710,6 +1717,8 @@ export async function provisionPortal(
     log('documents reader login not smoke-tested: this run holds no password for it');
   if (provisioningApiProbe === '')
     log('provisioning API login not smoke-tested: this run holds no password for it');
+  // The provisioning API's role holds its reads from 0032 on: before that migration there is nothing to check.
+  if (!tags.includes('0032_controller_fact')) provisioningApiProbe = '';
   await verifyBoundary(
     {
       ...config,

@@ -104,7 +104,7 @@ export const STATES_WITH_LEASE: readonly DemoState[] = [
 export const LEASE_DAYS = 7;
 
 /** What one self-service extension adds to the end of the term (owner ruling). */
-export const EXTENSION_DAYS = 14;
+export const EXTENSION_DAYS = 7;
 
 /** A hostname label: 20 characters of lower-case base32, 100 bits, inside the 63-character DNS limit. */
 export const LABEL_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';

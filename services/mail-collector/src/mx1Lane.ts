@@ -18,20 +18,17 @@ export const MX1_TX_RETURN_PATH_ENV = 'COLLECTOR_MX1_TX_RETURN_PATH';
 export const MX1_NL_RETURN_PATH_ENV = 'COLLECTOR_MX1_NL_RETURN_PATH';
 
 /**
- * The one place a mx1 message's lane is decided. Every newsletter, and all
- * demo mail (sign-in links included), rides the newsletter lane; only a
- * non-demo sign-in message rides the transactional one.
+ * The one place a mx1 message's lane is decided. The lane follows the kind of
+ * mail only: every newsletter rides the newsletter lane, and every other
+ * message, sign-in links included, rides the transactional one, demo or not.
+ * A trial's sign-in therefore never uses the newsletter lane's sending IP.
  */
-export function mx1Lane(mailClass: MailClass, demo: boolean): Mx1Lane {
-  return mailClass === 'bulk' || demo ? 'nl' : 'tx';
+export function mx1Lane(mailClass: MailClass): Mx1Lane {
+  return mailClass === 'bulk' ? 'nl' : 'tx';
 }
 
-export function laneReturnPath(
-  paths: Mx1LaneReturnPaths,
-  mailClass: MailClass,
-  demo: boolean
-): string {
-  return paths[mx1Lane(mailClass, demo)];
+export function laneReturnPath(paths: Mx1LaneReturnPaths, mailClass: MailClass): string {
+  return paths[mx1Lane(mailClass)];
 }
 
 // A bare addr-spec: no display name, no angle brackets, no list, no spaces; a

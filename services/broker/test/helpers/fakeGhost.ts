@@ -15,6 +15,16 @@ export interface FakeGhost {
   readonly members: string[];
   /** Staff added by invite or user creation: must stay empty for a reader. */
   readonly staffAdded: { email: string; role: string }[];
+  /** Posts, starting with Ghost's fixture "coming-soon" post. */
+  readonly posts: { id: string; slug: string }[];
+  /** Pages, starting with Ghost's fixture "about" page. */
+  readonly pages: {
+    id: string;
+    slug: string;
+    title: string;
+    lexical?: string;
+    updated_at: string;
+  }[];
   setupBody: Record<string, unknown> | undefined;
   /** Answer 503 to this many readiness polls before answering normally. */
   bootPolls: number;
@@ -72,6 +82,15 @@ export async function startFakeGhost(): Promise<FakeGhost> {
   const requests: FakeGhost['requests'] = [];
   const members: string[] = [];
   const staffAdded: FakeGhost['staffAdded'] = [];
+  const posts: FakeGhost['posts'] = [{ id: 'b'.repeat(24), slug: 'coming-soon' }];
+  const pages: FakeGhost['pages'] = [
+    {
+      id: 'c'.repeat(24),
+      slug: 'about',
+      title: 'About this site',
+      updated_at: '2026-01-01T00:00:00.000Z',
+    },
+  ];
   const settings = new Map<string, string | null>([['members_support_address', 'noreply']]);
   const overrides: FakeGhost['overrides'] = new Map();
   const readBackOverrides = new Map<string, string>();
@@ -167,6 +186,53 @@ export async function startFakeGhost(): Promise<FakeGhost> {
           return send(201, { members: [{ email: entry.email }] });
         }
       }
+      const slugFilter = /^slug:'(.*)'$/.exec(query.get('filter') ?? '')?.[1];
+      const postId = /^\/posts\/([0-9a-f]{24})\/$/.exec(path)?.[1];
+      const pageId = /^\/pages\/([0-9a-f]{24})\/$/.exec(path)?.[1];
+      const isContentRoute =
+        path === '/posts/' || path === '/pages/' || postId !== undefined || pageId !== undefined;
+      if (isContentRoute) {
+        if (!verifyToken(req.headers.authorization, key)) {
+          return send(401, { errors: [{ message: 'Invalid token' }] });
+        }
+      }
+      if (req.method === 'GET' && path === '/posts/') {
+        const found = posts.filter((p) => p.slug === slugFilter);
+        return send(200, { posts: found.map((p) => ({ id: p.id })) });
+      }
+      if (req.method === 'DELETE' && postId !== undefined) {
+        const at = posts.findIndex((p) => p.id === postId);
+        if (at === -1) return send(404, { errors: [{ message: 'Post not found' }] });
+        posts.splice(at, 1);
+        return send(204);
+      }
+      if (req.method === 'GET' && path === '/pages/') {
+        const found = pages.filter((p) => p.slug === slugFilter);
+        return send(200, {
+          pages: found.map((p) => ({ id: p.id, updated_at: p.updated_at })),
+        });
+      }
+      if (req.method === 'PUT' && pageId !== undefined) {
+        const page = pages.find((p) => p.id === pageId);
+        if (!page) return send(404, { errors: [{ message: 'Page not found' }] });
+        type Edit = { title: string; lexical: string; updated_at?: string };
+        const entry = (body.pages as Edit[])[0] as Edit;
+        // As Ghost does: an edit must say which version it edits.
+        if (entry.updated_at === undefined) {
+          return send(422, { errors: [{ message: 'updated_at is required' }] });
+        }
+        if (entry.updated_at !== page.updated_at) {
+          return send(409, {
+            errors: [{ message: 'Resource modified adversely by third party.' }],
+          });
+        }
+        page.title = entry.title;
+        page.lexical = entry.lexical;
+        page.updated_at = '2026-01-01T00:00:01.000Z';
+        return send(200, {
+          pages: [{ id: page.id, slug: page.slug, title: page.title, updated_at: page.updated_at }],
+        });
+      }
       if (req.method === 'POST' && (path === '/invites/' || path === '/users/')) {
         const entry = ((body.invites ?? body.users) as { email: string; role?: string }[])[0] as {
           email: string;
@@ -187,6 +253,8 @@ export async function startFakeGhost(): Promise<FakeGhost> {
     settings,
     members,
     staffAdded,
+    posts,
+    pages,
     overrides,
     readBackOverrides,
     get setupBody() {

@@ -5,6 +5,10 @@ Every gate below fails closed. A pull request that is simply not ours to merge
 should have merged and did not (a failed or missing check, a diff that is more
 than the FROM line, a timeout, an API refusal) is a Refused or an error: the PR
 stays open and the job fails.
+
+The checks gate reads every check on the head, not only the ones a ruleset
+requires. No person reads this pull request before it merges, so a red check
+that nobody made required must stop it just as a required one does.
 """
 
 import argparse
@@ -21,6 +25,9 @@ from release_watcher.pins import DIST_PREFIX, PINS_PATH, regenerate
 DOCKERFILE_PATH = "Dockerfile"
 LINE_SCOPE_CHECK = "Digest-only line scope"
 LINE_SCOPE_APP = "github-actions"
+# The App every workflow run reports through. Its check suite is the run: it
+# stays unfinished until the run's last job has ended.
+WORKFLOW_APP = "github-actions"
 PASSING = ("success", "neutral", "skipped")
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 # The one line a bump swaps is the ARG GHOST_BASE line, on both sides. A FROM on
@@ -112,36 +119,69 @@ def verify_digest_only(files, pin):
         raise Refused("a change of major version is never merged here")
 
 
-def assess_checks(required, runs):
-    """Return the names still pending; raise Refused on any failure."""
-    latest = {}
-    for run in runs:
-        latest[run.get("name")] = run
+def runs_to_judge(required, runs):
+    """Every check run on the head is judged, required or not.
+
+    The rulesets say which checks must be present. They do not say which
+    failures may be ignored: a red check nobody made required is still a red
+    check on the commit about to be merged with no person looking.
+    """
+    return list(runs)
+
+
+def assess_checks(required, runs, suites=()):
+    """Return what is still pending; raise Refused on any failure.
+
+    A required check that has not reported is pending. So is a workflow run
+    that has not finished, even when every job it has reported so far has
+    passed: its later jobs do not exist until the earlier ones end. A workflow
+    run that ended badly without reporting a job (a workflow file that would
+    not start) is a failure.
+    """
     failed, pending = [], []
-    for name in required:
-        run = latest.get(name)
-        if run is None or run.get("status") != "completed":
+    reported, unfinished_suites, failed_suites = set(), set(), set()
+    for run in runs_to_judge(required, runs):
+        name = run.get("name")
+        suite = (run.get("check_suite") or {}).get("id")
+        reported.add(name)
+        if run.get("status") != "completed":
             pending.append(name)
+            unfinished_suites.add(suite)
             continue
         conclusion = run.get("conclusion")
         allowed = ("success",) if name == LINE_SCOPE_CHECK else PASSING
         if conclusion not in allowed:
             failed.append(f"{name} ({conclusion})")
+            failed_suites.add(suite)
         elif name == LINE_SCOPE_CHECK and (run.get("app") or {}).get("slug") != LINE_SCOPE_APP:
             failed.append(f"{name} (not reported by {LINE_SCOPE_APP})")
+    pending.extend(name for name in required if name not in reported)
+    between_jobs = 0
+    for suite in suites:
+        # Only workflow runs: another App may register a suite on every push
+        # and never report a check in it, which is not a check to wait for.
+        if (suite.get("app") or {}).get("slug") != WORKFLOW_APP:
+            continue
+        if suite.get("status") != "completed":
+            # Named already when one of its jobs is the thing still running.
+            between_jobs += suite.get("id") not in unfinished_suites
+        elif suite.get("conclusion") not in PASSING and suite.get("id") not in failed_suites:
+            failed.append(f"a workflow run that reported no failed job ({suite.get('conclusion')})")
+    if between_jobs:
+        pending.append(f"{between_jobs} workflow run(s) not finished, with no job running yet")
     if failed:
-        raise Refused("required checks did not pass: " + ", ".join(failed))
+        raise Refused("checks did not pass: " + ", ".join(failed))
     return pending
 
 
 def wait_for_checks(github, sha, required, clock, sleep, timeout, interval):
     deadline = clock() + timeout
     while True:
-        pending = assess_checks(required, github.check_runs(sha))
+        pending = assess_checks(required, github.check_runs(sha), github.check_suites(sha))
         if not pending:
             return
         if clock() + interval > deadline:
-            raise Refused(f"timed out waiting for required checks: {', '.join(pending)}")
+            raise Refused(f"timed out waiting for checks: {', '.join(pending)}")
         print(f"waiting for: {', '.join(pending)}")
         sleep(interval)
 

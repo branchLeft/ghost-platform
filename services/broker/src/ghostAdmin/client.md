@@ -9,7 +9,9 @@ them").
 
 ### Why a staff token, not an integration key or a stored password
 
-Checked against the pinned Ghost (6.55.0) before building:
+Checked against Ghost's source before building. CI proves the client against
+the Ghost image the root `Dockerfile` ships (the live test in
+`test/live/ghostAdminClient.live.test.ts`):
 
 - **An integration key cannot change settings.** Ghost's admin API keeps an
   endpoint allowlist for integration tokens

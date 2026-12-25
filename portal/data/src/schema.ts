@@ -21,6 +21,7 @@ import { SUPPORT_ACCESS_STATES, SUPPORT_LANES, SUPPORT_REQUEST_STATUSES } from '
 import { ERASURE_STATUSES } from './tenantErasure.js';
 import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
+import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
 import {
   APP_HOST_PORT_MAX,
@@ -56,6 +57,7 @@ import {
   COLOUR_PATTERN,
   DESCRIPTION_MAX,
   IMPORT_SOURCE_MAX,
+  OUTLET_TYPE_OTHER_MAX,
   LOGO_HASH_PATTERN,
   NAME_MAX,
   SLUG_PATTERN,
@@ -113,8 +115,10 @@ export const tenantRegister = portal
       limitMonthlyMail: integer('limit_monthly_mail'),
       limitMemoryMb: integer('limit_memory_mb'),
       mailDomain: text('mail_domain'),
-      // The promotion this tenant came from (migration 0031); null for every other tenant.
+      // The promotion this tenant came from (migration 0032); null for every other tenant.
       promotionId: uuid('promotion_id'),
+      // The demo this tenant's sign-up came from (migration 0032); null when it had none.
+      demoId: uuid('demo_id').references(() => demoRequest.demoId),
       mailDkimSelector: text('mail_dkim_selector'),
       // Placement: the ring, and the host and slot the tenant runs in.
       ring: text('ring'),
@@ -133,6 +137,10 @@ export const tenantRegister = portal
       mailEnabled: boolean('mail_enabled').notNull().default(true),
       backupsEnabled: boolean('backups_enabled').notNull().default(true),
       mediaMode: text('media_mode').notNull().default('gateway'),
+      // The customer's own words for their site, from the sign-up (`siteWords.ts`): its
+      // title, and a tagline they may leave out. Null for a tenant made without them.
+      publicationName: text('publication_name'),
+      tagline: text('tagline'),
     },
     (table) => [
       check(
@@ -218,6 +226,14 @@ export const tenantRegister = portal
         'tenant_register_tenant_name_shape',
         sql`${table.tenantName} ~ ${sql.raw(`'${TENANT_NAME_PATTERN}'`)}`
       ),
+      check(
+        'tenant_register_publication_name_shape',
+        sql`char_length(${table.publicationName}) <= ${sql.raw(String(PUBLICATION_NAME_MAX))} AND ${table.publicationName} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_tagline_shape',
+        sql`char_length(${table.tagline}) <= ${sql.raw(String(TAGLINE_MAX))} AND ${table.tagline} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
+      ),
       pgPolicy('tenant_isolation', {
         as: 'permissive',
         for: 'all',
@@ -258,8 +274,7 @@ export const account = portal
       createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       // What ties a sign-up to the identity that made it: the SHA-256 of the sign-in
       // subject, lower-case hex, the same digest the `pending:` placeholder carries.
-      // Unique, so each identity holds one open sign-up even after a later job replaces
-      // the placeholder with the real organisation id. Null for an account no sign-up
+      // Unique, so each identity holds one open sign-up. Null for an account no sign-up
       // made, and null again once the tenant's erasure reaches key_destroyed.
       signupKey: text('signup_key'),
     },
@@ -1000,9 +1015,11 @@ export const demoSlotBinding = portal.table(
 );
 
 /**
- * The approvals of a demo's move. The portal service (the owner role) writes a
- * row when the owner approves, moves its state when it ends, and records consent
- * when a customer asks again. The controller reads it and nothing else.
+ * The approvals of a demo's move. The portal service (the owner role) writes a row
+ * when the owner approves and moves it from `live` to `ended` once; a fresh approval
+ * is a new row. Nothing else about a row ever changes and none is deleted (a trigger
+ * holds it). The controller and the lifecycle worker read it; the customer's login
+ * holds nothing on it.
  */
 export const moveApproval = portal
   .table(
@@ -1013,21 +1030,28 @@ export const moveApproval = portal
       tenantId: uuid('tenant_id')
         .notNull()
         .references(() => tenantRegister.tenantId),
-      demoName: text('demo_name').notNull(),
-      state: text('state').notNull(),
-      consentRecordedAt: timestamp('consent_recorded_at', { withTimezone: true }),
+      demoId: uuid('demo_id').notNull(),
+      consentId: uuid('consent_id').notNull(),
+      consentRecordedAt: timestamp('consent_recorded_at', { withTimezone: true }).notNull(),
+      consentWordingVersion: text('consent_wording_version').notNull(),
       approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+      expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
       signature: text('signature'),
-      recordedAt: timestamp('recorded_at', { withTimezone: true })
-        .notNull()
-        .default(sql`clock_timestamp()`),
+      state: text('state').notNull(),
     },
     (table) => [
       check('move_approval_state_known', sql`${table.state} IN ('live', 'ended')`),
-      check('move_approval_demo_name_shape', sql`length(${table.demoName}) BETWEEN 1 AND 100`),
       check(
-        'move_approval_approved_whole_seconds',
-        sql`${table.approvedAt} = date_trunc('second', ${table.approvedAt})`
+        'move_approval_whole_seconds',
+        sql`${table.approvedAt} = date_trunc('second', ${table.approvedAt}) AND ${table.expiresAt} = date_trunc('second', ${table.expiresAt}) AND ${table.consentRecordedAt} = date_trunc('second', ${table.consentRecordedAt})`
+      ),
+      check(
+        'move_approval_window',
+        sql`${table.expiresAt} > ${table.approvedAt} AND ${table.expiresAt} <= ${table.approvedAt} + interval '24 hours' AND ${table.consentRecordedAt} <= ${table.approvedAt}`
+      ),
+      check(
+        'move_approval_wording_version_shape',
+        sql`length(${table.consentWordingVersion}) BETWEEN 1 AND 64`
       ),
       check(
         'move_approval_signature_shape',
@@ -1060,11 +1084,11 @@ export const moveApproval = portal
   .enableRLS();
 
 /**
- * The controller's append-only marks for the lifecycle worker: a terminal mark
- * (promoted, or failed with a step and a reason word) against a live approval of
- * its request, and name facts (published or withdrawn) for a host name. Append-only
- * by grant: the controller inserts, the lifecycle worker reads, nothing updates or
- * deletes. The latest name fact wins.
+ * The controller's append-only marks: a failed mark (one per approval) or PROMOTED
+ * (one per request, and nothing after it), and name facts (published or withdrawn)
+ * for a host name. The controller inserts by column, the owner login and the
+ * lifecycle worker read by column, and no login updates or deletes: a trigger holds
+ * that for every role. The latest name fact wins.
  */
 export const controllerFact = portal.table(
   'controller_fact',
@@ -1091,15 +1115,18 @@ export const controllerFact = portal.table(
     ),
     check(
       'controller_fact_failed_shape',
-      sql`(${table.kind} = 'failed' AND ${table.step} ~ '^[a-z]{1,24}$' AND ${table.reason} ~ '^[a-z]{1,32}(-[a-z]{1,32})?$') OR (${table.kind} <> 'failed' AND ${table.step} IS NULL AND ${table.reason} IS NULL)`
+      sql`(${table.kind} = 'failed' AND ${table.step} ~ '^[a-z0-9][a-z0-9-]{0,63}$' AND ${table.reason} ~ '^[a-z0-9][a-z0-9-]{0,63}$') OR (${table.kind} <> 'failed' AND ${table.step} IS NULL AND ${table.reason} IS NULL)`
     ),
     check(
       'controller_fact_hostname_shape',
       sql`(${table.kind} IN ('name_published', 'name_withdrawn')) = (${table.hostname} IS NOT NULL) AND (${table.hostname} IS NULL OR ${table.hostname} ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')`
     ),
-    uniqueIndex('controller_fact_one_terminal')
-      .on(table.requestId)
+    uniqueIndex('controller_fact_one_final_per_approval')
+      .on(table.approvalId)
       .where(sql`${table.kind} IN ('promoted', 'failed')`),
+    uniqueIndex('controller_fact_one_promoted')
+      .on(table.requestId)
+      .where(sql`${table.kind} = 'promoted'`),
     index('controller_fact_hostname_recorded').on(table.hostname, table.recordedAt),
   ]
 );
@@ -1112,7 +1139,8 @@ export const portalProspect = pgRole('portal_prospect').existing();
 
 /**
  * What a signed-in prospect submitted at the front door: the answers, the
- * address the identity service verified and the exact wording shown, with the
+ * address the identity service verified and the exact wording shown (the
+ * consent wording only when the prospect ticked it), with the
  * database's own time. One row per verified address for all time, so a second
  * submission for an address is refused by the table whichever process sends
  * it. Append-only by grant: the front door's role may insert and, through a row
@@ -1137,8 +1165,11 @@ export const demoRequest = portal
       newToGhost: boolean('new_to_ghost').notNull(),
       importSource: text('import_source'),
       outletType: text('outlet_type').notNull(),
+      // The kind in the prospect's own words, when the outlet type is `other` and they gave one.
+      outletTypeOther: text('outlet_type_other'),
       logoHash: text('logo_hash'),
-      consentWording: text('consent_wording').notNull(),
+      // The wording the prospect ticked; null when they did not agree to be contacted.
+      consentWording: text('consent_wording'),
       explainerWording: text('explainer_wording').notNull(),
       submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
       // True while the request's demo has not FAILED: the lifecycle worker clears it
@@ -1176,6 +1207,10 @@ export const demoRequest = portal
       check(
         'demo_request_import_source_length',
         sql`${table.importSource} IS NULL OR char_length(${table.importSource}) BETWEEN 1 AND ${sql.raw(String(IMPORT_SOURCE_MAX))}`
+      ),
+      check(
+        'demo_request_outlet_type_other_length',
+        sql`${table.outletTypeOther} IS NULL OR char_length(${table.outletTypeOther}) BETWEEN 1 AND ${sql.raw(String(OUTLET_TYPE_OTHER_MAX))}`
       ),
       check(
         'demo_request_logo_hash_shape',
@@ -1307,6 +1342,58 @@ export const demoEndRequest = portal
     ]
   )
   .enableRLS();
+
+/**
+ * A stranger's request for an account: the address they typed, which nobody has
+ * proved is theirs, and their name. The front door may add a row and nothing
+ * else. A row is one waiting request, keyed on the address: asking again while it
+ * waits changes nothing. No role can read or delete a row until the program that
+ * makes the account is added, so nothing may be let in before that.
+ */
+export const accountRequest = portal.table(
+  'account_request',
+  {
+    address: text('address').primaryKey(),
+    givenName: text('given_name').notNull(),
+    familyName: text('family_name').notNull(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'account_request_address_shape',
+      sql`${table.address} = lower(${table.address}) AND char_length(${table.address}) <= ${sql.raw(String(ADDRESS_MAX))} AND ${table.address} ~ ${sql.raw(`'${ADDRESS_PATTERN}'`)}`
+    ),
+    check(
+      'account_request_given_name_length',
+      sql`char_length(${table.givenName}) BETWEEN 1 AND ${sql.raw(String(NAME_MAX))}`
+    ),
+    check(
+      'account_request_family_name_length',
+      sql`char_length(${table.familyName}) BETWEEN 1 AND ${sql.raw(String(NAME_MAX))}`
+    ),
+  ]
+);
+
+/**
+ * What is still owed to a customer who was never approved and asked to erase their records. Keyed
+ * on the sign-up's key (the hash of the identity), never on a name, an address or a trial. A row
+ * is taken away once both moments are set.
+ */
+export const erasureOwed = portal.table(
+  'erasure_owed',
+  {
+    signupKey: text('signup_key').primaryKey(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull(),
+    accountRemovedAt: timestamp('account_removed_at', { withTimezone: true }),
+    trialsErasedAt: timestamp('trials_erased_at', { withTimezone: true }),
+  },
+  (table) => [
+    check(
+      'erasure_owed_signup_key_shape',
+      sql`${table.signupKey} ~ ${sql.raw(`'^[0-9a-f]{64}$'`)}`
+    ),
+  ]
+);
 
 /** What a queue item is about; the content itself is never stored. */
 export const SUBJECT_KINDS = ['comment', 'post'] as const;

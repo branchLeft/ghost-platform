@@ -103,6 +103,8 @@ export interface StateRig {
   readonly upstream: FakeUpstream;
   readonly lines: string[];
   readonly port: number;
+  /** The admin interface's port on loopback. */
+  readonly adminPort: number;
   /** The refusal codes the process logged, in order. */
   refusals(): string[];
   mint(folder: string): Promise<Minted>;
@@ -113,6 +115,8 @@ export interface StateRig {
 
 export interface StateRigOptions {
   readonly env?: Record<string, string>;
+  /** No erasure job: the keys file holds the controller's key alone and the setting is on. */
+  readonly erasureCallerAbsent?: boolean;
   readonly behave?: Parameters<typeof startStateFakeUpstream>[0];
 }
 
@@ -141,13 +145,15 @@ export async function startStateRig(options: StateRigOptions = {}): Promise<Stat
     .subarray(-32)
     .toString('base64');
   const erasure = generateKeyPairSync('ed25519');
-  const keysText = JSON.stringify({
-    'provisioning-controller': raw,
-    'erasure-job': erasure.publicKey
-      .export({ format: 'der', type: 'spki' })
-      .subarray(-32)
-      .toString('base64'),
-  });
+  const erasureRaw = erasure.publicKey
+    .export({ format: 'der', type: 'spki' })
+    .subarray(-32)
+    .toString('base64');
+  const keysText = JSON.stringify(
+    options.erasureCallerAbsent === true
+      ? { 'provisioning-controller': raw }
+      : { 'provisioning-controller': raw, 'erasure-job': erasureRaw }
+  );
   const keysFile = await write('admin-keys.json', keysText);
   await write('admin-keys.json.sha256', createHash('sha256').update(keysText).digest('hex'));
   await mkdir(join(dir, 'store'));
@@ -169,6 +175,9 @@ export async function startStateRig(options: StateRigOptions = {}): Promise<Stat
     STORAGE_GATEWAY_ADMIN_KEYS_FILE: keysFile,
     STORAGE_GATEWAY_ADMIN_LISTEN_PORT: '0',
     STORAGE_GATEWAY_SHUTDOWN_GRACE_MS: '5000',
+    ...(options.erasureCallerAbsent === true
+      ? { STORAGE_GATEWAY_ADMIN_ERASURE_CALLER_ABSENT: 'true' }
+      : {}),
     ...options.env,
   };
   const config = loadConfig(env);
@@ -260,6 +269,7 @@ export async function startStateRig(options: StateRigOptions = {}): Promise<Stat
     upstream,
     lines,
     port,
+    adminPort,
     refusals: () =>
       lines
         .map((l) => JSON.parse(l) as { event: string; code?: string })

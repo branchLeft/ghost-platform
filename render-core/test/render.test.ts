@@ -265,13 +265,13 @@ describe('renderSettings() — codeInjection continuously reconciled', () => {
     }
   );
 
-  // The owner's wording, recorded verbatim on workspace issue 1762: "Powered by PublicPress.
-  // Published with Ghost." with hyperlinks on PublicPress and Ghost. Written out here, not read
+  // The owner's wording, recorded verbatim in the owner's ruling: "Published on PublicPress.
+  // Powered by Ghost." with hyperlinks on PublicPress and Ghost. Written out here, not read
   // back from the constant, so a change to the constant is a change to this test.
   const OWNER_CREDIT_SEGMENTS = [
-    { text: 'Powered by ' },
+    { text: 'Published on ' },
     { text: 'PublicPress', url: 'https://publicpress.co.uk/' },
-    { text: '. Published with ' },
+    { text: '. Powered by ' },
     { text: 'Ghost', url: 'https://ghost.org' },
     { text: '.' },
   ];
@@ -297,14 +297,14 @@ describe('renderSettings() — codeInjection continuously reconciled', () => {
       TEST_ZONES
     ).footerCredit;
     expect(segments.map((segment) => segment.text).join('')).toBe(
-      'Powered by PublicPress. Published with Ghost.'
+      'Published on PublicPress. Powered by Ghost.'
     );
     expect(segments.filter((segment) => segment.url !== undefined)).toEqual([
       { text: 'PublicPress', url: 'https://publicpress.co.uk/' },
       { text: 'Ghost', url: 'https://ghost.org' },
     ]);
     // The credit carries the one Ghost link, so keeping a theme's own Ghost line as well would
-    // print "Published with Ghost" twice.
+    // print "Powered by Ghost" twice.
     expect(segments.filter((segment) => segment.url === 'https://ghost.org')).toHaveLength(1);
   });
 

@@ -47,7 +47,7 @@ import {
   isIssuedProof,
   type DomainProof,
 } from '../domainCheck.js';
-import { UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
+import { FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
 import {
   InvalidQueueItemError,
   deriveQueueItem,
@@ -83,7 +83,7 @@ import { parseTenantId } from '../tenantId.js';
 import { parseChangedBy } from '../tenantSettings.js';
 import { assertBindingIntact } from './binding.js';
 import { parseTenantKind, type TenantKind } from '../tenantKind.js';
-import { isNoSignInOrganisation } from './noSignIn.js';
+import { pendingOrganisationFor } from '../signup.js';
 import { bindTenant, type TenantScope } from './scope.js';
 import { FederationNotAvailableError } from './federation.js';
 
@@ -180,6 +180,19 @@ export class TenantDb {
   }
 
   /**
+   * The trial the bound tenant came from, or null when it came from none: what an approval of its
+   * promotion would promote. The database links it at sign-up; a demo slot is nobody's, so null.
+   */
+  async ownTrial(scope: TenantScope): Promise<string | null> {
+    const rows = await this.run(scope, (tx) =>
+      tx.select({ kind: tenantRegister.kind, demoId: tenantRegister.demoId }).from(tenantRegister)
+    );
+    const row = rows[0];
+    if (row === undefined) throw new TenantNotRegisteredError();
+    return parseTenantKind(row.kind) === 'REAL' ? row.demoId : null;
+  }
+
+  /**
    * The bound tenant's own latest health and version reading, or null when
    * none has been recorded. Row-level isolation limits the read to the bound
    * tenant.
@@ -233,17 +246,26 @@ export class TenantDb {
    * Records the bound tenant's own request to erase its whole site: its own
    * row, with the database's clock and no text. A tenant has one such row for
    * all time, so a second request records nothing and returns false. The row
-   * opens nothing and destroys nothing; it is a request the owner acts on.
+   * opens nothing and destroys nothing; it is a request that is acted on later.
+   * A sign-up that lapsed in the same moment has no register row left to ask
+   * for: `TenantNotRegisteredError`, and nothing is recorded.
    */
   async requestOwnErasure(scope: TenantScope): Promise<boolean> {
-    const inserted = await this.run(scope, (tx) =>
-      tx
-        .insert(tenantErasureRequest)
-        .values({ tenantId: scope.tenantId })
-        .onConflictDoNothing()
-        .returning({ tenantId: tenantErasureRequest.tenantId })
-    );
-    return inserted.length > 0;
+    try {
+      const inserted = await this.run(scope, (tx) =>
+        tx
+          .insert(tenantErasureRequest)
+          .values({ tenantId: scope.tenantId })
+          .onConflictDoNothing()
+          .returning({ tenantId: tenantErasureRequest.tenantId })
+      );
+      return inserted.length > 0;
+    } catch (error) {
+      if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {
+        throw new TenantNotRegisteredError();
+      }
+      throw error;
+    }
   }
 
   /**
@@ -744,12 +766,29 @@ export class TenantDb {
    *
    * It is also what the tenant portal asks to admit a sign-in, so the answer is
    * read from the register each time: null means no tenant may sign in as this
-   * organisation, whether it has no row, or its row carries the mark of a row no
-   * sign-in can reach (`NO_SIGN_IN_ORG_PREFIX`). A database failure rejects; it
-   * is never read as an admission.
+   * organisation, whether it has no row, or its row carries a mark in place of an
+   * organisation: the one no sign-in can reach (`NO_SIGN_IN_ORG_PREFIX`), or a
+   * sign-up's own, which only `scopeForSignup` may look up. A database failure
+   * rejects; it is never read as an admission.
    */
   async scopeForOrganisation(zitadelOrgId: string): Promise<TenantScope | null> {
-    if (isNoSignInOrganisation(zitadelOrgId)) return null;
+    // Every mark holds a colon and no identity-provider organisation id does.
+    if (zitadelOrgId.includes(':')) return null;
+    return this.scopeOfRowNaming(zitadelOrgId);
+  }
+
+  /**
+   * Turns the signed-in person into the tenant they signed up, found by the mark
+   * their own sign-up left on the register row (`pendingOrganisationFor`). It is
+   * there from the sign-up on, whether or not the owner has approved; null once the
+   * sign-up has lapsed or the tenant has been erased, and for anyone who never
+   * signed up. A database failure rejects, as above.
+   */
+  async scopeForSignup(verifiedSubject: string): Promise<TenantScope | null> {
+    return this.scopeOfRowNaming(pendingOrganisationFor(verifiedSubject));
+  }
+
+  private async scopeOfRowNaming(zitadelOrgId: string): Promise<TenantScope | null> {
     const rows = await this.db.transaction(async (tx) => {
       await enterRole(tx, 'portal_tenant');
       await bind(tx, 'portal.organisation_id', zitadelOrgId);

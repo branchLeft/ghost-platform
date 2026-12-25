@@ -1,9 +1,15 @@
 import { request as httpRequest, createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { DemoRequestInput } from 'ghost-platform-portal-data/prospect';
+import type {
+  DemoRequestInput,
+  NewAccountRequest,
+  SiteWordsInput,
+} from 'ghost-platform-portal-data/prospect';
 import * as app from '../src/frontdoor/app.js';
 import { createFrontDoor, type FrontDoorOptions } from '../src/frontdoor/app.js';
+import { PORTAL_CONTENT_SECURITY_POLICY } from '../src/contentSecurityPolicy.js';
+import { STYLESHEET } from '../src/shell/html.js';
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 type AppModule = typeof app;
@@ -11,7 +17,7 @@ type AppModule = typeof app;
 const SOURCE = 'frontdoor/app.ts';
 const ORIGIN_CHECK = "if (method === 'POST' && request.headers.origin !== options.publicOrigin) {";
 const SIGNED_IN = { subject: 'subject-prospect', address: 'prospect@example.test' };
-const FORM = 'publicationName=PUBLICATION_NAME&outletType=outlet-type&newToGhost=yes';
+const FORM = `go=send&publicationName=PUBLICATION_NAME&description=${'D'.repeat(100)}&outletType=local-news&newToGhost=yes`;
 
 interface Reply {
   readonly status: number;
@@ -22,7 +28,8 @@ let server: Server;
 let origin: string;
 let submitted: DemoRequestInput[];
 let ended: string[];
-let signedUp: { subject: string; name: string }[];
+let signedUp: { subject: string; name: string; site: SiteWordsInput }[];
+let accounts: (NewAccountRequest | undefined)[];
 let session: () => Promise<typeof SIGNED_IN | undefined>;
 let handler: (
   req: import('node:http').IncomingMessage,
@@ -46,15 +53,23 @@ function options(
         ended.push(address);
         return Promise.resolve({ demoId: 'demo-id' });
       },
-      signUp: (subject, name) => {
-        signedUp.push({ subject, name });
+      signUp: (subject, name, site) => {
+        signedUp.push({ subject, name, site });
         return Promise.resolve('created');
       },
+      requestAccount: (row) => {
+        accounts.push(row);
+        return Promise.resolve();
+      },
     },
+    acceptsAccount: (address) => address === 'listed@example.test',
+    wait: () => Promise.resolve(),
     choices: {
       themes: [],
       fonts: [],
-      outletTypes: [{ slug: 'outlet-type', label: 'OUTLET_TYPE_LABEL' }],
+      outletTypes: [{ slug: 'local-news', label: 'OUTLET_TYPE_LABEL' }],
+      platforms: [],
+      logos: true,
     },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
     ...overrides,
@@ -81,6 +96,25 @@ function send(
   });
 }
 
+/** One GET or POST on the real server, returning the response headers. */
+function sendHeaders(method: string, path: string): Promise<Record<string, string | undefined>> {
+  return new Promise((resolve, reject) => {
+    const port = Number(new URL(origin).port);
+    const req = httpRequest({ host: '127.0.0.1', port, method, path }, (res) => {
+      res.resume();
+      res.on('end', () => {
+        const out: Record<string, string | undefined> = {};
+        for (const [name, value] of Object.entries(res.headers)) {
+          out[name] = Array.isArray(value) ? value.join(', ') : value;
+        }
+        resolve(out);
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 const postForm = (headers: Record<string, string> = {}, body = FORM) =>
   send(
     'POST',
@@ -93,6 +127,7 @@ beforeAll(async () => {
   submitted = [];
   ended = [];
   signedUp = [];
+  accounts = [];
   session = () => Promise.resolve(SIGNED_IN);
   handler = (req, res) => {
     throw new Error(`not started: ${String(req.url)} ${String(res.statusCode)}`);
@@ -188,14 +223,21 @@ describe('the sign-up route through the server', () => {
     expect(signedUp).toEqual([]);
   });
 
-  it('passes the session subject and the name, and nothing else a visitor sends', async () => {
+  it('passes the session subject, the name and the words, and nothing else a visitor sends', async () => {
     signedUp = [];
     const hostile =
-      'name=nice-name&subject=another-subject&host=app-t1&slot=3&tier=ESSENTIAL&ring=entry' +
+      'name=nice-name&publicationName=Caf%C3%A9+PLACEHOLDER&tagline=100%25+%26+more' +
+      '&subject=another-subject&host=app-t1&slot=3&tier=ESSENTIAL&ring=entry' +
       '&organisation=org-a&zitadelOrgId=org-a&tenantId=81000000-0000-4000-8000-000000000001&kind=DEMO';
     const reply = await postSignup({ origin }, hostile);
     expect(reply.status).toBe(200);
-    expect(signedUp).toEqual([{ subject: SIGNED_IN.subject, name: 'nice-name' }]);
+    expect(signedUp).toEqual([
+      {
+        subject: SIGNED_IN.subject,
+        name: 'nice-name',
+        site: { publicationName: 'Café PLACEHOLDER', tagline: '100% & more' },
+      },
+    ]);
   });
 
   it('answers 401 and records nothing when nobody is signed in', async () => {
@@ -272,6 +314,122 @@ describe('the health path', () => {
     session = () => Promise.resolve(undefined);
     try {
       expect((await send('GET', '/')).status).toBe(401);
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+});
+
+describe('the stylesheet path', () => {
+  it('answers a signed-out caller 200 with the shared stylesheet as text/css, and never reads the session', async () => {
+    let reads = 0;
+    session = () => {
+      reads += 1;
+      return Promise.resolve(undefined);
+    };
+    try {
+      const reply = await send('GET', '/shell.css');
+      expect(reply.status).toBe(200);
+      expect(reply.body).toBe(STYLESHEET);
+      expect(reads).toBe(0);
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+
+  it('answers a head with the same status and type, and no body', async () => {
+    const reply = await send('HEAD', '/shell.css');
+    expect(reply.status).toBe(200);
+    expect(reply.body).toBe('');
+  });
+
+  it('serves the same security headers as the other front door pages', async () => {
+    const headers = await sendHeaders('GET', '/shell.css');
+    expect(headers['content-type']).toBe('text/css; charset=utf-8');
+    expect(headers['content-security-policy']).toBe(PORTAL_CONTENT_SECURITY_POLICY);
+    expect(headers['x-content-type-options']).toBe('nosniff');
+    expect(headers['referrer-policy']).toBe('same-origin');
+    expect(headers['cache-control']).toBe('no-store');
+  });
+
+  it('answers 405 to a post, with or without an origin, and never reads the session', async () => {
+    let reads = 0;
+    session = () => {
+      reads += 1;
+      return Promise.resolve(SIGNED_IN);
+    };
+    try {
+      expect((await send('POST', '/shell.css', { origin })).status).toBe(405);
+      expect((await send('POST', '/shell.css')).status).toBe(405);
+      expect(reads).toBe(0);
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+});
+
+describe('the sign-out button on a front door page', () => {
+  it('carries the approved label', async () => {
+    session = () => Promise.resolve(undefined);
+    try {
+      const reply = await send('GET', '/signup');
+      expect(reply.body).toContain('<form method="post" action="/logout">');
+      expect(reply.body).toContain('<button type="submit">Log out</button>');
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+});
+
+describe('asking for an account', () => {
+  const ask = (address: string, headers: Record<string, string> = { origin }) =>
+    send(
+      'POST',
+      '/account',
+      { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+      new URLSearchParams({ address, given_name: 'GIVEN', family_name: 'FAMILY' }).toString()
+    );
+
+  it('serves the form and takes a request from someone signed out, and reads no session', async () => {
+    session = () => Promise.reject(new Error('the session was read'));
+    accounts = [];
+    try {
+      const form = await send('GET', '/account');
+      expect(form.status).toBe(200);
+      expect(form.body).toContain('action="/account"');
+      expect((await ask('listed@example.test')).status).toBe(200);
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+    expect(accounts).toEqual([
+      { address: 'listed@example.test', givenName: 'GIVEN', familyName: 'FAMILY' },
+    ]);
+  });
+
+  it('answers an address off the list with the same page, and stores nothing', async () => {
+    const taken = await ask('listed@example.test');
+    accounts = [];
+    expect(await ask('stranger@example.test')).toEqual(taken);
+    expect(accounts).toEqual([undefined]);
+  });
+
+  it('refuses a request from another origin, and one too large to be an account request', async () => {
+    accounts = [];
+    const elsewhere = await ask('listed@example.test', { origin: 'https://evil.example' });
+    expect(elsewhere.status).toBe(403);
+    expect((await ask(`${'a'.repeat(9000)}@example.test`)).status).toBe(413);
+    expect(accounts).toEqual([]);
+  });
+
+  it('is offered, beside signing in, on the pages that need a sign-in', async () => {
+    session = () => Promise.resolve(undefined);
+    try {
+      for (const path of ['/', '/signup']) {
+        const reply = await send('GET', path);
+        expect(reply.status).toBe(401);
+        expect(reply.body).toContain('<a href="/login">');
+        expect(reply.body).toContain('<a href="/account">');
+      }
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
     }

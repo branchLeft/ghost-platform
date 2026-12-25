@@ -11,5 +11,9 @@ create anything beside it. `test_state_dirs.py` models the same ownership and
 its root-only `RealUidTests` case runs here too, as root, dropping to the
 broker's uid to try the rename.
 
+That test also reads the broker's systemd unit, so the container gets two
+read-only mounts: `demo-host/provision` and the unit file, each at its place in
+the checkout. If the test fails, its output is printed.
+
 Runs inside a throwaway container, never against the host or the runner,
 because it creates system users and writes to a real filesystem path.

@@ -27,6 +27,8 @@ export function fakeWorld() {
     tables: undefined,
     posts: new Map(),
     members: new Set(),
+    uploads: new Set(),
+    integrations: new Set(),
     cookies: new Set(),
     events: [],
     cookieSeq: 0,
@@ -63,6 +65,18 @@ export function fakeOps(images, { world = fakeWorld(), everythingRenders = false
         if (faultsAt('old-reads-data')) throw new Error('the post list answered 500');
         return [...world.posts.keys()].map((slug) => ({ slug }));
       },
+      async uploadPicture(picture) {
+        if (!world.cookies.has(cookie)) throw new Error('not signed in');
+        if (faultsAt('upload-picture')) throw new Error('picture upload answered 500');
+        const url = `/content/images/${picture.filename}`;
+        world.uploads.add(url);
+        return url;
+      },
+      async createIntegration(integration) {
+        if (faultsAt('integration-create')) throw new Error('integration creation answered 500');
+        world.integrations.add(integration.name);
+        return `id:${integration.name}`;
+      },
       async me() {
         return world.cookies.has(cookie) ? 200 : 403;
       },
@@ -77,6 +91,7 @@ export function fakeOps(images, { world = fakeWorld(), everythingRenders = false
       },
       admin,
       async page(path) {
+        if (world.uploads.has(path)) return { status: 200, text: '' };
         const slug = path.replaceAll('/', '');
         if (world.posts.has(slug)) return { status: 200, text: world.posts.get(slug) };
         return everythingRenders ? { status: 200, text: '' } : { status: 404, text: '' };

@@ -28,6 +28,7 @@ import { ServiceConfigError, type ServiceConfig } from './config.js';
 import {
   isServed,
   TenantSourceError,
+  type RegisterRow,
   type RegisterSnapshot,
   type TenantSource,
 } from './tenantSource.js';
@@ -137,11 +138,12 @@ export function createService(options: ServiceOptions): Service {
             isServed(snapshot.rowOf(tenantId), self.hasDeparture(tenantId))
           );
         };
-  const servedIds = (): string[] => {
+  const servedRows = (): RegisterRow[] => {
     const snapshot = scope.getStore();
     if (snapshot === undefined || admits === undefined) return [];
-    return snapshot.rows.filter((row) => admits(row.tenantId)).map((row) => row.tenantId);
+    return snapshot.rows.filter((row) => admits(row.tenantId));
   };
+  const servedIds = (): string[] => servedRows().map((row) => row.tenantId);
 
   let registerStamp = '';
   const refreshRegister = (store: ProvisioningStore): void => {
@@ -290,7 +292,7 @@ export function createService(options: ServiceOptions): Service {
       return;
     }
     scope.run(snapshot, () => {
-      for (const id of servedIds()) store.seedKnownTenant(id);
+      for (const row of servedRows()) store.seedKnownTenant(row.tenantId, row.demoId);
       contract(request, response);
     });
   };

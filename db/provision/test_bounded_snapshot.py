@@ -366,6 +366,14 @@ class SetupFailureTests(_Fixture):
 
 
 class PureFunctionTests(unittest.TestCase):
+    def test_a_database_lookup_carries_the_name_as_hex_and_compares_bytes(self) -> None:
+        sql = bs.database_lookup_sql("ghost_a'; DROP")
+        self.assertEqual(
+            sql,
+            "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA "
+            "WHERE BINARY SCHEMA_NAME = X'67686f73745f61273b2044524f50';\n",
+        )
+
     def test_identifiers_are_quoted(self) -> None:
         self.assertEqual(bs.lock_tables_sql([("a`b", "c")]), "LOCK TABLES `a``b`.`c` READ;")
 

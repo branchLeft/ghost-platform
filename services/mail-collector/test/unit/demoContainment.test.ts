@@ -61,6 +61,7 @@ describe('the demo containment verdict', () => {
       {
         ok: true,
         from: 'slot-one@demo.example',
+        tookPlace: true,
       }
     );
   });
@@ -71,7 +72,7 @@ describe('the demo containment verdict', () => {
       emailId: null,
       to: 'prospect@example.com',
     });
-    expect(verdict).toEqual({ ok: true, from: 'slot-one@demo.example' });
+    expect(verdict).toEqual({ ok: true, from: 'slot-one@demo.example', tookPlace: true });
   });
 
   it.each([
