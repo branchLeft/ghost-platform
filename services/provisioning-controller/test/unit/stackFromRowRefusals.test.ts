@@ -106,7 +106,8 @@ describe('stackFromRow names what it cannot build, and builds nothing', () => {
     expect(refusalsOf(noMode, FACTS)).toEqual([
       { field: 'mediaMode', reason: 'the register row holds no media mode' },
     ]);
-    expect(refusalsOf({ ...ROW, mediaMode: 'local' }, FACTS)).toEqual([
+    const unbuiltMode = 'local' as unknown as RegisterEntry['mediaMode'];
+    expect(refusalsOf({ ...ROW, mediaMode: unbuiltMode }, FACTS)).toEqual([
       { field: 'mediaMode', reason: 'media mode "local" is not built yet (s3 and gateway are)' },
     ]);
   });
