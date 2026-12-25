@@ -246,11 +246,11 @@ until docker exec "$SOURCE_DB" mysqladmin ping -h 127.0.0.1 -uroot -p"$DB_ROOT_P
     sleep 1
 done
 docker exec "$SOURCE_DB" mysql -h 127.0.0.1 -uroot -p"$DB_ROOT_PW" -e \
-    "CREATE USER 'backup_drill'@'%' IDENTIFIED BY '$DUMP_PW' REQUIRE SSL; GRANT SELECT, RELOAD, PROCESS, REPLICATION CLIENT, SHOW VIEW, TRIGGER ON *.* TO 'backup_drill'@'%';" \
+    "CREATE USER 'backup_drill'@'%' IDENTIFIED BY '$DUMP_PW' REQUIRE SSL; GRANT SELECT, PROCESS, LOCK TABLES, REPLICATION CLIENT, SHOW VIEW, EVENT, TRIGGER, BACKUP_ADMIN ON *.* TO 'backup_drill'@'%';" \
     || { echo "FAILED: backup_drill CREATE USER / GRANT on the source database" >&2; diagnose "$SOURCE_DB"; exit 1; }
 docker cp "$SOURCE_DB:/var/lib/mysql/ca.pem" "$WORK/certs/db-ca.pem" >/dev/null
 chmod 0644 "$WORK/certs/db-ca.pem"
-pass "source MySQL ready; backup_drill has SELECT, RELOAD, PROCESS, REPLICATION CLIENT, SHOW VIEW, TRIGGER, TLS required"
+pass "source MySQL ready; backup_drill has the backup@localhost set (SELECT, PROCESS, LOCK TABLES, REPLICATION CLIENT, SHOW VIEW, EVENT, TRIGGER, BACKUP_ADMIN), TLS required"
 
 note "A synthetic tenant: a real Ghost, a real owner, a titled site, a named post and a member"
 docker run --init -d --name "$SOURCE_GHOST" --network "$NET" -p "127.0.0.1:${SOURCE_GHOST_PORT}:2368" \

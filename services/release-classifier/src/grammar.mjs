@@ -5,6 +5,7 @@
 
 import { parse } from 'acorn';
 import {
+  CALL_SITE_MODULES,
   HANDLES,
   KNOWN_MODULES,
   METHODS,
@@ -179,7 +180,19 @@ class Checker {
   // imports are removed before this walk, so they never arrive here.
   importDeclaration(node) {
     const mod = node.source.value;
-    if (!Object.hasOwn(KNOWN_MODULES, mod)) throw new Reject(`import:${mod}`);
+    if (!Object.hasOwn(KNOWN_MODULES, mod)) {
+      // A call-site module binds only named imports, each as a helper; classify.mjs judges
+      // each name by the calls up reaches. Any other unknown module is refused.
+      if (!Object.hasOwn(CALL_SITE_MODULES, mod) || node.specifiers.length === 0) {
+        throw new Reject(`import:${mod}`);
+      }
+      for (const s of node.specifiers) {
+        if (s.type !== 'ImportSpecifier') throw new Reject(`import:${mod}`);
+        const key = s.imported.type === 'Identifier' ? s.imported.name : s.imported.value;
+        this.declare(s.local.name, { kind: 'helper', imported: key });
+      }
+      return;
+    }
     for (const s of node.specifiers) {
       if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') {
         this.declare(s.local.name, { kind: 'module' });

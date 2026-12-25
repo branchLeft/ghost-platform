@@ -6,6 +6,7 @@
 
 import { compileFunction } from 'node:vm';
 import { checkGrammar, FLAG_KEY, parseModule } from './grammar.mjs';
+import { CALL_SITE_MODULES } from './allowlist.mjs';
 import { stripTypes, UNSUPPORTED } from './typescript.mjs';
 
 export { KNOWN_CALLS } from './allowlist.mjs';
@@ -169,12 +170,14 @@ const MAX_SOURCE = 1_000_000;
 const DESTRUCTIVE_WORD = /^(?:drop|delete|del|remove|truncate|discard|wipe|purge|recreate)\w*$/i;
 
 // Visits every node of the tree, parent before child.
-function walk(node, visit) {
-  visit(node);
+// `dead` nodes are visited with inDead set, and so is everything under them.
+function walk(node, visit, dead = new Set(), inDead = false) {
+  const isDead = inDead || dead.has(node);
+  visit(node, isDead);
   for (const value of Object.values(node)) {
     for (const child of Array.isArray(value) ? value : [value]) {
       if (child !== null && typeof child === 'object' && typeof child.type === 'string') {
-        walk(child, visit);
+        walk(child, visit, dead, isDead);
       }
     }
   }
@@ -269,6 +272,171 @@ function helperAliases(program) {
   return aliases;
 }
 
+const isModuleExports = (n) =>
+  n?.type === 'MemberExpression' &&
+  !n.computed &&
+  isNamed(n.object, 'module') &&
+  isNamed(n.property, 'exports');
+// `exports.down` or `module.exports.down` as an assignment target.
+const isExportsDown = (l) =>
+  l?.type === 'MemberExpression' &&
+  !l.computed &&
+  isNamed(l.property, 'down') &&
+  (isNamed(l.object, 'exports') || isModuleExports(l.object));
+
+// A name as a call argument or export value: the identifier, or a function of that name.
+const namedAs = (n, name) =>
+  isNamed(n, name) ||
+  ((n?.type === 'FunctionExpression' || n?.type === 'FunctionDeclaration') && isNamed(n.id, name));
+const isUndoValue = (n) =>
+  n?.type === 'Identifier' ||
+  n?.type === 'FunctionExpression' ||
+  n?.type === 'ArrowFunctionExpression';
+
+// The undo of a module's export value, added to `undo`. The property key that spells it is
+// added to `keep`, which the mention check does not read. Only these forms are an undo:
+//   module.exports = { up, down }         a `down` property holding a plain value
+//   module.exports = build(up, down)      a `down` argument after an `up` argument
+//   module.exports = build({ up, down })  the same, inside an object argument
+// Anything else is read.
+function undoOfExport(value, undo, keep) {
+  if (value?.type === 'ObjectExpression') {
+    for (const p of value.properties) {
+      if (p.type === 'Property' && !p.computed && keyOf(p) === 'down' && isUndoValue(p.value)) {
+        undo.add(p.value);
+        keep.add(p.key);
+      }
+    }
+  } else if (value?.type === 'CallExpression') {
+    const args = value.arguments;
+    const upAt = args.findIndex((a) => namedAs(a, 'up'));
+    args.forEach((a, i) => {
+      if (a.type === 'ObjectExpression') undoOfExport(a, undo, keep);
+      else if (upAt >= 0 && i > upAt && namedAs(a, 'down')) undo.add(a);
+    });
+  }
+}
+
+// Whether `down` is spelled anywhere outside the undo and `keep`: as an identifier, or as a
+// string. Then the undo cannot be told apart from code that uses it, so nothing is undone.
+function spellsDown(node, undo, keep) {
+  if (undo.has(node) || keep.has(node)) return false;
+  if (node.type === 'Identifier' && node.name === 'down') return true;
+  if (node.type === 'Literal' && node.value === 'down') return true;
+  for (const value of Object.values(node)) {
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (
+        child !== null &&
+        typeof child === 'object' &&
+        typeof child.type === 'string' &&
+        spellsDown(child, undo, keep)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Identifiers that code reads: not a non-computed member name, nor a property key that is
+// not a shorthand. A dead node is not read unless `force` names it as the root to read.
+function liveNames(node, dead, out, force = false) {
+  if (!force && dead.has(node)) return;
+  if (node.type === 'Identifier') {
+    out.add(node.name);
+    return;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (node.type === 'MemberExpression' && !node.computed && key === 'property') continue;
+    if (node.type === 'Property' && !node.computed && key === 'key' && node.key !== node.value) {
+      continue;
+    }
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (child !== null && typeof child === 'object' && typeof child.type === 'string') {
+        liveNames(child, dead, out);
+      }
+    }
+  }
+}
+
+// The top-level functions that the names reach, each one's names read in turn. A function
+// is reached once; `dead` holds nodes that are never read as a root's children.
+function reached(seeds, bindings, dead) {
+  const names = new Set(seeds);
+  const queue = [...seeds];
+  const nodes = new Set();
+  while (queue.length > 0) {
+    for (const node of bindings.get(queue.pop()) ?? []) {
+      if (nodes.has(node)) continue;
+      nodes.add(node);
+      const found = new Set();
+      liveNames(node, dead, found, true);
+      for (const f of found) {
+        if (!names.has(f)) {
+          names.add(f);
+          queue.push(f);
+        }
+      }
+    }
+  }
+  return nodes;
+}
+
+// The nodes not read as live code, and only these: the undo, and each top-level non-exported
+// function that the undo names and no other code names. A removal under any other node is
+// read. An undo that `down` is spelled outside of is not an undo: nothing is skipped.
+function deadRoots(program) {
+  const undo = new Set();
+  const keep = new Set();
+  const bindings = new Map();
+  const bind = (name, node) => bindings.set(name, [...(bindings.get(name) ?? []), node]);
+  for (const s of program.body) {
+    if (s.type === 'ExportDefaultDeclaration') {
+      undoOfExport(s.declaration, undo, keep);
+      continue;
+    }
+    // An exported declaration is read: the module exports it, so it is live.
+    if (s.type === 'ExportNamedDeclaration') continue;
+    // A binding's own name is a declaration, not a use: `keep` holds it for the mention check.
+    if (s.type === 'FunctionDeclaration' && s.id) {
+      bind(s.id.name, s);
+      keep.add(s.id);
+    } else if (s.type === 'VariableDeclaration') {
+      for (const d of s.declarations) {
+        if (d.id.type === 'Identifier' && isFunction(d.init)) {
+          bind(d.id.name, d);
+          keep.add(d.id);
+        }
+      }
+    }
+    if (
+      s.type === 'ExpressionStatement' &&
+      s.expression.type === 'AssignmentExpression' &&
+      s.expression.operator === '='
+    ) {
+      const { left, right } = s.expression;
+      if (isExportsDown(left) && isUndoValue(right)) {
+        undo.add(right);
+        keep.add(left.property);
+      } else if (isModuleExports(left)) {
+        undoOfExport(right, undo, keep);
+      }
+    }
+  }
+  if (undo.size === 0 || spellsDown(program, undo, keep)) return new Set();
+  const bodies = new Set([...bindings.values()].flat());
+  const live = new Set([...undo, ...bodies]);
+  const liveRefs = new Set();
+  liveNames(program, live, liveRefs);
+  const liveReached = reached(liveRefs, bindings, live);
+  const undoRefs = new Set();
+  for (const u of undo) liveNames(u, new Set(), undoRefs, true);
+  const undoReached = reached(undoRefs, bindings, live);
+  const dead = new Set(undo);
+  for (const n of undoReached) if (!liveReached.has(n)) dead.add(n);
+  return dead;
+}
+
 function scan(program, source) {
   const consts = constInits(program);
   const aliases = helperAliases(program);
@@ -286,92 +454,143 @@ function scan(program, source) {
   let foreign = false;
   let destructiveCall = false;
   let emptyDown = false;
-
-  walk(program, (n) => {
-    switch (n.type) {
-      case 'Identifier':
-        record(n.name);
-        if (n.name.toLowerCase() === 'truncate') found.destructive.add('raw-truncate');
-        if (n.name === 'del') {
-          if (bareDel.has(n)) found.contracting.add('data-delete');
-          else found.destructive.add('del-with-argument');
-        }
-        // A non-ASCII or escaped identifier is not read: the file routes to refusal.
-        if (/[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) foreign = true;
-        break;
-      case 'UnaryExpression':
-        if (n.operator === 'delete') {
-          record('delete');
-          if (n.argument.type === 'ParenthesizedExpression') destructiveCall = true;
-        }
-        break;
-      case 'FunctionDeclaration':
-      case 'FunctionExpression':
-        if (destructiveName(n.id)) destructiveCall = true;
-        break;
-      case 'Literal':
-        if (typeof n.value === 'string') {
-          for (const r of SQL_RULES) if (r.pattern.test(n.value)) found.destructive.add(r.name);
-        }
-        break;
-      case 'TemplateElement': {
-        const text = n.value.cooked ?? n.value.raw;
-        for (const r of SQL_RULES) if (r.pattern.test(text)) found.destructive.add(r.name);
-        break;
+  const dead = deadRoots(program);
+  // The names an ES import binds: the imported and local identifiers of each specifier. An
+  // imported name counts only where the module uses it (a call, a value, an alias), so the
+  // import itself is not a hit. Its uses are read like any other identifier.
+  const importNames = new Set();
+  for (const s of program.body) {
+    if (s.type !== 'ImportDeclaration') continue;
+    for (const sp of s.specifiers) {
+      importNames.add(sp.local);
+      if (sp.type === 'ImportSpecifier' && sp.imported.type === 'Identifier') {
+        importNames.add(sp.imported);
       }
-      case 'Property': {
-        const k = n.key;
-        if (n.method && !n.computed && destructiveName(k)) destructiveCall = true;
-        const named = isNamed(k, FLAG_KEY) || (isString(k) && k.value === FLAG_KEY);
-        if (named && n.value.type === 'Literal' && n.value.value === true) {
-          found.irreversible.add('flag');
-        }
-        break;
-      }
-      case 'CallExpression':
-      case 'NewExpression': {
-        const c = n.callee;
-        const prop = c.type === 'MemberExpression' && !c.computed ? c.property : c;
-        if (destructiveName(prop)) destructiveCall = true;
-        const exported = prop.type === 'Identifier' ? (aliases.get(prop.name) ?? prop.name) : null;
-        if (
-          n.type === 'CallExpression' &&
-          exported === ADD_COLUMN &&
-          addsRequiredColumn(n, consts)
-        ) {
-          found.schemaChange.add('add-required-column');
-        }
-        if (
-          c.type === 'MemberExpression' &&
-          !c.computed &&
-          !c.optional &&
-          !n.optional &&
-          isNamed(c.property, 'del') &&
-          n.arguments.length === 0
-        ) {
-          bareDel.add(c.property);
-        }
-        // A helper name spelled as the argument of `require` is a module, not data.
-        if (
-          n.type === 'CallExpression' &&
-          !n.optional &&
-          isNamed(prop, 'require') &&
-          n.arguments.length === 1 &&
-          isString(n.arguments[0])
-        ) {
-          record(n.arguments[0].value);
-        }
-        break;
-      }
-      default:
-        break;
     }
+  }
+  // The local and imported names of named imports from a call-site module. A live use of one
+  // whose name has no verdict in NAME_TABLE is unknown: the file is held by that name.
+  const callSiteNames = new Set();
+  for (const s of program.body) {
+    if (s.type !== 'ImportDeclaration' || !Object.hasOwn(CALL_SITE_MODULES, s.source.value))
+      continue;
+    for (const sp of s.specifiers) {
+      callSiteNames.add(sp.local.name);
+      if (sp.type === 'ImportSpecifier' && sp.imported.type === 'Identifier') {
+        callSiteNames.add(sp.imported.name);
+      }
+    }
+  }
+  let unknownUse = null;
+  const noteNoop = (n) => {
     const fn = downFunction(n);
     if (isFunction(fn) && !fn.generator && fn.body.type === 'BlockStatement') {
       if (fn.body.body.every((s) => s.type === 'EmptyStatement' || isLogCall(s))) emptyDown = true;
     }
-  });
-  return { found, foreign, noopRollback: destructiveCall && emptyDown };
+  };
+
+  walk(
+    program,
+    (n, inDead) => {
+      // Dead code (the undo) is read for the foreign-name refusal and the no-op rollback only.
+      if (inDead) {
+        if (n.type === 'Identifier' && /[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) {
+          foreign = true;
+        }
+        noteNoop(n);
+        return;
+      }
+      switch (n.type) {
+        case 'Identifier':
+          // A non-ASCII or escaped identifier is not read: the file routes to refusal.
+          if (/[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) foreign = true;
+          // An import binding is not a use. A use of an alias counts as the name it imports.
+          if (importNames.has(n)) break;
+          if (callSiteNames.has(n.name)) {
+            const resolved = aliases.get(n.name) ?? n.name;
+            if (!NAME_TABLE.has(resolved)) unknownUse ??= resolved;
+          }
+          record(n.name);
+          if (aliases.has(n.name)) record(aliases.get(n.name));
+          if (n.name.toLowerCase() === 'truncate') found.destructive.add('raw-truncate');
+          if (n.name === 'del') {
+            if (bareDel.has(n)) found.contracting.add('data-delete');
+            else found.destructive.add('del-with-argument');
+          }
+          break;
+        case 'UnaryExpression':
+          if (n.operator === 'delete') {
+            record('delete');
+            if (n.argument.type === 'ParenthesizedExpression') destructiveCall = true;
+          }
+          break;
+        case 'FunctionDeclaration':
+        case 'FunctionExpression':
+          if (destructiveName(n.id)) destructiveCall = true;
+          break;
+        case 'Literal':
+          if (typeof n.value === 'string') {
+            for (const r of SQL_RULES) if (r.pattern.test(n.value)) found.destructive.add(r.name);
+          }
+          break;
+        case 'TemplateElement': {
+          const text = n.value.cooked ?? n.value.raw;
+          for (const r of SQL_RULES) if (r.pattern.test(text)) found.destructive.add(r.name);
+          break;
+        }
+        case 'Property': {
+          const k = n.key;
+          if (n.method && !n.computed && destructiveName(k)) destructiveCall = true;
+          const named = isNamed(k, FLAG_KEY) || (isString(k) && k.value === FLAG_KEY);
+          if (named && n.value.type === 'Literal' && n.value.value === true) {
+            found.irreversible.add('flag');
+          }
+          break;
+        }
+        case 'CallExpression':
+        case 'NewExpression': {
+          const c = n.callee;
+          const prop = c.type === 'MemberExpression' && !c.computed ? c.property : c;
+          if (destructiveName(prop)) destructiveCall = true;
+          const exported =
+            prop.type === 'Identifier' ? (aliases.get(prop.name) ?? prop.name) : null;
+          if (
+            n.type === 'CallExpression' &&
+            exported === ADD_COLUMN &&
+            addsRequiredColumn(n, consts)
+          ) {
+            found.schemaChange.add('add-required-column');
+          }
+          if (
+            c.type === 'MemberExpression' &&
+            !c.computed &&
+            !c.optional &&
+            !n.optional &&
+            isNamed(c.property, 'del') &&
+            n.arguments.length === 0
+          ) {
+            bareDel.add(c.property);
+          }
+          // A helper name spelled as the argument of `require` is a module, not data.
+          if (
+            n.type === 'CallExpression' &&
+            !n.optional &&
+            isNamed(prop, 'require') &&
+            n.arguments.length === 1 &&
+            isString(n.arguments[0])
+          ) {
+            record(n.arguments[0].value);
+          }
+          break;
+        }
+        default:
+          break;
+      }
+      noteNoop(n);
+    },
+    dead
+  );
+  return { found, foreign, noopRollback: destructiveCall && emptyDown, unknownUse };
 }
 
 // Wrapper parameters of a CommonJS module, so the source compiles as Node would
@@ -452,7 +671,7 @@ export function classifySource(source, kind = 'js') {
     out.unclassified.push('syntax');
     return out;
   }
-  const refused = checkGrammar(program);
+  const refused = checkGrammar(program) ?? result.unknownUse;
   if (refused !== null) out.unclassified.push(refused);
   return out;
 }

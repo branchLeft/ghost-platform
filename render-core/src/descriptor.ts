@@ -243,8 +243,9 @@ export interface SafetySpec {
   /**
    * Which verdict source the scanning adapter is given. Absent is `'none'`:
    * the adapter has no source and refuses every upload. `'production'`
-   * names the slot's local verdict socket, and a demo may not name it. See
-   * environment.md#verdict-source.
+   * names the slot's local verdict socket. A demo may name it too (#1780),
+   * but the broker sets it on a demo only once a verdict host runs for that
+   * slot. See environment.md#verdict-source.
    */
   readonly verdictSource?: VerdictSourceKind;
   /**

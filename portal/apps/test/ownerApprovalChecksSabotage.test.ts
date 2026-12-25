@@ -12,6 +12,7 @@ import {
   startRig,
   TENANT_ONE,
   TENANT_ORG,
+  TENANT_TWO,
   type Rig,
 } from './ownerRequestsRig.js';
 import { OWNER_ORG } from './idp.js';
@@ -79,6 +80,7 @@ async function drive(
     lock,
     {
       readinessOf: () => Promise.resolve(readiness),
+      recordReference: () => Promise.resolve({}),
       markPaid: () => {
         paid += 1;
         return Promise.resolve({});
@@ -173,8 +175,8 @@ describe('sabotage: the one click pays only when nothing else stands in the way'
   it('RED: a card-like reference is written as paid; GREEN: it is refused and nothing is written', async () => {
     const copy = await broken(
       'requests-no-reference-check',
-      "    if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;\n",
-      ''
+      "    // Without the database's rules in this process there is nothing to mark paid in.\n    if (checks === undefined) return NOT_APPROVABLE_PATH;\n    if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;\n",
+      "    // Without the database's rules in this process there is nothing to mark paid in.\n    if (checks === undefined) return NOT_APPROVABLE_PATH;\n"
     );
     const fields = { reference: '4242 4242 4242 4242' };
     const red = await drive(copy.createRequestsScreen, UNPAID, '/requests/pay-and-approve', fields);
@@ -261,7 +263,11 @@ describe('sabotage: Approve is off when a rule stands in the way', () => {
       undefined,
       undefined,
       undefined,
-      { readinessOf: () => Promise.resolve(UNPAID), markPaid: () => Promise.resolve({}) }
+      {
+        readinessOf: () => Promise.resolve(UNPAID),
+        recordReference: () => Promise.resolve({}),
+        markPaid: () => Promise.resolve({}),
+      }
     );
     return (await screen.pages['/requests']?.(true, { subject: 'user-1', orgId: OWNER_ORG })) ?? '';
   };
@@ -409,5 +415,52 @@ describe('sabotage: the rules hold with no estate settings', () => {
     };
     expect(await write(copy.approvalRecorder)).toBe('recorded');
     expect(await write(approvalRecorder)).toBe('TenantNotPaidError');
+  });
+});
+
+describe('sabotage: each waiting row shows its own customer names', () => {
+  const NAMES = new Map([
+    [TENANT_ONE, { siteName: 'SWAP_SITE_ONE', publicationName: 'SWAP_PUB_ONE' }],
+    [TENANT_TWO, { siteName: 'SWAP_SITE_TWO', publicationName: 'SWAP_PUB_TWO' }],
+  ]);
+  const queue = async (make: typeof createRequestsScreen): Promise<string> => {
+    rig = await startRig({ registered: [TENANT_ONE, TENANT_TWO] });
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
+    const screen = make(
+      { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
+      OWNER_ORG,
+      () => Promise.resolve(undefined),
+      undefined,
+      undefined,
+      undefined,
+      {
+        readinessOf: () => Promise.resolve(READY),
+        recordReference: () => Promise.resolve({}),
+        markPaid: () => Promise.resolve({}),
+      },
+      (ids) =>
+        Promise.resolve(
+          new Map(ids.flatMap((id) => (NAMES.has(id) ? [[id, NAMES.get(id)!] as const] : [])))
+        )
+    );
+    return (await screen.pages['/requests']?.(true, { subject: 'user-1', orgId: OWNER_ORG })) ?? '';
+  };
+  const rowFor = (page: string, n: number) =>
+    page.split('<tr>').find((row) => row.includes(requestId(n))) ?? '';
+
+  it('RED: the names are taken from the row beside it; GREEN: each row shows its own', async () => {
+    const copy = await broken(
+      'requests-names-swapped',
+      'namesHtml(names.get(request.tenant_id))',
+      "namesHtml(names.get(pending[pending.length - 1 - index]?.tenant_id ?? ''))"
+    );
+    const red = await queue(copy.createRequestsScreen);
+    expect(rowFor(red, 1)).not.toContain('SWAP_SITE_ONE');
+    await rig?.close();
+    rig = undefined;
+    const green = await queue(createRequestsScreen);
+    expect(rowFor(green, 1)).toContain('SWAP_SITE_ONE');
+    expect(rowFor(green, 2)).toContain('SWAP_SITE_TWO');
   });
 });
