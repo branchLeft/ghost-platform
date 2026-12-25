@@ -1078,3 +1078,83 @@ export default createNonTransactionalMigration(
   async function down(knex) { await drop(knex); },
 );`), 'a helper only down reaches');
 });
+
+// The commands module is not a known module, so its named imports are judged where each one is
+// called: a name used only in the undo is not held; a name reached from up keeps its verdict.
+const COMMANDS = "import { addUnique, dropUnique } from '../../../schema/commands';";
+const commandsFile = (up, down = '') =>
+  importedDrop(`export default createNonTransactionalMigration(
+  async function up(knex) { ${up} },
+  async function down(knex) { ${down} },
+);`, COMMANDS);
+const rules = (r) => r.unclassified.map((u) => u.rule);
+
+test('commands: a named import used only in down (a drop) is not held', () => {
+  const r = tsOne(commandsFile('', "await dropUnique('t', 'c', knex);"));
+  assert.equal(r.route, 'fast-path', JSON.stringify(r));
+  assert.deepEqual(rules(r), []);
+});
+
+test('commands: a named import used only in down (an add) is not held', () => {
+  const r = tsOne(commandsFile('', "await addUnique('t', 'c', knex);"));
+  assert.deepEqual(rules(r), []);
+});
+
+test('commands: an unknown name called in up is held by name', () => {
+  const r = tsOne(commandsFile("await addUnique('t', 'c', knex);"));
+  assert.equal(r.route, 'consent');
+  assert.deepEqual(rules(r), ['unclassified:addUnique']);
+});
+
+test('commands: a drop called in up keeps its constraint verdict, an add in down is not held', () => {
+  const r = tsOne(commandsFile("await dropUnique('t', 'c', knex);", "await addUnique('t', 'c', knex);"));
+  assert.deepEqual(r.constraint, [{ path: 'a.ts', rule: 'drop-constraint' }]);
+  assert.deepEqual(rules(r), []);
+});
+
+test('commands: an unknown name passed as a value in up is held', () => {
+  const r = tsOne(commandsFile('const list = [addUnique];'));
+  assert.deepEqual(rules(r), ['unclassified:addUnique']);
+});
+
+test('commands: an alias of an unknown name, called in up, is held by the name it imports', () => {
+  const src = importedDrop(`export default createNonTransactionalMigration(
+  async function up(knex) { await au('t', 'c', knex); },
+  async function down() {},
+);`, "import { addUnique as au, dropUnique } from '../../../schema/commands';");
+  assert.deepEqual(rules(tsOne(src)), ['unclassified:addUnique']);
+});
+
+test('commands: an unknown name reached from up through a helper is held', () => {
+  const src = importedDrop(`async function helper(k) { await addUnique('t', 'c', k); }
+export default createNonTransactionalMigration(
+  async function up(knex) { await helper(knex); },
+  async function down() {},
+);`, COMMANDS);
+  const r = tsOne(src);
+  assert.equal(r.route, 'consent', JSON.stringify(r));
+});
+
+test('commands: a whole-module import is held even when up does not use it', () => {
+  const src = importedDrop(`export default createNonTransactionalMigration(
+  async function up(knex) { await c.addUnique('t', 'c', knex); },
+  async function down() {},
+);`, "import * as c from '../../../schema/commands';");
+  assert.deepEqual(rules(tsOne(src)), ['unclassified:import:../../../schema/commands']);
+});
+
+test('commands: a default import of the module is held', () => {
+  const src = importedDrop(`export default createNonTransactionalMigration(
+  async function up() {},
+  async function down() {},
+);`, "import c from '../../../schema/commands';");
+  assert.deepEqual(rules(tsOne(src)), ['unclassified:import:../../../schema/commands']);
+});
+
+test('commands: a bare side-effect import of the module is held', () => {
+  const src = importedDrop(`export default createNonTransactionalMigration(
+  async function up() {},
+  async function down() {},
+);`, "import '../../../schema/commands';");
+  assert.deepEqual(rules(tsOne(src)), ['unclassified:import:../../../schema/commands']);
+});

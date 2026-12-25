@@ -6,6 +6,7 @@
 
 import { compileFunction } from 'node:vm';
 import { checkGrammar, FLAG_KEY, parseModule } from './grammar.mjs';
+import { CALL_SITE_MODULES } from './allowlist.mjs';
 import { stripTypes, UNSUPPORTED } from './typescript.mjs';
 
 export { KNOWN_CALLS } from './allowlist.mjs';
@@ -467,6 +468,19 @@ function scan(program, source) {
       }
     }
   }
+  // The local and imported names of named imports from a call-site module. A live use of one
+  // whose name has no verdict in NAME_TABLE is unknown: the file is held by that name.
+  const callSiteNames = new Set();
+  for (const s of program.body) {
+    if (s.type !== 'ImportDeclaration' || !Object.hasOwn(CALL_SITE_MODULES, s.source.value)) continue;
+    for (const sp of s.specifiers) {
+      callSiteNames.add(sp.local.name);
+      if (sp.type === 'ImportSpecifier' && sp.imported.type === 'Identifier') {
+        callSiteNames.add(sp.imported.name);
+      }
+    }
+  }
+  let unknownUse = null;
   const noteNoop = (n) => {
     const fn = downFunction(n);
     if (isFunction(fn) && !fn.generator && fn.body.type === 'BlockStatement') {
@@ -491,6 +505,10 @@ function scan(program, source) {
           if (/[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) foreign = true;
           // An import binding is not a use. A use of an alias counts as the name it imports.
           if (importNames.has(n)) break;
+          if (callSiteNames.has(n.name)) {
+            const resolved = aliases.get(n.name) ?? n.name;
+            if (!NAME_TABLE.has(resolved)) unknownUse ??= resolved;
+          }
           record(n.name);
           if (aliases.has(n.name)) record(aliases.get(n.name));
           if (n.name.toLowerCase() === 'truncate') found.destructive.add('raw-truncate');
@@ -571,7 +589,7 @@ function scan(program, source) {
     },
     dead
   );
-  return { found, foreign, noopRollback: destructiveCall && emptyDown };
+  return { found, foreign, noopRollback: destructiveCall && emptyDown, unknownUse };
 }
 
 // Wrapper parameters of a CommonJS module, so the source compiles as Node would
@@ -652,7 +670,7 @@ export function classifySource(source, kind = 'js') {
     out.unclassified.push('syntax');
     return out;
   }
-  const refused = checkGrammar(program);
+  const refused = checkGrammar(program) ?? result.unknownUse;
   if (refused !== null) out.unclassified.push(refused);
   return out;
 }
