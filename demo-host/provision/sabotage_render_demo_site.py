@@ -211,6 +211,12 @@ SABOTAGES = [
     ("demo upload limit: a demo's site takes the descriptor's limit, not the 10 MiB cap",
      "    if body_limit_bytes(max_size) > body_limit_bytes(DEMO_BODY_LIMIT):\n        max_size = DEMO_BODY_LIMIT\n",
      ""),
+    ("no address, no render: the wildcard renders with no trial form address",
+     "    trial_form = validate_trial_form(trial_form)\n    tls_lines = render_tls_lines(tls, dns_directive)\n    lines = [",
+     "    tls_lines = render_tls_lines(tls, dns_directive)\n    lines = ["),
+    ("start page: answers 200 instead of 302 to the trial form",
+     '        f"\\t\\tredir {trial_form} 302",\n',
+     '        "\\t\\trespond 200",\n'),
 ]
 
 
