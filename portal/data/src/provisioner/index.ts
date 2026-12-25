@@ -68,13 +68,7 @@ import {
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
 import { isReservedTestAddress } from '../reservedTestAddress.js';
-import {
-  demoExtensionRequest,
-  demoRequest,
-  demoSlotBinding,
-  demoStateEvent,
-  demoStopRequest,
-} from '../schema.js';
+import { demoExtensionRequest, demoRequest, demoSlotBinding, demoStateEvent } from '../schema.js';
 import { RUNNING_STATES } from '../demoStates.js';
 
 export * from '../demoLifecycle.js';
