@@ -15,6 +15,25 @@ export const ACCOUNT_FIELDS = {
 
 type Field = keyof typeof ACCOUNT_FIELDS;
 
+/** The words the account form renders. The placeholder gate scans this object. */
+export const ACCOUNT_COPY = {
+  heading: 'ACCOUNT_HEADING',
+  body: 'ACCOUNT_BODY',
+  requiredLegend: 'REQUIRED_LEGEND',
+  submit: 'ACCOUNT_SUBMIT',
+  signInLink: 'SIGN_IN_LINK',
+  labels: {
+    address: 'ACCOUNT_ADDRESS_LABEL',
+    givenName: 'ACCOUNT_GIVEN_NAME_LABEL',
+    familyName: 'ACCOUNT_FAMILY_NAME_LABEL',
+  },
+  refused: {
+    address: 'ACCOUNT_ADDRESS_REFUSED',
+    givenName: 'ACCOUNT_GIVEN_NAME_REFUSED',
+    familyName: 'ACCOUNT_FAMILY_NAME_REFUSED',
+  },
+} as const;
+
 const STAR = ' <span class="required" aria-hidden="true">*</span>';
 
 /**
@@ -22,20 +41,20 @@ const STAR = ' <span class="required" aria-hidden="true">*</span>';
  * refused for.
  */
 export function renderAccountForm(typed: AccountRequestInput = {}, refused?: Field): string {
-  const input = (field: Field, label: string, attributes: string): string =>
-    (field === refused ? `<p role="alert" id="refused">${label}_REFUSED</p>` : '') +
-    `<p><label>${label}_LABEL${STAR} <input name="${ACCOUNT_FIELDS[field]}" ${attributes} required ` +
+  const input = (field: Field, attributes: string): string =>
+    (field === refused ? `<p role="alert" id="refused">${ACCOUNT_COPY.refused[field]}</p>` : '') +
+    `<p><label>${ACCOUNT_COPY.labels[field]}${STAR} <input name="${ACCOUNT_FIELDS[field]}" ${attributes} required ` +
     `value="${escapeHtml(typed[field] ?? '')}"` +
     `${field === refused ? ' aria-invalid="true" aria-describedby="refused"' : ''}></label></p>`;
   return (
-    '<h1>ACCOUNT_HEADING</h1><p>ACCOUNT_BODY</p>' +
-    '<p><span class="required">*</span> REQUIRED_LEGEND</p>' +
+    `<h1>${ACCOUNT_COPY.heading}</h1><p>${ACCOUNT_COPY.body}</p>` +
+    `<p><span class="required">*</span> ${ACCOUNT_COPY.requiredLegend}</p>` +
     '<form method="post" action="/account">' +
-    input('address', 'ACCOUNT_ADDRESS', 'type="email" autocomplete="email" maxlength="254"') +
-    input('givenName', 'ACCOUNT_GIVEN_NAME', 'autocomplete="given-name" maxlength="100"') +
-    input('familyName', 'ACCOUNT_FAMILY_NAME', 'autocomplete="family-name" maxlength="100"') +
-    '<button type="submit">ACCOUNT_SUBMIT</button></form>' +
-    '<p><a href="/login">SIGN_IN_LINK</a></p>'
+    input('address', 'type="email" autocomplete="email" maxlength="254"') +
+    input('givenName', 'autocomplete="given-name" maxlength="100"') +
+    input('familyName', 'autocomplete="family-name" maxlength="100"') +
+    `<button type="submit">${ACCOUNT_COPY.submit}</button></form>` +
+    `<p><a href="/login">${ACCOUNT_COPY.signInLink}</a></p>`
   );
 }
 
