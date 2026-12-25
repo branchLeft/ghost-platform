@@ -183,7 +183,6 @@ async function fakeGateway(): Promise<{ port: number; caFile: string; keyFile: s
   };
 }
 
-
 /**
  * A stand-in for the ssh client that answers the app host's and the database host's verbs the way
  * the hosts do, keeping per-slot state in files so a later `status` sees what an earlier verb did.
@@ -297,7 +296,7 @@ async function configFor(ssh: string): Promise<string> {
       keyFile: gateway.keyFile,
       uploadCeilingMib: 128,
     },
-    retry:{ maxAttempts: 2, baseDelayMs: 1, maxDelayMs: 2 },
+    retry: { maxAttempts: 2, baseDelayMs: 1, maxDelayMs: 2 },
   });
 }
 
@@ -494,9 +493,7 @@ describe('two mail-on customers on different media never share their settings', 
     expect(mailer.environment['storage__media__wrappedConfig__bucket']).toBe(
       'branchleft-media-herald'
     );
-    expect(mailer.environment['storage__media__wrappedConfig__endpoint']).toBe(
-      CUSTOMER.s3Endpoint
-    );
+    expect(mailer.environment['storage__media__wrappedConfig__endpoint']).toBe(CUSTOMER.s3Endpoint);
     expect(gazette.environment['storage__media__wrappedConfig__bucket']).toBe('hel1-shard-01');
     expect(gazette.environment['storage__media__wrappedConfig__endpoint']).toBe(
       CUSTOMER.gatewayAddress
