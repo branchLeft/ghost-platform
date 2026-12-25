@@ -416,6 +416,7 @@ describe('the reaper and the stop lock', () => {
     const { slots, broker } = fakeBroker('free');
     let pings = 0;
     const report = await sweepOnce({
+      places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
@@ -442,6 +443,7 @@ describe('the reaper and the stop lock', () => {
     };
     const { slots, broker } = fakeBroker('free');
     const report = await sweepOnce({
+      places: 6,
       store: buildHeld,
       broker,
       slotOf: async () => SLOT,
@@ -458,6 +460,7 @@ describe('the reaper and the stop lock', () => {
     const { store, counts } = fakeStore([EXPIRED], {}, [], new Map([['d1', 2]]));
     const { slots, broker } = fakeBroker('free');
     const report = await sweepOnce({
+      places: 6,
       store,
       broker,
       slotOf: async () => SLOT,
