@@ -454,6 +454,19 @@ function scan(program, source) {
   let destructiveCall = false;
   let emptyDown = false;
   const dead = deadRoots(program);
+  // The names an ES import binds: the imported and local identifiers of each specifier. An
+  // imported name counts only where the module uses it (a call, a value, an alias), so the
+  // import itself is not a hit. Its uses are read like any other identifier.
+  const importNames = new Set();
+  for (const s of program.body) {
+    if (s.type !== 'ImportDeclaration') continue;
+    for (const sp of s.specifiers) {
+      importNames.add(sp.local);
+      if (sp.type === 'ImportSpecifier' && sp.imported.type === 'Identifier') {
+        importNames.add(sp.imported);
+      }
+    }
+  }
   const noteNoop = (n) => {
     const fn = downFunction(n);
     if (isFunction(fn) && !fn.generator && fn.body.type === 'BlockStatement') {
@@ -474,14 +487,17 @@ function scan(program, source) {
       }
       switch (n.type) {
         case 'Identifier':
+          // A non-ASCII or escaped identifier is not read: the file routes to refusal.
+          if (/[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) foreign = true;
+          // An import binding is not a use. A use of an alias counts as the name it imports.
+          if (importNames.has(n)) break;
           record(n.name);
+          if (aliases.has(n.name)) record(aliases.get(n.name));
           if (n.name.toLowerCase() === 'truncate') found.destructive.add('raw-truncate');
           if (n.name === 'del') {
             if (bareDel.has(n)) found.contracting.add('data-delete');
             else found.destructive.add('del-with-argument');
           }
-          // A non-ASCII or escaped identifier is not read: the file routes to refusal.
-          if (/[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) foreign = true;
           break;
         case 'UnaryExpression':
           if (n.operator === 'delete') {
