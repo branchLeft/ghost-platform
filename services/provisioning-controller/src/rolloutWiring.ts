@@ -1,4 +1,5 @@
 import type { StateStore } from './executePorts.js';
+import { rolloutMetricText } from './rolloutMetric.js';
 import type { RegisterEntry, TenantRegisterReader } from './ports.js';
 import { readOfflineProof, type OfflineProof, type ProofObjectStore } from './offlineProof.js';
 import { readNewestRelease } from './releaseSource.js';
@@ -183,7 +184,8 @@ export async function runLoggedRolloutPass(
     readonly settings: RolloutSettings;
   },
   ports: RolloutPorts,
-  write: (line: string) => void
+  write: (line: string) => void,
+  writeMetrics?: (text: string) => void
 ): Promise<RolloutResult> {
   const counts = emptyCounts();
   let result: RolloutResult;
@@ -197,6 +199,7 @@ export async function runLoggedRolloutPass(
   if (input.settings.enabled) {
     write(stateLine(result));
     write(JSON.stringify({ rollout_counts: counts }));
+    writeMetrics?.(rolloutMetricText(result, input.now / 1000));
   }
   return result;
 }
