@@ -1,5 +1,5 @@
 import { execFile as execFileCb } from 'node:child_process';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
@@ -164,9 +164,10 @@ async function fakeGateway(): Promise<{ port: number; caFile: string; keyFile: s
           return;
         }
         if (req.method === 'POST' && req.url === '/credentials') {
-          const keyId = `KEY${randomHex(13)}`;
+          const keyId = `KEY${randomBytes(8).toString('hex').toUpperCase()}`;
+          const secret = randomBytes(32).toString('base64url');
           res.writeHead(201, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ keyId, secret: randomSecret() }));
+          res.end(JSON.stringify({ keyId, secret }));
           return;
         }
         res.writeHead(404);
@@ -182,12 +183,6 @@ async function fakeGateway(): Promise<{ port: number; caFile: string; keyFile: s
   };
 }
 
-const randomHex = (n: number): string =>
-  Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16).toUpperCase()).join('');
-const randomSecret = (): string =>
-  Array.from({ length: 43 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[
-    Math.floor(Math.random() * 64)
-  ]).join('');
 
 /**
  * A stand-in for the ssh client that answers the app host's and the database host's verbs the way
@@ -519,12 +514,20 @@ describe('two mail-on customers on different media never share their settings', 
     // Nothing of one customer appears in the other's stack.
     const mailerText = JSON.stringify(mailer);
     const gazetteText = JSON.stringify(gazette);
-    for (const v of ['the-gazette', 'gazette-media-opaque', 'hel1-shard-01', 'gateway.example.test']) {
-      expect(mailerText).not.toContain(v);
-    }
-    for (const v of ['the-mailer', 'mailer-media-opaque', 'branchleft-media-herald', 'hel1.your-objectstorage.com']) {
-      expect(gazetteText).not.toContain(v);
-    }
+    const gazetteOnly = [
+      'the-gazette',
+      'gazette-media-opaque',
+      'hel1-shard-01',
+      'gateway.example.test',
+    ];
+    for (const v of gazetteOnly) expect(mailerText).not.toContain(v);
+    const mailerOnly = [
+      'the-mailer',
+      'mailer-media-opaque',
+      'branchleft-media-herald',
+      'hel1.your-objectstorage.com',
+    ];
+    for (const v of mailerOnly) expect(gazetteText).not.toContain(v);
 
     // Keys: each template names only its own media pair, and both name the one bulk-mail key.
     const mailerTemplate = await sentTemplate('secrets-app-t1-9.json');
