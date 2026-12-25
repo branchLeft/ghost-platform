@@ -686,7 +686,7 @@ async function lockDemoApprovals(tx: Tx, demoId: string): Promise<void> {
 /** Whether the demo has any move approval, live or ended. The provisioner may read its demo_id. */
 async function moveApprovalExists(tx: Tx, demoId: string): Promise<boolean> {
   const [row] = await tx
-    .select({ approvalId: moveApproval.approvalId })
+    .select({ demoId: moveApproval.demoId })
     .from(moveApproval)
     .where(eq(moveApproval.demoId, demoId));
   return row !== undefined;
