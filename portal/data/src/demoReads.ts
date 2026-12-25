@@ -9,6 +9,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  not,
   or,
   sql,
 } from 'drizzle-orm';
@@ -251,6 +252,7 @@ export async function stopRequestedDemoIds(tx: Tx): Promise<string[]> {
     .select({ demoId: latest.demoId })
     .from(latest)
     .innerJoin(demoStopRequest, eq(demoStopRequest.demoId, latest.demoId))
+    .where(not(eq(latest.toState, 'KILLED')))
     .orderBy(asc(demoStopRequest.requestedAt), asc(latest.demoId));
   return rows.map((row) => row.demoId);
 }
