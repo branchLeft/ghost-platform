@@ -1,9 +1,4 @@
-/**
- * The tenant descriptor: the one schema both reconcilers (the Pulumi
- * component for paying tenants, the broker for demos) render from. Every
- * tier difference is a tagged union variant, never an absent field. See
- * descriptor.md#the-tenant-descriptor.
- */
+/** The tenant descriptor: the one schema both reconcilers render from. See descriptor.md. */
 
 import type {
   AbsoluteUrl,
@@ -12,6 +7,7 @@ import type {
   Instant,
   Port,
   PrivateIpV4,
+  SiteTitle,
   Slug,
   TenantUid,
 } from './brand.js';
@@ -40,13 +36,8 @@ export type DatabaseSpec =
     };
 
 /**
- * Where uploaded media lives, and Ghost's own image-optimisation behaviour
- * for it: resizing on upload and generating responsive derivatives on
- * demand. `Local` is demo-only; a paying tenant is `S3` (its own bucket,
- * kept until the storage gateway is live) or `Gateway`. Optimisation is
- * configuration rather than a Ghost default because whether derivatives are
- * generated is a tenancy property, not an implementation detail — off for a
- * demo means one copy per upload instead of an unbounded set of them.
+ * Where uploaded media lives and whether Ghost generates derivatives for it.
+ * `Local` is demo-only; a paying tenant is `S3` or `Gateway`.
  */
 export type MediaSpec =
   | {
@@ -82,11 +73,7 @@ export type MediaSpec =
       readonly srcsets: boolean;
     };
 
-/**
- * Ghost's mail-sending path. Identical across every kind — the one union
- * that promotion never touches, because the shim's transport does not vary
- * by tier.
- */
+/** Ghost's mail-sending path. Identical across every kind. */
 export type TransportSpec =
   | { readonly kind: 'queue'; readonly path: string }
   | { readonly kind: 'smtp'; readonly host: string; readonly port: Port; readonly user: string };
@@ -101,14 +88,8 @@ export type SendingIdentitySpec =
   | { readonly kind: 'site'; readonly slug: string };
 
 /**
- * Whether mail is enabled at all, and the two ceilings LLD-6 §05 names as
- * demo mail's whole containment argument: "per slot: enough to try sign-up
- * and a test send… per estate: a hard cap all demo slots share." Both
- * ceilings are descriptor fields for every kind, not only a demo — a
- * paying tenant's own anti-abuse ceiling is the same shape, so no sixth
- * field exists for it. Neither ceiling is enforced here: counting sent
- * mail against them is the mail spool's job (LLD-6), not this package's —
- * `render()` carries the numbers through, it never reads a send count.
+ * Whether mail is enabled, and the two ceilings LLD-6 §05 names. Neither is
+ * enforced here: the mail spool counts sent mail; `render()` only carries the numbers.
  */
 export interface MailSpec {
   readonly enabled: boolean;
@@ -132,11 +113,8 @@ export interface MailSpec {
 }
 
 /**
- * A provider-neutral bulk-mail endpoint: the https origin Ghost's bulk client
- * submits to, the account identifier it addresses there, and the *name* of
- * the secrets-file key that holds the credential. It carries no credential
- * value and no provider name; the value reaches the host only through
- * `/etc/branchleft/<slug>.env`. See mail.md#bulk-endpoint.
+ * A provider-neutral bulk-mail endpoint. It carries no credential value; the
+ * value reaches the host only through `/etc/branchleft/<slug>.env`. See mail.md#bulk-endpoint.
  */
 export interface BulkMailSpec {
   /** An https origin (scheme and host, optional port, no path, no userinfo). */
@@ -151,12 +129,8 @@ export interface BulkMailSpec {
 export type MailRoute = (typeof MAIL_ROUTE_VALUES)[number];
 
 /**
- * A strict object, not a bare string, so a field can sit beside `primary`
- * without renaming anything. It carries no credential, no host and no
- * fallback target: the fallback is fixed in the collector's code and has no
- * descriptor field. `sweegoAllowance` is the tenant's messages per UTC
- * calendar month through Sweego, present exactly when `primary` is `sweego`.
- * See mail.md#mail-route.
+ * A strict object, so a field can sit beside `primary`. It carries no credential,
+ * host or fallback. `sweegoAllowance` is present exactly when `primary` is `sweego`.
  */
 export interface MailRouteSpec {
   readonly primary: MailRoute;
@@ -209,11 +183,7 @@ export type CodeInjectionSpec =
     }
   | { readonly kind: 'managed'; readonly head: string; readonly foot: string };
 
-/**
- * Ghost's host-limits framework. Not yet exhaustive — the design flags most
- * of Ghost's limit list as still-open work (what each limit actually
- * enforces needs stating next to it) and names only these two explicitly.
- */
+/** Ghost's host-limits framework. Not yet exhaustive; see descriptor.md. */
 export interface LimitsSpec {
   readonly membersCap: number | null;
   readonly staffCap: number | null;
@@ -243,7 +213,7 @@ export interface SafetySpec {
   /**
    * Which verdict source the scanning adapter is given. Absent is `'none'`:
    * the adapter has no source and refuses every upload. `'production'`
-   * names the slot's local verdict socket. A demo may name it too (#1780),
+   * names the slot's local verdict socket. A demo may name it too,
    * but the broker sets it on a demo only once a verdict host runs for that
    * slot. See environment.md#verdict-source.
    */
@@ -315,7 +285,11 @@ export interface TenantDescriptor {
   readonly slug: Slug;
   readonly siteUrl: AbsoluteUrl;
   readonly image: DigestPinnedRef;
-  /** The one piece of prospect data this schema carries: the address Ghost creates the owner account with. */
+  /**
+   * The address Ghost creates the owner account with: a person's data. Prospect
+   * data is held only by a demo, inline (here and `siteTitle`). See
+   * descriptor.md#tenant-stack-descriptor.
+   */
   readonly ownerEmail: EmailAddress;
   readonly uid: TenantUid;
   readonly ports: PortTriple;
@@ -337,6 +311,13 @@ export interface TenantDescriptor {
   readonly analytics?: AnalyticsSpec;
   /** Absent means off (environment.md#social-web-lock). */
   readonly activitypub?: ActivityPubSpec;
+  /**
+   * The title a trial site opens with: the publication name the visitor typed
+   * on the trial form, copied as typed. Demo only; a paying tenant refuses it.
+   * Absent means no title is set here. Nothing renders from it. See
+   * descriptor.md#site-title.
+   */
+  readonly siteTitle?: SiteTitle;
 }
 
 /**

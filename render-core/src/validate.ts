@@ -15,6 +15,7 @@ import {
   validateInstant,
   validatePort,
   validatePrivateIpV4,
+  validateSiteTitle,
   validateSlug,
   validateTenantUid,
 } from './brand.js';
@@ -215,6 +216,7 @@ const DESCRIPTOR_KEYS = [
   'expiresAt',
   'analytics',
   'activitypub',
+  'siteTitle',
 ] as const;
 /** `DESCRIPTOR_KEYS` without `ownerEmail`: see validateTenantStack. */
 const STACK_DESCRIPTOR_KEYS = DESCRIPTOR_KEYS.filter((key) => key !== 'ownerEmail');
@@ -392,6 +394,9 @@ function assertShape(descriptor: TenantStackDescriptor, owner: OwnerEmailPlaceme
   assertString(descriptor.slug, 'slug');
   assertString(descriptor.siteUrl, 'siteUrl');
   assertString(descriptor.image, 'image');
+  if (descriptor.siteTitle !== undefined) {
+    assertString(descriptor.siteTitle, 'siteTitle');
+  }
   if (owner === 'inline') {
     assertString((descriptor as TenantDescriptor).ownerEmail, 'ownerEmail');
   }
@@ -1744,6 +1749,24 @@ function validateActivityPub(descriptor: TenantStackDescriptor): void {
   }
 }
 
+/**
+ * The site title is a trial visitor's publication name, so only a demo may
+ * carry it. Absent means no title is set here. A paying tenant's title is a
+ * separate decision, never this field. See descriptor.md#site-title.
+ */
+function validateSiteTitleField(descriptor: TenantStackDescriptor): void {
+  if (descriptor.siteTitle === undefined) {
+    return;
+  }
+  if (descriptor.kind === 'tenant') {
+    throw new FieldValidationError(
+      'siteTitle',
+      "a tenant descriptor may not carry siteTitle: it is a trial visitor's publication name."
+    );
+  }
+  validateSiteTitle(descriptor.siteTitle);
+}
+
 function validateFields(
   descriptor: TenantStackDescriptor,
   zones: ZoneConfig,
@@ -1814,6 +1837,7 @@ function validateFields(
   validateGate(descriptor.gate);
   validateAnalytics(descriptor);
   validateActivityPub(descriptor);
+  validateSiteTitleField(descriptor);
   validateCodeInjection(descriptor.codeInjection);
   validateBreakGlass(descriptor.breakGlass);
   if (descriptor.expiresAt !== null) {

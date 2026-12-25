@@ -8,7 +8,9 @@ import {
   validateEmailAddress,
   validateInstant,
   validatePort,
+  SITE_TITLE_MAX,
   validatePrivateIpV4,
+  validateSiteTitle,
   validateSlug,
   validateTenantUid,
 } from '../src/brand.js';
@@ -201,6 +203,76 @@ describe('validateInstant', () => {
 
   it('rejects a leap-day instant in a non-leap year', () => {
     expect(() => validateInstant('2026-02-29T00:00:00.000Z')).toThrow(FieldValidationError);
+  });
+});
+
+describe('validateSiteTitle', () => {
+  it('accepts a publication name as typed', () => {
+    expect(validateSiteTitle('Harbour Weekly')).toBe('Harbour Weekly');
+  });
+
+  it('accepts a title at the form limit, counted by code point', () => {
+    const atLimit = '😀'.repeat(SITE_TITLE_MAX);
+    expect(atLimit.length).toBeGreaterThan(SITE_TITLE_MAX);
+    expect(validateSiteTitle(atLimit)).toBe(atLimit);
+  });
+
+  it('refuses a title one code point over the form limit', () => {
+    expect(() => validateSiteTitle('a'.repeat(SITE_TITLE_MAX + 1))).toThrow(FieldValidationError);
+  });
+
+  it('refuses an empty title', () => {
+    expect(() => validateSiteTitle('')).toThrow(FieldValidationError);
+  });
+
+  it('refuses a non-string value with a named error, not a raw TypeError', () => {
+    let caught: unknown;
+    try {
+      validateSiteTitle(42 as never);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FieldValidationError);
+    expect(caught).not.toBeInstanceOf(TypeError);
+  });
+
+  it.each([
+    ['a line feed', 'Harbour\nWeekly'],
+    ['a carriage return', 'Harbour\rWeekly'],
+    ['a tab', 'Harbour\tWeekly'],
+    ['a bell control character', 'Harbour\u0007Weekly'],
+    ['a delete character', 'Harbour\u007fWeekly'],
+    ['a C1 control character', 'Harbour\u009bWeekly'],
+    ['a line separator', 'Harbour\u2028Weekly'],
+    ['a paragraph separator', 'Harbour\u2029Weekly'],
+  ])('refuses a title with %s', (_label, value) => {
+    expect(() => validateSiteTitle(value)).toThrow(FieldValidationError);
+  });
+
+  it.each([
+    ['leading white space', ' Harbour Weekly'],
+    ['trailing white space', 'Harbour Weekly '],
+    ['a trailing newline', 'Harbour Weekly\n'],
+  ])('refuses a title with %s rather than trimming it', (_label, value) => {
+    expect(() => validateSiteTitle(value)).toThrow(FieldValidationError);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['over the limit', `Harbour${'x'.repeat(SITE_TITLE_MAX)}`],
+    ['with a line break', 'Harbour\nWeekly'],
+    ['with a control character', 'Harbour\u0007Weekly'],
+    ['with outer white space', ' Harbour Weekly '],
+  ])('names the field and never repeats the value when refusing: %s', (_label, value) => {
+    let caught: unknown;
+    try {
+      validateSiteTitle(value);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FieldValidationError);
+    expect((caught as FieldValidationError).field).toBe('siteTitle');
+    expect((caught as FieldValidationError).message).not.toContain('Harbour');
   });
 });
 
