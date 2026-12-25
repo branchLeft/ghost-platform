@@ -94,31 +94,23 @@ beforeAll(async () => {
 
 describe('a new log-in confirms its address from the mail the sign-in service sent', () => {
   it('the code in its confirmation mail verifies the address; nothing reaches a real address', async () => {
-    // Zitadel takes a short while to pick up the provider reconciled above
-    // (smtp.local.test.ts says the same), so a mail queued before it does can
-    // still go out with the rotated password and be lost. Each attempt is a new
-    // log-in with its own address; the assertions below do not change.
-    let verified: { userId: string; code: string } | undefined;
-    for (let attempt = 0; attempt < 4 && verified === undefined; attempt += 1) {
-      const name = `confirm-${randomUUID().slice(0, 8)}`;
-      const address = `${name}@recipient.test`;
-      const created = await adminApi('/v2/users/human', {
-        username: name,
-        profile: { givenName: 'TEST', familyName: 'USER' },
-        email: { email: address, sendCode: {} },
-      });
-      const userId = String(created['userId']);
-      const code = await until('the confirmation mail with a code', 25000, () =>
-        messagesTo(address)
-          .map((entry) => confirmationCodeFrom(entry.body ?? ''))
-          .find((found): found is string => found !== undefined)
-      ).catch(() => undefined);
-      if (code !== undefined) verified = { userId, code };
-    }
-    if (verified === undefined) throw new Error('no confirmation mail arrived in four log-ins');
-
-    await adminApi(`/v2/users/${encodeURIComponent(verified.userId)}/email/verify`, {
-      verificationCode: verified.code,
+    const name = `confirm-${randomUUID().slice(0, 8)}`;
+    const address = `${name}@recipient.test`;
+    const created = await adminApi('/v2/users/human', {
+      username: name,
+      profile: { givenName: 'TEST', familyName: 'USER' },
+      email: { email: address, sendCode: {} },
     });
-  }, 120000);
+    const userId = String(created['userId']);
+
+    const code = await until('the confirmation mail with a code', 45000, () =>
+      messagesTo(address)
+        .map((entry) => confirmationCodeFrom(entry.body ?? ''))
+        .find((found): found is string => found !== undefined)
+    );
+
+    await adminApi(`/v2/users/${encodeURIComponent(userId)}/email/verify`, {
+      verificationCode: code,
+    });
+  });
 });
