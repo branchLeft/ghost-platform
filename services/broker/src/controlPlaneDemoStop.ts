@@ -60,7 +60,9 @@ async function stopOne(deps: StopDeps, demoId: string): Promise<StopOutcome> {
   }
   try {
     if (!(await store.claimStop(demoId, slot))) {
-      log(`stop demo ${demoId} slot ${slot}: no longer a running trial on this slot, nothing reset`);
+      log(
+        `stop demo ${demoId} slot ${slot}: no longer a running trial on this slot, nothing reset`
+      );
       return 'stale';
     }
     const reply = await broker.reset(slot);

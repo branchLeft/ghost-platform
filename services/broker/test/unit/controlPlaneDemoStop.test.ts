@@ -9,7 +9,10 @@ type State = 'LIVE' | 'EXTENDED' | 'PROMOTED' | 'KILLED';
  * true only while the demo's latest state is LIVE or EXTENDED and its binding
  * names the slot. Every write is recorded in order.
  */
-function fakeStop(demoIds: string[], opts: { state?: State; bound?: number; retired?: string[] } = {}) {
+function fakeStop(
+  demoIds: string[],
+  opts: { state?: State; bound?: number; retired?: string[] } = {}
+) {
   const writes: string[] = [];
   const state = new Map<string, State>(demoIds.map((id) => [id, opts.state ?? 'LIVE']));
   const bound = new Map<string, number>(demoIds.map((id) => [id, opts.bound ?? 2]));
