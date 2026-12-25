@@ -84,6 +84,9 @@ const client = managementClient({
 
 beforeAll(async () => {
   expect(stateDir).not.toBe('');
+  // The password proof rotates the sink's password and leaves it rotated, so
+  // put back the one this run's provider is configured with before reconciling.
+  writeFileSync(join(stateDir, 'sink-password'), smtpPassword);
   await reconcile(client, desiredState(config), {
     smtpPassword: readSmtpPassword(passwordPath),
   });
