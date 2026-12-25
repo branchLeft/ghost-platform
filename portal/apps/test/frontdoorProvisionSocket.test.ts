@@ -170,7 +170,10 @@ describe('the provisioning socket', () => {
       status: () => Promise.resolve(undefined),
       limits: { maxAgeMs: 30, pollMs: 5 },
     });
-    const aged = createServer((req, socket, head) => void sockets.handleUpgrade(req, socket, head));
+    const aged = createServer();
+    aged.on('upgrade', (req, socket, head) => {
+      void sockets.handleUpgrade(req, socket, head);
+    });
     await new Promise<void>((resolve) => aged.listen(0, '127.0.0.1', resolve));
     const agedPort = (aged.address() as AddressInfo).port;
     const reply = await new Promise<Reply>((resolve, reject) => {
