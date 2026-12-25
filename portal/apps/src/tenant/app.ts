@@ -156,8 +156,6 @@ export function createTenantPortal(options: TenantPortalOptions) {
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'portal',
     verifier,
-    // The scopes that let the sign-in give the name (profile) and the confirmed address (email).
-    extraScopes: ['email', 'profile'],
     secureCookies: options.secureCookies,
     title: 'TENANT_PORTAL',
     nav: [
@@ -183,7 +181,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
     bind: admission.bind,
     rebindEachRequest: true,
     // Without this scope the sign-in service gives no address, and no customer is admitted.
-    extraScopes: ['email'],
+    // The profile scope gives the name the acceptance records (the name of the person accepting).
+    extraScopes: ['email', 'profile'],
     landing: async (scope) => {
       const own = await options.db.ownRegistration(scope);
       const id = own ? escapeHtml(own.tenantId) : 'NO_TENANT';
