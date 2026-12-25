@@ -36,7 +36,7 @@ const SIGNED_IN: FrontDoorSession = {
 // Any port answers nothing, so each route renders its first page.
 const demo = new Proxy(
   {},
-  { get: () => () => Promise.resolve(undefined) },
+  { get: () => () => Promise.resolve(undefined) }
 ) as unknown as FrontDoorOptions['demo'];
 
 interface Walk {
@@ -64,9 +64,7 @@ async function walk(allow: boolean, lines: string[]): Promise<Walk[]> {
     allowPlaceholderCopy: allow,
     onError: (line) => lines.push(line),
   });
-  const server: Server = createServer(
-    (request, response) => void handler(request, response),
-  );
+  const server: Server = createServer((request, response) => void handler(request, response));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const out: Walk[] = [];
@@ -91,12 +89,11 @@ async function walk(allow: boolean, lines: string[]): Promise<Walk[]> {
 
 describe('unfilled placeholders in front-door copy', () => {
   it('names a slot by its underscored capitals and leaves finished words alone', () => {
-    expect(
-      unfilledSlots('<h1>ACCOUNT_HEADING</h1><p>ACCOUNT_BODY</p>'),
-    ).toEqual(['ACCOUNT_BODY', 'ACCOUNT_HEADING']);
-    expect(
-      unfilledSlots('<p>Social Spider CIC, Newsmast Foundation</p>'),
-    ).toEqual([]);
+    expect(unfilledSlots('<h1>ACCOUNT_HEADING</h1><p>ACCOUNT_BODY</p>')).toEqual([
+      'ACCOUNT_BODY',
+      'ACCOUNT_HEADING',
+    ]);
+    expect(unfilledSlots('<p>Social Spider CIC, Newsmast Foundation</p>')).toEqual([]);
   });
 
   it('reads the variable exactly as the tenant portal does', () => {
@@ -104,7 +101,7 @@ describe('unfilled placeholders in front-door copy', () => {
     expect(parseAllowPlaceholderCopy('0')).toBe(false);
     expect(parseAllowPlaceholderCopy('1')).toBe(true);
     expect(() => parseAllowPlaceholderCopy('yes')).toThrow(
-      'PORTAL_ALLOW_PLACEHOLDER_COPY must be 1 or 0',
+      'PORTAL_ALLOW_PLACEHOLDER_COPY must be 1 or 0'
     );
   });
 });
@@ -133,29 +130,21 @@ describe('the placeholder gate', () => {
   });
 
   it('refuses the placeholder pages with a 404, and keeps a signed-out 401', () => {
-    const withSlots = shown.filter(
-      (page) => unfilledSlots(page.body).length > 0,
-    );
+    const withSlots = shown.filter((page) => unfilledSlots(page.body).length > 0);
     expect(withSlots.length).toBeGreaterThan(0);
     for (const page of withSlots) {
       expect(
-        refused.find(
-          (r) => r.path === page.path && r.signedIn === page.signedIn,
-        )?.status,
+        refused.find((r) => r.path === page.path && r.signedIn === page.signedIn)?.status
       ).toBe(page.status === 401 ? 401 : 404);
     }
   });
 
   it('renders the same pages when the variable is 1', () => {
-    expect(
-      shown.filter((page) => unfilledSlots(page.body).length > 0).length,
-    ).toBeGreaterThan(0);
+    expect(shown.filter((page) => unfilledSlots(page.body).length > 0).length).toBeGreaterThan(0);
   });
 
   it('logs the unfilled slot names once, and no page text', () => {
-    const withheld = lines.filter((line) =>
-      line.includes('frontdoor.copy_withheld'),
-    );
+    const withheld = lines.filter((line) => line.includes('frontdoor.copy_withheld'));
     expect(withheld).toHaveLength(1);
     expect(withheld[0]).not.toMatch(/<|>/);
   });
@@ -175,12 +164,8 @@ describe('the placeholder gate', () => {
       },
       logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
     });
-    const server = createServer(
-      (request, response) => void handler(request, response),
-    );
-    await new Promise<void>((resolve) =>
-      server.listen(0, '127.0.0.1', resolve),
-    );
+    const server = createServer((request, response) => void handler(request, response));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = (server.address() as AddressInfo).port;
     try {
       const response = await fetch(`http://127.0.0.1:${port}/healthz`);
@@ -194,16 +179,13 @@ describe('the placeholder gate', () => {
 describe('the copy registry closes forms before any body is read', () => {
   it('has one copy entry per form path, and no entry without a path', () => {
     expect(Object.keys(ROUTE_COPY).sort()).toEqual([...FORM_PATHS].sort());
-    for (const path of FORM_PATHS)
-      expect(ROUTE_COPY[path].length, path).toBeGreaterThan(0);
+    for (const path of FORM_PATHS) expect(ROUTE_COPY[path].length, path).toBeGreaterThan(0);
   });
 
   it('finds an unfilled slot in any exported string of a registered module', () => {
-    expect(
-      unfilledInCopy([
-        { heading: 'ACCOUNT_HEADING', nested: ['Finished words'] },
-      ]),
-    ).toEqual(['ACCOUNT_HEADING']);
+    expect(unfilledInCopy([{ heading: 'ACCOUNT_HEADING', nested: ['Finished words'] }])).toEqual([
+      'ACCOUNT_HEADING',
+    ]);
     expect(unfilledInCopy([{ name: 'Social Spider CIC' }])).toEqual([]);
   });
 });
@@ -222,8 +204,7 @@ const DEMO_VALID =
   'publicationName=Example&description=' +
   'x'.repeat(120) +
   '&outletType=local&newToGhost=no&go=send';
-const DEMO_INVALID =
-  'publicationName=&description=short&outletType=local&newToGhost=no&go=send';
+const DEMO_INVALID = 'publicationName=&description=short&outletType=local&newToGhost=no&go=send';
 const SIGNUP_VALID = `name=${SITE_NAME}&publicationName=Example`;
 
 interface Probe {
@@ -242,10 +223,7 @@ interface Served {
 }
 
 /** Serves each probe in turn with the switch set as given, recording every port it reaches. */
-async function serve(
-  probes: readonly Probe[],
-  allow: boolean,
-): Promise<Served[]> {
+async function serve(probes: readonly Probe[], allow: boolean): Promise<Served[]> {
   const calls: string[] = [];
   let signed: FrontDoorSession | undefined;
   const recording = new Proxy(
@@ -255,7 +233,7 @@ async function serve(
         calls.push(port);
         return Promise.resolve(undefined);
       },
-    },
+    }
   ) as unknown as FrontDoorOptions['demo'];
   const handler = createFrontDoor({
     publicOrigin: ORIGIN,
@@ -267,9 +245,7 @@ async function serve(
     allowPlaceholderCopy: allow,
     wait: () => Promise.resolve(undefined),
   });
-  const server: Server = createServer(
-    (request, response) => void handler(request, response),
-  );
+  const server: Server = createServer((request, response) => void handler(request, response));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const out: Served[] = [];
@@ -331,16 +307,11 @@ const COVERAGE: Probe[] = [
 describe('every slot a form route renders is in the copy the gate scans', () => {
   it('lists, for each route and state, every slot the page shows', async () => {
     const served = await serve(COVERAGE, true);
-    expect(served.some((page) => unfilledSlots(page.body).length > 0)).toBe(
-      true,
-    );
+    expect(served.some((page) => unfilledSlots(page.body).length > 0)).toBe(true);
     for (const page of served) {
       const listed = unfilledInCopy(ROUTE_COPY[page.probe.path]);
       for (const slot of unfilledSlots(page.body)) {
-        expect(
-          listed,
-          `${page.probe.method} ${page.probe.path}: ${slot}`,
-        ).toContain(slot);
+        expect(listed, `${page.probe.method} ${page.probe.path}: ${slot}`).toContain(slot);
       }
     }
   });
@@ -349,13 +320,8 @@ describe('every slot a form route renders is in the copy the gate scans', () => 
 type ErrorClass = new (...args: never[]) => Error;
 
 /** A rejection of the given class. The data layer's constructors are not needed to make one. */
-function failWith(
-  cls: ErrorClass,
-  extra: Record<string, unknown> = {},
-): Promise<never> {
-  return Promise.reject(
-    Object.assign(Object.create(cls.prototype) as Error, extra),
-  );
+function failWith(cls: ErrorClass, extra: Record<string, unknown> = {}): Promise<never> {
+  return Promise.reject(Object.assign(Object.create(cls.prototype) as Error, extra));
 }
 
 describe('handleSignup answers each state with its own copy', () => {
@@ -370,13 +336,7 @@ describe('handleSignup answers each state with its own copy', () => {
   const cases: ReadonlyArray<
     readonly [string, ErrorClass, Record<string, string>, number, string]
   > = [
-    [
-      'InvalidTenantNameError',
-      InvalidTenantNameError,
-      {},
-      422,
-      'SIGNUP_NAME_INVALID',
-    ],
+    ['InvalidTenantNameError', InvalidTenantNameError, {}, 422, 'SIGNUP_NAME_INVALID'],
     [
       'InvalidSiteWordsError (tagline)',
       InvalidSiteWordsError,
@@ -391,73 +351,25 @@ describe('handleSignup answers each state with its own copy', () => {
       422,
       'SIGNUP_PUBLICATION_NAME_INVALID',
     ],
-    [
-      'TenantNameTakenError',
-      TenantNameTakenError,
-      {},
-      409,
-      'SIGNUP_NAME_UNAVAILABLE',
-    ],
-    [
-      'TenantNameReservedError',
-      TenantNameReservedError,
-      {},
-      409,
-      'SIGNUP_NAME_UNAVAILABLE',
-    ],
-    [
-      'TenantNameLookalikeError',
-      TenantNameLookalikeError,
-      {},
-      409,
-      'SIGNUP_NAME_UNAVAILABLE',
-    ],
-    [
-      'SignupAlreadyOpenError',
-      SignupAlreadyOpenError,
-      {},
-      409,
-      'SIGNUP_OPEN_HEADING',
-    ],
-    [
-      'SignupErasureOwedError',
-      SignupErasureOwedError,
-      {},
-      409,
-      'SIGNUP_ERASURE_OWED_HEADING',
-    ],
-    [
-      'SignupCapacityError',
-      SignupCapacityError,
-      {},
-      503,
-      'SIGNUP_BUSY_HEADING',
-    ],
-    [
-      'InvalidSignupError',
-      InvalidSignupError,
-      {},
-      401,
-      'SIGN_IN_REQUIRED_HEADING',
-    ],
+    ['TenantNameTakenError', TenantNameTakenError, {}, 409, 'SIGNUP_NAME_UNAVAILABLE'],
+    ['TenantNameReservedError', TenantNameReservedError, {}, 409, 'SIGNUP_NAME_UNAVAILABLE'],
+    ['TenantNameLookalikeError', TenantNameLookalikeError, {}, 409, 'SIGNUP_NAME_UNAVAILABLE'],
+    ['SignupAlreadyOpenError', SignupAlreadyOpenError, {}, 409, 'SIGNUP_OPEN_HEADING'],
+    ['SignupErasureOwedError', SignupErasureOwedError, {}, 409, 'SIGNUP_ERASURE_OWED_HEADING'],
+    ['SignupCapacityError', SignupCapacityError, {}, 503, 'SIGNUP_BUSY_HEADING'],
+    ['InvalidSignupError', InvalidSignupError, {}, 401, 'SIGN_IN_REQUIRED_HEADING'],
   ];
 
-  it.each(cases)(
-    '%s gives status %i with %s',
-    async (_name, cls, extra, status, marker) => {
-      const result = await handleSignup(request, {
-        ports: { signUp: () => failWith(cls, extra) },
-      });
-      expect(result.status).toBe(status);
-      expect(result.body).toContain(marker);
-    },
-  );
+  it.each(cases)('%s gives status %i with %s', async (_name, cls, extra, status, marker) => {
+    const result = await handleSignup(request, {
+      ports: { signUp: () => failWith(cls, extra) },
+    });
+    expect(result.status).toBe(status);
+    expect(result.body).toContain(marker);
+  });
 
   it('shows the form on GET, and the received page on success', async () => {
-    const form = await handleSignup(
-      { ...request, method: 'GET' },
-      { ports: { signUp: never } },
-    );
+    const form = await handleSignup({ ...request, method: 'GET' }, { ports: { signUp: never } });
     expect(form.status).toBe(200);
     expect(form.body).toContain('SIGNUP_HEADING');
     const received = await handleSignup(request, { ports: { signUp: never } });
@@ -476,10 +388,7 @@ describe('handleSignup answers each state with its own copy', () => {
     const missing = await handleSignup({ ...request, fields: {} }, { ports });
     expect(missing.status).toBe(422);
     expect(missing.body).toContain('SIGNUP_NAME_INVALID');
-    const out = await handleSignup(
-      { ...request, verifiedSubject: undefined },
-      { ports },
-    );
+    const out = await handleSignup({ ...request, verifiedSubject: undefined }, { ports });
     expect(out.status).toBe(401);
     expect(out.body).toContain('SIGN_IN_REQUIRED_HEADING');
     const put = await handleSignup({ ...request, method: 'PUT' }, { ports });
@@ -506,14 +415,11 @@ describe('a valid POST reaches its side-effect port only when the copy is shown'
       const withheld = await serveOne(probe, false);
       expect(withheld.status, path).toBe(404);
       expect(withheld.calls, path).toEqual([]);
-    },
+    }
   );
 
   it('answers POST /provision 405 with no side effect', async () => {
-    const served = await serveOne(
-      { path: '/provision', method: 'POST', signedIn: true },
-      true,
-    );
+    const served = await serveOne({ path: '/provision', method: 'POST', signedIn: true }, true);
     expect(served.status).toBe(405);
     expect(served.calls).toEqual([]);
   });

@@ -133,7 +133,7 @@ export function renderProvisioningPage(
   state: string,
   contact: ProspectContact,
   address: string | null,
-  panel = 0,
+  panel = 0
 ): ProspectDemoPage | undefined {
   if (state === 'FAILED')
     return {
@@ -152,9 +152,7 @@ export function renderProvisioningPage(
       address === null
         ? PROVISION_COPY.demoNoAddressYet
         : `<a href="https://${escapeHtml(address)}/">${escapeHtml(address)}</a>`;
-    const restated = RESTATED_EXPECTATIONS.map(
-      (text) => `<li>${text}</li>`,
-    ).join('');
+    const restated = RESTATED_EXPECTATIONS.map((text) => `<li>${text}</li>`).join('');
     return {
       body:
         `<h1>${PROVISION_COPY.demoReadyHeading}</h1><p>${PROVISION_COPY.demoReadyBody}</p><p>${where}</p>` +
@@ -167,8 +165,7 @@ export function renderProvisioningPage(
 
 function renderInProgress(activeStep: number, position: number): string {
   const steps = PROGRESS_STEPS.map((label, index) => {
-    const mark =
-      index < activeStep ? 'DONE' : index === activeStep ? 'ACTIVE' : 'TODO';
+    const mark = index < activeStep ? 'DONE' : index === activeStep ? 'ACTIVE' : 'TODO';
     return `<li data-step="${mark}">${label}</li>`;
   }).join('');
   const panel = CONTENT_PANELS[position]!;
