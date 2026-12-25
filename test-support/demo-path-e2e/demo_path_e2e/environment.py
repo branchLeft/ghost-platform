@@ -469,6 +469,7 @@ class Environment:
                 str(self._repo / "demo-host" / "provision" / "render_demo_site.py"),
                 "--base", BASE,
                 "--site", f"{SLOT}={edge_json}",
+                "--trial-form", "https://trial-form.example.test/start-form",
                 "--tls", "tls internal",
                 "--gate-env-out", str(self._work / "gate.env"),
             ],
