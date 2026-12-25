@@ -29,6 +29,10 @@
       "types": "./dist/controlPlaneDemoGate.d.ts",
       "default": "./dist/controlPlaneDemoGate.js"
     },
+    "./demo-stop": {
+      "types": "./dist/controlPlaneDemoStop.d.ts",
+      "default": "./dist/controlPlaneDemoStop.js"
+    },
     "./mail-sink-files": {
       "types": "./dist/testMailSinkFiles.d.ts",
       "default": "./dist/testMailSinkFiles.js"
