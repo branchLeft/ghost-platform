@@ -237,6 +237,18 @@ async function runApproval(config: string, approvalId: string, pool: FakePool) {
   return { code, stdout, stderr, result };
 }
 
+/**
+ * Expects a run to complete. When it stopped, the failure shows the step that stopped it, its reason
+ * and what the run printed to stderr, rather than only the exit status.
+ */
+function expectCompleted(outcome: Awaited<ReturnType<typeof runApproval>>): void {
+  expect({
+    code: outcome.code,
+    stoppedAt: outcome.result?.stoppedAt,
+    stderr: outcome.stderr,
+  }).toMatchObject({ code: EXIT.complete });
+}
+
 const readJson = async (name: string): Promise<Record<string, unknown>> =>
   JSON.parse(await readFile(join(dir, name), 'utf8')) as Record<string, unknown>;
 
@@ -383,12 +395,8 @@ describe('two mail-on customers on different media never share their settings', 
     const ssh = await fakeSsh();
     const config = await configFor(ssh);
     const pool = portal();
-    expect((await runApproval(config, '55555555-5555-4555-8555-555555555553', pool)).code).toBe(
-      EXIT.complete
-    );
-    expect((await runApproval(config, '55555555-5555-4555-8555-555555555554', pool)).code).toBe(
-      EXIT.complete
-    );
+    expectCompleted(await runApproval(config, '55555555-5555-4555-8555-555555555553', pool));
+    expectCompleted(await runApproval(config, '55555555-5555-4555-8555-555555555554', pool));
 
     const mailer = (await readJson('stack-app-t1-9.json')) as {
       mail: boolean;
