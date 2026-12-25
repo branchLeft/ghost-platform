@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
+import { connect } from '../../data/src/db.js';
+import { documentAcceptance } from '../../data/src/schema.js';
 import { createFixture, ORG_A, ORG_B, type Fixture } from '../../data/test/helpers.js';
 import { createTenantPortal } from '../src/tenant/app.js';
 import { Browser, serve, type Running } from './browser.js';
@@ -239,11 +241,27 @@ describe('the name and address held with an acceptance', () => {
   }
 
   async function heldFor(subject: string, kind: string) {
-    const { rows } = await fixture.admin.query(
-      'SELECT accepted_by, accepted_name, accepted_address FROM portal.document_acceptance WHERE accepted_by = $1 AND kind = $2',
-      [subject, kind]
+    const row = (await fixture.adminDb.select().from(documentAcceptance)).find(
+      (r) => r.acceptedBy === subject && r.kind === kind
     );
-    return rows[0];
+    return row === undefined
+      ? undefined
+      : {
+          accepted_by: row.acceptedBy,
+          accepted_name: row.acceptedName,
+          accepted_address: row.acceptedAddress,
+        };
+  }
+
+  // The error codes down a failure's chain: the driver's own code sits under the ORM's wrapper.
+  function codesOf(failure: unknown): string[] {
+    const codes: string[] = [];
+    for (let node: unknown = failure; node !== undefined && node !== null; ) {
+      const record = node as { code?: unknown; cause?: unknown };
+      if (typeof record.code === 'string') codes.push(record.code);
+      node = record.cause;
+    }
+    return codes;
   }
 
   it('holds the verified name and address, ignores what the form posts, and shows both escaped', async () => {
@@ -307,16 +325,23 @@ describe('the name and address held with an acceptance', () => {
   });
 
   it('refuses the tenant account any change to the name or the address of an acceptance', async () => {
-    await expect(
-      fixture.tenant.query(
-        "UPDATE portal.document_acceptance SET accepted_name = 'Changed' WHERE accepted_by = 'user-b'"
-      )
-    ).rejects.toThrow(/permission denied/);
-    await expect(
-      fixture.tenant.query(
-        "UPDATE portal.document_acceptance SET accepted_address = 'changed@example.test' WHERE accepted_by = 'user-b'"
-      )
-    ).rejects.toThrow(/permission denied/);
+    const tenantDb = connect(fixture.tenant);
+    const refusedName = await tenantDb
+      .update(documentAcceptance)
+      .set({ acceptedName: 'Changed' })
+      .then(
+        () => null,
+        (failure: unknown) => failure
+      );
+    expect(codesOf(refusedName)).toContain('42501');
+    const refusedAddress = await tenantDb
+      .update(documentAcceptance)
+      .set({ acceptedAddress: 'changed@example.test' })
+      .then(
+        () => null,
+        (failure: unknown) => failure
+      );
+    expect(codesOf(refusedAddress)).toContain('42501');
     expect(await heldFor('user-b', 'terms')).toEqual({
       accepted_by: 'user-b',
       accepted_name: 'Ada <i>Lovelace</i>',
