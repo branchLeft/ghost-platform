@@ -660,7 +660,7 @@
       "image": "ghcr.io/branchleft/percona-server",
       "digest": "sha256:2da0b4eca7b6f76bcd251fb8ca662c74a19d975af13f2558c269aeb3d85b8f16",
       "severity": "high",
-      "reason": "No fix: Red Hat's record for RHEL 9 lists krb5 as Affected with no fixed build for krb5-libs 1.21.1-10.el9_9.2 (scan of 2026-12-23 blocks on it; no fixed build in the scanner data). The flaw is an auth_to_local rule mismatch that needs an attacker who controls a Kerberos realm connected to the local realm. The image runs no KDC (no krb5kdc or kadmind; see the CVE-2026-137717 entry), and mysqld uses libkrb5 only through its Kerberos client plugins (db/percona/README.md). Not yet checked: whether the database host enables Kerberos authentication. Revisit when UBI ships a krb5 fix.",
+      "reason": "No fix: Red Hat lists krb5-libs 1.21.1-10.el9_9.2 as Affected with no fixed build (checked 2026-12-25). The flaw needs an attacker controlling a Kerberos realm connected to the local realm. The image runs no KDC (see the CVE-2026-137717 entry); mysqld uses libkrb5 only for Kerberos client plugins. Unchecked: whether the database host enables Kerberos auth. Revisit when UBI ships a krb5 fix.",
       "granted": "2026-12-25",
       "expires": "2027-01-24"
     }
