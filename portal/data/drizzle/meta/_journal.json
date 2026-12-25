@@ -288,6 +288,20 @@
       "when": 1797989183056,
       "tag": "0042_document_acceptance_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797989283056,
+      "tag": "0040_demo_upgrade_hold",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797989383056,
+      "tag": "0041_signups_waiting",
+      "breakpoints": true
     }
   ]
 }
