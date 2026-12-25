@@ -1,4 +1,3 @@
-import type { BlockList } from 'node:net';
 import {
   ConfigError,
   parseOrigin,
@@ -25,7 +24,7 @@ export interface FrontDoorConfig {
   /** Whether an address, in lower case, may ask for an account. */
   readonly acceptsAccount: (address: string) => boolean;
   /** The edge, whose word on who is asking is believed; the limits count by it. */
-  readonly trustedProxies: BlockList;
+  readonly trustedProxies: NonNullable<ReturnType<typeof parseTrustedProxyList>>;
   readonly port: number;
 }
 
