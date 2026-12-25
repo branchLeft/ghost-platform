@@ -70,7 +70,7 @@ describe('one pass over the claimed demos', () => {
   it('with nothing claimed, reads no slots and still writes the heartbeat', async () => {
     const rig = lifecycleRig([]);
     await runLifecyclePass(rig.deps);
-    expect(rig.store.calls).toEqual(['exclusive', 'sweep', 'claimed']);
+    expect(rig.store.calls).toEqual(['exclusive', 'sweep', 'promote', 'claimed']);
     expect(rig.heartbeats).toHaveLength(1);
   });
 
@@ -120,7 +120,7 @@ describe('one pass over the claimed demos', () => {
     const rig = lifecycleRig([D1]);
     rig.store.swept = ['stuck-1', 'stuck-2'];
     const report = await runLifecyclePass(rig.deps);
-    expect(rig.store.calls.slice(0, 3)).toEqual(['exclusive', 'sweep', 'claimed']);
+    expect(rig.store.calls.slice(0, 4)).toEqual(['exclusive', 'sweep', 'promote', 'claimed']);
     expect(report).toMatchObject({ swept: 2 });
     expect(rig.logs).toContain('lifecycle: swept 2 stale provisioning');
   });
