@@ -288,6 +288,20 @@
       "when": 1797989183056,
       "tag": "0042_document_acceptance_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798148009843,
+      "tag": "0043_demo_stop_request",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798300000000,
+      "tag": "0044_move_approval_stop_guard",
+      "breakpoints": true
     }
   ]
 }

@@ -28,6 +28,9 @@ export const SLOT_HOLDING_STATES: readonly DemoState[] = [
   'PROMOTING',
 ];
 
+/** The states of a trial that is running now: the owner's stop list. The same two the prospect's own end may act on. */
+export const RUNNING_STATES: readonly DemoState[] = ['LIVE', 'EXTENDED'];
+
 /**
  * How many demos may hold a slot at once: the six the offer is sized to. A
  * request that finds all of them held goes onto the waiting list instead.
