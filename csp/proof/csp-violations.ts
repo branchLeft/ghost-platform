@@ -52,7 +52,7 @@ export async function listenForViolations(
       for (const el of Array.from(document.querySelectorAll('script:not([src])'))) {
         const text = el.textContent ?? '';
         void digest(text).then((h) => {
-          window.__cspDiag(`script sha256-${h} listed=${e.originalPolicy.includes(h)} head=${JSON.stringify(text.slice(0, 200))}`);
+          window.__cspDiag(`script sha256-${h} listed=${e.originalPolicy.includes(h)} tag=${JSON.stringify(el.outerHTML.slice(0, 160))} head=${JSON.stringify(text.slice(0, 200))}`);
         });
       }
     });
