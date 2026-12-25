@@ -486,7 +486,7 @@ describe('the explainer and the FAQ, through the route', () => {
     const demo = new Browser(app.origin);
     await signIn(demo, tenantToken(ORG_B));
     const demoLanding = await demo.request('/');
-    expect(demoLanding.body).not.toContain('href="/explainer"');
+    // The trial menu's guide link is the trial's own guide at /explainer; the FAQ is REAL only.
     expect(demoLanding.body).not.toContain('href="/faq"');
   });
 
@@ -503,16 +503,17 @@ describe('the explainer and the FAQ, through the route', () => {
     expect(faq.body).not.toContain('href="/support');
   });
 
-  it('gives a DEMO-registered tenant the notice and none of the content', async () => {
+  it('gives a DEMO-registered tenant its trial guide at /explainer and the notice, with none of the content, at /faq', async () => {
     const browser = new Browser(app.origin);
     await signIn(browser, tenantToken(ORG_B));
-    for (const path of ['/explainer', '/faq']) {
-      const page = await browser.request(path);
-      expect(page.status).toBe(200);
-      expect(page.body).toContain('DEMO_NO_EXPLAINER');
-      expect(page.body).not.toContain('EXPLAINER_TITLE');
-      expect(page.body).not.toContain('FAQ_TITLE');
-    }
+    const guide = await browser.request('/explainer');
+    expect(guide.status).toBe(200);
+    expect(guide.body).toContain('TRIAL_GUIDE_START_HEADING');
+    expect(guide.body).not.toContain('EXPLAINER_TITLE');
+    const faq = await browser.request('/faq');
+    expect(faq.status).toBe(200);
+    expect(faq.body).toContain('DEMO_NO_EXPLAINER');
+    expect(faq.body).not.toContain('FAQ_TITLE');
   });
 
   it.each([[undefined], ['real'], ['Real'], [''], [null]])(
