@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { RolloutResult } from './siteRollout.js';
 
 const STOPPED_METRIC = 'ghost_platform_rollout_stopped';
@@ -66,6 +66,9 @@ export function standingFirstStopped(previous: string, result: RolloutResult): n
 export function writeRolloutMetricsFile(path: string, text: string): void {
   const temporary = `${path}.tmp`;
   writeFileSync(temporary, text, { mode: 0o644 });
+  // The mode given to writeFileSync is masked by the process umask (the controller unit sets 0077),
+  // so the file is made readable to node_exporter explicitly.
+  chmodSync(temporary, 0o644);
   renameSync(temporary, path);
 }
 

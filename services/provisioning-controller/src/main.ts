@@ -165,6 +165,15 @@ async function rolloutRunFor(
   };
 }
 
+/**
+ * The textfile a pass stopped for its settings leaves, so the stop alert can fire: the stop word,
+ * written where the rollout's pass would have written it. Nothing is written without a metrics file.
+ */
+function writeSettingsStopMetrics(rollout: RolloutConfig | undefined, nowMs: number): void {
+  if (rollout?.metricsFile === undefined) return;
+  writeRolloutPassMetrics(rollout.metricsFile, STOPPED_SETTINGS, nowMs / 1000);
+}
+
 const systemClock: Clock = {
   now: () => new Date().toISOString(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -363,6 +372,7 @@ async function rolloutOnly(configPath: string, io: CliIo): Promise<number> {
       run = await rolloutRunFor(config, config.rollout, listable, state, childEnvironment(io.env));
     } catch {
       io.stderr(stateLine(STOPPED_SETTINGS));
+      writeSettingsStopMetrics(config.rollout, Date.now());
       return EXIT.complete;
     }
     await runRolloutOnly(
@@ -437,7 +447,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   let options: RunOptions;
   let database: OpenedPool | undefined;
   let rollout: RolloutRun | undefined;
-  let rolloutSettingsProblem = false;
+  // The rollout's configuration, kept when its settings cannot be used, so the stop still reaches the metrics file.
+  let rolloutSettingsProblem: RolloutConfig | undefined;
   try {
     const config = parseRunConfig(await readTrustedJson(configPath));
     // The files unless the configuration switched to the database, so nothing changes until it is.
@@ -477,7 +488,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         );
       } catch {
         // The rollout's own settings are unusable: its pass stops with a reason; the controller goes on.
-        rolloutSettingsProblem = true;
+        rolloutSettingsProblem = config.rollout;
       }
     }
     // The promotion is off unless the configuration says so, and then nothing of it is built.
@@ -534,8 +545,9 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         io.stderr,
         rollout.writeMetrics
       );
-    } else if (rolloutSettingsProblem && result.status === 'complete') {
+    } else if (rolloutSettingsProblem !== undefined && result.status === 'complete') {
       io.stderr(stateLine(STOPPED_SETTINGS));
+      writeSettingsStopMetrics(rolloutSettingsProblem, Date.now());
     }
     return result.status === 'complete' ? EXIT.complete : EXIT.stopped;
   } catch (e) {
