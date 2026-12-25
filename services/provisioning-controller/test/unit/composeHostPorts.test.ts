@@ -327,7 +327,12 @@ describe('composeHostPorts: the departure programs', () => {
     keyFile: DEPART_KEY,
     appHost: { user: 'tenant-depart', host: 'app1.example.test', port: 2201 },
     dbHost: { user: 'tenant-depart-db', host: 'db1.example.test', port: 2202 },
+    jumpHops: [],
   };
+  const HOP = { user: 'depart-jumper', host: 'edge1.example.test' };
+  /** The pinned output with the identity the departure key's hops must have. */
+  const pinnedFor = (key: string): string[] =>
+    PINNED.map((line) => (line === `identityfile ${KEY}` ? `identityfile ${key}` : line));
   const departing = (program: string, depart: Record<string, unknown>): RunConfig =>
     parseRunConfig({
       ...configBase,
@@ -354,6 +359,37 @@ describe('composeHostPorts: the departure programs', () => {
     expect(calls[1]?.endsWith('tenant-depart-db@db1.example.test drop-tenant-db tenant-a')).toBe(
       true
     );
+  });
+
+  it('starts with its own hops when each hop takes the departure key, and reaches both accounts through them', async () => {
+    const program = await fakeSsh(pinnedFor(DEPART_KEY));
+    const hosts = await composeHostPorts(
+      departing(program, { ...DEPART, jumpHops: [HOP] }),
+      ENV,
+      WITH_INPUTS
+    );
+    await expect(hosts['app-host'].run(APP_STEP)).rejects.toThrow(/no readable result/);
+    await expect(hosts['db-host'].run(DB_STEP)).rejects.toThrow(/no readable result/);
+
+    const calls = await sshCalls();
+    // One hop check per account, then the two calls, each through the departure's own hop.
+    const departCalls = calls.filter(
+      (c) => c.includes(' depart ') || c.includes(' drop-tenant-db ')
+    );
+    expect(departCalls).toHaveLength(2);
+    for (const call of departCalls) {
+      expect(call).toContain(`-i ${DEPART_KEY}`);
+      expect(call).toContain('-J ');
+      expect(call).toContain('edge1.example.test');
+    }
+  });
+
+  it('refuses to start when a departure hop takes another identity, naming the hop and the departure', async () => {
+    // The fake answers every hop check with the entry key: the departure's hop must refuse it.
+    const program = await fakeSsh(PINNED);
+    await expect(
+      composeHostPorts(departing(program, { ...DEPART, jumpHops: [HOP] }), ENV, WITH_INPUTS)
+    ).rejects.toThrow(/departEntry\.appHost: jumpHops\[0\]: IdentityFile is not the key/);
   });
 
   it('refuses the removal steps when no departEntry is configured, and starts no removal', async () => {
@@ -391,6 +427,12 @@ describe('composeHostPorts: the departure programs', () => {
       /departEntry\.keyFile is not an absolute path/
     );
     expect(() => refuse({ ...DEPART, agent: true })).toThrow(/departEntry has unknown keys: agent/);
+    expect(() => refuse({ ...DEPART, jumpHops: undefined })).toThrow(
+      /departEntry\.jumpHops is required/
+    );
+    expect(() => refuse({ ...DEPART, jumpHops: 'edge1' })).toThrow(
+      /departEntry\.jumpHops is not a list/
+    );
     expect(() => refuse({ ...DEPART, dbHost: { user: 'a b', host: 'db1.example.test' } })).toThrow(
       /departEntry\.dbHost: .* is not usable/
     );

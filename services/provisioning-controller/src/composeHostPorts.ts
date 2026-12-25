@@ -14,7 +14,13 @@ import type { OwnerAddresses } from './ownerAddresses.js';
 import { AwsCliProofStore } from './offlineProof.js';
 import { SlotDeployHost } from './slotDeployHost.js';
 import type { SlotKeys } from './slotKeys.js';
-import { DB_ENTRY_VERBS, SshEntryTransport, hopConfigProblems } from './sshEntryTransport.js';
+import {
+  DB_ENTRY_VERBS,
+  SshEntryTransport,
+  hopConfigProblems,
+  type SshEndpoint,
+  type SshEntryConfig,
+} from './sshEntryTransport.js';
 import { StatusClaims, TenantEntryHost, type TenantEntryInputs } from './tenantEntryHost.js';
 import type { AppHostClaims } from './edgeEntryHost.js';
 import {
@@ -58,6 +64,18 @@ export class SshEntryStartupError extends Error {
     super(`The ssh entry point is not usable: ${problems.join('; ')}.`);
     this.name = 'SshEntryStartupError';
   }
+}
+
+/**
+ * The settings one departure call uses: `sshEntry`'s known hosts, limits and config file, the
+ * departure's own key and hops, and the one account it reaches.
+ */
+function departSsh(
+  ssh: SshEntryConfig,
+  depart: { readonly keyFile: string; readonly jumpHops: readonly SshEndpoint[] },
+  target: SshEndpoint
+): SshEntryConfig {
+  return { ...ssh, keyFile: depart.keyFile, jumpHops: depart.jumpHops, target };
 }
 
 /**
@@ -119,9 +137,10 @@ export async function composeHostPorts(
         };
   const depart = config.departEntry;
   if (depart !== undefined) {
-    // The departure accounts are reached as the others are: no hop is trusted on its word.
-    const appSsh = { ...ssh, keyFile: depart.keyFile, target: depart.appTarget };
-    const dbSsh = { ...ssh, keyFile: depart.keyFile, target: depart.dbTarget };
+    // The departure accounts are reached as the others are: no hop is trusted on its word. Each
+    // hop must take the departure key alone, so a hop that accepts the entry key is refused here.
+    const appSsh = departSsh(ssh, depart, depart.appTarget);
+    const dbSsh = departSsh(ssh, depart, depart.dbTarget);
     problems.push(
       ...(await hopConfigProblems(appSsh, env)).map((p) => `departEntry.appHost: ${p}`),
       ...(await hopConfigProblems(dbSsh, env)).map((p) => `departEntry.dbHost: ${p}`)
@@ -195,7 +214,7 @@ export async function composeHostPorts(
       ? appHost
       : new AppHostDepartEntry({
           transport: new SshEntryTransport(
-            { ...ssh, keyFile: depart.keyFile, target: depart.appTarget },
+            departSsh(ssh, depart, depart.appTarget),
             env,
             APP_DEPART_VERBS
           ),
@@ -207,7 +226,7 @@ export async function composeHostPorts(
       ? dbHostPort
       : new DbHostDepartEntry({
           transport: new SshEntryTransport(
-            { ...ssh, keyFile: depart.keyFile, target: depart.dbTarget },
+            departSsh(ssh, depart, depart.dbTarget),
             env,
             DB_DEPART_VERBS
           ),

@@ -262,15 +262,18 @@ export function parseEdgeEntry(
 export interface ParsedDepartEntry {
   readonly appTarget: SshEndpoint;
   readonly dbTarget: SshEndpoint;
+  /** The hops that reach both accounts, empty for a direct host. Their identity must be the departure key. */
+  readonly jumpHops: readonly SshEndpoint[];
   /** The departure key: its own, never `sshEntry`'s, so a key that can remove cannot also set up. */
   readonly keyFile: string;
 }
 
-const DEPART_KEYS = ['appHost', 'dbHost', 'keyFile'] as const;
+const DEPART_KEYS = ['appHost', 'dbHost', 'jumpHops', 'keyFile'] as const;
 
 /**
  * The `departEntry` section: the two departure accounts and the key they accept. Absent, both
- * removal steps have no program and are refused. The known-hosts file, hops and limits are
+ * removal steps have no program and are refused. The hops are named here, as `edgeEntry`'s are;
+ * the known-hosts file and limits are
  * `sshEntry`'s; the key is named here and has no default.
  */
 export function parseDepartEntry(
@@ -299,15 +302,37 @@ export function parseDepartEntry(
       : parseEndpoint('departEntry.dbHost', raw['dbHost'], problems);
   if (raw['appHost'] === undefined) problems.push('departEntry.appHost is required');
   if (raw['dbHost'] === undefined) problems.push('departEntry.dbHost is required');
+  // Exactly as `edgeEntry` declares its hops: a list, empty for a direct host, and required.
+  let jumpHops: SshEndpoint[] | undefined;
+  const rawHops = raw['jumpHops'];
+  if (rawHops === undefined) {
+    problems.push('departEntry.jumpHops is required (an empty list for a direct host)');
+  } else if (!Array.isArray(rawHops)) {
+    problems.push('departEntry.jumpHops is not a list');
+  } else {
+    jumpHops = [];
+    rawHops.forEach((hop: unknown, i) => {
+      const parsed = parseEndpoint(`departEntry.jumpHops[${String(i)}]`, hop, problems);
+      if (parsed !== undefined) jumpHops?.push(parsed);
+    });
+  }
+  // Each target is judged with its own hops, as the edge's is: the hops are the departure's, not sshEntry's.
   for (const [label, target] of [
     ['appHost', appTarget],
     ['dbHost', dbTarget],
   ] as const) {
-    if (target === undefined || typeof key !== 'string') continue;
-    for (const name of invalidSshSettings({ ...ssh, keyFile: key, target })) {
+    if (target === undefined || jumpHops === undefined || typeof key !== 'string') continue;
+    for (const name of invalidSshSettings({ ...ssh, keyFile: key, target, jumpHops })) {
       problems.push(`departEntry.${label}: ${name} is not usable`);
     }
   }
-  if (problems.length > before || appTarget === undefined || dbTarget === undefined) return undefined;
-  return { appTarget, dbTarget, keyFile: key as string };
+  if (
+    problems.length > before ||
+    appTarget === undefined ||
+    dbTarget === undefined ||
+    jumpHops === undefined
+  ) {
+    return undefined;
+  }
+  return { appTarget, dbTarget, jumpHops, keyFile: key as string };
 }
