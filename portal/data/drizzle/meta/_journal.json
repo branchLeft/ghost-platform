@@ -281,6 +281,13 @@
       "when": 1797989083056,
       "tag": "0039_erase_unapproved",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797989183056,
+      "tag": "0042_document_acceptance_identity",
+      "breakpoints": true
     }
   ]
 }

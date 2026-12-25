@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { deriveBillingView, type BillingView } from '../billing.js';
 import { deriveHealthView } from '../healthView.js';
+import { normaliseAcceptedClaim } from '../acceptedIdentity.js';
 import type { HealthView } from '../reading.js';
 import {
   ACCEPTABLE_KINDS,
@@ -419,7 +420,15 @@ export class TenantDb {
    */
   async acceptDocument(
     scope: TenantScope,
-    request: { kind: DocumentKind; version: number; acceptedBy: string },
+    request: {
+      kind: DocumentKind;
+      version: number;
+      acceptedBy: string;
+      /** The name the sign-in gave at acceptance; absent or not held stores null. */
+      acceptedName?: unknown;
+      /** The address the sign-in confirmed at acceptance; absent or not held stores null. */
+      acceptedAddress?: unknown;
+    },
     now: Date
   ): Promise<void> {
     if (!(ACCEPTABLE_KINDS as readonly string[]).includes(request.kind)) {
@@ -438,6 +447,8 @@ export class TenantDb {
           version: request.version,
           acceptedBy: request.acceptedBy,
           acceptedAt: now,
+          acceptedName: normaliseAcceptedClaim(request.acceptedName),
+          acceptedAddress: normaliseAcceptedClaim(request.acceptedAddress),
         })
         .onConflictDoNothing()
     );

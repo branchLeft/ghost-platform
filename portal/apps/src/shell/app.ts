@@ -34,6 +34,9 @@ export interface Signed {
   /** The address the sign-in service verified; present only for an application
    * that asked for one (the front door) and whose token carries it. */
   readonly address?: string;
+  /** The person's name as the sign-in service gave it; present only for an application whose
+   * verifier asks for it (the tenant portal) and whose token and answer carry one. */
+  readonly name?: string;
 }
 
 export interface ShellOptions<S> extends OidcClient {
@@ -196,6 +199,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       subject: verdict.subject,
       orgId: verdict.orgId,
       ...(verdict.address === undefined ? {} : { address: verdict.address }),
+      ...(verdict.name === undefined ? {} : { name: verdict.name }),
     };
     let bound: S | null;
     try {
@@ -413,6 +417,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
         subject: session.subject,
         orgId: session.orgId,
         ...(session.address === undefined ? {} : { address: session.address }),
+        ...(session.name === undefined ? {} : { name: session.name }),
       };
     },
   });

@@ -1,5 +1,5 @@
 import type { BlockList } from 'node:net';
-import { CALLBACK_PATH } from 'ghost-platform-identity/dist/index.js';
+import { CALLBACK_PATH, withOptionalIdentity } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import {
   TenantDb,
@@ -95,6 +95,12 @@ export function createTenantPortal(options: TenantPortalOptions) {
     fetchKeys: options.fetchKeys,
     fetch: options.fetch,
   });
+  // The name and the confirmed address the sign-in gives, asked with the token. They are
+  // optional: a sign-in that gives neither still signs the tenant in.
+  const verifier = withOptionalIdentity(admission.verifier, {
+    issuer: options.issuer,
+    fetch: options.fetch,
+  });
   const now = (): Date =>
     new Date((options.clock ?? (() => Math.floor(Date.now() / 1000)))() * 1000);
   const recorder = createTicketRecorder(options.provisioning, options.onError);
@@ -149,7 +155,9 @@ export function createTenantPortal(options: TenantPortalOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'portal',
-    verifier: admission.verifier,
+    verifier,
+    // The scopes that let the sign-in give the name (profile) and the confirmed address (email).
+    extraScopes: ['email', 'profile'],
     secureCookies: options.secureCookies,
     title: 'TENANT_PORTAL',
     nav: [
@@ -282,7 +290,14 @@ export function createTenantPortal(options: TenantPortalOptions) {
         const version = Number(form.get('version'));
         await options.db.acceptDocument(
           scope,
-          { kind: kind as DocumentKind, version, acceptedBy: identity.subject },
+          {
+            kind: kind as DocumentKind,
+            version,
+            acceptedBy: identity.subject,
+            // The name and address come from the verified sign-in, never from the form.
+            acceptedName: identity.name ?? null,
+            acceptedAddress: identity.address ?? null,
+          },
           now()
         );
         return '/documents';
