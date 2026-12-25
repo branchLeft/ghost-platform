@@ -68,7 +68,13 @@ import {
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
 import { isReservedTestAddress } from '../reservedTestAddress.js';
-import { demoExtensionRequest, demoRequest, demoSlotBinding, demoStateEvent } from '../schema.js';
+import {
+  demoExtensionRequest,
+  demoRequest,
+  demoSlotBinding,
+  demoStateEvent,
+  moveApproval,
+} from '../schema.js';
 import { RUNNING_STATES } from '../demoStates.js';
 
 export * from '../demoLifecycle.js';
@@ -415,12 +421,9 @@ export class ProvisionerDb {
    */
   claimStop(demoId: string, slot: string): Promise<boolean> {
     return this.run(async (tx) => {
-      const [locked] = await tx
-        .select({ demoId: demoRequest.demoId })
-        .from(demoRequest)
-        .where(eq(demoRequest.demoId, demoId))
-        .for('update');
-      if (locked === undefined) return false;
+      if (!(await lockDemo(tx, demoId))) return false;
+      // A demo the customer has approved a move for is never reset here, stop or no stop.
+      if (await moveApprovalExists(tx, demoId)) return false;
       if (!(await stopRequestExists(tx, demoId))) return false;
       const latest = await latestEvent(tx, demoId);
       if (latest === undefined || !RUNNING_STATES.includes(latest.toState)) return false;
@@ -441,6 +444,10 @@ export class ProvisionerDb {
    */
   async markKilled(demoId: string): Promise<DemoEventView> {
     return this.run(async (tx) => {
+      if (!(await lockDemo(tx, demoId))) throw new UnknownDemoError(demoId);
+      if (await moveApprovalExists(tx, demoId)) {
+        throw new Error(`demo ${demoId} has a move approval, not killed`);
+      }
       const latest = await this.latestOrThrow(tx, demoId);
       if (!SLOT_HOLDING_STATES.includes(latest.toState)) {
         throw new Error(`demo ${demoId} does not hold a slot (${latest.toState}), not killed`);
@@ -653,6 +660,28 @@ export class ProvisionerDb {
       throw error;
     }
   }
+}
+
+/**
+ * Locks the demo's request row until the end of the caller's transaction, so a
+ * concurrent write that takes the same lock waits. False when there is no such demo.
+ */
+async function lockDemo(tx: Tx, demoId: string): Promise<boolean> {
+  const [locked] = await tx
+    .select({ demoId: demoRequest.demoId })
+    .from(demoRequest)
+    .where(eq(demoRequest.demoId, demoId))
+    .for('update');
+  return locked !== undefined;
+}
+
+/** Whether the demo has any move approval, live or ended. The provisioner may read its demo_id. */
+async function moveApprovalExists(tx: Tx, demoId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ approvalId: moveApproval.approvalId })
+    .from(moveApproval)
+    .where(eq(moveApproval.demoId, demoId));
+  return row !== undefined;
 }
 
 /**

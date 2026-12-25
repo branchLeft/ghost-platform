@@ -4,8 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SLOT_COUNT } from '../src/demoStates.js';
 import { ProspectDb } from '../src/prospect/index.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
-import { demoStopRequest, demoStateEvent } from '../src/schema.js';
-import { createFixture, type Fixture } from './helpers.js';
+import { demoStopRequest, demoStateEvent, moveApproval } from '../src/schema.js';
+import { TENANT_A, createFixture, type Fixture } from './helpers.js';
 
 // The owner's stop, on record, and the two provisioner calls the stop worker
 // makes: `claimStop` (the atomic recheck before any reset) and `markKilled`
@@ -162,5 +162,40 @@ describe('the stops still to carry out', () => {
     expect(await provisioner.stopRequested()).toContain(demoId);
     await provisioner.markKilled(demoId);
     expect(await provisioner.stopRequested()).not.toContain(demoId);
+  });
+});
+
+/** Records a live move approval for the demo, as the owner's approval does; the provisioner may read its demo_id. */
+async function moveApprovalFor(demoId: string): Promise<void> {
+  const now = new Date(Math.floor(Date.now() / 1000) * 1000);
+  await fx.adminDb.insert(moveApproval).values({
+    approvalId: randomUUID(),
+    requestId: randomUUID(),
+    tenantId: TENANT_A,
+    demoId,
+    consentId: randomUUID(),
+    consentRecordedAt: new Date(now.getTime() - 60_000),
+    consentWordingVersion: 'v1',
+    approvedAt: now,
+    expiresAt: new Date(now.getTime() + 3_600_000),
+    signature: null,
+    state: 'live',
+  });
+}
+
+describe('a move approval protects the demo from the stop', () => {
+  it('refuses the stop claim for a running trial on the stop table that has a move approval', async () => {
+    const { demoId, slot } = await liveDemo();
+    await askStop(demoId);
+    await moveApprovalFor(demoId);
+    expect(await provisioner.claimStop(demoId, String(slot))).toBe(false);
+    expect((await provisioner.currentState(demoId))?.toState).toBe('LIVE');
+  });
+
+  it('refuses the kill of a slot-holding trial that has a move approval', async () => {
+    const { demoId } = await liveDemo();
+    await moveApprovalFor(demoId);
+    await expect(provisioner.markKilled(demoId)).rejects.toThrow(/has a move approval/);
+    expect((await provisioner.currentState(demoId))?.toState).toBe('LIVE');
   });
 });
