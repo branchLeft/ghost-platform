@@ -266,6 +266,33 @@ export async function claimedDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
 }
 
 /**
+ * The demos on the waiting list, longest-waiting first: the order their
+ * `WAITING` event was recorded. Read only, inside the caller's transaction.
+ */
+export async function waitingDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const waiting = tx
+    .select({ demoId: demoStateEvent.demoId, recordedAt: demoStateEvent.recordedAt })
+    .from(demoStateEvent)
+    .where(eq(demoStateEvent.toState, 'WAITING'))
+    .as('entered');
+  const rows = await tx
+    .select({ demoId: latest.demoId })
+    .from(latest)
+    .innerJoin(waiting, eq(waiting.demoId, latest.demoId))
+    .where(eq(latest.toState, 'WAITING'))
+    .orderBy(asc(waiting.recordedAt), asc(latest.demoId));
+  return rows.map((row) => row.demoId);
+}
+
+/**
  * The slots a demo still holds, ascending, by the accounting `admit` uses for
  * the slots it offers: the binding of a demo whose latest state holds a slot
  * (`SLOT_HOLDING_STATES`), or of one that is FAILED with its hostname still

@@ -38,6 +38,11 @@ export interface ReaperStore {
    * writes nothing, when it no longer does.
    */
   expireIfDue(demoId: string): Promise<boolean>;
+  /**
+   * Gives each free place (at most `places`) to the longest-waiting request,
+   * so a place cleared by a purge is filled at once. Returns the ids moved.
+   */
+  promoteWaiting(places: number): Promise<readonly string[]>;
   transition(demoId: string, to: 'PURGED'): Promise<unknown>;
   hostname(demoId: string): Promise<string | null>;
   retireHostname(label: string): Promise<void>;
@@ -68,6 +73,8 @@ export function slotOfBinding(
 export interface ReaperDeps {
   readonly store: ReaperStore;
   readonly broker: Pick<DemoBroker, 'reset'>;
+  /** The places the lifecycle offers (the same count the lifecycle worker is given). */
+  readonly places: number;
   /** The slot a demo holds. Undefined when the binding is not known: the demo is then left alone. */
   readonly slotOf: (demoId: string) => Promise<SlotName | undefined>;
   /** The dead-man signal. Called once, after a sweep whose query answered. */
@@ -120,6 +127,7 @@ async function reapOne(deps: ReaperDeps, term: ExpiredTerm): Promise<ReapOutcome
     await store.transition(term.demoId, 'PURGED');
     await store.unbindSlot(term.demoId);
     log(`reap demo ${term.demoId} slot ${slot}: purged`);
+    await store.promoteWaiting(deps.places);
     return 'purged';
   } catch (error) {
     log(`reap demo ${term.demoId} slot ${slot}: failed (${(error as Error).name})`);
