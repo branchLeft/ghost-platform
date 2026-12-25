@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
-import { TenantDb } from 'ghost-platform-portal-data/tenant';
+import { bindTenant, TenantDb } from 'ghost-platform-portal-data/tenant';
 import {
   CONTROLLER_LOGIN,
   createFixture,
   FIXTURE_DATABASE,
   LOGIN_PASSWORD,
+  registerHolds,
   signUpFromTrial,
   type Fixture,
 } from '../../data/test/helpers.js';
