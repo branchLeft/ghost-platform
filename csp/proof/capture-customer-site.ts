@@ -212,10 +212,12 @@ async function privateSiteCheck(browser: Browser, violations: Violation[]): Prom
       const page = await stranger.newPage();
       const response = await page.goto(`${ORIGIN}/`, { waitUntil: 'load', timeout: PAGE_TIMEOUT });
       // Ghost's private-blogging page (ghost/core/frontend/apps/private-blogging/
-      // lib/views/private.hbs, v6.78.0): its access form carries this class and a
-      // password input.
+      // lib/views/private.hbs, v6.85.1): its access form carries this class and a
+      // password input. With self-signup on (the default) that form sits inside a
+      // closed <dialog>, so it is attached to the page but never visible: wait for
+      // attachment, not visibility.
       const form = page.locator('form.gh-private-access-form input[type="password"]');
-      await form.first().waitFor({ state: 'visible', timeout: 15000 });
+      await form.first().waitFor({ state: 'attached', timeout: 15000 });
       await page.waitForTimeout(SETTLE_MS);
       const seen = violations.slice(mark);
       return {
