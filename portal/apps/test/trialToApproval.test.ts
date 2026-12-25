@@ -1,12 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
-import { bindTenant, TenantDb } from 'ghost-platform-portal-data/tenant';
-import {
-  createFixture,
-  registerHolds,
-  signUpFromTrial,
-  type Fixture,
-} from '../../data/test/helpers.js';
+import { TenantDb } from 'ghost-platform-portal-data/tenant';
+import { createFixture, signUpFromTrial, type Fixture } from '../../data/test/helpers.js';
 import { moveApproval } from '../../data/src/schema.js';
 import {
   PortalDbReader,
