@@ -2,6 +2,8 @@
  * `code` query value of its link when the mail has one, else the six digits of
  * a typed code. Undefined when neither is there, so a mail that changed its
  * wording fails the caller rather than verifying a wrong value. */
-export function confirmationCodeFrom(_body: string): string | undefined {
-  return undefined;
+export function confirmationCodeFrom(body: string): string | undefined {
+  const linked = /[?&]code=([A-Za-z0-9_-]+)/.exec(body)?.[1];
+  if (linked !== undefined) return linked;
+  return /(?<!\d)(\d{6})(?!\d)/.exec(body)?.[1];
 }
