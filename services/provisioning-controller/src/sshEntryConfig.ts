@@ -257,3 +257,55 @@ export function parseEdgeEntry(
     ...(keyFile !== undefined && { keyFile: keyFile as string }),
   };
 }
+
+/** Where the two departure programs are reached: the app host's and the database host's, each its own account. */
+export interface ParsedDepartEntry {
+  readonly appTarget: SshEndpoint;
+  readonly dbTarget: SshEndpoint;
+  /** The departure key: its own, never `sshEntry`'s, so a key that can remove cannot also set up. */
+  readonly keyFile: string;
+}
+
+const DEPART_KEYS = ['appHost', 'dbHost', 'keyFile'] as const;
+
+/**
+ * The `departEntry` section: the two departure accounts and the key they accept. Absent, both
+ * removal steps have no program and are refused. The known-hosts file, hops and limits are
+ * `sshEntry`'s; the key is named here and has no default.
+ */
+export function parseDepartEntry(
+  raw: unknown,
+  ssh: SshEntryConfig,
+  problems: string[]
+): ParsedDepartEntry | undefined {
+  const before = problems.length;
+  if (!isRecord(raw)) {
+    problems.push('departEntry is not an object');
+    return undefined;
+  }
+  const unknown = Object.keys(raw).filter((k) => !(DEPART_KEYS as readonly string[]).includes(k));
+  if (unknown.length > 0) problems.push(`departEntry has unknown keys: ${unknown.join(', ')}`);
+  const key = raw['keyFile'];
+  if (typeof key !== 'string' || key.length === 0 || key.includes('\0') || !isAbsolute(key)) {
+    problems.push('departEntry.keyFile is not an absolute path');
+  }
+  const appTarget =
+    raw['appHost'] === undefined
+      ? undefined
+      : parseEndpoint('departEntry.appHost', raw['appHost'], problems);
+  const dbTarget =
+    raw['dbHost'] === undefined ? undefined : parseEndpoint('departEntry.dbHost', raw['dbHost'], problems);
+  if (raw['appHost'] === undefined) problems.push('departEntry.appHost is required');
+  if (raw['dbHost'] === undefined) problems.push('departEntry.dbHost is required');
+  for (const [label, target] of [
+    ['appHost', appTarget],
+    ['dbHost', dbTarget],
+  ] as const) {
+    if (target === undefined || typeof key !== 'string') continue;
+    for (const name of invalidSshSettings({ ...ssh, keyFile: key, target })) {
+      problems.push(`departEntry.${label}: ${name} is not usable`);
+    }
+  }
+  if (problems.length > before || appTarget === undefined || dbTarget === undefined) return undefined;
+  return { appTarget, dbTarget, keyFile: key as string };
+}
