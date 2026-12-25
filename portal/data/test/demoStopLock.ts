@@ -1,9 +1,8 @@
-import type pg from 'pg';
+import { sql } from 'drizzle-orm';
+import type { PortalDb } from '../src/db.js';
 
 // The advisory lock the move-approval trigger and claimStop / markKilled share, per demo.
 // A test holds it on its own connection and checks that the guarded call waits.
-
-const DEMO_LOCK_SQL = 'select pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))';
 
 /** Resolves true when `attempt` settles within `ms`, false when it is still pending. */
 export async function settlesWithin(attempt: Promise<unknown>, ms: number): Promise<boolean> {
@@ -32,28 +31,24 @@ export interface LockedAttempt {
 /**
  * Holds the demo's advisory lock in an open transaction on its own connection,
  * starts `attempt`, waits `ms`, then releases the lock and reports the outcome.
- * The lock is always released, even when the attempt misbehaves.
+ * The transaction ends, and so releases the lock, even when the attempt misbehaves.
  */
 export async function attemptAgainstDemoLock(
-  admin: pg.Pool,
+  admin: PortalDb,
   demoId: string,
   attempt: () => Promise<unknown>,
   ms = 1000
 ): Promise<LockedAttempt> {
-  const holder = await admin.connect();
-  try {
-    await holder.query('BEGIN');
-    await holder.query(DEMO_LOCK_SQL, [demoId]);
-    const pending = attempt();
-    const settledWhileHeld = await settlesWithin(pending, ms);
-    await holder.query('COMMIT');
-    const outcome = await pending.then(
+  const { settledWhileHeld, outcome } = await admin.transaction(async (holder) => {
+    await holder.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${demoId}::uuid::text, 0))`
+    );
+    // Settled into a value at once, so a rejection while the lock is held is never unhandled.
+    const ending: Promise<PromiseSettledResult<unknown>> = attempt().then(
       (value) => ({ status: 'fulfilled' as const, value }),
       (reason: unknown) => ({ status: 'rejected' as const, reason })
     );
-    return { settledWhileHeld, outcome };
-  } finally {
-    await holder.query('ROLLBACK').catch(() => undefined);
-    holder.release();
-  }
+    return { settledWhileHeld: await settlesWithin(ending, ms), outcome: ending };
+  });
+  return { settledWhileHeld, outcome: await outcome };
 }
