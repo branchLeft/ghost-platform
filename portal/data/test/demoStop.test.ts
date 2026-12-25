@@ -82,6 +82,13 @@ describe('the stop claim before any reset', () => {
     expect(await provisioner.claimStop(demoId, String(slot))).toBe(false);
   });
 
+  it('refuses a demo id that is not on record at all', async () => {
+    const { slot } = await liveDemo();
+    expect(await provisioner.claimStop('00000000-0000-4000-8000-000000000000', String(slot))).toBe(
+      false
+    );
+  });
+
   it('refuses a slot that does not match the binding', async () => {
     const { demoId, slot } = await liveDemo();
     await askStop(demoId);
