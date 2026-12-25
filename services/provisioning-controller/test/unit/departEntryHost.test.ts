@@ -3,6 +3,7 @@ import {
   AppHostDepartEntry,
   DbHostDepartEntry,
   PermanentStepError,
+  StepPendingError,
   type EntryReply,
   type HostEntryPoint,
   type StepId,
@@ -178,6 +179,20 @@ describe('DbHostDepartEntry: drop-database', () => {
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(PermanentStepError);
     }
+  });
+
+  it('reads a session-held refusal as busy for a later pass, with its reason kept', async () => {
+    const connected = reply(
+      4,
+      '',
+      'branchleft-tenant-db-depart-entry: refused reason=connected\n'
+    );
+    const transport = new FakeDepart<'drop-tenant-db'>(connected);
+    const host = new DbHostDepartEntry({ transport, fallback: new FakeFallback() });
+    const error = await host.run(dbStep('tenant-a')).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(StepPendingError);
+    expect(error).not.toBeInstanceOf(PermanentStepError);
+    expect((error as Error).message).toContain('reason=connected');
   });
 
   it('refuses an account or database the onboarding did not make, permanently', async () => {

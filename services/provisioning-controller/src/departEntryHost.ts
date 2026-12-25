@@ -1,4 +1,4 @@
-import { PermanentStepError } from './errors.js';
+import { PermanentStepError, StepPendingError } from './errors.js';
 import type { HostEntryPoint, StepRequest } from './executePorts.js';
 import type { EntryReply } from './tenantEntryHost.js';
 
@@ -100,8 +100,11 @@ function settleAppHost(reply: EntryReply): void {
     throw new PermanentStepError('the app host did not understand depart');
   }
   const detail = cleanLine(first.replace(/^failed: /, ''));
-  const what = reply.code === APP_DEPART_EXIT.busy ? 'is busy' : `failed (${detail})`;
-  throw new Error(`the app host depart ${what}`);
+  if (reply.code === APP_DEPART_EXIT.busy) {
+    // Another request holds the register's lock: asked again on a later pass, never a failure.
+    throw new StepPendingError(`the app host depart is busy (${detail || 'no reason'})`);
+  }
+  throw new Error(`the app host depart failed (${detail})`);
 }
 
 export interface DbHostDepartEntryOptions {
@@ -157,7 +160,11 @@ function settleDbHost(name: string, reply: EntryReply): void {
   if (reply.code === DB_DEPART_EXIT.refused && reason !== undefined) {
     throw new PermanentStepError(`the db host refused drop-tenant-db with ${reason}`);
   }
-  const what =
-    reply.code === DB_DEPART_EXIT.busy ? 'is busy' : `failed (${reason ?? 'unreadable'})`;
-  throw new Error(`the db host drop-tenant-db ${what}`);
+  const detail = reason ?? 'unreadable';
+  if (reply.code === DB_DEPART_EXIT.busy) {
+    // Held by an open session or a lock: not a failure. The executor records the reason and asks
+    // again on a later pass; the site is stopped before the drop, so its sessions close.
+    throw new StepPendingError(`the db host drop-tenant-db is busy (reason=${detail})`);
+  }
+  throw new Error(`the db host drop-tenant-db failed (${detail})`);
 }
