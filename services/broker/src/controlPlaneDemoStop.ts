@@ -17,6 +17,14 @@ import type { DemoBroker } from './controlPlaneDemoBroker.js';
  */
 export interface StopStore {
   stopRequested(): Promise<readonly string[]>;
+  /**
+   * Atomic recheck, in one transaction with the row locked: true only while the
+   * demo's latest state is LIVE or EXTENDED and its binding still names `slot`.
+   * The worker resets a slot only after this answers true. A stale stop (a
+   * promoted trial, a slot since reused, a demo already KILLED) answers false
+   * and nothing is reset.
+   */
+  claimStop(demoId: string, slot: SlotName): Promise<boolean>;
   /** Moves a slot-holding demo to KILLED. Refuses any other state. */
   markKilled(demoId: string): Promise<unknown>;
   hostname(demoId: string): Promise<string | null>;
@@ -34,7 +42,7 @@ export interface StopDeps {
   readonly log: (line: string) => void;
 }
 
-export type StopOutcome = 'killed' | 'held' | 'slot-unknown' | 'failed';
+export type StopOutcome = 'killed' | 'held' | 'slot-unknown' | 'stale' | 'failed';
 
 export interface StopReport {
   readonly outcomes: ReadonlyMap<string, StopOutcome>;
@@ -51,6 +59,10 @@ async function stopOne(deps: StopDeps, demoId: string): Promise<StopOutcome> {
     return 'slot-unknown';
   }
   try {
+    if (!(await store.claimStop(demoId, slot))) {
+      log(`stop demo ${demoId} slot ${slot}: no longer a running trial on this slot, nothing reset`);
+      return 'stale';
+    }
     const reply = await broker.reset(slot);
     if (reply !== 'free') {
       log(`stop demo ${demoId} slot ${slot}: reset answered ${reply}, retried next run`);
