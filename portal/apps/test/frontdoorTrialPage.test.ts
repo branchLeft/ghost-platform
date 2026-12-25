@@ -29,10 +29,7 @@ describe('the signed-in customer trial page', () => {
   });
 
   it('escapes the label so the page never carries markup from the database', () => {
-    const html = renderTrialPage(
-      { ...trial, label: '<b>x</b>' },
-      new Date('2027-01-05T00:00:00Z')
-    );
+    const html = renderTrialPage({ ...trial, label: '<b>x</b>' }, new Date('2027-01-05T00:00:00Z'));
     expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
     expect(html).not.toContain('<b>x</b>');
   });
