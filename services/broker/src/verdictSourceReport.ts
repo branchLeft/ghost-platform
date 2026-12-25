@@ -70,7 +70,7 @@ export async function slotNamesProductionVerdictSource(
   try {
     compose = await readFile(join(slotDir(slotDirBase, slot), 'compose.yml'), 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || probe === undefined) return false;
+    if ((error as { code?: unknown }).code !== 'ENOENT' || probe === undefined) return false;
     return probeNamesProductionVerdictSource(probe, slot);
   }
   return composeNamesProductionVerdictSource(compose);
