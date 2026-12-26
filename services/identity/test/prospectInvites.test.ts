@@ -154,7 +154,13 @@ describe('ensureProspectLogins', () => {
     expect(fake.opCount('createInvitableUser')).toBe(1);
     expect(fake.opCount('sendInvite')).toBe(1);
     const grant = fake.calls.find((call) => call.op === 'createUserGrant');
-    expect(grant?.args).toEqual(['prospect-org', 'user-1', 'project-1', 'project-grant-1', [ROLE_PROSPECT]]);
+    expect(grant?.args).toEqual([
+      'prospect-org',
+      'user-1',
+      'project-1',
+      'project-grant-1',
+      [ROLE_PROSPECT],
+    ]);
   });
 
   it('never sends a password, or any field beyond the invitable user', async () => {

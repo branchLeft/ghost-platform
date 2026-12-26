@@ -78,7 +78,11 @@ export async function ensureProspectLogins(
 ): Promise<Action[]> {
   const actions: Action[] = [];
   if (addresses.length === 0) return actions;
-  const projectGrant = await client.findGrant(scope.ownerOrgId, scope.projectId, scope.prospectOrgId);
+  const projectGrant = await client.findGrant(
+    scope.ownerOrgId,
+    scope.projectId,
+    scope.prospectOrgId
+  );
   if (!projectGrant) {
     throw new Error('the prospect organisation holds no grant: run the reconciler first');
   }
@@ -86,12 +90,13 @@ export async function ensureProspectLogins(
     const name = `prospect login ${String(index + 1)}`;
     const existing = await client.findUser(scope.prospectOrgId, address);
     if (existing) {
-      if (
-        !existing.isHuman ||
-        BLOCKED_STATES.has(existing.state) ||
-        existing.email !== address
-      ) {
-        actions.push({ kind: 'user', name, status: 'drift', detail: 'login differs from the list' });
+      if (!existing.isHuman || BLOCKED_STATES.has(existing.state) || existing.email !== address) {
+        actions.push({
+          kind: 'user',
+          name,
+          status: 'drift',
+          detail: 'login differs from the list',
+        });
         continue;
       }
       const grant = await client.findUserGrant(scope.prospectOrgId, existing.id, scope.projectId);
@@ -101,9 +106,13 @@ export async function ensureProspectLogins(
         notes.push('invitation sent');
       }
       if (!grant) {
-        await client.createUserGrant(scope.prospectOrgId, existing.id, scope.projectId, projectGrant.id, [
-          ROLE_PROSPECT,
-        ]);
+        await client.createUserGrant(
+          scope.prospectOrgId,
+          existing.id,
+          scope.projectId,
+          projectGrant.id,
+          [ROLE_PROSPECT]
+        );
         notes.push('prospect role added');
       }
       actions.push(
@@ -133,9 +142,13 @@ export async function ensureProspectLogins(
       email: address,
     });
     await client.sendInvite(created.id);
-    await client.createUserGrant(scope.prospectOrgId, created.id, scope.projectId, projectGrant.id, [
-      ROLE_PROSPECT,
-    ]);
+    await client.createUserGrant(
+      scope.prospectOrgId,
+      created.id,
+      scope.projectId,
+      projectGrant.id,
+      [ROLE_PROSPECT]
+    );
     actions.push({ kind: 'user', name, status: 'created', detail: 'invitation sent' });
   }
   return actions;

@@ -146,8 +146,14 @@ describe('the listed audience refuses every route but the open ones', () => {
       const answer = await get(open.port, path);
       expect(answer, path).toEqual({ status: 404, body: 'NOT_FOUND' });
     }
-    expect(await postCrossOrigin(open.port, '/request')).toEqual({ status: 404, body: 'NOT_FOUND' });
-    expect(await postCrossOrigin(open.port, '/account')).toEqual({ status: 404, body: 'NOT_FOUND' });
+    expect(await postCrossOrigin(open.port, '/request')).toEqual({
+      status: 404,
+      body: 'NOT_FOUND',
+    });
+    expect(await postCrossOrigin(open.port, '/account')).toEqual({
+      status: 404,
+      body: 'NOT_FOUND',
+    });
   });
 
   it('answers a signed-in address the account list does not accept with the bare 404', async () => {
@@ -197,6 +203,9 @@ describe('the public audience keeps the front door as it was', () => {
 
   it('still refuses a cross-origin post with 403, not a 404', async () => {
     open = await serve({ session: signedOut, listed: false });
-    expect(await postCrossOrigin(open.port, '/request')).toEqual({ status: 403, body: 'FORBIDDEN' });
+    expect(await postCrossOrigin(open.port, '/request')).toEqual({
+      status: 403,
+      body: 'FORBIDDEN',
+    });
   });
 });

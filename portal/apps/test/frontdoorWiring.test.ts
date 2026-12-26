@@ -57,7 +57,10 @@ async function answer(
   env: Record<string, string>,
   path: string,
   signedInAs: string | undefined,
-  build: (config: ReturnType<typeof loadFrontDoorConfig>, deps: FrontDoorRouteDeps) => ReturnType<typeof createFrontDoorRoute> = createFrontDoorRoute
+  build: (
+    config: ReturnType<typeof loadFrontDoorConfig>,
+    deps: FrontDoorRouteDeps
+  ) => ReturnType<typeof createFrontDoorRoute> = createFrontDoorRoute
 ): Promise<Captured> {
   const config = loadFrontDoorConfig(env, read);
   const deps: FrontDoorRouteDeps = {

@@ -40,9 +40,7 @@ describe('FRONTDOOR_AUDIENCE', () => {
         thrown = error;
       }
       expect(thrown).toBeInstanceOf(ConfigError);
-      expect((thrown as Error).message).toBe(
-        "FRONTDOOR_AUDIENCE must be 'listed' or 'public'"
-      );
+      expect((thrown as Error).message).toBe("FRONTDOOR_AUDIENCE must be 'listed' or 'public'");
     }
     expect(() => loadFrontDoorConfig({ ...BASE, FRONTDOOR_AUDIENCE: 'open' }, read)).toThrow(
       ConfigError
@@ -51,9 +49,9 @@ describe('FRONTDOOR_AUDIENCE', () => {
 
   it('is part of the loaded configuration, defaulting to listed', () => {
     expect(loadFrontDoorConfig(BASE, read).audience).toBe('listed');
-    expect(
-      loadFrontDoorConfig({ ...BASE, FRONTDOOR_AUDIENCE: 'public' }, read).audience
-    ).toBe('public');
+    expect(loadFrontDoorConfig({ ...BASE, FRONTDOOR_AUDIENCE: 'public' }, read).audience).toBe(
+      'public'
+    );
   });
 });
 
