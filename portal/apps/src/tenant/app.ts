@@ -241,7 +241,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
             documents,
             new Set(pending.map((d) => `${d.kind}:${d.version}`)),
             accepted,
-            upcoming
+            upcoming,
+            support.objectPath
           ) + support.linkFrom('DOCUMENTS')
         );
       },
