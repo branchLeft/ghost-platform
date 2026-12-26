@@ -61,6 +61,12 @@ class Store implements StateStore {
   }
 }
 
+/** Every site has a backup finished an hour before the pass: the gate lets a move go ahead. */
+const BACKUP_FRESH = {
+  port: { latestBackupAt: async () => new Date(T0 - 60 * 60 * 1000) },
+  maxAgeMs: 24 * 60 * 60 * 1000,
+};
+
 function passAt(world: World, store: Store, now: number, settings: RolloutSettings = SETTINGS) {
   const lines: string[] = [];
   const ports: RolloutPorts = {
@@ -70,6 +76,7 @@ function passAt(world: World, store: Store, now: number, settings: RolloutSettin
     newestRelease: async () => RELEASE,
     writerProblem: async () => undefined,
     keysProblem: async () => undefined,
+    backup: BACKUP_FRESH,
   };
   return runLoggedRolloutPass({ now, sites: SITES, settings }, ports, (l) => lines.push(l)).then(
     (result) => ({ result, lines })
@@ -330,6 +337,7 @@ describe('runRolloutOnly: the pass alone, one line on stderr', () => {
       newestRelease: newest,
       writerProblem: async () => undefined,
       keysProblem: async () => undefined,
+      backup: BACKUP_FRESH,
     };
     return runRolloutOnly({ now: T0, sites: SITES, settings: SETTINGS }, ports, (l) =>
       lines.push(l)
