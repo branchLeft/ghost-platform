@@ -52,7 +52,13 @@ async function postAsBNamingA(create: CreateRoutes): Promise<string[]> {
   await act(
     bindTenant(TENANT_B),
     { subject: 'user-1' },
-    new URLSearchParams({ tenant: TENANT_A, tenant_id: TENANT_A, consent: 'yes' })
+    new URLSearchParams({
+      tenant: TENANT_A,
+      tenant_id: TENANT_A,
+      consent: 'yes',
+      period: 'monthly',
+      mail: 'ours',
+    })
   );
   return api.mock.store
     .listRequests(undefined)
@@ -94,7 +100,7 @@ describe('sabotage: the trial check is what keeps a tenant with none out of the 
       await act(
         bindTenant(TENANT_A),
         { subject: 'user-1' },
-        new URLSearchParams({ consent: 'yes' })
+        new URLSearchParams({ consent: 'yes', period: 'monthly', mail: 'ours' })
       );
     } catch {
       refused = true;
