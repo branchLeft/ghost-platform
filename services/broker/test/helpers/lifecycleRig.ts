@@ -13,7 +13,16 @@ export interface SlotRecordingBroker extends DemoBroker {
   readonly reconciled: string[];
 }
 
-export function slotRecordingBroker(): SlotRecordingBroker {
+/**
+ * How a slot's status answer is faked: healthy by default; `unhealthy` answers a running slot whose health check fails;
+ * `error` answers phase error; `free` answers as the real broker does for an unbound slot (phase free, healthy false);
+ * `unanswered` gives no reading; `throws` rejects.
+ */
+export type SickSlot = 'unhealthy' | 'error' | 'free' | 'unanswered' | 'throws';
+
+export function slotRecordingBroker(
+  sick: Readonly<Record<string, SickSlot>> = {}
+): SlotRecordingBroker {
   const reconciled: string[] = [];
   return {
     reconciled,
@@ -21,7 +30,13 @@ export function slotRecordingBroker(): SlotRecordingBroker {
       reconciled.push(slot);
       return { kind: 'running', slot, colour: 'a' };
     },
-    async status() {
+    async status(slot: SlotName) {
+      const mode = sick[slot];
+      if (mode === 'throws') throw new Error('status unreachable');
+      if (mode === 'unanswered') return undefined;
+      if (mode === 'unhealthy') return { phase: 'running', healthy: false };
+      if (mode === 'error') return { phase: 'error', healthy: false };
+      if (mode === 'free') return { phase: 'free', healthy: false };
       return { phase: 'running', healthy: true };
     },
     async reset() {
@@ -176,11 +191,15 @@ export interface LifecycleRig {
 
 export function lifecycleRig(
   demoIds: readonly string[],
-  options: { slots?: readonly number[]; staleProvisioningSeconds?: number } = {}
+  options: {
+    slots?: readonly number[];
+    staleProvisioningSeconds?: number;
+    sick?: Readonly<Record<string, SickSlot>>;
+  } = {}
 ): LifecycleRig {
   const clock = virtualClock();
   const store = memoryWorkerStore(demoIds, clock.nowMs);
-  const broker = slotRecordingBroker();
+  const broker = slotRecordingBroker(options.sick);
   const logs: string[] = [];
   const heartbeats: Heartbeat[] = [];
   const arrivals: Arrival[] = [];
