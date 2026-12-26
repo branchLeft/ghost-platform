@@ -55,6 +55,7 @@ passphrase, a demo id or an error message.
 
 - `branchleft_demo_lifecycle_last_pass_timestamp_seconds <unix>`
 - `branchleft_demo_lifecycle_demos_handled <n>` (demos taken to LIVE or FAILED this pass)
+- `branchleft_demo_lifecycle_free_slots <n>` (candidate slots no demo holds when the pass ended; 0 means a CLAIMED demo is waiting for a slot)
 
 It is atomic: a temp file named so that it does not end in `.prom`, made mode 0644
 before it holds anything (whatever the process umask), then renamed over the
