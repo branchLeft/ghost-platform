@@ -1439,6 +1439,69 @@ export const erasureOwed = portal.table(
     ),
   ]
 );
+/**
+ * The hold on a trial whose customer has asked to move it to a paid plan. Append-only:
+ * a `held` row (its hold_event_id is its hold_id) is written by the customer's own
+ * login before the provisioning API is asked, and at most one `released` row for that
+ * hold names why it ended. While a hold is open, the sweep does not expire the demo and
+ * no transition to EXPIRING or PURGED is made (the check is in the provisioner's append).
+ * A hold is ended only by a named reason: `controller-not-recorded` (the API said it did
+ * not record the request, written by the customer's login) or `promotion-recorded` (the
+ * controller's PROMOTED mark, written by a trigger). A failed or pending request keeps it.
+ * The database refuses a hold on a demo that is not the tenant's own trial in LIVE or
+ * EXTENDED: the check and the write run under the demo's advisory lock.
+ */
+export const demoUpgradeHold = portal
+  .table(
+    'demo_upgrade_hold',
+    {
+      holdEventId: uuid('hold_event_id').primaryKey().defaultRandom(),
+      holdId: uuid('hold_id').notNull(),
+      demoId: uuid('demo_id')
+        .notNull()
+        .references(() => demoRequest.demoId),
+      tenantId: uuid('tenant_id')
+        .notNull()
+        .references(() => tenantRegister.tenantId),
+      kind: text('kind').notNull(),
+      reason: text('reason'),
+      recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      check('demo_upgrade_hold_kind_known', sql`${table.kind} IN ('held', 'released')`),
+      check(
+        'demo_upgrade_hold_shape',
+        sql`(${table.kind} = 'held' AND ${table.reason} IS NULL AND ${table.holdEventId} = ${table.holdId}) OR (${table.kind} = 'released' AND ${table.reason} IN ('controller-not-recorded', 'promotion-recorded', 'erasure-requested') AND ${table.holdEventId} <> ${table.holdId})`
+      ),
+      uniqueIndex('demo_upgrade_hold_one_held')
+        .on(table.holdId)
+        .where(sql`${table.kind} = 'held'`),
+      uniqueIndex('demo_upgrade_hold_one_release')
+        .on(table.holdId)
+        .where(sql`${table.kind} = 'released'`),
+      index('demo_upgrade_hold_by_demo').on(table.demoId),
+      pgPolicy('tenant_isolation', {
+        as: 'permissive',
+        for: 'all',
+        to: portalTenant,
+        using: sql`${table.tenantId} = public.bound_tenant()`,
+        withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+      pgPolicy('owner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalOwner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
 
 /** What a queue item is about; the content itself is never stored. */
 export const SUBJECT_KINDS = ['comment', 'post'] as const;

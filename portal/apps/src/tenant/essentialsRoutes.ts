@@ -3,6 +3,7 @@ import type { NavItem } from '../shell/html.js';
 import { randomUUID } from 'node:crypto';
 import { currentConsentWording, CONSENT_WORDING_VERSION } from './consentWording.js';
 import { PromotionError } from './promotionError.js';
+import { UpgradeHoldRefusedError } from 'ghost-platform-portal-data/tenant';
 import {
   ESSENTIALS_OPEN_PATH,
   ESSENTIALS_PATH,
@@ -29,6 +30,16 @@ export interface TrialReader {
   ownTrial(scope: TenantScope): Promise<string | null>;
 }
 
+/**
+ * The hold on the bound tenant's trial while its upgrade request is open. `TenantDb` satisfies it.
+ * `hold` returns the open hold and whether this call opened it; `release` ends a hold this call
+ * opened, with a named reason.
+ */
+export interface UpgradeHolds {
+  holdForUpgrade(scope: TenantScope): Promise<{ holdId: string; created: boolean }>;
+  releaseHold(scope: TenantScope, holdId: string, reason: 'controller-not-recorded'): Promise<void>;
+}
+
 export type PromotionPage = (scope: TenantScope) => Promise<string>;
 export type PromotionAction = (
   scope: TenantScope,
@@ -51,6 +62,40 @@ const LANDING: Readonly<Record<PromotionOutcome, string>> = {
   OTHER_REQUEST_OPEN: ESSENTIALS_OPEN_PATH,
   NOT_PROMOTABLE: ESSENTIALS_UNAVAILABLE_PATH,
 };
+
+/**
+ * Opens (or finds) the upgrade hold for the bound trial. A demo that is ending or gone refuses in
+ * words: nothing is asked of the API.
+ */
+async function openHold(
+  holds: UpgradeHolds,
+  scope: TenantScope
+): Promise<{ holdId: string; created: boolean }> {
+  try {
+    return await holds.holdForUpgrade(scope);
+  } catch (error) {
+    if (error instanceof UpgradeHoldRefusedError) {
+      throw new PromotionError(error.refusal === 'not-a-trial' ? 'NO_TRIAL' : 'TRIAL_ENDING');
+    }
+    throw new PromotionError('READ_FAILED', error instanceof Error ? { cause: error } : undefined);
+  }
+}
+
+/**
+ * Ends a hold this call opened, because the API definitely did not record the request. A failed
+ * release keeps the hold: that is the safe side, and the customer's answer is not changed.
+ */
+async function releaseOrKeep(
+  holds: UpgradeHolds,
+  scope: TenantScope,
+  holdId: string
+): Promise<void> {
+  try {
+    await holds.releaseHold(scope, holdId, 'controller-not-recorded');
+  } catch {
+    // Kept on purpose: the trial stays until the release can be written.
+  }
+}
 
 /** The kind of the bound tenant, read fresh; a failed read is a refusal, so the shell logs a name and not a driver's. */
 export async function readKind(reader: KindReader, scope: TenantScope): Promise<TenantKind> {
@@ -82,7 +127,7 @@ async function hasTrial(reader: TrialReader, scope: TenantScope): Promise<boolea
  */
 export function createEssentialsRoutes(
   settings: ProvisioningSettings | undefined,
-  reader: TrialReader,
+  reader: TrialReader & UpgradeHolds,
   thirdPartyOff?: ThirdPartyOff
 ): RouteSet {
   if (settings === undefined) return NO_ROUTES;
@@ -101,12 +146,36 @@ export function createEssentialsRoutes(
       // Only the box is read. The consent's id and time are made here, never taken from the browser.
       if (form.get('consent') !== 'yes') throw new PromotionError('CONSENT_NOT_GIVEN');
       if (!(await hasTrial(reader, scope))) throw new PromotionError('NO_TRIAL');
+      // The hold is written before the API is asked, so no sweep can pass the request. A demo that
+      // is already ending refuses the request here, and the API is never asked.
+      const held = await openHold(reader, scope);
       const consent = {
         id: randomUUID(),
         recorded_at: new Date().toISOString(),
         wording_version: CONSENT_WORDING_VERSION,
       };
-      return LANDING[await requestPromotion(settings, tenant, 'essentials', consent)];
+      let outcome: PromotionOutcome;
+      try {
+        outcome = await requestPromotion(settings, tenant, 'essentials', consent);
+      } catch (error) {
+        // Only a definite refusal of the API ends the hold. A timeout, a server error or an answer
+        // the contract does not allow leaves it open: the request may have been recorded.
+        if (
+          held.created &&
+          error instanceof PromotionError &&
+          error.reason === 'PROVISIONING_REFUSED'
+        ) {
+          await releaseOrKeep(reader, scope, held.holdId);
+        }
+        throw error;
+      }
+      // Recorded: the hold stays until the promotion takes over. Refused by the API as not
+      // promotable: the hold this call opened ends. Another request open (OTHER_REQUEST_OPEN)
+      // keeps it, since the customer's request is not known to be unrecorded.
+      if (outcome === 'NOT_PROMOTABLE' && held.created) {
+        await releaseOrKeep(reader, scope, held.holdId);
+      }
+      return LANDING[outcome];
     },
   };
   return { nav: [{ label: 'NAV_ESSENTIALS', href: ESSENTIALS_PATH }], pages, actions };

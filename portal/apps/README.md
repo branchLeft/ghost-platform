@@ -810,12 +810,17 @@ filled meanwhile, a payment marked back) sends the owner to
 `/requests/waiting/<reason>` (`APPROVAL_WAITING_*`: the approval is waiting and is
 tried again every pass with no further click; it names no setting or value) or,
 for a customer who has left, `/requests/return-refused` (`APPROVAL_RETURN_REFUSED`:
-not tried again). A tenant with no trial to promote, a demo slot among them, is refused
+not tried again), or, for a customer who asked for erasure after the API took it,
+`/requests/erasure-requested` (`APPROVAL_ERASURE_REQUESTED`: never recorded, not tried
+again). A tenant with no trial to promote, a demo slot among them, is refused
 at `/requests/blocked/no-trial` (`APPROVE_BLOCKED_NO_TRIAL`) before anything is sent or
 recorded. The approval and the move it starts are one database transaction, from the
 click and from the reconcile alike. The reconcile counts a waiting approval under its reason
 (`waiting`, never `failed`), tries it again at each pass, and goes on to the
-approvals after it; the queue says `APPROVALS_WAITING_*` with the count.
+approvals after it; the queue says `APPROVALS_WAITING_*` with the count. An approval it cannot
+write for any other reason is `failed`, reported once by its id, and tried again too. No
+approval left unwritten stops the expiry of sign-ups: the tenants of all of them are handed to
+the database, which keeps each one and lets the others go.
 
 When only payment stands in the way, the row carries one form, a post to
 `/requests/pay-and-approve` with the invoice reference. It checks the reference

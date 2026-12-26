@@ -1,6 +1,6 @@
 {
   "id": "6e78765d-e0c7-439f-ba14-234baeefff7c",
-  "prevId": "fca4dfe5-636a-4ced-b65b-b444bded8153",
+  "prevId": "c6fd7e6f-4fb5-4353-b25a-d674af6d908c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2613,6 +2613,164 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "portal.demo_upgrade_hold": {
+      "name": "demo_upgrade_hold",
+      "schema": "portal",
+      "columns": {
+        "hold_event_id": {
+          "name": "hold_event_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "hold_id": {
+          "name": "hold_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "demo_id": {
+          "name": "demo_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "demo_upgrade_hold_one_held": {
+          "name": "demo_upgrade_hold_one_held",
+          "columns": [
+            {
+              "expression": "hold_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"portal\".\"demo_upgrade_hold\".\"kind\" = 'held'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "demo_upgrade_hold_one_release": {
+          "name": "demo_upgrade_hold_one_release",
+          "columns": [
+            {
+              "expression": "hold_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"portal\".\"demo_upgrade_hold\".\"kind\" = 'released'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "demo_upgrade_hold_by_demo": {
+          "name": "demo_upgrade_hold_by_demo",
+          "columns": [
+            {
+              "expression": "demo_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "demo_upgrade_hold_demo_id_demo_request_demo_id_fk": {
+          "name": "demo_upgrade_hold_demo_id_demo_request_demo_id_fk",
+          "tableFrom": "demo_upgrade_hold",
+          "tableTo": "demo_request",
+          "schemaTo": "portal",
+          "columnsFrom": ["demo_id"],
+          "columnsTo": ["demo_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "demo_upgrade_hold_tenant_id_tenant_register_tenant_id_fk": {
+          "name": "demo_upgrade_hold_tenant_id_tenant_register_tenant_id_fk",
+          "tableFrom": "demo_upgrade_hold",
+          "tableTo": "tenant_register",
+          "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["portal_tenant"],
+          "using": "\"portal\".\"demo_upgrade_hold\".\"tenant_id\" = public.bound_tenant()",
+          "withCheck": "\"portal\".\"demo_upgrade_hold\".\"tenant_id\" = public.bound_tenant()"
+        },
+        "provisioner_read": {
+          "name": "provisioner_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["portal_provisioner"],
+          "using": "true"
+        },
+        "owner_read": {
+          "name": "owner_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["portal_owner"],
+          "using": "true"
+        }
+      },
+      "checkConstraints": {
+        "demo_upgrade_hold_kind_known": {
+          "name": "demo_upgrade_hold_kind_known",
+          "value": "\"portal\".\"demo_upgrade_hold\".\"kind\" IN ('held', 'released')"
+        },
+        "demo_upgrade_hold_shape": {
+          "name": "demo_upgrade_hold_shape",
+          "value": "(\"portal\".\"demo_upgrade_hold\".\"kind\" = 'held' AND \"portal\".\"demo_upgrade_hold\".\"reason\" IS NULL AND \"portal\".\"demo_upgrade_hold\".\"hold_event_id\" = \"portal\".\"demo_upgrade_hold\".\"hold_id\") OR (\"portal\".\"demo_upgrade_hold\".\"kind\" = 'released' AND \"portal\".\"demo_upgrade_hold\".\"reason\" IN ('controller-not-recorded', 'promotion-recorded', 'erasure-requested') AND \"portal\".\"demo_upgrade_hold\".\"hold_event_id\" <> \"portal\".\"demo_upgrade_hold\".\"hold_id\")"
+        }
+      },
+      "isRLSEnabled": true
     }
   },
   "enums": {},

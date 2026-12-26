@@ -68,6 +68,7 @@ import {
 } from '../demoReads.js';
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
+import { lockDemoHold, openHoldId, UpgradeHoldRefusedError } from '../upgradeHold.js';
 import { isReservedTestAddress } from '../reservedTestAddress.js';
 import {
   demoExtensionRequest,
@@ -257,6 +258,8 @@ export class ProvisionerDb {
       });
     } catch (error) {
       if (error instanceof ConcurrentTransitionError) return false;
+      // A held trial is left alone: not expired, so the reaper resets and purges nothing.
+      if (error instanceof UpgradeHoldRefusedError && error.refusal === 'held') return false;
       throw error;
     }
   }
@@ -692,6 +695,14 @@ export class ProvisionerDb {
     term: Term,
     extensionDays: number
   ): Promise<DemoEventView> {
+    // A trial whose customer has asked to upgrade is not ended, reset or purged while the hold
+    // stands. The check takes the demo's hold lock, so it cannot interleave with a hold being written.
+    if (to === 'EXPIRING' || to === 'PURGED') {
+      await lockDemoHold(tx, latest.demoId);
+      if ((await openHoldId(tx, latest.demoId)) !== undefined) {
+        throw new UpgradeHoldRefusedError('held');
+      }
+    }
     try {
       const [row] = await tx
         .insert(demoStateEventInsert)

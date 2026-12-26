@@ -28,7 +28,7 @@ import {
 
 /**
  * The read-only login the host's database look connects as. It is not a
- * principal the manifest makes. Its three grants in `lookGrants` are allowed,
+ * principal the manifest makes. Its five grants in `lookGrants` are allowed,
  * not required: it may hold any subset of them, and nothing else: no attribute
  * beyond a plain login, no membership, and no other privilege on any object.
  * When it is absent the check expects nothing of it.
@@ -36,7 +36,7 @@ import {
 export const LOOK_LOGIN = 'look';
 
 interface LookGrant {
-  kind: 'database' | 'schema' | 'table';
+  kind: 'database' | 'schema' | 'table' | 'function';
   identity: string;
   privilege: string;
 }
@@ -46,6 +46,9 @@ function lookGrants(database: string): readonly LookGrant[] {
     { kind: 'database', identity: database, privilege: 'CONNECT' },
     { kind: 'schema', identity: 'drizzle', privilege: 'USAGE' },
     { kind: 'table', identity: 'drizzle.__drizzle_migrations', privilege: 'SELECT' },
+    // The monitoring reads how many sign-ups wait, and nothing else of the portal's.
+    { kind: 'schema', identity: 'portal', privilege: 'USAGE' },
+    { kind: 'function', identity: 'portal.signups_waiting()', privilege: 'EXECUTE' },
   ];
 }
 

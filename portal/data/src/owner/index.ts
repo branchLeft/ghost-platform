@@ -60,6 +60,7 @@ import {
   tenantRegister,
   approval,
   demoStopRequest,
+  demoUpgradeHold,
   moveApproval,
 } from '../schema.js';
 import { RUNNING_STATES } from '../demoStates.js';
@@ -102,6 +103,7 @@ import {
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
+import { lockDemoHold, openHoldId } from '../upgradeHold.js';
 import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,
@@ -243,6 +245,7 @@ export {
   type PaymentState,
 } from '../billing.js';
 export { TenantNotRegisteredError } from '../tenant/session.js';
+export { UpgradeHoldRefusedError } from '../upgradeHold.js';
 export {
   EntryRefusedError,
   type EntryRefusal,
@@ -294,12 +297,27 @@ export interface ApprovedAndPlaced {
   readonly facts: ProvisioningFacts | null;
 }
 
+/** One open upgrade hold, as the owner's list shows it. */
+export interface OpenHold {
+  readonly holdId: string;
+  readonly demoId: string;
+  readonly tenantId: string;
+  /** The tenant's name, or null where it has none yet. */
+  readonly customer: string | null;
+  /** The trial's slot, or null where none is bound. */
+  readonly slot: number | null;
+  /** When the customer asked. */
+  readonly askedAt: Date;
+}
+
 /** One reason the owner's approval cannot go through yet. */
 export type ApprovalBlocker =
   /** The tenant came from no trial, or is a demo slot: there is nothing to promote. */
   | 'no-trial'
   /** The request names a trial that is not the one the tenant came from. */
   | 'other-trial'
+  /** The trial's upgrade hold is not open: the move cannot be approved. */
+  | 'no-open-hold'
   | 'not-paid'
   | 'sign-in-not-ready'
   | 'name-missing'
@@ -776,6 +794,9 @@ export class OwnerDb {
           const { approval: recorded } = await recordApprovalIn(tx, wanted);
           return { approval: recorded, placement: null, facts: null };
         }
+        // A move's demo lock comes before the register row is locked below: a hold and an erasure
+        // take the demo's lock first, then write rows that name the register, so the order is the same.
+        if (move !== undefined) await lockDemoHold(tx, move.demoId);
         // Held to the end of the transaction. Taken before anything is read, so
         // what is counted and numbered below is what the next caller will see.
         await tx.execute(sql`SELECT pg_advisory_xact_lock(${PLACEMENT_LOCK_KEY}::bigint)`);
@@ -937,7 +958,13 @@ export class OwnerDb {
       if (settings !== undefined && (await hasLeft(tx, row))) {
         return { ...base, place: 'placed', blockers: ['returned'] };
       }
-      const blockers: ApprovalBlocker[] = failedChecks(checked, payment).map((failure) =>
+      // A move is approved only while the trial's upgrade hold is open. Read here, before the
+      // provisioning API is asked; the approval itself does not refuse it again.
+      let holdOpen = true;
+      if (demoId !== undefined && row.demoId !== null && demoId === row.demoId) {
+        holdOpen = (await openHoldId(tx, demoId)) !== undefined;
+      }
+      const blockers: ApprovalBlocker[] = failedChecks(checked, payment, holdOpen).map((failure) =>
         blockerOf(failure, checked)
       );
       // With no estate settings nothing is allocated, so there is no capacity to read.
@@ -1349,6 +1376,55 @@ export class OwnerDb {
         .returning({ tenantId: supportAccessRequest.tenantId })
     );
     return changed.length > 0;
+  }
+
+  /**
+   * Every open upgrade hold, oldest first, with its customer's name, the trial's slot and the time it was
+   * asked for. Read only: the owner sees a hold and cannot change one.
+   */
+  async openHolds(): Promise<OpenHold[]> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({
+          holdId: demoUpgradeHold.holdId,
+          demoId: demoUpgradeHold.demoId,
+          tenantId: demoUpgradeHold.tenantId,
+          kind: demoUpgradeHold.kind,
+          recordedAt: demoUpgradeHold.recordedAt,
+        })
+        .from(demoUpgradeHold);
+      const released = new Set(rows.filter((r) => r.kind === 'released').map((r) => r.holdId));
+      const open = rows
+        .filter((r) => r.kind === 'held' && !released.has(r.holdId))
+        .sort(
+          (a, b) =>
+            a.recordedAt.getTime() - b.recordedAt.getTime() ||
+            (a.holdId < b.holdId ? -1 : a.holdId > b.holdId ? 1 : 0)
+        );
+      if (open.length === 0) return [];
+      const tenantIds = open.map((r) => r.tenantId);
+      const demoIds = open.map((r) => r.demoId);
+      const names = await tx
+        .select({ tenantId: tenantRegister.tenantId, tenantName: tenantRegister.tenantName })
+        .from(tenantRegister)
+        .where(inArray(tenantRegister.tenantId, tenantIds));
+      // The owner reads a slot only through portal.held_demo_slots (migration 0040): no read of the slot table.
+      const slots = (
+        await tx.execute(
+          sql`SELECT demo_id, slot FROM portal.held_demo_slots(${`{${demoIds.join(',')}}`}::uuid[])`
+        )
+      ).rows as { demo_id: string; slot: number }[];
+      const nameOf = new Map(names.map((n) => [n.tenantId, n.tenantName]));
+      const slotOf = new Map(slots.map((s) => [s.demo_id, s.slot]));
+      return open.map((r) => ({
+        holdId: r.holdId,
+        demoId: r.demoId,
+        tenantId: r.tenantId,
+        customer: nameOf.get(r.tenantId) ?? null,
+        slot: slotOf.get(r.demoId) ?? null,
+        askedAt: r.recordedAt,
+      }));
+    });
   }
 
   /**
