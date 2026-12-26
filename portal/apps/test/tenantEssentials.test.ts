@@ -32,7 +32,7 @@ let fixture: Fixture;
 let db: TenantDb;
 
 /** What a customer sends when the consent box is ticked. */
-const TICKED = { consent: 'yes' };
+const TICKED = { consent: 'yes', period: 'monthly', mail: 'ours' };
 
 beforeAll(async () => {
   fixture = await createFixture();
@@ -96,6 +96,11 @@ describe('Ask for Essentials: the page', () => {
     expect(page.body).toContain('UPGRADE_CONSENT_LINE');
     expect(page.body.match(/<(input|textarea|select)\b[^>]*>/g)).toEqual([
       '<input type="checkbox" name="consent" value="yes">',
+      '<input type="radio" name="period" value="monthly" required>',
+      '<input type="radio" name="period" value="yearly" required>',
+      '<input type="radio" name="mail" value="ours" required>',
+      '<input type="radio" name="mail" value="sweego" required>',
+      '<input type="radio" name="mail" value="mailgun" required>',
     ]);
     expect((await browser.request('/')).body).toContain('NAV_ESSENTIALS');
   });
