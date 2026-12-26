@@ -1,0 +1,112 @@
+name: Portal data previous release CI
+
+# Standards clause DB-7: a portal database migration must not break the portal
+# release that is live. The check names that release (the commit the live image
+# was built from, portal/data/tools/previous_release/resolve_previous.py), checks
+# it out, applies THIS branch's migrations to a fresh PostgreSQL, and runs that
+# release's database tests against the migrated schema. A test that fails means
+# the old release cannot run on the new schema. No SQL is classified.
+#
+# Left out by name, because they test the old release's own manifest guard and
+# refuse any schema that differs from its manifest, so they fail on every expand
+# whether or not it is safe (workspace#5005, owner ruling 15 Dec): the closed-world,
+# catalogMeta and provisioning suites. Every other suite must pass.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'portal/data/**'
+      - '.github/workflows/portal-data-previous-release-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'portal/data/**'
+      - '.github/workflows/portal-data-previous-release-ci.yml'
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  previous-release:
+    name: Previous live release tests on this branch's migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PORTAL_TEST_DATABASE_URL: postgres://postgres:ci-only-throwaway@127.0.0.1:5432/postgres
+      # Test files left out of the previous release's run. Keep this list explicit.
+      LEFT_OUT_SUITES: test/closedWorld.test.ts test/closedWorldFixtures.test.ts test/catalogMeta.test.ts test/provision*.test.ts
+
+    steps:
+      - name: Checkout this branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+
+      - name: Name the previous live release
+        id: previous
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha="$(python3 head/portal/data/tools/previous_release/resolve_previous.py)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the previous release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.previous.outputs.sha }}
+          path: previous
+          persist-credentials: false
+
+      # The previous release's test harness applies the migrations folder in its
+      # own tree. Replacing that folder with this branch's makes the harness apply
+      # this branch's migrations on top of the previous release's code.
+      - name: Apply this branch's migrations to the previous release's tree
+        run: |
+          rm -rf previous/portal/data/drizzle
+          cp -R head/portal/data/drizzle previous/portal/data/drizzle
+
+      - name: Start PostgreSQL 17 with the test pg_hba.conf
+        env:
+          IMAGE: postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+        run: |
+          install -m 0666 previous/portal/data/test/pg_hba.ci.conf "$RUNNER_TEMP/pg_hba.conf"
+          docker run -d --rm --name portal-data-pg -p 5432:5432 \
+            -e POSTGRES_PASSWORD=ci-only-throwaway \
+            -v "$RUNNER_TEMP/pg_hba.conf:/etc/postgresql/pg_hba.conf" \
+            "$IMAGE" -c hba_file=/etc/postgresql/pg_hba.conf
+          for attempt in $(seq 1 60); do
+            if docker exec portal-data-pg pg_isready -U postgres -h 127.0.0.1 >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker logs portal-data-pg
+          exit 1
+
+      - name: Set up pnpm and Node
+        uses: ./head/.github/actions/setup-pnpm-node
+        with:
+          package-json-file: previous/portal/data/package.json
+          node-version-file: previous/portal/data/.nvmrc
+          cache-dependency-path: previous/portal/data/pnpm-lock.yaml
+
+      - name: Install dependencies of the previous release
+        working-directory: previous/portal/data
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the previous release
+        working-directory: previous/portal/data
+        run: pnpm run build
+
+      - name: Run the previous release's database tests on the new schema
+        working-directory: previous/portal/data
+        run: |
+          args=()
+          for pattern in $LEFT_OUT_SUITES; do args+=(--exclude "$pattern"); done
+          pnpm exec vitest run "${args[@]}"
