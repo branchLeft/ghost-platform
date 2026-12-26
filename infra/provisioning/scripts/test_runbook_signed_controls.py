@@ -3,7 +3,7 @@
 A denial probe reads as "the fence holds" on any 403, so the instrument has to be
 shown to succeed for each shape the denial probes use: a request with a body, and a
 request with a valueless query parameter (`?policy`, `?versioning`). A control
-for the credential alone does not license either shape (branchLeft/workspace#843).
+for the credential alone does not license either shape.
 
 Structural check, no network: the signed calls in RUNBOOK-tenant-onboarding.md are
 read in order. A call whose comment says CONTROL is a control; a call whose comment
