@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -66,6 +67,21 @@ describe('createFileRegisterReader', () => {
     const link = join(dir, 'link.json');
     symlinkSync(real, link);
     await expect(createFileRegisterReader(link)()).rejects.toThrow(/symlink|regular/);
+  });
+
+  it('refuses a symlink swapped in after the reader is built', async () => {
+    const real = write('swap-real.json', '[{"tenantId":"x","kind":"demo"}]');
+    const path = write('swap.json', '[{"tenantId":"y","kind":"demo"}]');
+    const read = createFileRegisterReader(path);
+    rmSync(path);
+    symlinkSync(real, path);
+    await expect(read()).rejects.toThrow(/symlink/);
+  });
+
+  it('refuses a FIFO without blocking on a writer', async () => {
+    const fifo = join(dir, 'pipe.json');
+    execFileSync('mkfifo', [fifo]);
+    await expect(createFileRegisterReader(fifo)()).rejects.toThrow(/regular/);
   });
 
   it('refuses a directory in place of the file', async () => {
