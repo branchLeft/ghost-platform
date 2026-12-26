@@ -88,10 +88,10 @@ const ENDING_ROUTES: Readonly<Record<string, readonly DemoState[]>> = {
   PROMOTED: ['PROVISIONING', 'LIVE', 'PROMOTING', 'PROMOTED'],
 };
 
-/** Fills every slot with a fresh request, returning the demo ids in order. */
+/** Fills every admitted place with a fresh request, returning the demo ids in order. */
 async function fillHouse(): Promise<string[]> {
   const ids: string[] = [];
-  for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
+  for (let slot = 0; slot < ADMITTED_DEMOS; slot += 1) {
     const { demoId, admission } = await arrive();
     expect(admission.state).toBe('CLAIMED');
     ids.push(demoId);
@@ -114,13 +114,13 @@ describe('a request when slots are free', () => {
     expect(await owner.waitingCount()).toBe(0);
   });
 
-  it('fills six slots and waits no one', async () => {
+  it('fills every admitted place and waits no one', async () => {
     await fillHouse();
     expect(await owner.waitingCount()).toBe(0);
   });
 });
 
-describe('a request when all six slots are leased', () => {
+describe('a request when every admitted place is leased', () => {
   it('lands on the waiting list as an entry, not an error, and the console count rises by one', async () => {
     await fillHouse();
     expect(await owner.waitingCount()).toBe(0);
@@ -178,7 +178,7 @@ describe('a request when all six slots are leased', () => {
   });
 
   it.each(Object.entries(HOLDING_ROUTES))(
-    'still waits when the sixth slot is held in %s',
+    'still waits when a held place is in %s',
     async (_name, route) => {
       const ids = await fillHouse();
       await advance(ids[0]!, route);
@@ -262,7 +262,7 @@ describe('the control case: a slot is freed', () => {
 });
 
 describe('simultaneous requests', () => {
-  it('give away exactly six slots and queue the rest, however many arrive at once', async () => {
+  it('give away exactly the admitted places and queue the rest, however many arrive at once', async () => {
     const arrivals = [];
     for (let index = 0; index < 10; index += 1) {
       const { demoId } = await prospect.submit(request());
@@ -272,9 +272,12 @@ describe('simultaneous requests', () => {
     const outcomes = await Promise.all(arrivals.map((demoId) => provisioner.admit(demoId)));
     expect(outcomes.filter((x) => x.state === 'CLAIMED')).toHaveLength(ADMITTED_DEMOS);
     const queue = outcomes.filter((x) => x.state === 'WAITING');
-    expect(queue).toHaveLength(4);
-    expect(queue.map((x) => x.queuePosition).sort()).toEqual([1, 2, 3, 4]);
-    expect(await owner.waitingCount()).toBe(4);
+    const waiting = arrivals.length - ADMITTED_DEMOS;
+    expect(queue).toHaveLength(waiting);
+    expect(queue.map((x) => x.queuePosition).sort()).toEqual(
+      Array.from({ length: waiting }, (_, index) => index + 1)
+    );
+    expect(await owner.waitingCount()).toBe(waiting);
   });
 
   it('refuse a second admission of the same demo while the first is deciding', async () => {
