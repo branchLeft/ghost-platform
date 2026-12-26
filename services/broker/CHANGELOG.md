@@ -3,6 +3,16 @@
 All notable changes to the broker release bundle (`broker-vX.Y.Z`, built from
 `services/broker`) are recorded here.
 
+## 0.2.5
+
+### Patch Changes
+
+- 24cbfa8: The broker has a control-plane demo stop: it freezes and records custody of a demo slot before any reset, and nothing calls it yet.
+- d99a460: Exports the demo stop worker (`ghost-platform-broker/demo-stop`) so the portal's stop pass can run it.
+- 943cecf: The lifecycle heartbeat gains a free-slot gauge: how many candidate demo slots no demo holds when the pass ends.
+- 336e6e7: The lifecycle heartbeat's unhealthy-slot count counts only slots the broker shows as broken (phase error, or running and not healthy, or no usable answer). A free slot is not counted.
+- d99a460: The expiry reaper takes the stop lock as well as the build lock, so a purge never frees a slot a stop is about to reset; a sweep that finds either lock held is skipped.
+
 ## 0.2.4
 
 ### Patch Changes
