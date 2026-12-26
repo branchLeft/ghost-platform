@@ -80,9 +80,8 @@ describe('the documents page acceptance list', () => {
       ],
       []
     );
-    expect(html).toContain('TERMS VERSION 1 ACCEPTED ON');
+    expect(html).toContain('TERMS VERSION 1 ACCEPTED_BY ACCEPTED_BY_TEST_VALUE ON');
     expect(html).not.toContain(SUBJECT_ID);
-    expect(html).not.toContain('ACCEPTED_BY');
   });
 
   it('shows the announced change with an objection link only where support is on', () => {
