@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createFrontDoor, type FrontDoorSession } from '../src/frontdoor/app.js';
 import { listedAdmission } from '../src/frontdoor/audience.js';
 import { createRouter } from '../src/frontdoor/router.js';
+import { refusalPage } from '../src/frontdoor/refusalPage.js';
 
 /**
  * Every route, in both audiences. The listed audience refuses everything except the health check
@@ -51,6 +52,7 @@ async function serve(options: {
     acceptsAccount: (address) => address === ACCEPTED,
     choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+    limits: { account: () => 'skip', signup: () => ({ giveBack: () => undefined }) },
     onError: (line) => errors.push(line),
   });
   const route = createRouter({
@@ -205,7 +207,7 @@ describe('the public audience keeps the front door as it was', () => {
     open = await serve({ session: signedOut, listed: false });
     expect(await postCrossOrigin(open.port, '/request')).toEqual({
       status: 403,
-      body: 'FORBIDDEN',
+      body: refusalPage('FORBIDDEN'),
     });
   });
 });

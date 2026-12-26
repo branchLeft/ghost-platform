@@ -22,6 +22,9 @@ export interface RouterOptions {
   readonly admits?: ((request: IncomingMessage) => Promise<boolean>) | undefined;
 }
 
+// The audience gate says nothing about what is behind it: no page and no words.
+const BARE = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' };
+
 /** Paths answered whoever asks: the health check, and the sign-in start and return. */
 function isOpenPath(path: string, callbackPath: string): boolean {
   return path === '/healthz' || path === '/login' || path === callbackPath;
@@ -43,7 +46,7 @@ export function createRouter(options: RouterOptions) {
         !isOpenPath(path, options.callbackPath) &&
         !(await options.admits(request).catch(() => false))
       ) {
-        response.writeHead(404, PLAIN);
+        response.writeHead(404, BARE);
         response.end('NOT_FOUND');
         return;
       }
