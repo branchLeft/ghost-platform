@@ -15,9 +15,22 @@ const DEPARTURE_APPROVAL: RecordedApproval = { ...APPROVAL, scopes: ['departure'
 const key = (id: string, tenantId: string = ENTRY.tenantId): string => `${tenantId}/${id}`;
 const ALL_KEYS = DEPARTURE_STEP_IDS.map((id) => key(id));
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const EXPORT_AT = Date.parse('2026-12-26T10:00:00.000Z');
+const atDay = (ms: number): string => new Date(EXPORT_AT + ms).toISOString();
+
+/**
+ * A departure whose 30-day wait has passed: once the final export is recorded, the clock moves on by
+ * 31 days, so the full run reaches its removals. The hold itself is tested below with exact days.
+ */
 const departing = (): World => {
   const world = new World();
   world.approval = DEPARTURE_APPROVAL;
+  world.afterEvent = (event) => {
+    if (event.type === 'step-complete' && event.key?.endsWith('/take-final-export')) {
+      world.nowAt = new Date(Date.parse(event.at) + 31 * DAY_MS).toISOString();
+    }
+  };
   return world;
 };
 
@@ -287,5 +300,58 @@ describe('executeDeparture: the control case', () => {
       expect(Object.keys(call.request.inputs)).not.toContain('port');
       expect(Object.keys(call.request.inputs)).not.toContain('uid');
     }
+  });
+});
+
+describe('executeDeparture: the 30-day hold after the final export', () => {
+  const HELD_REASON = 'departure-held';
+  const removals = (world: World): string[] =>
+    world.calls.map((c) => c.request.key).filter((k) => !k.endsWith('/take-final-export'));
+
+  it('day 29 removes nothing: the run stops after the export, says until when, and records it', async () => {
+    const world = new World();
+    world.approval = DEPARTURE_APPROVAL;
+    world.nowAt = atDay(0);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    world.nowAt = atDay(29 * DAY_MS + 23 * 60 * 60 * 1000);
+    const result = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(result.status).toBe('stopped');
+    expect(result.stoppedAt?.reason).toBe(HELD_REASON);
+    expect(removals(world)).toEqual([]);
+    expect(world.calls.map((c) => c.request.key)).toEqual([key('take-final-export')]);
+    const halted = world.state.records.filter((r) => r.event === 'run-halted');
+    expect(halted.at(-1)?.reason).toContain(atDay(30 * DAY_MS));
+    expect(world.events.some((e) => e.type === 'run-halted')).toBe(true);
+  });
+
+  it('day 30 removes: the same approval resumes once the wait has passed', async () => {
+    const world = new World();
+    world.approval = DEPARTURE_APPROVAL;
+    world.nowAt = atDay(0);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+    world.nowAt = atDay(29 * DAY_MS);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+    expect(removals(world)).toEqual([]);
+
+    world.nowAt = atDay(30 * DAY_MS);
+    const result = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(result.status).toBe('complete');
+    expect(result.skipped).toEqual([key('take-final-export')]);
+    expect(removals(world)).toContain(key('remove-app-host-slot'));
+    expect(removals(world)).toContain(key('close-portal-organisation'));
+  });
+
+  it('holds on the first run too: the export and nothing after it in the same run', async () => {
+    const world = new World();
+    world.approval = DEPARTURE_APPROVAL;
+    world.nowAt = atDay(0);
+    const result = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(result.status).toBe('stopped');
+    expect(result.ran).toEqual([key('take-final-export')]);
+    expect(removals(world)).toEqual([]);
   });
 });

@@ -15,9 +15,10 @@ import type {
   StateRecord,
   StopReason,
 } from './executePorts.js';
+import { departureHold } from './departureHold.js';
 import { assertApproval } from './gate.js';
 import { orderSteps } from './order.js';
-import type { PlannedStep, TenantPlan } from './plan.js';
+import type { PlannedStep, StepId, TenantPlan } from './plan.js';
 import type { ApprovalScope, PlanPorts } from './ports.js';
 import { redactSecrets } from './redact.js';
 import { delayFor, resolveReportTimeout, resolveRetry } from './retry.js';
@@ -38,6 +39,23 @@ const describeError = (e: unknown): string => {
 export interface PlanKind {
   readonly scopes: readonly ApprovalScope[];
   plan(approvalId: string, ports: PlanPorts): Promise<TenantPlan>;
+  /**
+   * The final export of a departure. When set, no later step runs until `DEPARTURE_HOLD_DAYS` have
+   * passed since that export was recorded (`departureHold`). A run that reaches a step inside the
+   * hold stops, records why, and nothing is removed; a later run after the hold passes resumes.
+   */
+  readonly exportStep?: StepId;
+}
+
+/** The latest recorded completion of one step, or `undefined` when it was never recorded complete. */
+function latestCompleteAt(history: readonly StateRecord[], key: string): Date | undefined {
+  let latest: Date | undefined;
+  for (const r of history) {
+    if (r.event !== 'complete' || r.key !== key) continue;
+    const at = new Date(r.at);
+    if (latest === undefined || at.getTime() > latest.getTime()) latest = at;
+  }
+  return latest;
 }
 
 /**
@@ -58,13 +76,16 @@ export async function executePlan(
   const reportTimeoutMs = resolveReportTimeout(options.reportTimeoutMs);
   let tenantId: string | undefined;
   let reportFailures = 0;
+  let lastRecordedAt: string | undefined;
 
   const record = async (
     event: StateRecord['event'],
     extra: Partial<Omit<StateRecord, 'at' | 'approvalId' | 'event'>> = {}
   ): Promise<void> => {
     try {
-      await ports.state.append({ at: ports.clock.now(), approvalId, event, ...extra });
+      const at = ports.clock.now();
+      lastRecordedAt = at;
+      await ports.state.append({ at, approvalId, event, ...extra });
     } catch (cause) {
       throw new StateStoreWriteError(cause);
     }
@@ -186,6 +207,10 @@ export async function executePlan(
   const plan = await kind.plan(approvalId, ports);
   tenantId = plan.tenantId;
   const ordered = orderSteps(plan.steps);
+  const exportKey = plan.steps.find((s) => s.id === kind.exportStep)?.key;
+  // When the export was recorded, if it was: a resumed run reads that from the history, a fresh one sets it below.
+  let exportTakenAt: Date | undefined =
+    exportKey === undefined ? undefined : latestCompleteAt(history, exportKey);
 
   const ran: string[] = [];
   const notApplicable: string[] = [];
@@ -225,9 +250,26 @@ export async function executePlan(
       notApplicable.push(step.key);
       continue;
     }
+    // Every step after the final export may remove something, so none runs inside the hold. A
+    // missing export also refuses: with no recorded export there is no hold to have passed.
+    if (kind.exportStep !== undefined && step.id !== kind.exportStep) {
+      const hold = departureHold(exportTakenAt, new Date(ports.clock.now()));
+      if (hold.state !== 'may-remove') {
+        const reason =
+          hold.state === 'held'
+            ? `kept until ${hold.until.toISOString()}: 30 days after the final export`
+            : 'no final export recorded';
+        await record('run-halted', { key: step.key, reason });
+        await emit('run-halted', { reason });
+        return result({ key: step.key, reason: 'departure-held' });
+      }
+    }
     const outcome = await runStep(step);
     if (outcome === 'failed') return result({ key: step.key, reason: 'step-failed' });
     if (outcome === 'pending') return result({ key: step.key, reason: 'step-pending' });
+    if (step.id === kind.exportStep && lastRecordedAt !== undefined) {
+      exportTakenAt = new Date(lastRecordedAt);
+    }
     ran.push(step.key);
   }
 
