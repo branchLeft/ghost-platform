@@ -126,11 +126,16 @@ export function renderProvisioningPage(
       refreshSeconds: PROGRESS_REFRESH_SECONDS,
     };
   }
+  if (state === 'LIVE' && address === null) {
+    // LIVE without an address is not ready: the ready page is never shown
+    // without one, so the page is still checking and keeps asking.
+    return {
+      body: renderInProgress(PROGRESS_STEPS.length - 1, clampPanel(panel)),
+      refreshSeconds: PROGRESS_REFRESH_SECONDS,
+    };
+  }
   if (state === 'LIVE') {
-    const where =
-      address === null
-        ? 'DEMO_NO_ADDRESS_YET'
-        : `<a href="https://${escapeHtml(address)}/">${escapeHtml(address)}</a>`;
+    const where = `<a href="https://${escapeHtml(address!)}/">${escapeHtml(address!)}</a>`;
     const restated = RESTATED_EXPECTATIONS.map((text) => `<li>${text}</li>`).join('');
     return {
       body:
