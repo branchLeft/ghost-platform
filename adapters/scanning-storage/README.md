@@ -70,7 +70,8 @@ decides the rest: `storage__<feature>__tier`.
 | Upload | Demo | Essentials (entry) | Professional | Tier unknown or malformed |
 |---|---|---|---|---|
 | Image of an accepted kind, including a video's poster image | existing check | existing check | existing check | existing check |
-| File that is not an image: PDF, SVG, ICO, archive, text, unrecognised bytes | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
+| File that is not an image: PDF, archive, text, unrecognised bytes | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
+| Drawing, icon or other picture the check does not read: SVG, ICO, CUR, BMP, BigTIFF, JPEG 2000, JPEG XL | refused, 415 | refused, 415 | refused, 415 | refused, 415 |
 | Video or audio, recognised by container signature | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
 | Video or audio that also names a HEIF or AVIF brand | refused, 415 | refused, 415 | refused, 415 | refused, 415 |
 
@@ -104,10 +105,9 @@ decides the rest: `storage__<feature>__tier`.
   success; a site with no verdict source (the default, and every demo) answers
   every upload with a 503.
   SVG is the case to watch: Ghost lets a site owner upload an SVG logo or icon,
-  and on a demo or Essentials site that upload is refused with a 415. Ghost's
-  zip import stops on that 415; see `image-kind.md`. On Professional an SVG is
-  stored unchecked, and `content-type.js`
-  deliberately does not type SVG, so it is served as `application/octet-stream`.
+  and that upload is refused with a 415 on every tier. Ghost's zip import stops
+  on that 415; see `image-kind.md`. `content-type.js` deliberately does not type
+  SVG, so it is served as `application/octet-stream`.
 - **Not yet reachable.** render-core renders no `tier` key for any tenant or
   demo, so every rendered configuration refuses video, audio and files that are
   not images on all three features today. Accepting them on a Professional
@@ -586,8 +586,9 @@ the middleware would make one:
   size path through Ghost itself.
 - The size is 256x256 (Ghost's `icon` internal size). A plain variant is
   written when `shouldResizeFileExtension` says so (png, jpg, jpeg, webp); a
-  format variant when `blog-icon.js` would ask for one (jpg as jpeg; webp and
-  svg as png). A type Ghost cannot transform, an `.ico` for one, gets none.
+  format variant when `blog-icon.js` would ask for one (jpg as jpeg; webp as
+  png). A type Ghost cannot transform gets none. An SVG or `.ico` icon is
+  refused before any of this (`src/image-kind.md`).
 - Never for a `size/` key (a variant is not resized again) and never for a
   `_o` original.
 - The variants go through this decorator's own `saveRaw`, so they are scanned,
@@ -598,10 +599,8 @@ the middleware would make one:
   `@tryghost/image-transform` the object-storage images tier logs
   `ICON_VARIANTS_UNAVAILABLE` at boot.
 
-Not covered: a plain `size/w256h256/` URL for an `.svg` or `.ico` icon, which
-Ghost's middleware answers with a redirect to the original and the bucket has
-no object for. Images uploaded before this shipped have no variants either,
-until they are asked for through Ghost or re-uploaded.
+Not covered: images uploaded before this shipped have no variants until they
+are asked for through Ghost or re-uploaded.
 
 ## What Ghost's extension point does, and the traps in it
 

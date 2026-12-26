@@ -23,7 +23,7 @@ describe('uploaded script', () => {
   const held: UploadedScriptObservation = {
     vectors: [
       { name: 'js', uploaded: true, uploadStatus: 200, fileStatus: 403, ran: false },
-      { name: 'svg', uploaded: false, uploadStatus: 415, fileStatus: null, ran: false },
+      { name: 'xhtml', uploaded: false, uploadStatus: 415, fileStatus: null, ran: false },
     ],
   };
   it('holds when the edge answered 403 and nothing ran', () => {

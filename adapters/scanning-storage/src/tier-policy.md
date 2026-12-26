@@ -34,6 +34,8 @@ tenant can write, and it is not inferred from limits, caps or hostnames.
   `UPLOAD_REFUSED_NOT_IMAGE`, with no byte content.
 - **`true`, for a file that is not an image:** stored as it arrived, unchecked,
   with the same metric and log silence as video and audio on Professional.
+  Except a picture of a kind the check cannot read (`image-kind.md`): that is
+  refused with the `not-image` 415 on every tier, so Professional refuses it too.
 
 An image (`image-kind.md`) that is not video or audio goes to the existing
 check on every tier, as before. A file that names a picture brand and is also

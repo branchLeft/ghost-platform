@@ -32,7 +32,7 @@ export interface EvilHandle {
 }
 
 export interface UploadedFile {
-  readonly kind: 'js' | 'html' | 'svg';
+  readonly kind: 'js' | 'html' | 'xhtml';
   readonly name: string;
   readonly uploadStatus: number;
   /** The path Ghost says serves the file, or null when Ghost refused it. */

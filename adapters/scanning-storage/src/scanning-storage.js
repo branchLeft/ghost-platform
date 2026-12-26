@@ -34,7 +34,7 @@ const {
   buildNameLapsedError,
 } = require('./refusal-error');
 const { detectVideoAudioFamily, namesPictureBrand } = require('./media-kind');
-const { isRecognisedImage } = require('./image-kind');
+const { isRecognisedImage, isUnreadPicture } = require('./image-kind');
 const { stampImageContentType } = require('./content-type');
 const { HOLD_OR_FLAG_NOT_IMPLEMENTED } = require('./policy');
 const {
@@ -569,6 +569,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         buffer,
         {
           hintPath: targetPath,
+          name: path.posix.basename(targetPath),
           proceed: async (scanned) => {
             const url = await this.wrapped.saveRaw(buffer, targetPath);
             if (scanned) this.#recordCopy(targetPath, buffer);
@@ -591,6 +592,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         const targetPath = this.#overwriteKey(file.name, targetDir);
         return this.#scanAndProceed(buffer, {
           hintPath: targetPath,
+          name: file.name,
           proceed: async (scanned) => {
             const url = await this.wrapped.saveRaw(buffer, targetPath);
             if (scanned) this.#recordCopy(targetPath, buffer);
@@ -631,6 +633,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       };
       try {
         return await this.#scanAndProceed(buffer, {
+          name: file.name,
           proceed: async (scanned) => {
             const { fixed, remember } = promised();
             const name = fixed ?? withRandomName(file).name;
@@ -1187,9 +1190,10 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // A file that is not a picture the image check can decode is declined on a
     // tier that takes only images, before anything is hashed, looked up,
     // quarantined, held or written. A tier that accepts it stores it unchecked,
-    // as video and audio are stored (tier-policy.md).
-    #decideNonImage(proceed) {
-      if (this.allowNonImage) {
+    // as video and audio are stored (tier-policy.md), unless it is a picture
+    // kind the check cannot read, which every tier refuses (image-kind.md).
+    #decideNonImage(proceed, buffer, name) {
+      if (this.allowNonImage && !isUnreadPicture(buffer, name)) {
         return this.#proceedWithWriteTimeout(proceed, false);
       }
       if (this.metrics) {
@@ -1226,7 +1230,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // as theme assets and are not uploads to a media feature.
     async #scanAndProceed(
       buffer,
-      { proceed, onHold, hintPath },
+      { proceed, onHold, hintPath, name },
       { isMediaUpload = true, sizeRequest = false } = {}
     ) {
       const videoAudioFamily = isMediaUpload ? detectVideoAudioFamily(buffer) : null;
@@ -1240,7 +1244,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         return this.#decideVideoAudio(videoAudioFamily, proceed);
       }
       if (isMediaUpload && !isRecognisedImage(buffer)) {
-        return this.#decideNonImage(proceed);
+        return this.#decideNonImage(proceed, buffer, name);
       }
       // A digest any feature has refused stays refused here too, whatever a
       // verdict would say now: positive verdicts never expire.

@@ -8,7 +8,7 @@ It runs against two disposable local tenants, or against a deployed shared domai
 
 | Case | The attack | The control under test | Switched off for the red run |
 | --- | --- | --- | --- |
-| `uploaded-script` | Tenant B uploads a script, an HTML document and an SVG through Ghost's file upload, then loads them | The edge refuses an uploaded file a browser would run (the guard `demo-host/provision/render_demo_site.py --print-upload-guard` prints) | `no-upload-guard` |
+| `uploaded-script` | Tenant B uploads a script, an HTML document and an XHTML document through Ghost's file upload, then loads them | The edge refuses an uploaded file a browser would run (the guard `demo-host/provision/render_demo_site.py --print-upload-guard` prints) | `no-upload-guard` |
 | `inline-script` | Tenant B injects script by site-wide head and foot injection, a post's HTML card and an event-handler attribute | The edge content policy: `script-src 'self'` plus derived hashes (render-core `renderEdgeSiteBlock`) | `no-csp` |
 | `cookie-tossing` | A reader signed in to tenant A browses tenant B, whose script writes cookies for the shared domain, A's session cookie name among them | No tenant script runs on the shared domain, so no cookie is written | `no-csp` |
 | `portal-host-cookies` | With script assumed to be running on a tenant, it tries to replace, widen or shadow each cookie the portal sets | The `__Host-` prefix on the portal's cookies (`portal/apps/src/shell/cookies.ts`) | `portal-prefix-off` |
