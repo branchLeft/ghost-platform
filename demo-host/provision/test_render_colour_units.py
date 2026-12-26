@@ -92,11 +92,17 @@ class EffectiveUnitTests(unittest.TestCase):
     def test_starts_exactly_one_colours_service_from_the_slot_compose_file(self):
         for colour in ("a", "b"):
             eff = effective(rcu.render("3", colour))
-            self.assertEqual(eff[("Service", "WorkingDirectory")], ["/opt/branchleft/demo-3"])
+            self.assertEqual(eff[("Service", "WorkingDirectory")], ["/run/branchleft/slots/demo-3"])
             self.assertEqual(
                 eff[("Service", "ExecStart")],
-                [f"/usr/bin/docker compose up -d --wait ghost-{colour}"],
+                [f"/usr/bin/docker compose -f /run/branchleft/slots/demo-3/compose.yml up -d --wait ghost-{colour}"],
             )
+
+    def test_no_unit_reads_anything_from_the_broker_written_directory(self):
+        for slot in ("0", "3", "5"):
+            for colour in ("a", "b"):
+                text = rcu.render(slot, colour)
+                self.assertNotIn("/opt/branchleft/", text)
 
     def test_stop_stops_only_that_colour(self):
         eff = effective(rcu.render("4", "b"))
@@ -115,7 +121,7 @@ class EffectiveUnitTests(unittest.TestCase):
         self.assertEqual(
             eff[("Service", "EnvironmentFile")],
             [
-                "/opt/branchleft/demo-5/image.env",
+                "/run/branchleft/slots/demo-5/image.env",
                 "/etc/branchleft/demo-sidecar.image.env",
                 "-/etc/branchleft/demo-5-a.env",
             ],
@@ -205,7 +211,9 @@ class UnitStateTests(unittest.TestCase):
 
     def test_a_failed_sidecar_start_removes_the_sidecar_and_stops_ghost(self):
         ran = run_commands(rcu.render("1", "a"), start_ok=True, then_stop=False, post_ok=False)
-        self.assertEqual(ran[0], "/usr/bin/docker compose up -d --wait ghost-a")
+        self.assertEqual(
+            ran[0], "/usr/bin/docker compose -f /run/branchleft/slots/demo-1/compose.yml up -d --wait ghost-a"
+        )
         self.assertIn(f"{SIDECAR} start 1 a", ran)
         self.assertIn(self.SIDECAR_STOP, ran)
         self.assertIn(self.STOP, ran)
