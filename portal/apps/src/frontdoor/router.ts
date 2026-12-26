@@ -13,6 +13,17 @@ export interface RouterOptions {
   readonly frontDoor: (request: IncomingMessage, response: ServerResponse) => Promise<void>;
   /** Receives one line per error that is answered rather than thrown. */
   readonly onError: (line: string) => void;
+  /**
+   * The `listed` audience's test. When set, every path is refused with a bare 404 unless it
+   * returns true, except `/healthz` and the sign-in start and return paths, which are never refused.
+   * Unset, nothing is refused (the `public` audience).
+   */
+  readonly admits?: ((request: IncomingMessage) => Promise<boolean>) | undefined;
+}
+
+/** Paths answered whoever asks: the health check, and the sign-in start and return. */
+function isOpenPath(path: string, callbackPath: string): boolean {
+  return path === '/healthz' || path === '/login' || path === callbackPath;
 }
 
 const PLAIN = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' };
@@ -30,6 +41,15 @@ export function createRouter(options: RouterOptions) {
       return;
     }
     try {
+      if (
+        options.admits !== undefined &&
+        !isOpenPath(path, options.callbackPath) &&
+        !(await options.admits(request).catch(() => false))
+      ) {
+        response.writeHead(404, PLAIN);
+        response.end('NOT_FOUND');
+        return;
+      }
       await (path === '/login' || path === '/logout' || path === options.callbackPath
         ? options.signIn(request, response)
         : options.frontDoor(request, response));

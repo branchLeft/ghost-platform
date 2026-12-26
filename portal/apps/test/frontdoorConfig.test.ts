@@ -42,6 +42,8 @@ describe('the front door configuration', () => {
       prospectOrgId: 'org-prospect',
       databaseUrl: 'postgres://login@db/portal',
       acceptsAccount: expect.any(Function),
+      audience: 'listed',
+      accountsEveryone: false,
       port: 8082,
     });
   });

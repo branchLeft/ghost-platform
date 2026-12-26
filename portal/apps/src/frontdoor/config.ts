@@ -8,6 +8,7 @@ import {
   requireEnv,
   type FileReader,
 } from '../shell/config.js';
+import { parseAudience, type Audience } from './audience.js';
 
 export interface FrontDoorConfig {
   readonly publicOrigin: string;
@@ -23,6 +24,10 @@ export interface FrontDoorConfig {
   readonly databaseUrl: string;
   /** Whether an address, in lower case, may ask for an account. */
   readonly acceptsAccount: (address: string) => boolean;
+  /** Who may reach the front door at all; see `audience.ts`. */
+  readonly audience: Audience;
+  /** True when `FRONTDOOR_ACCOUNTS` is `everyone`: the account list then admits anybody. */
+  readonly accountsEveryone: boolean;
   readonly port: number;
 }
 
@@ -62,6 +67,8 @@ export function loadFrontDoorConfig(
     prospectOrgId: outputs.prospectOrgId,
     databaseUrl: read(requireEnv(env, 'FRONTDOOR_DATABASE_URL_FILE')).trim(),
     acceptsAccount: parseAccepted(env, read),
+    audience: parseAudience(env),
+    accountsEveryone: env['FRONTDOOR_ACCOUNTS'] === 'everyone',
     port: parsePort(env['PORT'], 8082),
   };
 }

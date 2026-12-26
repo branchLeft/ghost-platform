@@ -11,7 +11,7 @@ import { createPortalPool } from '../shell/pool.js';
 import { createFrontDoor, type FrontDoorSession } from './app.js';
 import { loadFrontDoorConfig } from './config.js';
 import { createFrontDoorSignIn } from './signIn.js';
-import { createRouter } from './router.js';
+import { createFrontDoorRoute } from './wiring.js';
 import type { LogoVerdictSource } from './logoCheck.js';
 
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
@@ -53,11 +53,11 @@ const frontDoor = createFrontDoor({
   onError: writeLine,
 });
 
-const route = createRouter({
-  publicOrigin: config.publicOrigin,
-  callbackPath: CALLBACK_PATH,
+const route = createFrontDoorRoute(config, {
+  session,
   signIn,
   frontDoor,
+  callbackPath: CALLBACK_PATH,
   onError: writeLine,
 });
 
