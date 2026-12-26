@@ -48,4 +48,5 @@ export const NODE_IMAGE =
 /** The compiled proof, relative to the service directory the runner mounts at /work. */
 export const PROOF_JS = 'dist/delivery-notice/docker-proof/delivery-notice/proof.js';
 /** The compiled positive control for the isolation check, same directory layout. */
-export const DEFAULT_ROUTE_JS = 'dist/delivery-notice/docker-proof/delivery-notice/default-route.js';
+export const DEFAULT_ROUTE_JS =
+  'dist/delivery-notice/docker-proof/delivery-notice/default-route.js';

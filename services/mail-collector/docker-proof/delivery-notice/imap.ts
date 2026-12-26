@@ -63,6 +63,7 @@ export class ImapSession {
   }
 
   async selectInbox(): Promise<void> {
+    // standards-allow-next-line DB-1 an IMAP command, not SQL
     await this.command('SELECT INBOX', 'SELECT');
   }
 

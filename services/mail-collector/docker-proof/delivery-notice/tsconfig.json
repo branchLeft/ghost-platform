@@ -7,5 +7,5 @@
     "rootDir": "../..",
     "outDir": "../../dist/delivery-notice"
   },
-  "include": ["./*.ts"]
+  "include": ["./**/*.ts"]
 }
