@@ -3,10 +3,8 @@
  * record. For each one it resets the demo's slot, retires its address, and only
  * then records KILLED, which gives the place back. The order matters: a slot
  * that does not answer `free` stays held, so the demo keeps its place and the
- * next run retries. The stop pass holds the stop lock (the store's `exclusive`,
- * which the portal binds to that lock). The expiry reaper's sweep takes the same
- * stop lock inside the build lock, so a purge never races a stop; a stop pass
- * never takes the build lock, so a stop does not wait for a build.
+ * next run retries. One sweep holds the same store guard as the expiry reaper,
+ * so a stop never races the reaper or a build.
  */
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type { DemoBroker } from './controlPlaneDemoBroker.js';
@@ -31,7 +29,7 @@ export interface StopStore {
   markKilled(demoId: string): Promise<unknown>;
   hostname(demoId: string): Promise<string | null>;
   retireHostname(label: string): Promise<void>;
-  /** Runs `work` while no other stop pass or reaper sweep holds the stop lock; undefined, without running it, when one does. */
+  /** Runs `work` while no other sweep does; undefined, without running it, when one holds the guard. */
   exclusive<T>(work: () => Promise<T>): Promise<T | undefined>;
   boundSlot(demoId: string): Promise<number | undefined>;
 }
