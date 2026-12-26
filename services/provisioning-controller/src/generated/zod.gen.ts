@@ -208,6 +208,12 @@ export const zConsentRecord = z.object({
 
 export const zCreatePromotionRequest = z.object({
     consent: zConsentRecord.optional(),
+    mail: z.enum([
+        'ours',
+        'sweego',
+        'mailgun'
+    ]).optional(),
+    period: z.enum(['monthly', 'yearly']).optional(),
     tier: zPromotionTier
 });
 

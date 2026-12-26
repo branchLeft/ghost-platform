@@ -809,6 +809,18 @@ components:
           $ref: '#/components/schemas/PromotionTier'
         consent:
           $ref: '#/components/schemas/ConsentRecord'
+        period:
+          type: string
+          enum: [monthly, yearly]
+          description: >-
+            How often an `essentials` request is paid: monthly or yearly. Optional for
+            requests made before it was asked; the portal always sends it for `essentials`.
+        mail:
+          type: string
+          enum: [ours, sweego, mailgun]
+          description: >-
+            Where the customer's email is sent from: `ours` (our mail server), `sweego`,
+            or `mailgun` (the customer's own Mailgun). Optional, as for `period`.
       additionalProperties: false
     ConsentRecord:
       type: object

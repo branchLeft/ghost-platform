@@ -2,6 +2,7 @@ import type { TenantKind, TenantScope } from 'ghost-platform-portal-data/tenant'
 import type { NavItem } from '../shell/html.js';
 import { randomUUID } from 'node:crypto';
 import { currentConsentWording, CONSENT_WORDING_VERSION } from './consentWording.js';
+import { readEssentialsChoices } from './essentialsChoices.js';
 import { PromotionError } from './promotionError.js';
 import { UpgradeHoldRefusedError } from 'ghost-platform-portal-data/tenant';
 import {
@@ -145,6 +146,7 @@ export function createEssentialsRoutes(
       const tenant = scope.tenantId;
       // Only the box is read. The consent's id and time are made here, never taken from the browser.
       if (form.get('consent') !== 'yes') throw new PromotionError('CONSENT_NOT_GIVEN');
+      const choices = readEssentialsChoices(form);
       if (!(await hasTrial(reader, scope))) throw new PromotionError('NO_TRIAL');
       // The hold is written before the API is asked, so no sweep can pass the request. A demo that
       // is already ending refuses the request here, and the API is never asked.
@@ -156,7 +158,7 @@ export function createEssentialsRoutes(
       };
       let outcome: PromotionOutcome;
       try {
-        outcome = await requestPromotion(settings, tenant, 'essentials', consent);
+        outcome = await requestPromotion(settings, tenant, 'essentials', consent, choices);
       } catch (error) {
         // Only a definite refusal of the API ends the hold. A timeout, a server error or an answer
         // the contract does not allow leaves it open: the request may have been recorded.
