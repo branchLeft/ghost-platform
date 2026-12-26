@@ -67,8 +67,18 @@ describe('renderRegisterExport', () => {
   it('writes the exact bytes the ring controller round-trip test reads back', () => {
     // Pinned here and in the ring controller's round-trip test, which cannot import this source.
     const rows: readonly RegisterExportRow[] = [
-      { tenantId: '00000000-0000-4000-8000-0000000000bb', kind: 'REAL', placed: true, demoId: null },
-      { tenantId: '00000000-0000-4000-8000-0000000000aa', kind: 'DEMO', placed: true, demoId: null },
+      {
+        tenantId: '00000000-0000-4000-8000-0000000000bb',
+        kind: 'REAL',
+        placed: true,
+        demoId: null,
+      },
+      {
+        tenantId: '00000000-0000-4000-8000-0000000000aa',
+        kind: 'DEMO',
+        placed: true,
+        demoId: null,
+      },
     ];
     expect(renderRegisterExport(rows)).toBe(
       '[\n' +
