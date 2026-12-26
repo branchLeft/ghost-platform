@@ -90,7 +90,7 @@ describe('renderRegisterExport', () => {
         '    "tenantId": "00000000-0000-4000-8000-0000000000bb",\n' +
         '    "kind": "tenant"\n' +
         '  }\n' +
-        ']\n',
+        ']\n'
     );
   });
 
