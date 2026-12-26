@@ -1570,12 +1570,14 @@ class RealSlotOps:
         and returns that directory. The directory must be owned by this
         process's effective user with no group or other bits, so a broker-made
         or linked directory refuses. Files are written through a fresh
-        `O_EXCL | O_NOFOLLOW` name and renamed into place."""
+        `O_EXCL` name (which refuses a symlink at that name too) and renamed into place."""
         directory = run_dir(slot)
         os.makedirs(RUN_ROOT, mode=0o700, exist_ok=True)
         os.makedirs(directory, mode=0o700, exist_ok=True)
+        # os.lstat, not stat: a symlink planted at the name reports its own
+        # mode (0o777 on Linux), which has group and other bits, so it refuses here.
         info = os.lstat(directory)
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise RefusedSlotFile("refused: the run directory is not a root-only directory")
         for name, text in (("compose.yml", compose_text), ("image.env", image_line + "\n")):
             _write_root_only_file(os.path.join(directory, name), text)
@@ -1835,7 +1837,6 @@ _ALLOWED_ENV_IMAGE = re.compile(
     rf"IMAGE=({re.escape(TENANT_IMAGE_REPOSITORY)}@sha256:[0-9a-f]{{64}})\n?"
 )
 _HOST_URL = re.compile(r"https://[a-z0-9][a-z0-9.-]{0,252}")
-_IMAGE_FILE_MAX_BYTES = 4096
 
 
 class RefusedSlotFile(ValueError):
@@ -1857,9 +1858,10 @@ class _StrictSlotLoader(yaml.SafeLoader):
         if isinstance(node, yaml.MappingNode):
             seen: set[object] = set()
             for key_node, _ in node.value:
+                # A merge key (`<<`) needs no check here: SafeLoader cannot
+                # construct its tag, so this call raises a ConstructorError, which
+                # _parse_slot_compose turns into a refusal.
                 key = self.construct_object(key_node, deep=True)
-                if key == "<<":
-                    raise RefusedSlotFile("refused: the slot's compose.yml uses a YAML merge key")
                 try:
                     duplicate = key in seen
                     seen.add(key)
@@ -2020,8 +2022,6 @@ def check_slot_compose(text: str, slot: str) -> str:
 def check_slot_image(text: str) -> str:
     """Checks the broker's `image.env` and returns the one line root copies:
     `IMAGE=<tenant image>@sha256:<digest>`. Nothing else in the file counts."""
-    if len(text.encode("utf-8", errors="replace")) > _IMAGE_FILE_MAX_BYTES:
-        raise RefusedSlotFile("refused: the slot's image.env is over the size bound")
     match = _ALLOWED_ENV_IMAGE.fullmatch(text)
     if match is None:
         raise RefusedSlotFile("refused: the slot's image.env is not exactly IMAGE=<digest>")
@@ -2040,6 +2040,23 @@ def check_slot_files(slot: str, compose_text: str | None, image_text: str | None
     return check_slot_compose(compose_text, slot), check_slot_image(image_text)
 
 
+def seed_run_copies(ops: SlotOps) -> None:
+    """Puts root's checked copy in place for every slot that has broker files,
+    before the drop-ins that run from the copy are written. A colour already
+    running was started from files that passed, so its copy is the same bytes:
+    its ExecStop then finds its working directory. A slot whose files refuse
+    raises `RefusedSlotFile`, so the deploy stops with nothing written. A slot
+    with no files at all has no colour running and is skipped."""
+    for slot in SLOT_NAMES:
+        slot_dir = SLOT_DIR.format(slot=slot)
+        compose = ops.read_slot_file(slot_dir, "compose.yml")
+        image = ops.read_slot_file(slot_dir, "image.env")
+        if compose is None and image is None:
+            continue
+        compose_copy, image_copy = check_slot_files(slot, compose, image)
+        ops.write_run_copy(slot, compose_copy, image_copy)
+
+
 def run_dir(slot: str) -> str:
     """Where root keeps its own checked copy of `slot`'s two files, and where
     the slot's colour unit runs from. Root-only (`write_run_copy`)."""
@@ -2048,7 +2065,7 @@ def run_dir(slot: str) -> str:
 
 def _write_root_only_file(path: str, text: str) -> None:
     tmp = os.path.join(os.path.dirname(path), f".new-{secrets.token_hex(8)}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w") as handle:
             handle.write(text)

@@ -398,6 +398,27 @@ SABOTAGES = [
     ("the refusal suffix is changed (the contract test goes red)",
      'REFUSED_SUFFIX = ".refused.json"\n',
      'REFUSED_SUFFIX = ".refused.jsn"\n'),
+    ("the run directory's owner is not checked",
+     "if info.st_uid != os.geteuid() or info.st_mode & 0o077:",
+     "if info.st_mode & 0o077:"),
+    ("the run directory's group and other bits are not checked (a link or a loose directory passes)",
+     "if info.st_uid != os.geteuid() or info.st_mode & 0o077:",
+     "if info.st_uid != os.geteuid():"),
+    ("the copy's temporary file is not opened O_EXCL (an existing name or a link there is written through)",
+     "fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)",
+     "fd = os.open(tmp, os.O_WRONLY | os.O_CREAT, 0o600)"),
+    ("the occupancy's mail local part is read from the broker's directory, not root's copy",
+     "        local_part = ops.mail_local_part(copy_dir, slot)\n        occupancy = _mint_occupancy_id()",
+     "        local_part = ops.mail_local_part(SLOT_DIR.format(slot=slot), slot)\n        occupancy = _mint_occupancy_id()"),
+    ("a YAML alias in the compose file is believed",
+     '            raise RefusedSlotFile("refused: the slot\'s compose.yml uses a YAML alias")',
+     "            pass"),
+    ("a repeated YAML key in the compose file is believed",
+     '                    raise RefusedSlotFile(f"refused: the slot\'s compose.yml repeats the key {key!r}")',
+     "                    pass"),
+    ("the seed copies the broker's bytes unchecked at deploy",
+     "        compose_copy, image_copy = check_slot_files(slot, compose, image)",
+     '        compose_copy, image_copy = compose or "", image or ""'),
     ("the quarantine directory name is changed (the contract test goes red)",
      'QUARANTINE_DIR = "quarantine"\n',
      'QUARANTINE_DIR = "quarantines"\n'),
@@ -407,7 +428,7 @@ SABOTAGES = [
 def run_suite(directory: pathlib.Path) -> tuple[bool, list[str]]:
     """(passed, the `FAIL:`/`ERROR:` lines of the run, one per failing test)."""
     result = subprocess.run(
-        [sys.executable, "-m", "unittest", "test_branchleft_slot"],
+        [sys.executable, "-m", "unittest", "test_branchleft_slot", "test_branchleft_slot_files"],
         cwd=directory, capture_output=True, text=True,
     )
     failing = [

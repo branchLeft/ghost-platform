@@ -9,10 +9,14 @@ shape is the golden slot-0 pair in slot-files.golden/demo-0.
 
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import branchleft_slot as bs
+import render_colour_units as rcu
 
 GOLDEN_DIR = Path(__file__).resolve().parent / "slot-files.golden" / "demo-0"
 GOLDEN_COMPOSE = (GOLDEN_DIR / "compose.yml").read_text()
@@ -27,6 +31,18 @@ def _replace_once(text: str, old: str, new: str) -> str:
     if text.count(old) < 1:
         raise AssertionError(f"test setup: {old!r} does not occur")
     return text.replace(old, new, 1)
+
+
+def _alias_read_only(text: str) -> str:
+    """Defines an anchor on ghost-a's read_only and aliases it in ghost-b: both
+    values are true, so the document is the expected one."""
+    token = "read_only: true"
+    if text.count(token) != 2:
+        raise AssertionError("test setup: the golden must repeat read_only in both services")
+    first = text.index(token)
+    text = text[:first] + "read_only: &ro true" + text[first + len(token):]
+    second = text.index(token)
+    return text[:second] + "read_only: *ro" + text[second + len(token):]
 
 
 class AcceptsTheRenderedShapeTests(unittest.TestCase):
@@ -103,19 +119,22 @@ class RefusedComposeTests(unittest.TestCase):
             _replace_once(GOLDEN_COMPOSE, "mail__from: 'demo-0@", "mail__from: 'postmaster@")
         )
 
-    def test_refuses_a_duplicate_key(self) -> None:
+    # The three YAML refusals below pass through the shape comparison: each
+    # text resolves to exactly the expected document, so only the loader's
+    # own refusal can make these red.
+
+    def test_refuses_a_repeated_key_that_resolves_to_the_expected_value(self) -> None:
         self.assertRefusedCompose(
-            _replace_once(GOLDEN_COMPOSE, "    init: true\n", "    init: true\n    init: false\n")
+            _replace_once(GOLDEN_COMPOSE, "    init: true\n", "    init: true\n    init: true\n")
         )
 
-    def test_refuses_an_alias(self) -> None:
-        self.assertRefusedCompose(
-            _replace_once(GOLDEN_COMPOSE, "    init: true\n", "    init: &i true\n    x-again: *i\n")
-        )
+    def test_refuses_an_alias_that_resolves_to_the_expected_value(self) -> None:
+        self.assertRefusedCompose(_alias_read_only(GOLDEN_COMPOSE))
 
-    def test_refuses_a_merge_key(self) -> None:
+    def test_refuses_a_merge_key_that_resolves_to_the_expected_value(self) -> None:
+        # Refused by PyYAML's own tag check, not by a document shape: the test names the refusal, not the mechanism.
         self.assertRefusedCompose(
-            _replace_once(GOLDEN_COMPOSE, "    init: true\n", "    init: true\n    <<: {privileged: true}\n")
+            _replace_once(GOLDEN_COMPOSE, "    init: true\n", "    init: true\n    <<: {read_only: true}\n")
         )
 
     def test_refuses_an_extra_service(self) -> None:
@@ -173,6 +192,116 @@ class RefusedImageTests(unittest.TestCase):
 
     def test_refuses_an_empty_file(self) -> None:
         self.assertRefusedImage("")
+
+
+class RunCopyFilesystemTests(unittest.TestCase):
+    """The run directory and the copy's temporary name, checked at open time."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.run_root = os.path.join(self._tmp.name, "run")
+        os.makedirs(self.run_root)
+        patch = mock.patch.object(bs, "RUN_ROOT", self.run_root)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _run_dir(self) -> str:
+        return os.path.join(self.run_root, "demo-2")
+
+    def test_refuses_a_run_directory_owned_by_another_user(self) -> None:
+        os.makedirs(self._run_dir(), mode=0o700)
+        with mock.patch.object(bs.os, "geteuid", return_value=os.geteuid() + 1):
+            with self.assertRaises(bs.RefusedSlotFile):
+                bs.RealSlotOps().write_run_copy("2", "name: demo-2\n", "IMAGE=x")
+
+    def test_refuses_a_run_directory_with_group_or_other_bits(self) -> None:
+        os.makedirs(self._run_dir())
+        os.chmod(self._run_dir(), 0o750)
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.RealSlotOps().write_run_copy("2", "name: demo-2\n", "IMAGE=x")
+
+    def test_refuses_a_symlinked_run_directory(self) -> None:
+        target = os.path.join(self._tmp.name, "elsewhere")
+        os.makedirs(target, mode=0o700)
+        os.symlink(target, self._run_dir())
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.RealSlotOps().write_run_copy("2", "name: demo-2\n", "IMAGE=x")
+        self.assertEqual(os.listdir(target), [])
+
+    def test_refuses_a_file_already_at_the_temporary_name(self) -> None:
+        os.makedirs(self._run_dir(), mode=0o700)
+        keep = os.path.join(self._run_dir(), ".new-" + "f" * 16)
+        Path(keep).write_text("keep")
+        path = os.path.join(self._run_dir(), "compose.yml")
+        with mock.patch.object(bs.secrets, "token_hex", return_value="f" * 16):
+            with self.assertRaises(OSError):
+                bs._write_root_only_file(path, "NEW")
+        self.assertEqual(Path(keep).read_text(), "keep")
+
+    def test_refuses_a_symlink_at_the_temporary_name_without_following_it(self) -> None:
+        os.makedirs(self._run_dir(), mode=0o700)
+        victim = os.path.join(self._tmp.name, "victim")
+        Path(victim).write_text("keep")
+        os.symlink(victim, os.path.join(self._run_dir(), ".new-" + "f" * 16))
+        path = os.path.join(self._run_dir(), "compose.yml")
+        with mock.patch.object(bs.secrets, "token_hex", return_value="f" * 16):
+            with self.assertRaises(OSError):
+                bs._write_root_only_file(path, "NEW")
+        self.assertEqual(Path(victim).read_text(), "keep")
+
+
+class _SeedOps:
+    """Broker files by (slot_dir, name); records what would be copied."""
+
+    def __init__(self, files: dict[tuple[str, str], str]) -> None:
+        self.files = files
+        self.copies: dict[str, tuple[str, str]] = {}
+
+    def read_slot_file(self, slot_dir: str, name: str) -> str | None:
+        return self.files.get((slot_dir, name))
+
+    def write_run_copy(self, slot: str, compose_text: str, image_line: str) -> str:
+        self.copies[slot] = (compose_text, image_line)
+        return bs.run_dir(slot)
+
+
+def _slot_zero_files(compose: str = GOLDEN_COMPOSE) -> dict[tuple[str, str], str]:
+    slot_dir = bs.SLOT_DIR.format(slot="0")
+    return {(slot_dir, "compose.yml"): compose, (slot_dir, "image.env"): GOLDEN_IMAGE}
+
+
+class SeedRunCopiesTests(unittest.TestCase):
+    """The deploy seeds root's copies before the drop-ins change, so a colour
+    already running has the working directory its stop needs."""
+
+    def test_seeds_the_copy_of_a_slot_whose_files_pass_and_skips_empty_slots(self) -> None:
+        ops = _SeedOps(_slot_zero_files())
+        bs.seed_run_copies(ops)
+        self.assertEqual(list(ops.copies), ["0"])
+        self.assertIn("name: demo-0\n", ops.copies["0"][0])
+
+    def test_a_slot_whose_compose_refuses_stops_the_seed(self) -> None:
+        bad = GOLDEN_COMPOSE.replace("read_only: true", "read_only: false", 1)
+        ops = _SeedOps(_slot_zero_files(bad))
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.seed_run_copies(ops)
+        self.assertEqual(ops.copies, {})
+
+    def test_install_writes_no_drop_in_when_a_slot_refuses(self) -> None:
+        bad = GOLDEN_COMPOSE.replace("read_only: true", "read_only: false", 1)
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(bs.RefusedSlotFile):
+                rcu.install(root, ops=_SeedOps(_slot_zero_files(bad)))
+            self.assertEqual(os.listdir(root), [])
+
+    def test_install_seeds_then_writes_the_drop_ins(self) -> None:
+        ops = _SeedOps(_slot_zero_files())
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(rcu, "_write") as write:
+            paths = rcu.install(root, ops=ops)
+        self.assertEqual(len(paths), 14)
+        self.assertEqual(write.call_count, 14)
+        self.assertIn("0", ops.copies)
 
 
 if __name__ == "__main__":

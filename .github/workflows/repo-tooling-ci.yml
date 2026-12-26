@@ -278,6 +278,11 @@ jobs:
       # self-evidently right.
       # The three classes that build a Docker image are gated off here by this
       # variable and run in the `docker-proofs` job instead, so none is lost.
+      # branchleft_slot.py (the wrapper the demo host installs) imports PyYAML,
+      # so the tests that load it need the pinned wheel first.
+      - name: Demo host provisioning PyYAML
+        run: python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
+
       - name: Demo host provisioning script tests
         run: python3 -m unittest discover -s demo-host/provision -p 'test_*.py'
         env:
@@ -538,6 +543,9 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+
+      - name: Demo host provisioning PyYAML
+        run: python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
 
       - name: Docker image proofs (Tier 2 and real Caddy)
         working-directory: demo-host/provision

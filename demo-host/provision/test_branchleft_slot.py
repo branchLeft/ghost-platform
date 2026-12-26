@@ -4500,6 +4500,13 @@ class StartRunsFromRootsOwnCopyTests(unittest.TestCase):
         self.assertEqual(image_copy, f"IMAGE={bs.TENANT_IMAGE_REPOSITORY}@sha256:{'a' * 64}")
         self.assertEqual(ops.calls[0], ("ensure_slot_volumes", bs.run_dir("2"), "2"))
 
+    def test_the_occupancy_reads_the_mail_local_part_from_roots_copy(self):
+        # A fresh occupant's local part comes from root's copy, not the broker's directory.
+        ops = _SlotFilesOps()
+        bs.perform(bs.ColourInvocation(slot="2", colour="b", verb="start"), ops)
+        self.assertIn(("mail_local_part", bs.run_dir("2"), "2"), [c[:3] for c in ops.all_calls])
+        self.assertNotIn(("mail_local_part", bs.SLOT_DIR.format(slot="2"), "2"), [c[:3] for c in ops.all_calls])
+
     def test_the_copy_is_root_serialisation_not_the_broker_bytes(self):
         good = FakeSlotOps().read_slot_file("/opt/branchleft/demo-2", "compose.yml")
         ops = _SlotFilesOps(**{"compose.yml": good + "# broker comment\n"})

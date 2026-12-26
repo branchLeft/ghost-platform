@@ -18,7 +18,7 @@ import sys
 import tempfile
 from typing import Sequence
 
-from branchleft_slot import COLOURS, UNIT_TEMPLATE, run_dir
+from branchleft_slot import COLOURS, UNIT_TEMPLATE, RealSlotOps, SlotOps, run_dir, seed_run_copies
 from render_slot_sudoers import SLOT_NAMES
 
 ETC_DIR = "/etc/branchleft"
@@ -100,10 +100,13 @@ def _write(path: str, content: str) -> None:
         raise
 
 
-def install(root: str) -> list[str]:
+def install(root: str, ops: SlotOps | None = None) -> list[str]:
     """Writes every drop-in under `root`; requires root, because a drop-in
     systemd reads from a directory it does not own is one it may ignore or
-    one anyone could replace."""
+    one anyone could replace. First seeds root's checked copies for the slots
+    that have broker files (`seed_run_copies`), so a colour already running
+    has a working directory when its stop runs. A refusal writes nothing."""
+    seed_run_copies(ops if ops is not None else RealSlotOps())
     paths: list[str] = []
     for slot in SLOT_NAMES:
         for colour in COLOURS:
