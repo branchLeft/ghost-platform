@@ -63,6 +63,17 @@ export class ZitadelApiError extends Error {
   }
 }
 
+/** Zitadel's id for refusing an invite code to a login that has a password
+ * or another way to sign in already. */
+const ALREADY_INITIALISED = 'COMMAND-EF34g';
+
+export class LoginAlreadyInitialisedError extends ZitadelApiError {
+  constructor(status: number, path: string) {
+    super(status, path);
+    this.name = 'LoginAlreadyInitialisedError';
+  }
+}
+
 export class ZitadelShapeError extends Error {
   constructor(path: string, expected: string) {
     super(`Zitadel's answer for ${path} did not contain ${expected}`);
@@ -202,7 +213,13 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
   const base = options.baseUrl.endsWith('/') ? options.baseUrl.slice(0, -1) : options.baseUrl;
   const timeoutMs = timeoutOf(options.timeoutMs);
 
-  async function call(path: string, body: unknown, orgId?: string, method = 'POST'): Promise<Json> {
+  async function call(
+    path: string,
+    body: unknown,
+    orgId?: string,
+    method = 'POST',
+    onRefusal?: (answer: unknown, status: number) => ZitadelApiError | undefined
+  ): Promise<Json> {
     const headers: Record<string, string> = {
       'content-type': 'application/json',
       accept: 'application/json',
@@ -218,7 +235,11 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         signal,
       })
     );
-    if (!response.ok) throw new ZitadelApiError(response.status, path);
+    if (!response.ok) {
+      // A caller may name one refusal it can act on; the answer itself is never kept.
+      const named = onRefusal?.(await response.json().catch(() => null), response.status);
+      throw named ?? new ZitadelApiError(response.status, path);
+    }
     const parsed = asRecord(await untilAnswered(signal, path, timeoutMs, () => response.json()));
     if (!parsed) throw new ZitadelShapeError(path, 'a JSON object');
     return parsed;
@@ -523,9 +544,17 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
       return { id: requireString(body, 'userId', path) };
     },
     async sendInvite(userId, urlTemplate) {
-      await call(`/v2/users/${encodeURIComponent(userId)}/invite_code`, {
-        sendCode: urlTemplate === undefined ? {} : { urlTemplate },
-      });
+      const path = `/v2/users/${encodeURIComponent(userId)}/invite_code`;
+      await call(
+        path,
+        { sendCode: urlTemplate === undefined ? {} : { urlTemplate } },
+        undefined,
+        'POST',
+        (answer, status) =>
+          status === 400 && JSON.stringify(answer).includes(ALREADY_INITIALISED)
+            ? new LoginAlreadyInitialisedError(status, path)
+            : undefined
+      );
     },
     async findUserGrant(orgId, userId, projectId): Promise<ExistingUserGrant | null> {
       const path = '/management/v1/users/grants/_search';

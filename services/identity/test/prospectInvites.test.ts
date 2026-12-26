@@ -8,6 +8,7 @@ import {
 import type { InvitableUser } from '../src/client.js';
 import { ROLE_PROSPECT } from '../src/desired.js';
 import { ConfigError } from '../src/errors.js';
+import { LoginAlreadyInitialisedError } from '../src/management.js';
 
 const SCOPE: InviteScope = {
   ownerOrgId: 'owner-org',
@@ -36,6 +37,8 @@ class FakeInviteClient implements InviteClient {
   readonly userGrants = new Set<string>();
   /** Operations that throw once, before taking effect, to simulate a failed run. */
   readonly failOnce = new Set<string>();
+  /** Ids of logins that have a password: Zitadel refuses them an invite code. */
+  readonly withPassword = new Set<string>();
 
   async findGrant(ownerOrgId: string, projectId: string, grantedOrgId: string) {
     this.calls.push({ op: 'findGrant', args: [ownerOrgId, projectId, grantedOrgId] });
@@ -99,6 +102,9 @@ class FakeInviteClient implements InviteClient {
 
   async sendInvite(userId: string, urlTemplate?: string) {
     this.failIfArmed('sendInvite');
+    if (this.withPassword.has(userId)) {
+      throw new LoginAlreadyInitialisedError(400, `/v2/users/${userId}/invite_code`);
+    }
     this.calls.push({ op: 'sendInvite', args: [userId, urlTemplate] });
   }
 
@@ -374,6 +380,46 @@ describe('ensureProspectLogins', () => {
     expect(JSON.stringify(actions)).not.toContain('signup');
     expect(JSON.stringify(actions)).not.toContain(LISTED);
   });
+
+  it('on a re-send, reports a login that has a password and carries on to the next address', async () => {
+    const fake = new FakeInviteClient();
+    await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    fake.withPassword.add('user-1');
+    const actions = await ensureProspectLogins(fake, SCOPE, [LISTED, 'next@example.test'], true);
+    expect(actions.map((a) => [a.status, a.detail])).toEqual([
+      ['unchanged', 'has a password: invitation not sent'],
+      ['created', 'invitation sent'],
+    ]);
+    expect(fake.opCount('sendInvite')).toBe(2);
+    expect(fake.opCount('createUserGrant')).toBe(2);
+  });
+
+  it.each([false, true])(
+    'grants no role to a login with a password and no grant, reports drift and carries on (resend %s)',
+    async (resend) => {
+      const fake = new FakeInviteClient();
+      fake.users.set(LISTED, {
+        id: 'set-up',
+        orgId: 'prospect-org',
+        email: LISTED,
+        state: 'USER_STATE_ACTIVE',
+      });
+      fake.withPassword.add('set-up');
+      const actions = await ensureProspectLogins(
+        fake,
+        SCOPE,
+        [LISTED, 'next@example.test'],
+        resend
+      );
+      expect(actions.map((a) => a.status)).toEqual(['drift', 'created']);
+      expect(actions[0]?.detail).toBe(
+        'has a password and no prospect role: not invited, role not added'
+      );
+      expect(fake.userGrants.has('prospect-org/set-up/project-1')).toBe(false);
+      expect(fake.opCount('createUserGrant')).toBe(1);
+      expect(JSON.stringify(actions)).not.toContain(LISTED);
+    }
+  );
 
   it('makes no call at all for an empty list', async () => {
     const fake = new FakeInviteClient();

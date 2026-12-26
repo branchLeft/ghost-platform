@@ -1,16 +1,16 @@
-import { describe, expect, it } from 'vitest';
-import {
-  ensureProspectLogins,
-  invitableAddresses,
-  signupAddress,
-  type InviteClient,
-  type InviteScope,
-} from '../src/prospectInvites.js';
+import { afterAll, describe, expect, it } from 'vitest';
+import * as committed from '../src/prospectInvites.js';
+import type { InviteClient, InviteScope } from '../src/prospectInvites.js';
+import { removeSabotageCopies, withCuts } from './sabotage.js';
+
+const { ensureProspectLogins, invitableAddresses, signupAddress } = committed;
+
+afterAll(removeSabotageCopies);
 
 // The gate that decides who may be invited: only FRONTDOOR_ACCOUNTS=listed invites anybody,
 // and only the address in FRONTDOOR_ACCOUNT_LIST_FILE (or its +signup form) is ever made or
-// invited. These plain tests run in CI against the committed source. If the gate is removed
-// or widened, they go red; the proof of that is recorded in the pull request body.
+// invited. The plain tests run against the committed source; the sabotage cases run the same
+// input against a copy with the gate cut out, and show the address then comes back.
 
 const SCOPE: InviteScope = {
   ownerOrgId: 'owner-org',
@@ -89,5 +89,28 @@ describe('the invite gate: who is invited', () => {
     expect(created).toEqual([signupAddress(LISTED)]);
     expect(created).toEqual(['owner+signup@example.test']);
     expect(invited).toEqual(['id-owner+signup@example.test']);
+  });
+});
+
+describe('sabotage: the invite gate is what keeps everyone else uninvited', () => {
+  const GATE = "if (env['FRONTDOOR_ACCOUNTS'] !== 'listed') return [];";
+  const cutGate = (to: string): Promise<typeof committed> =>
+    withCuts<typeof committed>(
+      [{ file: 'prospectInvites.ts', from: GATE, to }],
+      'prospectInvites.ts'
+    );
+  const everyone = { FRONTDOOR_ACCOUNTS: 'everyone', FRONTDOOR_ACCOUNT_LIST_FILE: FILE };
+
+  it('with the gate removed, an unset setting and everyone both invite the address', async () => {
+    const cut = await cutGate('');
+    expect(cut.invitableAddresses({ FRONTDOOR_ACCOUNT_LIST_FILE: FILE }, read)).toEqual([LISTED]);
+    expect(cut.invitableAddresses(everyone, read)).toEqual([LISTED]);
+  });
+
+  it('with the gate widened to everyone, everyone invites the address', async () => {
+    const cut = await cutGate(
+      "if (env['FRONTDOOR_ACCOUNTS'] !== 'listed' && env['FRONTDOOR_ACCOUNTS'] !== 'everyone') return [];"
+    );
+    expect(cut.invitableAddresses(everyone, read)).toEqual([LISTED]);
   });
 });

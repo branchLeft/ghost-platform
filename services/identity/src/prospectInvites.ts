@@ -1,6 +1,7 @@
 import type { AttachClient } from './client.js';
 import { ROLE_PROSPECT } from './desired.js';
 import { ConfigError } from './errors.js';
+import { LoginAlreadyInitialisedError } from './management.js';
 import type { Action } from './reconcile.js';
 
 /**
@@ -68,6 +69,18 @@ export function invitableAddresses(
   return [...new Set(lines)];
 }
 
+/** Sends the invitation, or says false where Zitadel refuses one because the login already has a
+ * password. Every other failure still stops the run. */
+async function invited(client: InviteClient, userId: string): Promise<boolean> {
+  try {
+    await client.sendInvite(userId);
+    return true;
+  } catch (error) {
+    if (error instanceof LoginAlreadyInitialisedError) return false;
+    throw error;
+  }
+}
+
 /**
  * For each address: if it has no login, make one in the prospect organisation,
  * send the invitation, and give it the prospect role. If it has one in the prospect
@@ -76,6 +89,8 @@ export function invitableAddresses(
  * only on a deliberate re-run (`resendInvites`). The state is not used: Zitadel 4.19.4
  * reports a login with no password as ACTIVE, so it cannot tell whether a password is
  * set. A login that is blocked, not a human, or whose address differs is drift.
+ * Zitadel refuses an invitation to a login that already has a password: that login is reported
+ * and the run carries on. It is never granted the role; one with no grant is drift.
  * An address that is a login in any other organisation gets its derived sign-up address
  * (`signupAddress`) as the prospect login instead, with the same treatment. Only if that
  * derived address is also a login elsewhere is the address left alone: reported as satisfied,
@@ -120,7 +135,24 @@ export async function ensureProspectLogins(
       const grant = await client.findUserGrant(scope.prospectOrgId, existing.id, scope.projectId);
       const notes: string[] = [];
       if (!grant || resendInvites) {
-        await client.sendInvite(existing.id);
+        if (!(await invited(client, existing.id))) {
+          actions.push(
+            grant
+              ? {
+                  kind: 'user',
+                  name,
+                  status: 'unchanged',
+                  detail: 'has a password: invitation not sent',
+                }
+              : {
+                  kind: 'user',
+                  name,
+                  status: 'drift',
+                  detail: 'has a password and no prospect role: not invited, role not added',
+                }
+          );
+          continue;
+        }
         notes.push('invitation sent');
       }
       if (!grant) {

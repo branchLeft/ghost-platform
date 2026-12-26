@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LoginAlreadyInitialisedError,
   managementClient,
   USER_PAGE_SIZE,
   ZitadelApiError,
@@ -101,6 +102,35 @@ describe('listHumanUserIds', () => {
     const error = await client.listHumanUserIds('p').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ZitadelApiError);
     expect(String((error as Error).message)).not.toContain('leak.test');
+  });
+});
+
+describe('sendInvite refused', () => {
+  const refusal = {
+    code: 9,
+    message: 'visitor@leak.test is already initialised (COMMAND-EF34g)',
+    details: [{ id: 'COMMAND-EF34g' }],
+  };
+  const sent = async (status: number, body: unknown): Promise<unknown> => {
+    const { client } = harness(() => ({ status, body }));
+    return client.sendInvite('u1').catch((error: unknown) => error);
+  };
+
+  it('names a login that already has a password, and keeps nothing from the answer', async () => {
+    const error = await sent(400, refusal);
+    expect(error).toBeInstanceOf(LoginAlreadyInitialisedError);
+    expect((error as Error).message).not.toContain('leak.test');
+  });
+
+  it.each([
+    [400, { code: 3, message: 'invalid url template (DOMAIN-oGh5e)' }],
+    [400, null],
+    [500, refusal],
+    [403, refusal],
+  ])('stays a plain failure for a %s answer %j', async (status, body) => {
+    const error = await sent(status, body);
+    expect(error).toBeInstanceOf(ZitadelApiError);
+    expect(error).not.toBeInstanceOf(LoginAlreadyInitialisedError);
   });
 });
 
