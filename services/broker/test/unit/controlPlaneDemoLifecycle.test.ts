@@ -147,7 +147,8 @@ describe('one pass over the claimed demos', () => {
     const rig = lifecycleRig([D1, D2, D3], { slots: [4, 5] });
     await runLifecyclePass(rig.deps);
     expect(rig.broker.reconciled).toEqual(['4', '5']);
-    expect(rig.store.calls.filter((call) => call === 'bound')).toHaveLength(3);
+    // One read before each of the three demos, then one more for the free-slot count at the end of the pass.
+    expect(rig.store.calls.filter((call) => call === 'bound')).toHaveLength(4);
   });
 
   it('chooses only from the candidate slots it was given', async () => {
@@ -359,7 +360,9 @@ describe('the heartbeat file', () => {
 
   it('fails, leaving nothing behind, when the directory is not there', async () => {
     const missing = join(dir, 'absent');
-    await expect(writeHeartbeat(missing, { atSeconds: 1, demosHandled: 0, freeSlots: 0, unhealthySlots: 0 })).rejects.toThrow();
+    await expect(
+      writeHeartbeat(missing, { atSeconds: 1, demosHandled: 0, freeSlots: 0, unhealthySlots: 0 })
+    ).rejects.toThrow();
     await mkdir(missing);
     expect(await readdir(missing)).toEqual([]);
   });
