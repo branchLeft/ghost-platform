@@ -18,7 +18,7 @@ import re
 import unittest
 
 RUNBOOK = pathlib.Path(__file__).resolve().parents[3] / "RUNBOOK-tenant-onboarding.md"
-SHAPES = ("body", "valueless-query")
+SHAPES = ("body-upload", "body-data", "valueless-query")
 
 
 def _signed_calls(text: str) -> list[dict[str, object]]:
@@ -46,11 +46,16 @@ def _signed_calls(text: str) -> list[dict[str, object]]:
 
 def _shapes(call: str) -> set[str]:
     shapes: set[str] = set()
-    if re.search(r"--data|--upload-file", call):
-        shapes.add("body")
+    # curl signs an --upload-file body as UNSIGNED-PAYLOAD and a --data body with its real hash,
+    # so the two are separate shapes: a control for one does not license the other.
+    if "--upload-file" in call:
+        shapes.add("body-upload")
+    if "--data" in call:
+        shapes.add("body-data")
     for url in re.findall(r'https://\S+', call):
         query = url.strip("\"'").partition("?")[2]
-        if any(part and "=" not in part for part in query.split("&")):
+        # `?policy` and `?policy=` are both valueless: the denial probes use the second form.
+        if any(part and ("=" not in part or part.endswith("=")) for part in query.split("&")):
             shapes.add("valueless-query")
     return shapes
 

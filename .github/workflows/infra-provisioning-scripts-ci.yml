@@ -32,6 +32,7 @@ on:
     branches: [main]
     paths:
       - 'infra/provisioning/**'
+      - 'RUNBOOK-tenant-onboarding.md'
       - 'db/**'
       - 'control/provision/**'
       - 'services/storage-gateway/drizzle/usage/**'
@@ -62,6 +63,7 @@ on:
     branches: [main]
     paths:
       - 'infra/provisioning/**'
+      - 'RUNBOOK-tenant-onboarding.md'
       - 'db/**'
       - 'control/provision/**'
       - 'services/storage-gateway/drizzle/usage/**'

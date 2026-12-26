@@ -498,6 +498,11 @@ signed "https://hel1.your-objectstorage.com/$BUCKET?list-type=2&max-keys=1"
 # d. Media is append-only for the tenant's own key. Expect 403 AccessDenied.
 signed -X DELETE "https://hel1.your-objectstorage.com/$BUCKET/probe.txt"
 
+# CONTROL, hashed body (--data). Rewrites probe.txt with the same bytes. curl signs a real
+# payload hash for --data, which it does not for --upload-file, so this is the control for
+# the --data denial below.
+signed -X PUT --data-binary @/tmp/probe.txt "https://hel1.your-objectstorage.com/$BUCKET/probe.txt"
+
 # e. The tenant cannot edit the fence that constrains it. Expect `AccessDenied`
 #    on both, and read the Code, not only the status: `SignatureDoesNotMatch`
 #    is also a 403, and it means the request was never judged, so it is a
@@ -518,6 +523,7 @@ signed -X DELETE "https://hel1.your-objectstorage.com/$BUCKET/probe.txt"
 #    original defect -- the tenant key changing versioning on a live bucket --
 #    so leaving it unreadable would retire the check that started all of this.
 signed "https://hel1.your-objectstorage.com/$BUCKET?policy="
+# Expect 403 AccessDenied: a success here is the tenant changing its own versioning.
 signed -X PUT -H 'Content-Type: application/xml' \
   --data '<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Status>Enabled</Status></VersioningConfiguration>' \
   "https://hel1.your-objectstorage.com/$BUCKET?versioning="
