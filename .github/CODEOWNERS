@@ -116,6 +116,7 @@
 /portal/apps/src/tenant/promotionPages.ts        @branchLeft/branchleft-admin
 /portal/apps/src/tenant/supportPages.ts          @branchLeft/branchleft-admin
 /portal/apps/src/tenant/thirdPartyOff.ts         @branchLeft/branchleft-admin
+/portal/apps/src/tenant/trialGuide.ts          @branchLeft/branchleft-admin
 /services/demo-gate/src/page.ts                  @branchLeft/branchleft-admin
 # Reader-facing copy: the footer credit template the themes ship, the
 # control-plane demo owner copy, and the email templates (.hbs, .mjml).
