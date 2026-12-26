@@ -30,9 +30,15 @@ export interface DeliveryEvent {
 export function summariseOwnDelivery(
   scope: TenantScopeLike,
   events: readonly DeliveryEvent[],
-  now: Date,
+  now: Date
 ): DeliveryCounts {
-  const counts: Record<DeliveryOutcome, number> = { SENT: 0, DELIVERED: 0, DELAYED: 0, REFUSED: 0, SPAM: 0 };
+  const counts: Record<DeliveryOutcome, number> = {
+    SENT: 0,
+    DELIVERED: 0,
+    DELAYED: 0,
+    REFUSED: 0,
+    SPAM: 0,
+  };
   const start = now.getTime() - DELIVERY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
   for (const event of events) {
     if (event.tenantId !== scope.tenantId) continue;
@@ -46,7 +52,7 @@ export function summariseOwnDelivery(
 /** The page body. Labels are ALL_CAPS placeholders until the owner approves the words. */
 export function renderDeliveryPage(counts: DeliveryCounts): string {
   const rows = DELIVERY_OUTCOMES.map(
-    (outcome) => `<tr><th>DELIVERY_${outcome}</th><td>${counts[outcome]}</td></tr>`,
+    (outcome) => `<tr><th>DELIVERY_${outcome}</th><td>${counts[outcome]}</td></tr>`
   ).join('');
   return `<h1>DELIVERY_TITLE</h1><p>DELIVERY_WINDOW</p><table>${rows}</table>`;
 }

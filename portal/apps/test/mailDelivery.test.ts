@@ -12,7 +12,11 @@ const OTHER = '0a0b0c0d-1e2f-4a5b-8c6d-7e8f9a0b1c2d';
 const NOW = new Date('2026-12-26T12:00:00Z');
 const DAY = 24 * 60 * 60 * 1000;
 
-const event = (tenantId: string, outcome: DeliveryEvent['outcome'], daysAgo: number): DeliveryEvent => ({
+const event = (
+  tenantId: string,
+  outcome: DeliveryEvent['outcome'],
+  daysAgo: number
+): DeliveryEvent => ({
   tenantId,
   outcome,
   at: new Date(NOW.getTime() - daysAgo * DAY),
@@ -40,7 +44,11 @@ describe('summariseOwnDelivery', () => {
   });
 
   it('refuses another site’s events: none of them are counted', () => {
-    const events = [event(OWN, 'DELIVERED', 1), event(OTHER, 'DELIVERED', 1), event(OTHER, 'SPAM', 1)];
+    const events = [
+      event(OWN, 'DELIVERED', 1),
+      event(OTHER, 'DELIVERED', 1),
+      event(OTHER, 'SPAM', 1),
+    ];
     const counts = summariseOwnDelivery(scope, events, NOW);
     expect(counts.DELIVERED).toBe(1);
     expect(counts.SPAM).toBe(0);
@@ -53,7 +61,11 @@ describe('summariseOwnDelivery', () => {
   });
 
   it('leaves out events after now', () => {
-    const future: DeliveryEvent = { tenantId: OWN, outcome: 'SENT', at: new Date(NOW.getTime() + DAY) };
+    const future: DeliveryEvent = {
+      tenantId: OWN,
+      outcome: 'SENT',
+      at: new Date(NOW.getTime() + DAY),
+    };
     expect(summariseOwnDelivery(scope, [future], NOW).SENT).toBe(0);
   });
 });
