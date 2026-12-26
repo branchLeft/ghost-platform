@@ -21,7 +21,8 @@ async function sabotaged(target: string, replacement: string): Promise<Module> {
     if (!source.includes(target)) {
       throw new Error('sabotage target not found in controlPlaneDemoLifecycle.ts: update it');
     }
-    return source.replace(target, replacement);
+    // Every occurrence: a read that gates the pass may appear more than once (the bound read does).
+    return source.split(target).join(replacement);
   });
 }
 
