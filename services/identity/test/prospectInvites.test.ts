@@ -91,7 +91,8 @@ class FakeInviteClient implements InviteClient {
       id,
       orgId,
       email: user.email,
-      state: 'USER_STATE_INITIAL',
+      // Zitadel 4.19.4 creates a login with no password in state ACTIVE, not INITIAL.
+      state: 'USER_STATE_ACTIVE',
     });
     return { id };
   }
@@ -175,15 +176,16 @@ describe('ensureProspectLogins', () => {
     expect(fake.opCount('sendInvite')).toBe(1);
   });
 
-  it('re-sends only when the re-run input asks, and only while the person has no password', async () => {
+  it('re-sends when the re-run input asks, even though the login is ACTIVE, and only then', async () => {
     const fake = new FakeInviteClient();
     await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    const plain = await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    expect(plain.map((a) => a.status)).toEqual(['unchanged']);
+    expect(fake.opCount('sendInvite')).toBe(1);
     const asked = await ensureProspectLogins(fake, SCOPE, [LISTED], true);
     expect(asked.map((a) => a.status)).toEqual(['updated']);
     expect(fake.opCount('sendInvite')).toBe(2);
-    fake.users.get(LISTED)!.state = 'USER_STATE_ACTIVE';
-    await ensureProspectLogins(fake, SCOPE, [LISTED], true);
-    expect(fake.opCount('sendInvite')).toBe(2);
+    expect(fake.opCount('createUserGrant')).toBe(1);
   });
 
   it('changes nothing on a later run once the person has set a password', async () => {
@@ -259,14 +261,18 @@ describe('ensureProspectLogins', () => {
     expect(fake.opCount('sendInvite')).toBe(0);
   });
 
-  it('does not invite an address that is a login in another organisation', async () => {
-    const fake = new FakeInviteClient();
-    fake.users.set(LISTED, { id: 'other', orgId: 'tenant-org', email: LISTED, state: 'USER_STATE_ACTIVE' });
-    const actions = await ensureProspectLogins(fake, SCOPE, [LISTED]);
-    expect(actions.map((a) => a.status)).toEqual(['drift']);
-    expect(fake.opCount('createInvitableUser')).toBe(0);
-    expect(fake.opCount('sendInvite')).toBe(0);
-  });
+  it.each(['owner-org', 'tenant-org'])(
+    'leaves an address that is already a login in %s alone: no drift, no grant, no invite',
+    async (orgId) => {
+      const fake = new FakeInviteClient();
+      fake.users.set(LISTED, { id: 'console', orgId, email: LISTED, state: 'USER_STATE_ACTIVE' });
+      const actions = await ensureProspectLogins(fake, SCOPE, [LISTED]);
+      expect(actions.map((a) => a.status)).toEqual(['unchanged']);
+      expect(fake.opCount('createInvitableUser')).toBe(0);
+      expect(fake.opCount('createUserGrant')).toBe(0);
+      expect(fake.opCount('sendInvite')).toBe(0);
+    }
+  );
 
   it('makes no call at all for an empty list', async () => {
     const fake = new FakeInviteClient();
