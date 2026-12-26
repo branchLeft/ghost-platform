@@ -1,5 +1,6 @@
 import type { OwnRequestView } from 'ghost-platform-portal-data/prospect';
 import { escapeHtml } from '../shell/html.js';
+import { SIGN_IN_REQUIRED } from './accountPage.js';
 
 /**
  * The front door's provisioning route: `GET /provision` shows the signed-in
@@ -29,8 +30,6 @@ export interface ProvisionDeps {
   readonly ports: ProvisionPorts;
 }
 
-const SIGN_IN_REQUIRED = '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>';
-
 export async function handleProvision(
   request: ProvisionRequest,
   deps: ProvisionDeps
@@ -39,12 +38,15 @@ export async function handleProvision(
   if (request.method !== 'GET') return { status: 405, body: '' };
   const found = await deps.ports.ownRequest(request.verifiedAddress);
   if (found === undefined) {
-    return { status: 404, body: '<h1>NO_REQUEST_HEADING</h1><p>NO_REQUEST_BODY</p>' };
+    return {
+      status: 404,
+      body: '<h1>No trial request yet.</h1><p>We have no request from this email address.</p>',
+    };
   }
   return {
     status: 200,
     body:
-      '<h1>REQUEST_RECORDED_HEADING</h1><p>REQUEST_RECORDED_BODY</p>' +
+      '<h1>Your request is in.</h1><p>This is what we have on record for your trial.</p>' +
       `<p>${escapeHtml(found.publicationName)}</p>` +
       `<p><time datetime="${escapeHtml(found.submittedAt.toISOString())}">` +
       `${escapeHtml(found.submittedAt.toISOString())}</time></p>`,

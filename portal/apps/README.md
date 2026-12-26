@@ -534,7 +534,7 @@ key to the sign-in service's management side. Whose request is stored is set by
 | ----------------- | ---------------------------------------------------------------------------------- |
 | not set, or empty | nobody's                                                                           |
 | `listed`          | exactly the addresses in `FRONTDOOR_ACCOUNT_LIST_FILE`, one on each line           |
-| `everyone`        | anybody's; not before requests are limited for each source and each email domain   |
+| `everyone`        | anybody's                                                                          |
 
 Any other value stops the process at start. An address that is not accepted is
 never stored, logged or sent to the database. Every well-formed request gets the
@@ -675,6 +675,40 @@ it out and shows that neither appears.
 `test/thirdPartyOff.test.ts` covers the guard, the two screens with and without
 the allowance, and filled copy. `test/thirdPartyOffSabotage.test.ts` removes each
 guard in turn and shows the placeholder reach a tenant.
+
+## Limiting requests on the front door
+
+In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit.ts`:
+
+| Counted by                         | Requests for an account | Sign-ups        |
+| ---------------------------------- | ----------------------- | --------------- |
+| the inbox asked for                | 3, then stored no more  | not counted     |
+| the visitor's place (/64 or IPv4)  | 20, then `429`          | 10, then `429`  |
+| their IPv6 /48                     | 200, then `429`         | 15, then `429`  |
+| the email domain they signed in by | not counted             | 10, then `429`  |
+
+- **An inbox past its limit gets the same page as any other**, so the page still tells
+  nobody anything. A `+` part, and the dots in a Gmail name, do not make a new inbox.
+- **A request for an account is not counted by email domain**, because anybody can type any
+  address: a few made-up ones would shut a whole newsroom out.
+- **A sign-up counts by domain because its address is confirmed.** Sub-domains count with
+  the domain they belong to. At a shared mail service (a list in the file) each inbox
+  counts on its own, `+` parts included in it.
+- **No one place, /48 or domain can take the 500 places.** A sign-up nobody approves waits
+  30 days, so the largest sign-up limit, 15 a day, holds 465 at most. A test reads both
+  numbers from the migrations and fails if a limit outgrows them.
+- **What this does not stop:** somebody with many places and a different inbox or domain
+  for each few sign-ups. Only a warning before the places run out shows that.
+- **A sign-up that took no place is given back**, so somebody can try names. So is an address's
+  try when its request could not be stored, because no link will come of it.
+- **The `429` page here is not the sign-in's.** That one says to wait a few minutes; this one
+  says 24 hours, the longest wait there can be. The `retry-after` header has the seconds left.
+
+`FRONTDOOR_TRUSTED_PROXIES` is required: the address the edge connects from, with the
+meaning `PORTAL_TRUSTED_PROXIES` has below. The front door's sign-in is limited by it too.
+The counts are in the process's memory: a restart starts them again, and a second process
+would count on its own. Addresses and domains are held only under a key made at start.
+Each count remembers 100,000 entries, then forgets the oldest and refuses nobody.
 
 ## Limiting sign-in per client
 

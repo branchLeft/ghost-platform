@@ -285,10 +285,10 @@ export function parseDemoRequestForm(
 }
 
 /** Beside the label of an answer the form cannot go on without. The input's `required` says it to a screen reader. */
-const STAR = ' <span class="required" aria-hidden="true">*</span>';
+export const STAR = ' <span class="required" aria-hidden="true">*</span>';
 const star = (name: CarriedField) => (REQUIRED.includes(name) ? STAR : '');
 const required = (name: CarriedField) => (REQUIRED.includes(name) ? ' required' : '');
-const LEGEND = '<p><span class="required">*</span> Needs an answer</p>';
+export const LEGEND = '<p><span class="required">*</span> Needs an answer</p>';
 
 const LABELS: Readonly<Record<CarriedField, string>> = {
   publicationName: "Your publication's name",

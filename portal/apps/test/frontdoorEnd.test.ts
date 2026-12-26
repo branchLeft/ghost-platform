@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { NoDemoToEndError } from 'ghost-platform-portal-data/prospect';
 import * as end from '../src/frontdoor/endRoute.js';
 import { handleEnd, type EndDeps } from '../src/frontdoor/endRoute.js';
+import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 type EndModule = typeof end;
@@ -44,9 +45,9 @@ describe('the end route', () => {
     const d = deps();
     const response = await handleEnd({ method: 'GET', verifiedAddress: ADDRESS }, d);
     expect(response.status).toBe(200);
-    expect(response.body).toContain('END_DEMO_HEADING');
-    expect(response.body).toContain('END_DEMO_BODY');
-    expect(response.body).toContain('END_DEMO_CONFIRM');
+    expect(response.body).toContain(words['end-ask.1']);
+    expect(response.body).toContain(words['end-ask.2']);
+    expect(response.body).toContain(words['end-ask.3']);
     expect(response.body).toContain('action="/end"');
     expect(d.asked).toEqual([]);
   });
@@ -55,14 +56,14 @@ describe('the end route', () => {
     const d = deps();
     const response = await handleEnd({ method: 'POST', verifiedAddress: ADDRESS }, d);
     expect(response.status).toBe(200);
-    expect(response.body).toContain('END_DEMO_DONE');
+    expect(response.body).toContain(words['end-done.2']);
     expect(d.asked).toEqual([ADDRESS]);
   });
 
   it('answers 404 when the signed-in address has no demo', async () => {
     const response = await handleEnd({ method: 'POST', verifiedAddress: ADDRESS }, deps(true));
     expect(response.status).toBe(404);
-    expect(response.body).toContain('END_DEMO_NONE_BODY');
+    expect(response.body).toContain(words['end-none.2']);
   });
 
   it('answers 405 to any other method and asks the port nothing', async () => {
@@ -79,22 +80,6 @@ describe('the end route', () => {
     await expect(handleEnd({ method: 'POST', verifiedAddress: ADDRESS }, failing)).rejects.toThrow(
       'database down'
     );
-  });
-
-  it('holds only placeholder copy: every word of the page is an ALL_CAPS token', async () => {
-    const d = deps();
-    const pages = [
-      await handleEnd({ method: 'GET', verifiedAddress: ADDRESS }, d),
-      await handleEnd({ method: 'POST', verifiedAddress: ADDRESS }, d),
-      await handleEnd({ method: 'GET', verifiedAddress: undefined }, d),
-      await handleEnd({ method: 'POST', verifiedAddress: ADDRESS }, deps(true)),
-    ];
-    for (const page of pages) {
-      const text = page.body.replace(/<[^>]*>/g, ' ');
-      for (const word of text.split(/\s+/).filter((w) => w !== '')) {
-        expect(word).toMatch(/^[A-Z][A-Z0-9_]*$/);
-      }
-    }
   });
 });
 

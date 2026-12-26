@@ -23,6 +23,7 @@ import {
 import { targetFromEnv } from './target.js';
 import { StepFailure, walk, type JourneyContext, type JourneyStep } from './walk.js';
 import words from '../fixtures/approvedFormWords.json' with { type: 'json' };
+import pageWords from '../fixtures/approvedPageWords.json' with { type: 'json' };
 
 // The portal's journey in a real browser: the tenant portal and the owner
 // console as their own processes (from `dist/`, or from the image named by
@@ -337,7 +338,7 @@ describe('the front door in a browser', () => {
       ).catch((e: unknown) => e);
       expect(failure).toBeInstanceOf(StepFailure);
       expect((failure as StepFailure).stepId).toBe('frontdoor-provision-refused');
-      expect((failure as StepFailure).problems).toContain('missing SIGN_IN_REQUIRED_HEADING');
+      expect((failure as StepFailure).problems).toContain(`missing ${pageWords['login-first.1']}`);
     }
   );
 
