@@ -281,7 +281,7 @@ jobs:
       # branchleft_slot.py (the wrapper the demo host installs) imports PyYAML,
       # so the tests that load it need the pinned wheel first.
       - name: Demo host provisioning PyYAML
-        run: python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
+        run: 'python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3'
 
       - name: Demo host provisioning script tests
         run: python3 -m unittest discover -s demo-host/provision -p 'test_*.py'
@@ -545,7 +545,7 @@ jobs:
           python-version-file: .python-version
 
       - name: Demo host provisioning PyYAML
-        run: python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
+        run: 'python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3'
 
       - name: Docker image proofs (Tier 2 and real Caddy)
         working-directory: demo-host/provision
