@@ -14,6 +14,8 @@ import { APPROVAL, ENTRY, World } from '../support/doubles.js';
 const DEPARTURE_APPROVAL: RecordedApproval = { ...APPROVAL, scopes: ['departure'] };
 const key = (id: string, tenantId: string = ENTRY.tenantId): string => `${tenantId}/${id}`;
 const ALL_KEYS = DEPARTURE_STEP_IDS.map((id) => key(id));
+/** A full run's calls: the final export, its fresh copy taken once the hold has passed, then every step. */
+const CALLED = [key('take-final-export'), ...ALL_KEYS];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EXPORT_AT = Date.parse('2026-12-26T10:00:00.000Z');
@@ -173,11 +175,11 @@ describe('executeDeparture: a normal run', () => {
 
     expect(result.status).toBe('complete');
     expect(result.ran).toEqual(ALL_KEYS);
-    expect(world.calls.map((c) => c.request.key)).toEqual(ALL_KEYS);
+    expect(world.calls.map((c) => c.request.key)).toEqual(CALLED);
     for (const step of plan.steps) {
       const call = world.calls.find((c) => c.request.key === step.key);
       expect(call?.entryPoint).toBe(step.entryPoint);
-      expect(call?.request.idempotencyKey).toBe(`${step.key}@${step.inputDigest}`);
+      expect(call?.request.idempotencyKey?.startsWith(`${step.key}@${step.inputDigest}`)).toBe(true);
       expect(call?.request.inputs).toEqual(step.inputs);
     }
   });
@@ -190,7 +192,7 @@ describe('executeDeparture: a normal run', () => {
     expect(again.status).toBe('complete');
     expect(again.ran).toEqual([]);
     expect(again.skipped).toEqual(ALL_KEYS);
-    expect(world.calls).toHaveLength(DEPARTURE_STEP_IDS.length);
+    expect(world.calls).toHaveLength(DEPARTURE_STEP_IDS.length + 1);
   });
 
   it('records a step the register makes not apply as done, without calling a host', async () => {
@@ -213,6 +215,7 @@ describe('executeDeparture: a normal run', () => {
     ]);
     expect(world.calls.map((c) => c.request.key.split('/')[1])).toEqual([
       'take-final-export',
+      'take-final-export',
       'withdraw-hostnames',
       'remove-app-host-slot',
       'drop-database',
@@ -233,7 +236,7 @@ describe('executeDeparture: a step fails', () => {
     expect(first.status).toBe('stopped');
     expect(first.stoppedAt).toEqual({ key: failing, reason: 'step-failed' });
     expect(first.ran).toEqual(ALL_KEYS.slice(0, index));
-    expect(world.state.completeKeys()).toEqual(ALL_KEYS.slice(0, index));
+    expect(world.state.completeKeys()).toEqual([key('take-final-export'), ...ALL_KEYS.slice(0, index)]);
     // Nothing irreversible that comes after the failure was asked of any host.
     expect(world.callCount(key('erase-backup-identity'))).toBe(0);
     expect(world.callCount(key('close-portal-organisation'))).toBe(0);
@@ -246,7 +249,8 @@ describe('executeDeparture: a step fails', () => {
     expect(second.status).toBe('complete');
     expect(second.skipped).toEqual(ALL_KEYS.slice(0, index));
     expect(second.ran).toEqual(ALL_KEYS.slice(index));
-    for (const done of ALL_KEYS.slice(0, index)) expect(world.callCount(done)).toBe(1);
+    for (const done of ALL_KEYS.slice(0, index))
+      expect(world.callCount(done)).toBe(done === key('take-final-export') ? 2 : 1);
     for (const rest of ALL_KEYS.slice(index))
       expect(world.callCount(rest)).toBeGreaterThanOrEqual(1);
   });
@@ -353,5 +357,73 @@ describe('executeDeparture: the 30-day hold after the final export', () => {
     expect(result.status).toBe('stopped');
     expect(result.ran).toEqual([key('take-final-export')]);
     expect(removals(world)).toEqual([]);
+  });
+});
+
+describe('executeDeparture: the fresh export after the hold, one approval per export', () => {
+  const HELD_REASON = 'departure-held';
+  const EXPORT = key('take-final-export');
+  const REAPPROVED_ID = 'APPROVAL_B_PLACEHOLDER';
+  const removals = (world: World): string[] =>
+    world.calls.map((c) => c.request.key).filter((k) => k !== EXPORT);
+  const exportCalls = (world: World): World['calls'] =>
+    world.calls.filter((c) => c.request.key === EXPORT);
+
+  it('after the hold, a fresh export of this approval is a new request, taken before the first removal', async () => {
+    const world = new World();
+    world.approval = DEPARTURE_APPROVAL;
+    world.nowAt = atDay(0);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+    world.nowAt = atDay(30 * DAY_MS);
+    const result = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(result.status).toBe('complete');
+    const exports = exportCalls(world);
+    expect(exports).toHaveLength(2);
+    expect(exports[1]?.request.idempotencyKey).not.toBe(exports[0]?.request.idempotencyKey);
+    const refresh = world.calls.findIndex((c, i) => c.request.key === EXPORT && i > 0);
+    const firstRemoval = world.calls.findIndex((c) => c.request.key !== EXPORT);
+    expect(refresh).toBeGreaterThan(0);
+    expect(refresh).toBeLessThan(firstRemoval);
+  });
+
+  it('a failed fresh export after the hold removes nothing', async () => {
+    const world = new World();
+    world.approval = DEPARTURE_APPROVAL;
+    world.nowAt = atDay(0);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+    world.permanent.add(EXPORT);
+    world.nowAt = atDay(30 * DAY_MS);
+    const result = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(result.status).toBe('stopped');
+    expect(result.stoppedAt).toEqual({ key: EXPORT, reason: 'step-failed' });
+    expect(removals(world)).toEqual([]);
+    expect(world.events.some((e) => e.type === 'run-complete')).toBe(false);
+  });
+
+  it('a departure revoked during the hold and approved again 200 days later takes its own export and holds 30 days', async () => {
+    const world = new World();
+    world.approval = DEPARTURE_APPROVAL;
+    world.nowAt = atDay(0);
+    await executeDeparture(APPROVAL.approvalId, world.ports()); // the first approval: export, then held
+
+    world.approval = { ...DEPARTURE_APPROVAL, approvalId: REAPPROVED_ID };
+    world.nowAt = atDay(200 * DAY_MS);
+    const again = await executeDeparture(REAPPROVED_ID, world.ports());
+
+    expect(again.status).toBe('stopped');
+    expect(again.stoppedAt?.reason).toBe(HELD_REASON);
+    expect(removals(world)).toEqual([]);
+    expect(exportCalls(world)).toHaveLength(2); // the new approval's own export, not a skip
+
+    world.nowAt = atDay(229 * DAY_MS);
+    await executeDeparture(REAPPROVED_ID, world.ports());
+    expect(removals(world)).toEqual([]);
+
+    world.nowAt = atDay(230 * DAY_MS);
+    const done = await executeDeparture(REAPPROVED_ID, world.ports());
+    expect(done.status).toBe('complete');
+    expect(removals(world)).toContain(key('remove-app-host-slot'));
   });
 });

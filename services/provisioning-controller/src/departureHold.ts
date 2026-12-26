@@ -30,8 +30,13 @@ function checkDate(value: Date, name: string): number {
 export function departureHold(exportTakenAt: Date | undefined, now: Date): DepartureHold {
   const nowMs = checkDate(now, 'now');
   if (exportTakenAt === undefined) return { state: 'no-export' };
-  const takenMs = checkDate(exportTakenAt, 'exportTakenAt');
-  const untilMs = takenMs + DEPARTURE_HOLD_DAYS * DAY_MS;
+  const untilMs = departureHoldEnd(exportTakenAt).getTime();
   if (nowMs >= untilMs) return { state: 'may-remove' };
   return { state: 'held', until: new Date(untilMs) };
+}
+
+/** The moment the wait counted from this export ends: the first moment removal may start. */
+export function departureHoldEnd(exportTakenAt: Date): Date {
+  const takenMs = checkDate(exportTakenAt, 'exportTakenAt');
+  return new Date(takenMs + DEPARTURE_HOLD_DAYS * DAY_MS);
 }
