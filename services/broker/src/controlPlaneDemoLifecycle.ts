@@ -55,7 +55,10 @@ export interface Heartbeat {
   readonly atSeconds: number;
   /** The demos the pass took to an outcome (LIVE or FAILED). */
   readonly demosHandled: number;
-  /** Candidate slots no demo holds when the pass ended: 0 means the next demo waits. */
+  /**
+   * Candidate slots no demo holds when the pass ended. 0 means every candidate slot is held. It does not by
+   * itself mean a CLAIMED demo is waiting: that is `noFreeSlot`, set when a CLAIMED demo was left for the next pass.
+   */
   readonly freeSlots: number;
 }
 
