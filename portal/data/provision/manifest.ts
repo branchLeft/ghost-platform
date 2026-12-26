@@ -246,6 +246,8 @@ const DEMO_END = '0027_demo_end_request';
 const DEMO_STOP = '0043_demo_stop_request';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
+/** The customer's hold on a trial with an open upgrade request (0040). */
+const DEMO_HOLD = '0040_demo_upgrade_hold';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */

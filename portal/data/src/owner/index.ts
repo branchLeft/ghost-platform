@@ -60,6 +60,7 @@ import {
   tenantRegister,
   approval,
   demoStopRequest,
+  demoUpgradeHold,
   moveApproval,
 } from '../schema.js';
 import { RUNNING_STATES } from '../demoStates.js';
