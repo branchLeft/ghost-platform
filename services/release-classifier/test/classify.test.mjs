@@ -963,7 +963,8 @@ const emptyVerdict = () => ({
   unclassified: [],
 });
 const UNDO_IMPORT = "const { createNonTransactionalMigration } = require('../../utils');\n";
-const UNDO_TS_IMPORT = "import { createTransactionalMigration } from '../../utils';\nimport type { Knex } from 'knex';\n";
+const UNDO_TS_IMPORT =
+  "import { createTransactionalMigration } from '../../utils';\nimport type { Knex } from 'knex';\n";
 test('undo removal 6150: a .del() only in a named down is fast-path, JS combinator', () => {
   const src = `${UNDO_IMPORT}module.exports = createNonTransactionalMigration(
   async function up(knex) { await knex('t').where('a', 1); },
