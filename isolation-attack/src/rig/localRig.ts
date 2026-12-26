@@ -20,7 +20,7 @@ import type { Credentials } from '../target.ts';
 import type { TenantHandle } from '../world.ts';
 import { containerImageId, docker, inspectImage, pinnedBases, removeAll } from './docker.ts';
 import { GUARD_MOUNT, renderCaddyfile, type EdgeTenant } from './edge.ts';
-import { derivePolicy, type RenderedPolicy } from './policy.ts';
+import { customerPolicy, type RenderedPolicy } from './policy.ts';
 
 const run = promisify(execFile);
 
@@ -236,16 +236,14 @@ export class LocalRig {
       });
     }
 
-    log("edge up with no content policy, to read each tenant's clean pages");
+    log('edge up with no content policy, while each tenant is set up');
     await this.setMode('no-csp');
 
-    const content: Record<'a' | 'b', { slug: string; tag: string; author: string }> = {
-      a: await this.becomeOwner(this.a, this.credentials.a, 'Victim tenant'),
-      b: await this.becomeOwner(this.b, this.credentials.b, 'Attacker tenant'),
-    };
-    const derive = (t: TenantHandle, c: { slug: string; tag: string; author: string }) =>
-      derivePolicy(t.origin, ['/', `/${c.slug}/`, `/tag/${c.tag}/`, `/author/${c.author}/`]);
-    this.policies = { a: await derive(this.a, content.a), b: await derive(this.b, content.b) };
+    await this.becomeOwner(this.a, this.credentials.a, 'Victim tenant');
+    await this.becomeOwner(this.b, this.credentials.b, 'Attacker tenant');
+    // Both tenants are served the one customer policy, the value the customer edge sends.
+    const policy = customerPolicy();
+    this.policies = { a: policy, b: policy };
     await this.setMode('full');
   }
 
@@ -253,11 +251,10 @@ export class LocalRig {
     tenant: TenantHandle,
     creds: Credentials,
     title: string
-  ): Promise<{ slug: string; tag: string; author: string }> {
+  ): Promise<void> {
     await tenant.admin.setupOwner(creds, title);
     await tenant.admin.login(creds);
-    const post = await tenant.admin.publishPlainPost(`${title} post`);
-    return { slug: post.slug, tag: post.tag, author: post.author };
+    await tenant.admin.publishPlainPost(`${title} post`);
   }
 
   /** Replaces the edge container with one configured for the mode. */

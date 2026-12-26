@@ -7,6 +7,7 @@
 // Run with Node 22.18 or later (it runs TypeScript as written).
 import { chromium } from 'playwright';
 import { findMagicLink, type SpooledMessage } from './mail-link.ts';
+import { listenForViolations, type Violation } from './csp-violations.ts';
 
 const ORIGIN = process.env['PROOF_ORIGIN'] ?? 'http://localhost:4331';
 const LABEL = process.env['PROOF_LABEL'] ?? 'magic-link';
@@ -14,14 +15,9 @@ const EMAIL = process.env['PROOF_MEMBER_EMAIL'] ?? 'magic-link-member@example.te
 const DRAIN_URL = process.env['PROOF_DRAIN_URL'] ?? '';
 const DRAIN_TOKEN = process.env['PROOF_DRAIN_TOKEN'] ?? '';
 const PORTAL_FRAME = 'iframe[title="portal-popup"], iframe.gh-portal-popup-iframe';
-
-interface Violation {
-  readonly directive: string;
-  readonly blockedURI: string;
-  readonly disposition: string;
-  readonly documentURI: string;
-  readonly frame: string;
-}
+// Set only by the customer-site mode: the signed-in member is written here for
+// capture-customer-site.ts. Unset, nothing is written.
+const STORAGE_STATE = process.env['PROOF_STORAGE_STATE'] ?? '';
 
 interface Capture {
   label: string;
@@ -36,12 +32,6 @@ interface Capture {
   memberSession: boolean;
   failedAt: string | null;
   error: string | null;
-}
-
-declare global {
-  interface Window {
-    __reportCsp: (violation: Omit<Violation, 'frame'>) => void;
-  }
 }
 
 async function until<T>(
@@ -127,21 +117,8 @@ async function main(): Promise<void> {
   const browser = await chromium.launch();
   const context = await browser.newContext();
 
-  // From EVERY frame (Portal is an iframe), through a context binding rather than a
-  // per-page array, so a blocked script inside Portal's frame cannot hide.
-  await context.exposeBinding('__reportCsp', (source, violation: Omit<Violation, 'frame'>) => {
-    result.violations.push({ ...violation, frame: source.frame.url() });
-  });
-  await context.addInitScript(() => {
-    document.addEventListener('securitypolicyviolation', (e) => {
-      window.__reportCsp({
-        directive: e.violatedDirective,
-        blockedURI: e.blockedURI,
-        disposition: e.disposition,
-        documentURI: e.documentURI,
-      });
-    });
-  });
+  // From every frame, including Portal's iframe (see csp-violations.ts).
+  await listenForViolations(context, result.violations);
   // Every request the browser tried, so a widget on a third party shows even where
   // the policy would allow it.
   context.on('request', (request) => {
@@ -203,6 +180,9 @@ async function main(): Promise<void> {
     });
     result.memberSession = me.email === EMAIL;
     if (result.memberSession) step('member-session');
+    if (result.memberSession && STORAGE_STATE !== '') {
+      await context.storageState({ path: STORAGE_STATE });
+    }
 
     // 5. Portal reopens on the signed-in site: its account page renders for the member.
     await page.goto(`${ORIGIN}/#/portal/account`, { waitUntil: 'networkidle', timeout: 30000 });
