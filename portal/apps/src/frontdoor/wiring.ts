@@ -19,7 +19,8 @@ export interface FrontDoorRouteDeps {
 /**
  * The front door's request route, built from the loaded configuration. The setting
  * `config.audience` decides the admission test: `listed` passes one, so a caller who
- * is not signed in with a listed address is refused; `public` passes none.
+ * is not signed in with a listed address is refused (and nobody at all when the account list
+ * is `everyone`); `public` passes none.
  */
 export function createFrontDoorRoute(config: FrontDoorConfig, deps: FrontDoorRouteDeps) {
   return createRouter({
@@ -30,11 +31,15 @@ export function createFrontDoorRoute(config: FrontDoorConfig, deps: FrontDoorRou
     onError: deps.onError,
     admits:
       config.audience === 'listed'
-        ? listedAdmission({
-            session: deps.session,
-            acceptsAccount: config.acceptsAccount,
-            onError: deps.onError,
-          })
+        ? // A private audience admits only the listed addresses. `everyone` in the account list is
+          // for asking for an account, never for entry: while the audience is private, nobody gets in.
+          config.accountsEveryone
+          ? () => Promise.resolve(false)
+          : listedAdmission({
+              session: deps.session,
+              acceptsAccount: config.acceptsAccount,
+              onError: deps.onError,
+            })
         : undefined,
   });
 }

@@ -26,6 +26,8 @@ export interface FrontDoorConfig {
   readonly acceptsAccount: (address: string) => boolean;
   /** Who may reach the front door at all; see `audience.ts`. */
   readonly audience: Audience;
+  /** True when `FRONTDOOR_ACCOUNTS` is `everyone`: the account list then admits anybody. */
+  readonly accountsEveryone: boolean;
   readonly port: number;
 }
 
@@ -66,6 +68,7 @@ export function loadFrontDoorConfig(
     databaseUrl: read(requireEnv(env, 'FRONTDOOR_DATABASE_URL_FILE')).trim(),
     acceptsAccount: parseAccepted(env, read),
     audience: parseAudience(env),
+    accountsEveryone: env['FRONTDOOR_ACCOUNTS'] === 'everyone',
     port: parsePort(env['PORT'], 8082),
   };
 }

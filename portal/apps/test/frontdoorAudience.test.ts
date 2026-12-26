@@ -9,7 +9,7 @@ const outputs = JSON.stringify({
   ownerOrgId: 'org-owner',
   projectId: 'project-1',
   tenantOrgIds: {},
-  clientIds: { prospect: 'client-prospect' },
+  clientIds: { console: 'client-console', portal: 'client-portal', prospect: 'client-prospect' },
   prospectOrgId: 'org-prospect',
 });
 const read = (path: string): string => {

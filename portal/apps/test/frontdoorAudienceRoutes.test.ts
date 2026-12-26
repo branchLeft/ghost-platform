@@ -33,7 +33,16 @@ async function serve(options: {
     session: options.session,
     demo: {
       submit: () => Promise.resolve({ demoId: 'unused' }),
-      ownRequest: () => Promise.resolve(undefined),
+      // The listed account has a request on file, so /provision answers with it, not with "none".
+      ownRequest: (address: string) =>
+        Promise.resolve(
+          address === ACCEPTED
+            ? {
+                publicationName: 'Test Publication',
+                submittedAt: new Date('2026-12-01T00:00:00Z'),
+              }
+            : undefined
+        ),
       requestEnd: () => Promise.resolve({ demoId: 'unused' }),
       signUp: () => Promise.resolve('created'),
       ...{ requestAccount: () => Promise.resolve() },
@@ -70,6 +79,23 @@ async function serve(options: {
   };
 }
 
+/**
+ * Reads a chunked response body. `writeHead` before `end` makes Node frame the answer as chunked,
+ * so the bytes on the socket are `size CRLF data CRLF` runs ending in a zero-size chunk.
+ */
+function dechunk(raw: string): string {
+  let out = '';
+  let rest = raw;
+  for (;;) {
+    const eol = rest.indexOf('\r\n');
+    if (eol < 0) return out;
+    const size = parseInt(rest.slice(0, eol), 16);
+    if (size === 0 || Number.isNaN(size)) return out;
+    out += rest.slice(eol + 2, eol + 2 + size);
+    rest = rest.slice(eol + 2 + size + 2);
+  }
+}
+
 /** Sends raw bytes over a plain socket and returns the status code and the body text. */
 function exchange(port: number, payload: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
@@ -83,7 +109,10 @@ function exchange(port: number, payload: string): Promise<{ status: number; body
     socket.on('error', reject);
     socket.on('close', () => {
       const split = data.indexOf('\r\n\r\n');
-      resolve({ status: Number(data.slice(0, split).split(' ')[1]), body: data.slice(split + 4) });
+      const head = data.slice(0, split);
+      const raw = data.slice(split + 4);
+      const body = /transfer-encoding: chunked/i.test(head) ? dechunk(raw) : raw;
+      resolve({ status: Number(head.split(' ')[1]), body });
     });
     socket.write(payload);
   });
