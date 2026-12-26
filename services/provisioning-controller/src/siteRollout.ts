@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import type { ImageMove, StateRecord, StateStore } from './executePorts.js';
+import { checkBackupBeforeMove, type BackupCheckPort } from './backupBeforeMove.js';
 import {
   decide,
   type HealthState,
@@ -72,6 +73,11 @@ export interface RolloutPorts {
   readonly writerProblem: () => Promise<string | undefined>;
   /** Why the release key file is missing, unreadable or empty, or undefined when it is usable. Checked at the pass's start. */
   readonly keysProblem: () => Promise<string | undefined>;
+  /**
+   * The backup gate every site move passes (workspace#6109). Absent, or with no port, every move is
+   * refused: closed by default. A going-back is not gated.
+   */
+  readonly backup?: { readonly port: BackupCheckPort | undefined; readonly maxAgeMs: number };
 }
 
 export interface RolloutSettings {
@@ -432,6 +438,20 @@ export async function runRolloutPass(
   // site can always be put back. A go-back needs only the one it goes back to.
   let action = decision.action;
   let goBackFailed: string | null = null;
+  // The backup gate: a move is written only when the site has a recent finished backup. A refused
+  // move is skipped (and tried again on a later pass); nothing is written and nothing is deployed.
+  if (action.kind === 'move') {
+    const gate = await checkBackupBeforeMove({
+      siteId: action.site,
+      now: new Date(ports.now()),
+      maxAgeMs: ports.backup?.maxAgeMs ?? 0,
+      port: ports.backup?.port,
+    });
+    if (!gate.allowed) {
+      skipped.push({ slug: action.site, reason: 'no-backup' });
+      action = { kind: 'nothing' };
+    }
+  }
   // The verdict comes first: a going-back that is due is written before its proof is checked, so the
   // release that went wrong here is held even when the going-back cannot be done. The proof check
   // below stops the deploy, not the verdict.
