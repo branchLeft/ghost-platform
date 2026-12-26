@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EXIT } from './cli.mjs';
+import { execFileSync } from 'node:child_process';
 
 const ROOT = path.join(import.meta.dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
@@ -65,10 +66,24 @@ describe('the live matrix', () => {
     assert.notEqual(warned.old, warned.new);
   });
 
-  it('uses digests the image mirror list also records, so the pair is a known pair', () => {
-    const digests = new Set(mirror.images.map((i) => i.digest));
-    for (const ref of matrix.flatMap((m) => [m.old, m.new])) {
-      assert.ok(digests.has(ref.split('@')[1]), `${ref} is on the mirror list`);
+  it('uses digests the image mirror also copies, derived pins included, so every pair is a known pair', () => {
+    // The mirror's dry run names every digest it copies: the list's own and the
+    // Dockerfile's current and previous pins. The planned matrix adds the newest
+    // pair, so that pair's digests must be in that copy set too.
+    const mirrored = execFileSync(
+      'python3',
+      ['scripts/mirror-images.py', '--dry-run', '--dockerfile', 'Dockerfile'],
+      { cwd: ROOT, encoding: 'utf8' }
+    );
+    const planned = JSON.parse(
+      execFileSync(
+        'python3',
+        ['scripts/ghost_pins.py', 'matrix', '--dockerfile', 'Dockerfile', '--matrix', 'rollback-proof/matrix.json'],
+        { cwd: ROOT, encoding: 'utf8' }
+      )
+    ).cases;
+    for (const ref of planned.flatMap((m) => [m.old, m.new])) {
+      assert.ok(mirrored.includes(ref.split('@')[1]), `${ref} is copied by the mirror`);
     }
   });
 
@@ -92,7 +107,7 @@ describe('the job steps', () => {
 
   it('checks the outcome the case states, not only the exit code', () => {
     assert.match(code, /OUTCOME: \$\{\{ matrix\.outcome \}\}/);
-    assert.match(code, /jq -e --arg outcome "\$OUTCOME" '\.outcome == \$outcome'/);
+    assert.match(code, /jq -e --arg outcome "\$OUTCOME" '\.outcome as \$o \| \(\$outcome \| split\("\|"\)\) \| index\(\$o\) != null'/);
   });
 
   it('the command line puts the warning in the job summary and as a log annotation under Actions', () => {
@@ -122,7 +137,7 @@ describe('the job steps', () => {
   });
 
   it('reads its cases from the data file, and names no Ghost image of its own', () => {
-    assert.match(code, /jq -c '\{include: \.cases\}' rollback-proof\/matrix\.json/);
+    assert.match(code, /python3 scripts\/ghost_pins\.py matrix --dockerfile Dockerfile --matrix rollback-proof\/matrix\.json \| jq -c '\{include: \.cases\}'/);
     assert.match(code, /matrix: \$\{\{ fromJSON\(needs\.plan\.outputs\.matrix\) \}\}/);
     assert.doesNotMatch(code, /ghost:\S*@sha256/);
     assert.doesNotMatch(code, /\b[0-9a-f]{64}\b/);

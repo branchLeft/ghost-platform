@@ -26,6 +26,8 @@ on:
       - .github/image-mirror/images.json
       - .github/image-mirror/private-packages.json
       - scripts/mirror-images.py
+      - scripts/ghost_pins.py
+      - Dockerfile
       - scripts/probe_private_packages.py
       - .github/workflows/image-mirror.yml
   schedule:
@@ -61,6 +63,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The Ghost pin the mirror also copies is the one the Dockerfile's
+          # history replaced, so the job needs the history, not one commit.
+          fetch-depth: 0
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -94,7 +99,7 @@ jobs:
           set -euo pipefail
           flags=()
           if [ "$ALLOW_NEW_PACKAGES" = "true" ]; then flags+=(--allow-new-packages); fi
-          python3 scripts/mirror-images.py "${flags[@]}"
+          python3 scripts/mirror-images.py --dockerfile Dockerfile "${flags[@]}"
 
       # Anonymous on purpose: no step above passes a credential to this one,
       # and the probe sends none. Fails closed on any package it cannot place.
