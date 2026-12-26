@@ -10,7 +10,16 @@
 // decoder then cannot read are still an image here; they keep the check's
 // path, and the check says they have no hash.
 
-const { namesPictureBrand } = require('./media-kind');
+// The gateway keeps a byte-identical copy of this file beside media-kind.cjs,
+// where an extensionless require finds nothing, so the sibling is named by the
+// extension it has here. Node never tries .cjs for a bare name.
+const path = require('node:path');
+const fs = require('node:fs');
+
+const MEDIA_KIND_FILE = ['./media-kind.js', './media-kind.cjs'].find((name) =>
+  fs.existsSync(path.join(__dirname, name))
+);
+const { namesPictureBrand } = require(MEDIA_KIND_FILE);
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
