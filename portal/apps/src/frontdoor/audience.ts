@@ -29,7 +29,8 @@ export function listedAdmission(options: {
   return async (request) => {
     try {
       const signed = await options.session(request);
-      return signed !== undefined && options.acceptsAccount(signed.address);
+      // The account list holds lower-case addresses; a session may return one in capitals.
+      return signed !== undefined && options.acceptsAccount(signed.address.toLowerCase());
     } catch (error) {
       try {
         options.onError?.(`frontdoor.audience ${error instanceof Error ? error.name : 'Error'}`);
