@@ -18,8 +18,12 @@ import { SourceUnavailableError, type RunningEngineReader } from './registerRing
 /** Asks one tenant's running site for its reported database client. Throws when the site does not answer. */
 export type SiteClientTransport = (tenantId: string) => Promise<unknown>;
 
+/** A plain id is a non-empty run of safe characters that is not all dots: `.` and `..` are path segments, not ids. */
 const isPlainId = (value: string): boolean =>
-  value.trim() !== '' && value === value.trim() && /^[A-Za-z0-9._-]+$/.test(value);
+  value.trim() !== '' &&
+  value === value.trim() &&
+  /^[A-Za-z0-9._-]+$/.test(value) &&
+  !/^\.+$/.test(value);
 
 export function createRunningEngineReader(transport: SiteClientTransport): RunningEngineReader {
   return {
