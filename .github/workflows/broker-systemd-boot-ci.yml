@@ -6,6 +6,8 @@ name: Broker systemd boot CI
 # never-used slot (its occupancy record and unit). A sabotage in the same run
 # shows that the start fails when the occupancy directory is not writable to
 # the unit, and passes again once the override is removed.
+# It also shows that the real per-colour drop-in stops a colour that has no run
+# directory, and that a reset stops a container no unit stopped.
 #
 # Stand-ins, all in the fixture: the container runtime (`docker`, no daemon and
 # no images), each site's Ghost Admin API on its slot port, and the per-colour
@@ -154,6 +156,31 @@ jobs:
           grep -q '/_data/.hidden$' /tmp/volume-before.txt
           grep -q '/_data/nested/deeper/inner.txt$' /tmp/volume-before.txt
 
+      # A colour running before root kept its own copy of the slot files: it has
+      # no run directory, and the real drop-in must still run its stop commands.
+      - name: A colour running without a run directory is stopped by the new drop-in
+        run: |
+          unit=branchleft-compose@demo-5-a.service
+          docker exec broker-boot-proof systemctl start "$unit"
+          docker exec broker-boot-proof sh -c '
+            set -e
+            mkdir -p /usr/local/lib/branchleft "/etc/systemd/system/$1.d"
+            printf "import sys\nprint(*sys.argv[1:], file=open(\"/var/log/sidecar-stand-in.log\", \"a\"))\n" \
+              > /usr/local/lib/branchleft/demo_sidecar.py
+            echo DEMO_SIDECAR_IMAGE=unused > /etc/branchleft/demo-sidecar.image.env
+            cd /repo-demo-host-provision
+            python3 -c "import render_colour_units as r; print(r.render(\"5\", \"a\"), end=\"\")" \
+              > "/etc/systemd/system/$1.d/colour.conf"
+          ' sh "$unit"
+          docker exec broker-boot-proof systemctl daemon-reload
+          docker exec broker-boot-proof test ! -e /run/branchleft/slots/demo-5
+          docker exec broker-boot-proof systemctl stop "$unit"
+          docker exec broker-boot-proof grep -x 'stop-ghost 5 a' /var/log/sidecar-stand-in.log
+
+      - name: Leave a container of slot 0 running that no unit will stop
+        run: |
+          docker exec broker-boot-proof sh -c 'mkdir -p /run/branchleft/docker-stand-in && echo demo-0 > /run/branchleft/docker-stand-in/cccccccccccc'
+
       - name: A real signed POST /reset reaches the wrapper through sudo -n
         run: |
           docker exec broker-boot-proof /opt/branchleft/broker/node/bin/node \
@@ -178,6 +205,9 @@ jobs:
             docker exec broker-boot-proof journalctl -u branchleft-broker.service --no-pager | tail -n 20 >&2
             exit 1
           fi
+
+      - name: The reset stopped the container that was still running
+        run: docker exec broker-boot-proof test ! -e /run/branchleft/docker-stand-in/cccccccccccc
 
       - name: The wrapper's own sudo session is in the journal, not merely a 200
         run: |

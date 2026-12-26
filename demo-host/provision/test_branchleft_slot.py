@@ -287,6 +287,31 @@ class SpoolImagePinDriftGuardTests(unittest.TestCase):
         self.assertTrue(pinned.reference.endswith(f"@{pinned.digest}"))
 
 
+def _accepting_broker_files(cls):
+    """Class decorator for tests that pin volumes, occupancy or spool behaviour
+    with their own simplified compose text. The broker-file checks are
+    pinned by StartChecksSlotFilesTests; here they pass the files through so
+    these tests keep exercising what they name. The copy root writes goes to
+    a scratch RUN_ROOT, never /run."""
+    original_setup = cls.setUp
+
+    def setUp(self) -> None:
+        patch = mock.patch.object(bs, "check_slot_files", lambda slot, compose, image: (compose or "", image or ""))
+        patch.start()
+        self.addCleanup(patch.stop)
+        run_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, run_root, True)
+        run_patch = mock.patch.object(bs, "RUN_ROOT", run_root)
+        run_patch.start()
+        self.addCleanup(run_patch.stop)
+        original_setup(self)
+
+    cls.setUp = setUp
+    return cls
+
+
+
+
 class FakeSlotOps:
     """Records every call. `calls` holds the calls that predate the occupancy
     record (volumes, units, wipes), so their exact-order tests stand as written;
@@ -305,6 +330,7 @@ class FakeSlotOps:
         self.env_present: set[str] = set()
         self.local_part: str | None = None
         self.written_keys: dict[str, str] = {}
+        self.run_copies: dict[str, tuple[str, str]] = {}
 
     def _record(self, call: tuple[str, ...], *, occupancy_op: bool = False) -> None:
         self.all_calls.append(call)
@@ -319,6 +345,25 @@ class FakeSlotOps:
 
     def ensure_slot_volumes(self, slot_dir: str, slot: str) -> None:
         self._record(("ensure_slot_volumes", slot_dir, slot))
+
+    def stop_slot_ghosts(self, slot: str) -> None:
+        # Kept out of `calls`, so the exact-order tests stand as written.
+        self._record(("stop_slot_ghosts", slot), occupancy_op=True)
+
+    def write_run_copy(self, slot: str, compose_text: str, image_line: str) -> str:
+        self._record(("write_run_copy", slot), occupancy_op=True)
+        self.run_copies[slot] = (compose_text, image_line)
+        return bs.run_dir(slot)
+
+    def read_slot_file(self, slot_dir: str, name: str) -> str | None:
+        """The broker's file as render-core writes it for the slot in
+        `slot_dir`. Not recorded: the checks read these before the calls the
+        exact-order tests pin."""
+        slot = slot_dir.rsplit("demo-", 1)[1]
+        if name == "compose.yml":
+            expected = bs._expected_compose(slot, "https://k7mvalebrightq2w3e4r5.trypublicpress.co.uk", "x")
+            return bs.yaml.safe_dump(expected, default_flow_style=False, sort_keys=True)
+        return f"IMAGE={bs.TENANT_IMAGE_REPOSITORY}@sha256:{'a' * 64}\n"
 
     def load_image(self, path: str) -> None:
         self._record(("load_image", path))
@@ -399,7 +444,7 @@ class PerformDispatchTests(unittest.TestCase):
         self.assertEqual(
             ops.calls,
             [
-                ("ensure_slot_volumes", "/opt/branchleft/demo-3", "3"),
+                ("ensure_slot_volumes", bs.run_dir("3"), "3"),
                 ("systemctl", "start", "branchleft-compose@demo-3-a"),
             ],
         )
@@ -1020,10 +1065,15 @@ class RealSlotOpsWiringTests(unittest.TestCase):
                 mock.patch.object(bs, "ETC_DIR", tmp), \
                 mock.patch.object(bs, "DOCKER_VOLUME_ROOT", Path(tmp) / "volumes"), \
                 mock.patch("branchleft_slot.subprocess.run") as run:
+                run.return_value = _show("")
                 bs.perform(bs.ResetInvocation(slot="1"), bs.RealSlotOps())
         for call in run.call_args_list:
             argv = call.args[0]
-            self.assertEqual(argv[0], "systemctl")
+            self.assertIsInstance(argv, list)
+            self.assertNotIn("shell", call.kwargs)
+            # The one docker call a reset with nothing running makes is a listing.
+            if argv[0] != "systemctl":
+                self.assertEqual(argv[:2], ["docker", "ps"])
 
 
 def _show(stdout: str) -> subprocess.CompletedProcess:
@@ -1597,7 +1647,7 @@ class StartCreatesSlotVolumesTests(unittest.TestCase):
         self.assertEqual(
             [call[0] for call in ops.calls], ["ensure_slot_volumes", "systemctl"]
         )
-        self.assertEqual(ops.calls[0][1:], ("/opt/branchleft/demo-2", "2"))
+        self.assertEqual(ops.calls[0][1:], (bs.run_dir("2"), "2"))
 
     def test_a_failure_creating_a_volume_stops_before_the_unit_is_started(self):
         ops = FakeSlotOps()
@@ -1637,6 +1687,7 @@ def _scratch_volume_root(case: unittest.TestCase, root: Path, data_volumes: tupl
     case.addCleanup(chown_patch.stop)
 
 
+@_accepting_broker_files
 class RealEnsureSlotVolumesTests(unittest.TestCase):
     """`RealSlotOps.ensure_slot_volumes` against a scratch slot directory with
     `subprocess.run` patched: the one Docker CLI use `start` makes."""
@@ -1858,6 +1909,7 @@ class VolumeCreateTimeoutBudgetTests(unittest.TestCase):
         )
 
 
+@_accepting_broker_files
 class DataVolumeOwnershipTests(unittest.TestCase):
     """A fresh volume's directory is root-owned 0755, and the slot's Ghost runs
     as `<uid>:<uid>` with no capabilities, so it could not create its SQLite
@@ -2060,7 +2112,7 @@ class ResetOnVolumesThatDoNotExistYetTests(unittest.TestCase):
     """A slot that was never started has no volumes, since they are now made
     by `start`. `reset` of it must still finish, and must not make one."""
 
-    def test_reset_empties_the_slot_when_none_of_its_volumes_exist_and_runs_no_docker(self):
+    def test_reset_empties_the_slot_when_none_of_its_volumes_exist_and_makes_none(self):
         with tempfile.TemporaryDirectory() as tmp:
             slot_dir = Path(tmp, "demo-1")
             slot_dir.mkdir()
@@ -2078,7 +2130,9 @@ class ResetOnVolumesThatDoNotExistYetTests(unittest.TestCase):
             self.assertEqual(list(slot_dir.iterdir()), [])
             self.assertEqual(list(volumes.iterdir()), [])
         for call in run.call_args_list:
-            self.assertEqual(call.args[0][0], "systemctl")
+            argv = call.args[0]
+            if argv[0] != "systemctl":
+                self.assertEqual(argv[:2], ["docker", "ps"])
 
 
 class VolumeEmptyingResetTests(unittest.TestCase):
@@ -2177,12 +2231,14 @@ class VolumeEmptyingResetTests(unittest.TestCase):
         self.assertEqual(os.listdir(self.slot_dir), [])
         self.assertFalse((self.etc / "demo-1-a.env").exists())
 
-    def test_reset_runs_only_systemctl(self):
+    def test_reset_runs_only_systemctl_and_a_container_listing(self):
         self._seed(self.data)
         self.assertEqual(self._reset(), 0, self.stderr)
         self.assertTrue(self.run_mock.call_args_list)
         for call in self.run_mock.call_args_list:
-            self.assertEqual(call.args[0][0], "systemctl")
+            argv = call.args[0]
+            if argv[0] != "systemctl":
+                self.assertEqual(argv[:2], ["docker", "ps"])
 
     def test_reset_with_no_volumes_on_the_host_succeeds(self):
         shutil.rmtree(self.volumes)
@@ -3629,6 +3685,7 @@ class OccupancyStartDispatchTests(unittest.TestCase):
         self.assertEqual(
             self.names(ops),
             [
+                "write_run_copy",
                 "ensure_slot_volumes",
                 "read_occupancy",
                 "mail_local_part",
@@ -3744,10 +3801,11 @@ class OccupancyResetDispatchTests(unittest.TestCase):
         bs.perform(bs.ResetInvocation(slot="4"), ops)
         names = self.names(ops)
         self.assertEqual(
-            names[:6],
+            names[:7],
             [
                 "systemctl",
                 "systemctl",
+                "stop_slot_ghosts",
                 "read_content_volume_name",
                 "read_occupancy",
                 "purge_occupancy_mail",
@@ -3906,6 +3964,7 @@ class FakeSpool:
 import secrets  # noqa: E402  (kept beside the one class that uses it)
 
 
+@_accepting_broker_files
 class OccupancyEndToEndTests(HostCase):
     """`perform` with `RealSlotOps` on a scratch host: the record, the key
     files and the spool commands as they are on demo1."""
@@ -4107,6 +4166,7 @@ class MailLocalPartTests(unittest.TestCase):
                     bs._mail_local_part(text, "0")
 
 
+@_accepting_broker_files
 class OccupancyRecordRefusalTests(HostCase):
     """A record, its directory or a key file that is not what a root process
     trusts is refused, never read through."""
@@ -4256,6 +4316,7 @@ class OccupancyRecordRefusalTests(HostCase):
         self.assertEqual(self.env_path("1", "a").read_text(), f"{bs.MAIL_KEY_VARIABLE}={'k' * 43}\n")
 
 
+@_accepting_broker_files
 class SpoolCliTests(HostCase):
     def test_every_call_is_an_argv_list_into_the_spool_container_with_no_shell(self):
         self.start("1", "a")
@@ -4302,6 +4363,7 @@ class SpoolCliTests(HostCase):
         self.assertNotEqual(self.spool.rows[bs._mail_credential_domain("1")]["key"], "old")
 
 
+@_accepting_broker_files
 class CredentialNeverLeaksTests(HostCase):
     """The key exists in the spool's output, in memory, and in the two 0600 key
     files, and nowhere else: not in any argv the wrapper runs, not on stdout or
@@ -4337,7 +4399,17 @@ class CredentialNeverLeaksTests(HostCase):
         self.assertNotIn("shown once", self.everything_seen(out, err))
 
     def test_a_key_file_write_that_fails_leaks_nothing_either(self):
-        with mock.patch("branchleft_slot.os.replace", side_effect=OSError(28, "No space left on device")):
+        real_replace = os.replace
+
+        def fail_outside_run_copy(src: str, dst: str) -> None:
+            # The run copy is written first and must succeed; the key file
+            # write is the one that fails here.
+            if dst.startswith(bs.RUN_ROOT):
+                real_replace(src, dst)
+                return
+            raise OSError(28, "No space left on device")
+
+        with mock.patch("branchleft_slot.os.replace", side_effect=fail_outside_run_copy):
             code, out, err = self.run_main(["1", "a", "start"])
         self.assertEqual(code, 1)
         key = str(self.spool.rows[bs._mail_credential_domain("1")]["key"])
@@ -4363,3 +4435,106 @@ class CredentialNeverLeaksTests(HostCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _SlotFilesOps(FakeSlotOps):
+    """A FakeSlotOps whose broker files are the defaults except for `overrides`."""
+
+    def __init__(self, **overrides: str | None) -> None:
+        super().__init__()
+        self.overrides = overrides
+
+    def read_slot_file(self, slot_dir: str, name: str) -> str | None:
+        if name in self.overrides:
+            return self.overrides[name]
+        return super().read_slot_file(slot_dir, name)
+
+
+class StartChecksSlotFilesTests(unittest.TestCase):
+    """`start` checks the broker's compose.yml and image.env before anything
+    else: a file root does not accept refuses the start, with nothing run."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._patch = mock.patch.object(bs, "LOCK_DIR", self._tmp.name)
+        self._patch.start()
+
+    def tearDown(self) -> None:
+        self._patch.stop()
+        self._tmp.cleanup()
+
+    def _start(self, ops: FakeSlotOps) -> None:
+        bs.perform(bs.ColourInvocation(slot="2", colour="b", verb="start"), ops)
+
+    def test_start_runs_the_unit_when_both_files_are_accepted(self):
+        ops = _SlotFilesOps()
+        self._start(ops)
+        self.assertEqual(ops.calls[-1], ("systemctl", "start", bs.UNIT_TEMPLATE.format(slot="2", colour="b")))
+
+    def test_refuses_a_compose_file_that_is_not_the_rendered_shape(self):
+        good = FakeSlotOps().read_slot_file("/opt/branchleft/demo-2", "compose.yml")
+        bad = good.replace("read_only: true", "read_only: false", 1)
+        ops = _SlotFilesOps(**{"compose.yml": bad})
+        with self.assertRaises(bs.RefusedSlotFile):
+            self._start(ops)
+        self.assertEqual(ops.calls, [])
+
+    def test_refuses_an_image_file_with_more_than_the_digest(self):
+        ops = _SlotFilesOps(**{"image.env": "IMAGE=x\nEXTRA=1\n"})
+        with self.assertRaises(bs.RefusedSlotFile):
+            self._start(ops)
+        self.assertEqual(ops.calls, [])
+
+    def test_refuses_a_missing_compose_file(self):
+        ops = _SlotFilesOps(**{"compose.yml": None})
+        with self.assertRaises(bs.RefusedSlotFile):
+            self._start(ops)
+        self.assertEqual(ops.calls, [])
+
+
+class StartRunsFromRootsOwnCopyTests(unittest.TestCase):
+    """`start` writes root's checked copy of the slot's files and hands that
+    copy's directory to everything that follows, never the broker's directory."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        for patch in (
+            mock.patch.object(bs, "LOCK_DIR", self._tmp.name),
+            mock.patch.object(bs, "RUN_ROOT", os.path.join(self._tmp.name, "run")),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_start_copies_the_checked_files_and_runs_from_the_copy(self):
+        ops = _SlotFilesOps()
+        bs.perform(bs.ColourInvocation(slot="2", colour="b", verb="start"), ops)
+        compose_copy, image_copy = ops.run_copies["2"]
+        self.assertIn("name: demo-2\n", compose_copy)
+        self.assertEqual(image_copy, f"IMAGE={bs.TENANT_IMAGE_REPOSITORY}@sha256:{'a' * 64}")
+        self.assertEqual(ops.calls[0], ("ensure_slot_volumes", bs.run_dir("2"), "2"))
+
+    def test_the_occupancy_reads_the_mail_local_part_from_roots_copy(self):
+        # A fresh occupant's local part comes from root's copy, not the broker's directory.
+        ops = _SlotFilesOps()
+        bs.perform(bs.ColourInvocation(slot="2", colour="b", verb="start"), ops)
+        self.assertIn(("mail_local_part", bs.run_dir("2"), "2"), [c[:3] for c in ops.all_calls])
+        self.assertNotIn(("mail_local_part", bs.SLOT_DIR.format(slot="2"), "2"), [c[:3] for c in ops.all_calls])
+
+    def test_the_copy_is_root_serialisation_not_the_broker_bytes(self):
+        good = FakeSlotOps().read_slot_file("/opt/branchleft/demo-2", "compose.yml")
+        ops = _SlotFilesOps(**{"compose.yml": good + "# broker comment\n"})
+        bs.perform(bs.ColourInvocation(slot="2", colour="b", verb="start"), ops)
+        self.assertNotIn("broker comment", ops.run_copies["2"][0])
+
+    def test_write_run_copy_writes_root_only_files_and_refuses_a_loose_directory(self):
+        real = bs.RealSlotOps()
+        directory = real.write_run_copy("2", "name: demo-2\n", "IMAGE=x")
+        self.assertEqual(directory, bs.run_dir("2"))
+        self.assertEqual(stat.S_IMODE(os.stat(directory).st_mode), 0o700)
+        for name in ("compose.yml", "image.env"):
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(directory, name)).st_mode), 0o600)
+        self.assertEqual(Path(directory, "image.env").read_text(), "IMAGE=x\n")
+        os.chmod(directory, 0o755)
+        with self.assertRaises(bs.RefusedSlotFile):
+            real.write_run_copy("2", "name: demo-2\n", "IMAGE=x")
