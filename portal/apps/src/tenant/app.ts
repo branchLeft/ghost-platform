@@ -11,16 +11,11 @@ import {
 import { renderDocuments } from '../shell/documentsHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { CONFIRM_PATH, renderErasure, renderErasureConfirm } from '../shell/erasureHtml.js';
-import { escapeHtml } from '../shell/html.js';
+import { escapeHtml, type NavItem } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
 import { createShell } from '../shell/app.js';
 import { createAdmission } from './admission.js';
-import {
-  explainerLinks,
-  payingOnlyBody,
-  renderExplainerPage,
-  renderFaqPage,
-} from './explainerPages.js';
+import { explainerLinks, guideBody, payingOnlyBody, renderFaqPage } from './explainerPages.js';
 import { createDemoRoutes } from './demoScreen.js';
 import { federationBody } from './federationSettings.js';
 import { moderationBody, saveModeration } from './moderationSettings.js';
@@ -148,6 +143,24 @@ export function createTenantPortal(options: TenantPortalOptions) {
               query.get('id') ?? ''
             ),
         };
+  const navTail = [...demo.nav, ...site.nav, ...support.nav, ...promotion.nav];
+  const realNav: readonly NavItem[] = [
+    { label: 'NAV_HOME', href: '/' },
+    { label: 'NAV_DOCUMENTS', href: '/documents' },
+    { label: 'NAV_MODERATION', href: '/moderation' },
+    { label: 'NAV_FEDERATION', href: '/federation' },
+    { label: 'NAV_SITE_ACCESS', href: '/site-access' },
+    { label: 'NAV_ERASURE', href: '/erasure' },
+    ...navTail,
+  ];
+  const trialNav: readonly NavItem[] = [
+    { label: 'NAV_HOME', href: '/' },
+    { label: 'NAV_DOCUMENTS', href: '/documents' },
+    { label: 'NAV_GUIDE', href: '/explainer' },
+    { label: 'NAV_SITE_ACCESS', href: '/site-access' },
+    { label: 'NAV_ERASURE', href: '/erasure' },
+    ...navTail,
+  ];
   return createShell<TenantScope>({
     issuer: options.issuer,
     clientId: options.clientId,
@@ -158,18 +171,17 @@ export function createTenantPortal(options: TenantPortalOptions) {
     verifier,
     secureCookies: options.secureCookies,
     title: 'TENANT_PORTAL',
-    nav: [
-      { label: 'NAV_HOME', href: '/' },
-      { label: 'NAV_DOCUMENTS', href: '/documents' },
-      { label: 'NAV_MODERATION', href: '/moderation' },
-      { label: 'NAV_FEDERATION', href: '/federation' },
-      { label: 'NAV_SITE_ACCESS', href: '/site-access' },
-      { label: 'NAV_ERASURE', href: '/erasure' },
-      ...demo.nav,
-      ...site.nav,
-      ...support.nav,
-      ...promotion.nav,
-    ],
+    nav: realNav,
+    // A trial is offered only what a trial has: no comment checks, held comments
+    // or social web, and its own guide in place of the explainer. A kind that
+    // cannot be read gets the trial menu, never more than a trial is offered.
+    navFor: async (bound) => {
+      try {
+        return (await options.db.ownKind(bound)) === 'REAL' ? realNav : trialNav;
+      } catch {
+        return trialNav;
+      }
+    },
     signOutLabel: 'SIGN_OUT',
     clock: options.clock,
     fetch: options.fetch,
@@ -195,8 +207,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     },
     pages: {
       ...support.pages,
-      '/explainer': async (scope) =>
-        payingOnlyBody(scope, (bound) => options.db.ownKind(bound), renderExplainerPage),
+      '/explainer': async (scope) => guideBody(scope, (bound) => options.db.ownKind(bound)),
       '/faq': async (scope) =>
         payingOnlyBody(
           scope,
