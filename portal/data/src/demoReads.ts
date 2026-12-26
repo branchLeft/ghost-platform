@@ -9,6 +9,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  not,
   or,
   sql,
 } from 'drizzle-orm';
@@ -27,6 +28,7 @@ import {
   demoRequest,
   demoSlotBinding,
   demoStateEvent,
+  demoStopRequest,
   hostnameRegister,
   hostnameRetirement,
 } from './schema.js';
@@ -231,6 +233,37 @@ export async function endRequestedDemoIds(tx: Tx): Promise<string[]> {
     .where(inArray(latest.toState, ['LIVE', 'EXTENDED']))
     .orderBy(asc(demoEndRequest.requestedAt), asc(latest.demoId));
   return rows.map((row) => row.demoId);
+}
+
+/**
+ * The demos the owner has put on record to stop whose latest row is not KILLED,
+ * oldest stop first. Read in the caller's transaction.
+ */
+export async function stopRequestedDemoIds(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const rows = await tx
+    .select({ demoId: latest.demoId })
+    .from(latest)
+    .innerJoin(demoStopRequest, eq(demoStopRequest.demoId, latest.demoId))
+    .where(not(eq(latest.toState, 'KILLED')))
+    .orderBy(asc(demoStopRequest.requestedAt), asc(latest.demoId));
+  return rows.map((row) => row.demoId);
+}
+
+/** Whether the owner has put this demo on record to stop. */
+export async function stopRequestExists(tx: Tx, demoId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ demoId: demoStopRequest.demoId })
+    .from(demoStopRequest)
+    .where(eq(demoStopRequest.demoId, demoId));
+  return row !== undefined;
 }
 
 /** Whether the prospect has asked to end this demo. */

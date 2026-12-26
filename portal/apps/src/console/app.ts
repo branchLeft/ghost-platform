@@ -27,6 +27,7 @@ import {
 } from './requestsScreen.js';
 import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
+import { createTrialsScreen } from './trialsScreen.js';
 
 /** The line under a list for approvals the API has and the database is holding back, by reason. */
 const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
@@ -119,6 +120,18 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     async () => (await options.db.listHealth()).map((tenant) => tenant.tenantId),
     recorder
   );
+  const trials = createTrialsScreen(
+    options.ownerOrgId,
+    async () =>
+      (await options.db.runningDemos()).map((demo) => ({
+        demoId: demo.demoId,
+        state: demo.state,
+        hostname: demo.hostname,
+        leaseEndsAt: demo.leaseEndsAt,
+      })),
+    () => options.db.movedDemoIds(),
+    (demoId) => options.db.requestDemoStop(demoId)
+  );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
   const billing = createBillingScreen(options.db, options.ownerOrgId, options.onError);
   const settings = createSettingsScreen(options.db, options.ownerOrgId, options.onError);
@@ -170,6 +183,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...requests.nav,
       ...tickets.nav,
       ...departures.nav,
+      ...trials.nav,
       ...documents.nav,
       ...billing.nav,
       ...holds.nav,
@@ -179,6 +193,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...reconciling(requests.pages, [QUEUE_PATH]),
       ...tickets.pages,
       ...reconciling(departures.pages, [DEPARTURES_PATH]),
+      ...trials.pages,
       ...documents.pages,
       ...billing.pages,
       ...holds.pages,
@@ -212,6 +227,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...requests.actions,
       ...tickets.actions,
       ...departures.actions,
+      ...trials.actions,
       ...documents.actions,
       ...billing.actions,
       ...settings.actions,

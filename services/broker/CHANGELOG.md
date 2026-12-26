@@ -3,6 +3,16 @@
 All notable changes to the broker release bundle (`broker-vX.Y.Z`, built from
 `services/broker`) are recorded here.
 
+## 0.2.4
+
+### Patch Changes
+
+- 5c07cf3: A newly built site's About page is titled "About" and reads "This site is new. This page has not been written yet." A publisher's own About page is never replaced.
+- 7b2fcab: The listed-image sender is one file in the broker release, so a host can install it by checksum.
+- a4f706f: `/status` on an unclaimed demo slot answers from a probe of what a claim would render, and fails closed when the probe cannot answer.
+- 3e34be4: A trial's arrival mail can go to the customer's own address, for the addresses the worker is told to accept; told nothing, no real address is mailed.
+- d80e72e: The lifecycle worker and the reaper give a cleared trial place to the longest-waiting request at once.
+
 ## 0.2.3
 
 ### Patch Changes

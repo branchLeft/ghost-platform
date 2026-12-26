@@ -58,6 +58,8 @@ import {
   endRequestedDemoIds,
   eventsOf,
   expiredTermRows,
+  stopRequestExists,
+  stopRequestedDemoIds,
   heldSlotBindings,
   hostnameOf,
   latestEvent,
@@ -68,7 +70,14 @@ import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
 import { lockDemoHold, openHoldId, UpgradeHoldRefusedError } from '../upgradeHold.js';
 import { isReservedTestAddress } from '../reservedTestAddress.js';
-import { demoExtensionRequest, demoRequest, demoSlotBinding, demoStateEvent } from '../schema.js';
+import {
+  demoExtensionRequest,
+  demoRequest,
+  demoSlotBinding,
+  demoStateEvent,
+  moveApproval,
+} from '../schema.js';
+import { RUNNING_STATES } from '../demoStates.js';
 
 export * from '../demoLifecycle.js';
 export { isReservedTestAddress } from '../reservedTestAddress.js';
@@ -403,6 +412,58 @@ export class ProvisionerDb {
     });
   }
 
+  /** The demos the owner has put on record to stop and that are not yet KILLED, oldest stop first. */
+  stopRequested(): Promise<string[]> {
+    return this.run((tx) => stopRequestedDemoIds(tx));
+  }
+
+  /**
+   * The stop worker's atomic recheck, in one transaction with the demo's row
+   * locked. True only while the demo is on the stop table, its latest state is
+   * LIVE or EXTENDED and its binding still names `slot`. Otherwise false, and
+   * nothing is written. The worker resets a slot only after this answers true.
+   */
+  claimStop(demoId: string, slot: string): Promise<boolean> {
+    return this.run(async (tx) => {
+      // The advisory lock the move-approval trigger takes too, before any check of approvals.
+      await lockDemoApprovals(tx, demoId);
+      if (!(await lockDemo(tx, demoId))) return false;
+      // A demo the customer has approved a move for is never reset here, stop or no stop.
+      if (await moveApprovalExists(tx, demoId)) return false;
+      if (!(await stopRequestExists(tx, demoId))) return false;
+      const latest = await latestEvent(tx, demoId);
+      if (latest === undefined || !RUNNING_STATES.includes(latest.toState)) return false;
+      const [bound] = await tx
+        .select({ slot: demoSlotBinding.slot })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.demoId, demoId));
+      return bound !== undefined && String(bound.slot) === slot;
+    });
+  }
+
+  /**
+   * Moves a slot-holding demo to KILLED, in the same transaction that checks it
+   * holds a slot. Refuses any other state.
+   *
+   * @throws UnknownDemoError
+   * @throws ConcurrentTransitionError
+   */
+  async markKilled(demoId: string): Promise<DemoEventView> {
+    return this.run(async (tx) => {
+      await lockDemoApprovals(tx, demoId);
+      if (!(await lockDemo(tx, demoId))) throw new UnknownDemoError(demoId);
+      if (await moveApprovalExists(tx, demoId)) {
+        throw new Error(`demo ${demoId} has a move approval, not killed`);
+      }
+      const latest = await this.latestOrThrow(tx, demoId);
+      if (!SLOT_HOLDING_STATES.includes(latest.toState)) {
+        throw new Error(`demo ${demoId} does not hold a slot (${latest.toState}), not killed`);
+      }
+      assertTransitionAllowed({ state: latest.toState, origin: latest.fromState }, 'KILLED');
+      return this.append(tx, latest, 'KILLED', carried(tx, latest), 0);
+    });
+  }
+
   /** The prospect's extension request for the demo; undefined when there is none. */
   extensionRequest(demoId: string): Promise<DemoExtensionView | undefined> {
     return this.run(async (tx) => {
@@ -643,6 +704,33 @@ export class ProvisionerDb {
       throw error;
     }
   }
+}
+
+/**
+ * Locks the demo's request row until the end of the caller's transaction, so a
+ * concurrent write that takes the same lock waits. False when there is no such demo.
+ */
+async function lockDemo(tx: Tx, demoId: string): Promise<boolean> {
+  const [locked] = await tx
+    .select({ demoId: demoRequest.demoId })
+    .from(demoRequest)
+    .where(eq(demoRequest.demoId, demoId))
+    .for('update');
+  return locked !== undefined;
+}
+
+/** Takes the advisory lock shared with the move-approval trigger, so a claim and an approval of one demo run one after the other. */
+async function lockDemoApprovals(tx: Tx, demoId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${demoId}::uuid::text, 0))`);
+}
+
+/** Whether the demo has any move approval, live or ended. The provisioner may read its demo_id. */
+async function moveApprovalExists(tx: Tx, demoId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ demoId: moveApproval.demoId })
+    .from(moveApproval)
+    .where(eq(moveApproval.demoId, demoId));
+  return row !== undefined;
 }
 
 /**

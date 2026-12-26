@@ -175,6 +175,17 @@ const NOT_BUILT: Record<string, Excused> = {
   },
 };
 
+/** The keys only render-core sets for a gateway tenant: Ghost trusts the storage gateway's CA file. The
+ * builder does not set it yet; the controller places the file on the app host in a later part of #6117. */
+const GATEWAY_ONLY: Record<string, Excused> = {
+  NODE_EXTRA_CA_CERTS: {
+    render: 'value:/var/lib/ghost/gateway-ca/authority.pem',
+    builder: ABSENT,
+    reason:
+      'render-core trusts the gateway CA for a gateway tenant; the builder has not set it yet (workspace#6117)',
+  },
+};
+
 /** The keys this builder and render-core set to different values for the same customer, and why. */
 const DIFFERENT: Record<string, Excused> = {
   database__connection__database: {
@@ -261,10 +272,10 @@ describe('customer stack parity: the same customer, built by render-core and by 
   });
 
   it('gateway media, mail off: every key differs only as listed, with both values', () => {
-    checkMix('gateway', false, { ...NOT_BUILT, ...DIFFERENT });
+    checkMix('gateway', false, { ...NOT_BUILT, ...DIFFERENT, ...GATEWAY_ONLY });
   });
 
   it('gateway media, mail on: every key differs only as listed, with both values', () => {
-    checkMix('gateway', true, { ...NOT_BUILT, ...DIFFERENT });
+    checkMix('gateway', true, { ...NOT_BUILT, ...DIFFERENT, ...GATEWAY_ONLY });
   });
 });

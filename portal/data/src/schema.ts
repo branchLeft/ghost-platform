@@ -1357,6 +1357,38 @@ export const demoEndRequest = portal
   .enableRLS();
 
 /**
+ * The owner's stop, on record: one row per demo the owner has asked to stop
+ * from the admin screen. Written by the owner's login alone; the stop worker in
+ * services/broker reads it, resets the demo's slot, retires its address and
+ * records KILLED. A row is never edited.
+ */
+export const demoStopRequest = portal
+  .table(
+    'demo_stop_request',
+    {
+      demoId: uuid('demo_id')
+        .primaryKey()
+        .references(() => demoRequest.demoId),
+      requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      pgPolicy('stop_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalOwner,
+        withCheck: sql`EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = ${table.demoId})`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
  * A stranger's request for an account: the address they typed, which nobody has
  * proved is theirs, and their name. The front door may add a row and nothing
  * else. A row is one waiting request, keyed on the address: asking again while it
