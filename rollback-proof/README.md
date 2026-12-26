@@ -129,7 +129,7 @@ image took to boot on the migrated data, and the total.
 `.github/workflows/rollback-proof-ci.yml` has three jobs.
 
 - `proof`: the unit tests and `prove-sabotage.mjs`, no Docker.
-- `live`: three real pairs. The image on its own migrated data must be accepted
+- `live`: four real pairs. The image on its own migrated data must be accepted
   clean. The first real bump range (the old image writes a column a later
   release renames) must be accepted with a warning that names that column and
   the restore route. A warning is only evidence next to a clean acceptance. The

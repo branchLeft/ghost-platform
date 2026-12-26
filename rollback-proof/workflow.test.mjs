@@ -25,6 +25,7 @@ describe('the live matrix', () => {
         ['accepted', String(EXIT.accepted), 'accepted'],
         ['warned', String(EXIT.warned), 'warned'],
         ['warned-6.78-to-6.85', String(EXIT.warned), 'warned'],
+        ['accepted-6.85.0-to-6.85.1', String(EXIT.accepted), 'accepted'],
       ]
     );
   });
