@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { readEssentialsChoices } from '../src/tenant/essentialsChoices.js';
+import { PromotionError } from '../src/tenant/promotionError.js';
+import { renderEssentialsForm } from '../src/tenant/promotionPages.js';
+import { currentConsentWording } from '../src/tenant/consentWording.js';
+
+describe('the Essentials choices', () => {
+  it('reads a period and a mail choice that are both given', () => {
+    const form = new URLSearchParams({ period: 'yearly', mail: 'sweego' });
+    expect(readEssentialsChoices(form)).toEqual({ period: 'yearly', mail: 'sweego' });
+  });
+
+  it('refuses a request with no period', () => {
+    const form = new URLSearchParams({ mail: 'ours' });
+    expect(() => readEssentialsChoices(form)).toThrow(PromotionError);
+  });
+
+  it('refuses a request with no mail choice', () => {
+    const form = new URLSearchParams({ period: 'monthly' });
+    expect(() => readEssentialsChoices(form)).toThrow(PromotionError);
+  });
+
+  it('refuses an unknown value for either choice', () => {
+    expect(() => readEssentialsChoices(new URLSearchParams({ period: 'weekly', mail: 'ours' }))).toThrow(PromotionError);
+    expect(() => readEssentialsChoices(new URLSearchParams({ period: 'monthly', mail: 'gmail' }))).toThrow(PromotionError);
+  });
+
+  it('the form offers both periods and all three mail choices as radio buttons', () => {
+    const html = renderEssentialsForm(currentConsentWording());
+    for (const value of ['monthly', 'yearly']) {
+      expect(html).toContain(`name="period" value="${value}"`);
+    }
+    for (const value of ['ours', 'sweego', 'mailgun']) {
+      expect(html).toContain(`name="mail" value="${value}"`);
+    }
+  });
+});

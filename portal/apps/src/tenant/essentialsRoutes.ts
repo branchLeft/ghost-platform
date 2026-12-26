@@ -2,6 +2,7 @@ import type { TenantKind, TenantScope } from 'ghost-platform-portal-data/tenant'
 import type { NavItem } from '../shell/html.js';
 import { randomUUID } from 'node:crypto';
 import { currentConsentWording, CONSENT_WORDING_VERSION } from './consentWording.js';
+import { readEssentialsChoices } from './essentialsChoices.js';
 import { PromotionError } from './promotionError.js';
 import {
   ESSENTIALS_OPEN_PATH,
@@ -100,13 +101,14 @@ export function createEssentialsRoutes(
       const tenant = scope.tenantId;
       // Only the box is read. The consent's id and time are made here, never taken from the browser.
       if (form.get('consent') !== 'yes') throw new PromotionError('CONSENT_NOT_GIVEN');
+      const choices = readEssentialsChoices(form);
       if (!(await hasTrial(reader, scope))) throw new PromotionError('NO_TRIAL');
       const consent = {
         id: randomUUID(),
         recorded_at: new Date().toISOString(),
         wording_version: CONSENT_WORDING_VERSION,
       };
-      return LANDING[await requestPromotion(settings, tenant, 'essentials', consent)];
+      return LANDING[await requestPromotion(settings, tenant, 'essentials', consent, choices)];
     },
   };
   return { nav: [{ label: 'NAV_ESSENTIALS', href: ESSENTIALS_PATH }], pages, actions };
