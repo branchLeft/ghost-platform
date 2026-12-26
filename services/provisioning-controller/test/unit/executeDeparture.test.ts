@@ -179,7 +179,9 @@ describe('executeDeparture: a normal run', () => {
     for (const step of plan.steps) {
       const call = world.calls.find((c) => c.request.key === step.key);
       expect(call?.entryPoint).toBe(step.entryPoint);
-      expect(call?.request.idempotencyKey?.startsWith(`${step.key}@${step.inputDigest}`)).toBe(true);
+      expect(call?.request.idempotencyKey?.startsWith(`${step.key}@${step.inputDigest}`)).toBe(
+        true
+      );
       expect(call?.request.inputs).toEqual(step.inputs);
     }
   });
@@ -236,7 +238,10 @@ describe('executeDeparture: a step fails', () => {
     expect(first.status).toBe('stopped');
     expect(first.stoppedAt).toEqual({ key: failing, reason: 'step-failed' });
     expect(first.ran).toEqual(ALL_KEYS.slice(0, index));
-    expect(world.state.completeKeys()).toEqual([key('take-final-export'), ...ALL_KEYS.slice(0, index)]);
+    expect(world.state.completeKeys()).toEqual([
+      key('take-final-export'),
+      ...ALL_KEYS.slice(0, index),
+    ]);
     // Nothing irreversible that comes after the failure was asked of any host.
     expect(world.callCount(key('erase-backup-identity'))).toBe(0);
     expect(world.callCount(key('close-portal-organisation'))).toBe(0);
@@ -459,7 +464,9 @@ describe('executeDeparture: a stale export and a re-approval after a partial rem
     const later = callKeys(world, before);
     expect(later[0]).toBe(EXPORT);
     expect(later.indexOf(EXPORT)).toBeLessThan(later.indexOf(WITHDRAW));
-    expect(world.calls[before]?.request.idempotencyKey).not.toBe(firstFresh?.request.idempotencyKey);
+    expect(world.calls[before]?.request.idempotencyKey).not.toBe(
+      firstFresh?.request.idempotencyKey
+    );
   });
 
   it('a re-approval after a partial removal resumes: nothing is removed twice, and the rest waits on a fresh export', async () => {
@@ -486,5 +493,75 @@ describe('executeDeparture: a stale export and a re-approval after a partial rem
     expect(later).not.toContain(EXPORT); // no export of the already-partly-removed site
     expect(later).toContain(MEDIA);
     expect(callKeys(world).filter((k) => k === SLOT)).toHaveLength(1);
+  });
+});
+
+/** The one state file holds every tenant's records, onboarding included. None of those is a removal. */
+describe("executeDeparture: only this departure's own removals count as begun", () => {
+  const EXPORT = key('take-final-export');
+  const WITHDRAW = key('withdraw-hostnames');
+  const REAPPROVED_ID = 'APPROVAL_B_PLACEHOLDER';
+  const OTHER_TENANT = 'OTHER_TENANT_PLACEHOLDER';
+
+  /** Records another tenant's finished onboarding and departure steps in the same state file. */
+  const otherTenantRecords = async (world: World): Promise<void> => {
+    for (const id of ['create-database', 'first-deploy', 'withdraw-hostnames', 'drop-database']) {
+      await world.state.append({
+        at: atDay(0),
+        approvalId: 'OTHER_APPROVAL_PLACEHOLDER',
+        event: 'complete',
+        key: key(id, OTHER_TENANT),
+        inputDigest: 'OTHER_DIGEST_PLACEHOLDER',
+        attempt: 1,
+      });
+    }
+  };
+
+  /** A world whose history holds this tenant's real onboarding run and another tenant's records. */
+  const onboarded = async (): Promise<{ world: World; departureFrom: number }> => {
+    const world = new World();
+    world.approval = { ...APPROVAL, approvalId: 'ONBOARDING_APPROVAL_PLACEHOLDER' };
+    expect((await executeOnboarding(world.approval.approvalId, world.ports())).status).toBe(
+      'complete'
+    );
+    await otherTenantRecords(world);
+    world.approval = DEPARTURE_APPROVAL;
+    return { world, departureFrom: world.calls.length };
+  };
+  const callKeys = (world: World, from: number): string[] =>
+    world.calls.slice(from).map((c) => c.request.key);
+
+  it('an onboarded site revoked during the hold and approved again 200 days later removes nothing for 30 days', async () => {
+    const { world, departureFrom } = await onboarded();
+    world.nowAt = atDay(0);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    world.approval = { ...DEPARTURE_APPROVAL, approvalId: REAPPROVED_ID };
+    world.nowAt = atDay(200 * DAY_MS);
+    const again = await executeDeparture(REAPPROVED_ID, world.ports());
+
+    expect(again.stoppedAt?.reason).toBe('departure-held');
+    expect(callKeys(world, departureFrom)).toEqual([EXPORT, EXPORT]);
+
+    world.nowAt = atDay(230 * DAY_MS);
+    expect((await executeDeparture(REAPPROVED_ID, world.ports())).status).toBe('complete');
+    expect(callKeys(world, departureFrom).slice(2, 4)).toEqual([EXPORT, WITHDRAW]);
+  });
+
+  it("onboarding and another tenant's records after the export do not stop it being taken again", async () => {
+    const { world } = await onboarded();
+    world.nowAt = atDay(0);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+    world.failAlways.add(WITHDRAW);
+    world.nowAt = atDay(30 * DAY_MS);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    await otherTenantRecords(world);
+    world.failAlways.delete(WITHDRAW);
+    const before = world.calls.length;
+    world.nowAt = atDay(300 * DAY_MS);
+    expect((await executeDeparture(APPROVAL.approvalId, world.ports())).status).toBe('complete');
+
+    expect(callKeys(world, before).slice(0, 2)).toEqual([EXPORT, WITHDRAW]);
   });
 });

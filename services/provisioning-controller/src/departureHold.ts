@@ -36,7 +36,7 @@ export function departureHold(exportTakenAt: Date | undefined, now: Date): Depar
 }
 
 /** The moment the wait counted from this export ends: the first moment removal may start. */
-export function departureHoldEnd(exportTakenAt: Date): Date {
+function departureHoldEnd(exportTakenAt: Date): Date {
   const takenMs = checkDate(exportTakenAt, 'exportTakenAt');
   return new Date(takenMs + DEPARTURE_HOLD_DAYS * DAY_MS);
 }
