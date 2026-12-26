@@ -39,6 +39,9 @@ export class FakeWrappedAdapter extends FakeStorageBase {
   }
 
   async saveRaw(buffer, targetPath) {
+    if (this.config.refuseSaveRaw) {
+      throw new Error('AccessDenied: PutObject is refused');
+    }
     this.savedRaw.push({ buffer, targetPath });
     this.files.set(this.#key(targetPath), buffer);
     return `https://example.test/content/images/${targetPath}`;

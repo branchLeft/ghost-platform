@@ -35,6 +35,12 @@ const { detectVideoAudioFamily } = require('./media-kind');
 const { isRecognisedImage } = require('./image-kind');
 const { stampImageContentType } = require('./content-type');
 const { HOLD_OR_FLAG_NOT_IMPLEMENTED } = require('./policy');
+
+// A fixed 1 by 1 PNG written over a matched copy the store will not delete.
+const BLANK_PICTURE_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64'
+);
 const {
   HoldRegistry,
   evaluate,
@@ -1016,9 +1022,15 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         await this.wrapped.delete(name, dir);
       } catch (error) {
         // A bucket behind the storage gateway refuses every delete: the copy
-        // stays where it is and this adapter can only stop answering for it.
+        // stays where it is, so the blank picture is written over it instead.
+        // Only the site's own write right is used; the sealed copy is kept.
         this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=remove`, error);
-        return false;
+        try {
+          await this.wrapped.saveRaw(BLANK_PICTURE_PNG, this.#readPathOf(copy.path));
+        } catch (coverError) {
+          this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=cover`, coverError);
+          return false;
+        }
       }
       return true;
     }
