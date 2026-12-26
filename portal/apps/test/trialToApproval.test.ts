@@ -220,6 +220,8 @@ describe('a customer who signed up from a trial', () => {
       expect(before).not.toContain('SITE_HOSTNAMES_LABEL');
       const asked = await postForm(customer, portal.origin, '/essentials/request', {
         consent: 'yes',
+        period: 'monthly',
+        mail: 'ours',
       });
       expect(asked.location).toBe('/essentials/sent');
       const [request] = api.service.store.listRequests('pending');
@@ -269,7 +271,11 @@ describe('a customer who signed up from a trial', () => {
   it('is refused while unpaid, and neither side records an approval', async () => {
     const { tenantId, subject } = await signUpFromTrial(fx, 1, 'unpaid');
     const customer = await signedInAsCustomer(portal.origin, subject);
-    await postForm(customer, portal.origin, '/essentials/request', { consent: 'yes' });
+    await postForm(customer, portal.origin, '/essentials/request', {
+      consent: 'yes',
+      period: 'monthly',
+      mail: 'ours',
+    });
     const [request] = api.service.store.listRequests('pending');
     const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {
       request_id: request?.request_id ?? '',
@@ -283,7 +289,11 @@ describe('a customer who signed up from a trial', () => {
   it('is seen by the database-backed controller and not by one reading empty files', async () => {
     const { tenantId, subject } = await signUpFromTrial(fx, 1, 'seen-by-controller');
     const customer = await signedInAsCustomer(portal.origin, subject);
-    await postForm(customer, portal.origin, '/essentials/request', { consent: 'yes' });
+    await postForm(customer, portal.origin, '/essentials/request', {
+      consent: 'yes',
+      period: 'monthly',
+      mail: 'ours',
+    });
     const [request] = api.service.store.listRequests('pending');
     await owner.markPaid(tenantId, 'INV-2');
     const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {
@@ -312,7 +322,11 @@ describe('a customer who asks for erasure between the approval and its record', 
     const other = await signUpFromTrial(fx, 2, 'erasure-other');
     await tenant.requestOwnErasure(bindTenant(other.tenantId));
     const customer = await signedInAsCustomer(portal.origin, subject);
-    await postForm(customer, portal.origin, '/essentials/request', { consent: 'yes' });
+    await postForm(customer, portal.origin, '/essentials/request', {
+      consent: 'yes',
+      period: 'monthly',
+      mail: 'ours',
+    });
     await owner.markPaid(tenantId, 'INV-1');
     const [request] = api.service.store.listRequests('pending');
     beforeWrite = () => tenant.requestOwnErasure(bindTenant(tenantId));

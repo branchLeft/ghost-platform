@@ -53,6 +53,14 @@ export type ConsentRecord = {
 
 export type CreatePromotionRequest = {
     consent?: ConsentRecord;
+    /**
+     * Where the customer's email is sent from: `ours` (our mail server), `sweego`, or `mailgun` (the customer's own Mailgun). Optional, as for `period`.
+     */
+    mail?: 'ours' | 'sweego' | 'mailgun';
+    /**
+     * How often an `essentials` request is paid: monthly or yearly. Optional for requests made before it was asked; the portal always sends it for `essentials`.
+     */
+    period?: 'monthly' | 'yearly';
     tier: PromotionTier;
 };
 
