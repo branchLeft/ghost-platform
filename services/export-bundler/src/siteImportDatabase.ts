@@ -136,9 +136,8 @@ export function databaseOf(
     },
     async staffEmails(): Promise<string[]> {
       // Ghost's own system account is not staff; every other user row is.
-      return (await table('users').whereNotIn('slug', ['ghost-internal']).select('email')).map((row) =>
-        String(row.email)
-      );
+      const rows = await table('users').whereNotIn('slug', ['ghost-internal']).select('email');
+      return rows.map((row) => String(row.email));
     },
     async readBack(): Promise<string> {
       return JSON.stringify({

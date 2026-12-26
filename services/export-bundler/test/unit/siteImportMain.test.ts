@@ -206,3 +206,34 @@ describe('failureOf', () => {
     });
   });
 });
+
+describe('runCli import inputs', () => {
+  // A caller that omits the reader or the provisioned staff must be refused before any import
+  // work starts, by name. The check exists so a missing input can never be read as "none".
+  it('refuses an import whose caller omits --reader, by name', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'site-import-inputs-'));
+    const bundle = join(dir, 'bundle.tar');
+    writeFileSync(bundle, 'not a real bundle');
+    const { knex } = fakeConnection({ ...UNUSED, 'api_keys as k': [{ id: 'k1', secret: 's' }] });
+    const error = await rejection(
+      runCli(
+        [
+          '--site-url',
+          'https://example.invalid',
+          '--marker',
+          join(dir, 'site-import.marker'),
+          '--bundle',
+          bundle,
+          '--media-base',
+          'https://example.invalid/media',
+          '--demo-address',
+          'demo@example.invalid',
+          '--provisioned-staff',
+          'owner@example.invalid',
+        ],
+        () => knex
+      )
+    );
+    expect(String(error)).toContain('missing --reader');
+  });
+});
