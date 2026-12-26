@@ -93,6 +93,10 @@ export class World {
   afterCall: ((count: number) => void) | undefined;
   /** Runs at the start of each host call, before it has any effect. */
   beforeCall: ((request: StepRequest) => void) | undefined;
+  /** When set, every clock reading is this instant; otherwise readings advance one second each. */
+  nowAt: string | undefined;
+  /** Runs after each progress event is reported. */
+  afterEvent: ((event: ProgressEvent) => void) | undefined;
   private clockTick = 0;
 
   private host(entryPoint: EntryPoint): HostEntryPoint {
@@ -125,13 +129,15 @@ export class World {
         if (this.consoleHangs) await new Promise<never>(() => undefined);
         this.events.push(event);
         this.completeAtReport.push(this.state.completeKeys());
+        this.afterEvent?.(event);
       },
     };
   }
 
   private clock(): Clock {
     return {
-      now: () => `2026-01-01T00:00:${String(this.clockTick++ % 60).padStart(2, '0')}Z`,
+      now: () =>
+        this.nowAt ?? `2026-01-01T00:00:${String(this.clockTick++ % 60).padStart(2, '0')}Z`,
       sleep: async (ms) => {
         this.sleeps.push(ms);
       },
