@@ -32,6 +32,8 @@ export interface InviteScope {
 const ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Zitadel states in which a login must not be given a new invitation or grant. */
 const BLOCKED_STATES = new Set(['USER_STATE_LOCKED', 'USER_STATE_INACTIVE', 'USER_STATE_DELETED']);
+/** A login made by this step and not yet given a password: the invitation is still owed. */
+const UNSET_PASSWORD_STATE = 'USER_STATE_INITIAL';
 
 /**
  * The addresses that may be invited, from the same two variables the front door
@@ -89,14 +91,24 @@ export async function ensureProspectLogins(
         continue;
       }
       const grant = await client.findUserGrant(scope.prospectOrgId, existing.id, scope.projectId);
-      if (grant) {
-        actions.push({ kind: 'user', name, status: 'unchanged' });
-      } else {
+      const notes: string[] = [];
+      if (!grant) {
         await client.createUserGrant(scope.prospectOrgId, existing.id, scope.projectId, projectGrant.id, [
           ROLE_PROSPECT,
         ]);
-        actions.push({ kind: 'user', name, status: 'updated', detail: 'prospect role added' });
+        notes.push('prospect role added');
       }
+      // A run that failed after the login was made left it without an invitation; a later run
+      // sends it, and keeps sending until the person has set a password.
+      if (existing.state === UNSET_PASSWORD_STATE) {
+        await client.sendInvite(existing.id);
+        notes.push('invitation sent');
+      }
+      actions.push(
+        notes.length === 0
+          ? { kind: 'user', name, status: 'unchanged' }
+          : { kind: 'user', name, status: 'updated', detail: notes.join('; ') }
+      );
       continue;
     }
     if (await client.usernameTaken(address)) {

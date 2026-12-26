@@ -5,6 +5,7 @@ import {
   type InviteClient,
   type InviteScope,
 } from '../src/prospectInvites.js';
+import type { InvitableUser } from '../src/client.js';
 import { ROLE_PROSPECT } from '../src/desired.js';
 import { ConfigError } from '../src/errors.js';
 
@@ -20,11 +21,21 @@ interface Call {
   readonly args: readonly unknown[];
 }
 
+interface FakeUser {
+  id: string;
+  orgId: string;
+  email: string;
+  state: string;
+  isHuman?: boolean;
+}
+
 /** An in-memory stand-in for the management calls the invite step makes. */
 class FakeInviteClient implements InviteClient {
   readonly calls: Call[] = [];
-  readonly users = new Map<string, { id: string; orgId: string; email: string; state: string }>();
+  readonly users = new Map<string, FakeUser>();
   readonly userGrants = new Set<string>();
+  /** Operations that throw once, before taking effect, to simulate a failed run. */
+  readonly failOnce = new Set<string>();
 
   async findGrant(ownerOrgId: string, projectId: string, grantedOrgId: string) {
     this.calls.push({ op: 'findGrant', args: [ownerOrgId, projectId, grantedOrgId] });
@@ -38,7 +49,7 @@ class FakeInviteClient implements InviteClient {
     return {
       id: found.id,
       userName,
-      isHuman: true,
+      isHuman: found.isHuman ?? true,
       state: found.state,
       email: found.email,
       givenName: 'Prospect',
@@ -64,6 +75,7 @@ class FakeInviteClient implements InviteClient {
     projectGrantId: string,
     roleKeys: readonly string[]
   ) {
+    this.failIfArmed('createUserGrant');
     this.calls.push({
       op: 'createUserGrant',
       args: [orgId, userId, projectId, projectGrantId, roleKeys],
@@ -71,20 +83,26 @@ class FakeInviteClient implements InviteClient {
     this.userGrants.add(`${orgId}/${userId}/${projectId}`);
   }
 
-  async createInvitableUser(orgId: string, user: Record<string, unknown>) {
+  async createInvitableUser(orgId: string, user: InvitableUser) {
+    this.failIfArmed('createInvitableUser');
     this.calls.push({ op: 'createInvitableUser', args: [orgId, user] });
     const id = `user-${String(this.users.size + 1)}`;
-    this.users.set(String(user['username']), {
+    this.users.set(user.username, {
       id,
       orgId,
-      email: String(user['email']),
+      email: user.email,
       state: 'USER_STATE_INITIAL',
     });
     return { id };
   }
 
   async sendInvite(userId: string, urlTemplate?: string) {
+    this.failIfArmed('sendInvite');
     this.calls.push({ op: 'sendInvite', args: [userId, urlTemplate] });
+  }
+
+  private failIfArmed(op: string): void {
+    if (this.failOnce.delete(op)) throw new Error(`${op} failed`);
   }
 
   opCount(op: string): number {
@@ -147,13 +165,79 @@ describe('ensureProspectLogins', () => {
     expect(JSON.stringify(fake.calls)).not.toMatch(/password/i);
   });
 
-  it('changes nothing on a second run', async () => {
+  it('re-sends the invitation on a second run while the person has no password, and makes no new login', async () => {
     const fake = new FakeInviteClient();
     await ensureProspectLogins(fake, SCOPE, [LISTED]);
     const second = await ensureProspectLogins(fake, SCOPE, [LISTED]);
-    expect(second.map((a) => a.status)).toEqual(['unchanged']);
+    expect(second.map((a) => a.status)).toEqual(['updated']);
     expect(fake.opCount('createInvitableUser')).toBe(1);
+    expect(fake.opCount('createUserGrant')).toBe(1);
+    expect(fake.opCount('sendInvite')).toBe(2);
+  });
+
+  it('changes nothing on a later run once the person has set a password', async () => {
+    const fake = new FakeInviteClient();
+    await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    fake.users.get(LISTED)!.state = 'USER_STATE_ACTIVE';
+    const later = await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    expect(later.map((a) => a.status)).toEqual(['unchanged']);
     expect(fake.opCount('sendInvite')).toBe(1);
+  });
+
+  it.each(['createUserGrant', 'sendInvite'] as const)(
+    'a run that fails at %s after the login exists is completed by the next run',
+    async (failing) => {
+      const fake = new FakeInviteClient();
+      fake.failOnce.add(failing);
+      await expect(ensureProspectLogins(fake, SCOPE, [LISTED])).rejects.toThrow(failing);
+      expect(fake.opCount('createInvitableUser')).toBe(1);
+      const retry = await ensureProspectLogins(fake, SCOPE, [LISTED]);
+      expect(retry.map((a) => a.status)).toEqual(['updated']);
+      expect(fake.opCount('createInvitableUser')).toBe(1);
+      expect(fake.opCount('createUserGrant')).toBe(1);
+      expect(fake.opCount('sendInvite')).toBe(1);
+    }
+  );
+
+  it.each(['USER_STATE_LOCKED', 'USER_STATE_INACTIVE', 'USER_STATE_DELETED'])(
+    'drifts, and grants and invites nothing, for a %s login',
+    async (state) => {
+      const fake = new FakeInviteClient();
+      fake.users.set(LISTED, { id: 'blocked', orgId: 'prospect-org', email: LISTED, state });
+      const actions = await ensureProspectLogins(fake, SCOPE, [LISTED]);
+      expect(actions.map((a) => a.status)).toEqual(['drift']);
+      expect(fake.opCount('createUserGrant')).toBe(0);
+      expect(fake.opCount('sendInvite')).toBe(0);
+    }
+  );
+
+  it('drifts, and grants and invites nothing, for a login that is not a human', async () => {
+    const fake = new FakeInviteClient();
+    fake.users.set(LISTED, {
+      id: 'machine',
+      orgId: 'prospect-org',
+      email: LISTED,
+      state: 'USER_STATE_ACTIVE',
+      isHuman: false,
+    });
+    const actions = await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    expect(actions.map((a) => a.status)).toEqual(['drift']);
+    expect(fake.opCount('createUserGrant')).toBe(0);
+    expect(fake.opCount('sendInvite')).toBe(0);
+  });
+
+  it('drifts, and grants and invites nothing, for a login whose address differs from the list', async () => {
+    const fake = new FakeInviteClient();
+    fake.users.set(LISTED, {
+      id: 'other-address',
+      orgId: 'prospect-org',
+      email: 'someone.else@example.test',
+      state: 'USER_STATE_ACTIVE',
+    });
+    const actions = await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    expect(actions.map((a) => a.status)).toEqual(['drift']);
+    expect(fake.opCount('createUserGrant')).toBe(0);
+    expect(fake.opCount('sendInvite')).toBe(0);
   });
 
   it('does not invite an address that is a login in another organisation', async () => {
