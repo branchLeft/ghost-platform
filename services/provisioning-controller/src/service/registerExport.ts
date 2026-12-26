@@ -112,7 +112,9 @@ export async function writeRegisterExportFile(
  * the refresh age. A tick that cannot read the register writes nothing, so the last
  * export ages out and the reader holds.
  */
-export function createRegisterExportWriter(options: RegisterExportWriterOptions): RegisterExportWriter {
+export function createRegisterExportWriter(
+  options: RegisterExportWriterOptions
+): RegisterExportWriter {
   if (!isAbsolute(options.path)) {
     throw new Error('the register export path is not absolute');
   }

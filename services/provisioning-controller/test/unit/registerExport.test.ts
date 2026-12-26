@@ -79,7 +79,7 @@ describe('writeRegisterExportFile', () => {
       await writeRegisterExportFile(path, '[{"tenantId":"x","kind":"tenant"}]\n');
       expect(readFileSync(path, 'utf8')).toBe('[{"tenantId":"x","kind":"tenant"}]\n');
       expect(statSync(path).ino).not.toBe(before);
-      expect((await held.readFile('utf8'))).toBe('[]\n');
+      expect(await held.readFile('utf8')).toBe('[]\n');
     } finally {
       await held.close();
     }
