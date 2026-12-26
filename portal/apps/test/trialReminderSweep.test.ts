@@ -67,7 +67,9 @@ describe('isReminderDue', () => {
   });
 
   it('is not due when the end is more than two days away', () => {
-    expect(isReminderDue(trial({ endsAt: new Date(NOW.getTime() + REMINDER_LEAD_MS + 1) }), NOW)).toBe(false);
+    expect(
+      isReminderDue(trial({ endsAt: new Date(NOW.getTime() + REMINDER_LEAD_MS + 1) }), NOW)
+    ).toBe(false);
   });
 
   it('is not due once the end has passed', () => {
@@ -91,7 +93,9 @@ describe('sweepTrialReminders', () => {
   it('sends one reminder to the customer address of a due trial', async () => {
     const d = deps([trial()]);
     const summary = await d.sweep();
-    expect(d.sent).toEqual([{ to: 'customer@example.org', subject: 'REMINDER_SUBJECT_PLACEHOLDER' }]);
+    expect(d.sent).toEqual([
+      { to: 'customer@example.org', subject: 'REMINDER_SUBJECT_PLACEHOLDER' },
+    ]);
     expect(summary).toEqual({ sent: 1, skipped: 0, failed: 0 });
   });
 
