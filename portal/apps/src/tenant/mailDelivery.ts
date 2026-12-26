@@ -1,4 +1,10 @@
-import type { TenantScope } from '../../../data/src/tenant/scope.js';
+/**
+ * The bound site, as this file needs it. A type-only import of the data layer would pull
+ * that tree into the build and move tsc's output root, so the image has no dist/tenant/main.js.
+ */
+export interface TenantScopeLike {
+  readonly tenantId: string;
+}
 
 /** How far back the delivery page counts. */
 export const DELIVERY_WINDOW_DAYS = 30;
@@ -22,7 +28,7 @@ export interface DeliveryEvent {
  * for any other site are not counted, and nothing outside the window is.
  */
 export function summariseOwnDelivery(
-  scope: TenantScope,
+  scope: TenantScopeLike,
   events: readonly DeliveryEvent[],
   now: Date,
 ): DeliveryCounts {
