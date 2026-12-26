@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { refuse } from './app.js';
 
 /**
  * Sends each request to the shell's sign-in or to the front door. It lives apart from main.ts,
@@ -15,8 +16,6 @@ export interface RouterOptions {
   readonly onError: (line: string) => void;
 }
 
-const PLAIN = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' };
-
 /** Sign-in and sign-out belong to the shell; every other path is the front door's. */
 export function createRouter(options: RouterOptions) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -25,9 +24,7 @@ export function createRouter(options: RouterOptions) {
       path = new URL(request.url ?? '/', options.publicOrigin).pathname;
     } catch {
       // A target no URL parser accepts is a bad request. Thrown here, it would end the process.
-      response.writeHead(400, PLAIN);
-      response.end('BAD_REQUEST');
-      return;
+      return refuse(response, 400, 'BAD_REQUEST');
     }
     try {
       await (path === '/login' || path === '/logout' || path === options.callbackPath
@@ -36,10 +33,7 @@ export function createRouter(options: RouterOptions) {
     } catch (error) {
       // Nothing above may leave a rejected promise unhandled: answer, and log the error's name only.
       options.onError(`frontdoor.route ${error instanceof Error ? error.name : 'Error'}`);
-      if (!response.headersSent) {
-        response.writeHead(500, PLAIN);
-        response.end('FAILED');
-      }
+      if (!response.headersSent) refuse(response, 500, 'FAILED');
     }
   };
 }

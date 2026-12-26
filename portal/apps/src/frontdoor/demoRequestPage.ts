@@ -23,6 +23,12 @@ export const DEMO_CONSENT_WORDING =
 export const DEMO_EXPLAINER_WORDING =
   'Only you can log in to your trial site. It sends email to your address and no other, so nobody else can sign up or log in. The site sits behind a passphrase, and anyone you give that to can still read it.';
 
+/** Page words the form renders that are placeholders for the owner's copy. The gate scans this object. */
+export const DEMO_COPY = {
+  logoRefused: 'LOGO_REFUSED',
+  logoChosen: 'LOGO_CHOSEN',
+} as const;
+
 /** A logo is one image of at most this many bytes, decoded. */
 export const MAX_LOGO_BYTES = 1024 * 1024;
 
@@ -285,10 +291,10 @@ export function parseDemoRequestForm(
 }
 
 /** Beside the label of an answer the form cannot go on without. The input's `required` says it to a screen reader. */
-const STAR = ' <span class="required" aria-hidden="true">*</span>';
+export const STAR = ' <span class="required" aria-hidden="true">*</span>';
 const star = (name: CarriedField) => (REQUIRED.includes(name) ? STAR : '');
 const required = (name: CarriedField) => (REQUIRED.includes(name) ? ' required' : '');
-const LEGEND = '<p><span class="required">*</span> Needs an answer</p>';
+export const LEGEND = '<p><span class="required">*</span> Needs an answer</p>';
 
 const LABELS: Readonly<Record<CarriedField, string>> = {
   publicationName: "Your publication's name",
@@ -329,7 +335,7 @@ function refusalOf(name: CarriedField, value = ''): string {
     case 'accentColour':
       return 'Write the colour as # and six letters or numbers, like #3255a4.';
     case 'logo':
-      return 'LOGO_REFUSED';
+      return DEMO_COPY.logoRefused;
   }
 }
 
@@ -413,7 +419,7 @@ function summary(text: DemoRequestText, choices: DemoRequestChoices): string {
     newToGhost: YES_OR_NO,
     theme: choices.themes,
     font: choices.fonts,
-    logo: [{ slug: text.logo ?? '', label: 'LOGO_CHOSEN' }],
+    logo: [{ slug: text.logo ?? '', label: DEMO_COPY.logoChosen }],
   };
   const rows = CARRIED.flatMap((name) => {
     const value = text[name];

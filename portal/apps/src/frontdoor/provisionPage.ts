@@ -57,6 +57,21 @@ export interface ProspectDemoPage {
   readonly refreshSeconds: number | null;
 }
 
+/** Page words the provisioning pages render that are placeholders for the owner's copy. The gate scans this object. */
+export const PROVISION_COPY = {
+  provisioningHeading: 'PROVISIONING_HEADING',
+  provisioningBody: 'PROVISIONING_BODY',
+  nextPanelLabel: 'NEXT_PANEL_LABEL',
+  demoNoAddressYet: 'DEMO_NO_ADDRESS_YET',
+  demoReadyHeading: 'DEMO_READY_HEADING',
+  demoReadyBody: 'DEMO_READY_BODY',
+  expectationsHeading: 'EXPECTATIONS_HEADING',
+  failedHeading: 'PROVISION_FAILED_HEADING',
+  failedBody: 'PROVISION_FAILED_BODY',
+  failedAddressLabel: 'PROVISION_FAILED_ADDRESS_LABEL',
+  failedBookCallLabel: 'PROVISION_FAILED_BOOK_CALL_LABEL',
+} as const;
+
 /** How often a page that is still waiting asks again. */
 export const PROGRESS_REFRESH_SECONDS = 5;
 
@@ -79,7 +94,10 @@ export const PROGRESS_STEPS: readonly string[] = [
  * ALL_CAPS placeholder: a heading and body pair per panel. The count is fixed
  * by this list.
  */
-export const CONTENT_PANELS: readonly { readonly heading: string; readonly body: string }[] = [
+export const CONTENT_PANELS: readonly {
+  readonly heading: string;
+  readonly body: string;
+}[] = [
   { heading: 'PANEL_ONE_HEADING', body: 'PANEL_ONE_BODY' },
   { heading: 'PANEL_TWO_HEADING', body: 'PANEL_TWO_BODY' },
   { heading: 'PANEL_THREE_HEADING', body: 'PANEL_THREE_BODY' },
@@ -118,7 +136,10 @@ export function renderProvisioningPage(
   panel = 0
 ): ProspectDemoPage | undefined {
   if (state === 'FAILED')
-    return { body: renderFailed(parseProspectContact(contact)), refreshSeconds: null };
+    return {
+      body: renderFailed(parseProspectContact(contact)),
+      refreshSeconds: null,
+    };
   if (IN_PROGRESS.includes(state)) {
     const active = state === 'CLAIMED' ? 0 : 1;
     return {
@@ -129,13 +150,13 @@ export function renderProvisioningPage(
   if (state === 'LIVE') {
     const where =
       address === null
-        ? 'DEMO_NO_ADDRESS_YET'
+        ? PROVISION_COPY.demoNoAddressYet
         : `<a href="https://${escapeHtml(address)}/">${escapeHtml(address)}</a>`;
     const restated = RESTATED_EXPECTATIONS.map((text) => `<li>${text}</li>`).join('');
     return {
       body:
-        `<h1>DEMO_READY_HEADING</h1><p>DEMO_READY_BODY</p><p>${where}</p>` +
-        `<h2>EXPECTATIONS_HEADING</h2><ul>${restated}</ul>`,
+        `<h1>${PROVISION_COPY.demoReadyHeading}</h1><p>${PROVISION_COPY.demoReadyBody}</p><p>${where}</p>` +
+        `<h2>${PROVISION_COPY.expectationsHeading}</h2><ul>${restated}</ul>`,
       refreshSeconds: null,
     };
   }
@@ -151,9 +172,11 @@ function renderInProgress(activeStep: number, position: number): string {
   const isLast = position === CONTENT_PANELS.length - 1;
   // A next link only when there is a next panel. The refresh of this page
   // keeps the same position, because the position is in the URL.
-  const next = isLast ? '' : `<p><a href="?panel=${position + 1}">NEXT_PANEL_LABEL</a></p>`;
+  const next = isLast
+    ? ''
+    : `<p><a href="?panel=${position + 1}">${PROVISION_COPY.nextPanelLabel}</a></p>`;
   return (
-    '<h1>PROVISIONING_HEADING</h1><p>PROVISIONING_BODY</p>' +
+    `<h1>${PROVISION_COPY.provisioningHeading}</h1><p>${PROVISION_COPY.provisioningBody}</p>` +
     `<ol>${steps}</ol>` +
     `<h2>${panel.heading}</h2><p>${panel.body}</p>` +
     next
@@ -162,9 +185,9 @@ function renderInProgress(activeStep: number, position: number): string {
 
 function renderFailed(contact: ProspectContact): string {
   return (
-    '<h1>PROVISION_FAILED_HEADING</h1><p>PROVISION_FAILED_BODY</p>' +
-    `<p>PROVISION_FAILED_ADDRESS_LABEL <a href="mailto:${escapeHtml(contact.address)}">` +
+    `<h1>${PROVISION_COPY.failedHeading}</h1><p>${PROVISION_COPY.failedBody}</p>` +
+    `<p>${PROVISION_COPY.failedAddressLabel} <a href="mailto:${escapeHtml(contact.address)}">` +
     `${escapeHtml(contact.address)}</a></p>` +
-    `<p><a href="${escapeHtml(contact.bookingUrl)}">PROVISION_FAILED_BOOK_CALL_LABEL</a></p>`
+    `<p><a href="${escapeHtml(contact.bookingUrl)}">${PROVISION_COPY.failedBookCallLabel}</a></p>`
   );
 }

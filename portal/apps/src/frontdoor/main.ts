@@ -10,6 +10,7 @@ import {
 import { createPortalPool } from '../shell/pool.js';
 import { createFrontDoor, type FrontDoorSession } from './app.js';
 import { loadFrontDoorConfig } from './config.js';
+import { createRequestLimits } from './requestLimit.js';
 import { createFrontDoorSignIn } from './signIn.js';
 import { createRouter } from './router.js';
 import type { LogoVerdictSource } from './logoCheck.js';
@@ -42,6 +43,7 @@ const frontDoor = createFrontDoor({
   session,
   demo: prospect,
   acceptsAccount: config.acceptsAccount,
+  allowPlaceholderCopy: config.allowPlaceholderCopy,
   choices: {
     themes: CURATED_THEMES,
     fonts: CURATED_FONTS,
@@ -49,6 +51,7 @@ const frontDoor = createFrontDoor({
     platforms: CURATED_PLATFORMS,
     logos: false,
   },
+  limits: createRequestLimits({ trustedProxies: config.trustedProxies }),
   logo: { verdicts: noVerdicts },
   onError: writeLine,
 });

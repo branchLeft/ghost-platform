@@ -1,4 +1,5 @@
-import { NoDemoToEndError } from 'ghost-platform-portal-data/prospect';
+import { DemoEndHeldError, NoDemoToEndError } from 'ghost-platform-portal-data/prospect';
+import { SIGNED_OUT_LINKS } from './accountPage.js';
 
 /**
  * The front door's end route: `GET /end` asks the signed-in prospect to
@@ -12,8 +13,7 @@ import { NoDemoToEndError } from 'ghost-platform-portal-data/prospect';
  * The demo is the one the signed-in verified address holds, and the data
  * layer's row policy makes that the only demo it can name. A request with
  * nobody signed in is refused 401 before the port is called. Asking again is
- * the same as asking once. Every word is an ALL_CAPS placeholder for the owner's
- * copy.
+ * the same as asking once.
  */
 export interface EndPorts {
   /** Records the signed-in address's request to end its own demo; the demo's id comes back. */
@@ -36,12 +36,19 @@ export interface EndDeps {
   readonly ports: EndPorts;
 }
 
-const SIGN_IN_REQUIRED = '<h1>END_DEMO_SIGN_IN_HEADING</h1><p>END_DEMO_SIGN_IN_BODY</p>';
+const SIGN_IN_REQUIRED =
+  '<h1>Log in first.</h1><p>Log in with the email address you used for your trial.</p>' +
+  SIGNED_OUT_LINKS;
 const CONFIRM =
-  '<h1>END_DEMO_HEADING</h1><p>END_DEMO_BODY</p>' +
-  '<form method="post" action="/end"><button type="submit">END_DEMO_CONFIRM</button></form>';
-const DONE = '<h1>END_DEMO_DONE_HEADING</h1><p>END_DEMO_DONE</p>';
-const NO_DEMO = '<h1>END_DEMO_NONE_HEADING</h1><p>END_DEMO_NONE_BODY</p>';
+  '<h1>End your trial now?</h1><p>Your trial site and everything on it will be deleted. This cannot be undone.</p>' +
+  '<form method="post" action="/end"><button type="submit">End my trial</button></form>';
+const DONE =
+  '<h1>Your trial is ending.</h1><p>Thank you for trying PublicPress. Your trial site is being deleted.</p>';
+const NO_DEMO = '<h1>No trial to end.</h1><p>There is no trial under this email address.</p>';
+const HELD =
+  "<h1>Your trial can't end yet.</h1>" +
+  "<p>You've asked to move to Essentials, so we're keeping your trial site while we look at your " +
+  'request. Changed your mind? Write to us from the Support page in your portal.</p>';
 
 export async function handleEnd(request: EndRequest, deps: EndDeps): Promise<EndResponse> {
   if (request.verifiedAddress === undefined) return { status: 401, body: SIGN_IN_REQUIRED };
@@ -51,6 +58,8 @@ export async function handleEnd(request: EndRequest, deps: EndDeps): Promise<End
     await deps.ports.requestEnd(request.verifiedAddress);
   } catch (error) {
     if (error instanceof NoDemoToEndError) return { status: 404, body: NO_DEMO };
+    // Not ended and not said to be ended: the held trial keeps its term until the upgrade is decided.
+    if (error instanceof DemoEndHeldError) return { status: 409, body: HELD };
     throw error;
   }
   return { status: 200, body: DONE };

@@ -4,6 +4,7 @@ import {
   parseOrigin,
   parseOutputs,
   parsePort,
+  parseTrustedProxyList,
   readText,
   requireEnv,
   type FileReader,
@@ -23,7 +24,18 @@ export interface FrontDoorConfig {
   readonly databaseUrl: string;
   /** Whether an address, in lower case, may ask for an account. */
   readonly acceptsAccount: (address: string) => boolean;
+  /** The edge, whose word on who is asking is believed; the limits count by it. */
+  readonly trustedProxies: NonNullable<ReturnType<typeof parseTrustedProxyList>>;
   readonly port: number;
+  /** Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`; otherwise a page with an unfilled placeholder is refused. */
+  readonly allowPlaceholderCopy: boolean;
+}
+
+/** Off unless the variable is exactly `1`; `0`, empty and unset are off, anything else stops the process. */
+export function parseAllowPlaceholderCopy(value: string | undefined): boolean {
+  if (value === undefined || value === '' || value === '0') return false;
+  if (value === '1') return true;
+  throw new ConfigError('PORTAL_ALLOW_PLACEHOLDER_COPY must be 1 or 0');
 }
 
 /**
@@ -53,6 +65,11 @@ export function loadFrontDoorConfig(
   if (outputs.prospectOrgId === undefined || outputs.prospectClientId === undefined) {
     throw new ConfigError('outputs file names no prospect application or organisation');
   }
+  // Required, unlike the portal's: without it every visitor would count as one.
+  const trustedProxies = parseTrustedProxyList(env, 'FRONTDOOR_TRUSTED_PROXIES');
+  if (trustedProxies === undefined) {
+    throw new ConfigError('FRONTDOOR_TRUSTED_PROXIES is required');
+  }
   return {
     publicOrigin: origin.origin,
     secureCookies: origin.secureCookies,
@@ -62,6 +79,8 @@ export function loadFrontDoorConfig(
     prospectOrgId: outputs.prospectOrgId,
     databaseUrl: read(requireEnv(env, 'FRONTDOOR_DATABASE_URL_FILE')).trim(),
     acceptsAccount: parseAccepted(env, read),
+    trustedProxies,
     port: parsePort(env['PORT'], 8082),
+    allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
   };
 }
