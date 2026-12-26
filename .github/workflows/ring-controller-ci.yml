@@ -11,6 +11,8 @@ on:
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - services/ring-controller/**
+      - services/provisioning-controller/src/service/registerExport.ts
+      - services/provisioning-controller/test/unit/registerExport.test.ts
       - scripts/ring_controller_*.py
       - scripts/test_ring_controller_*.py
       - .github/workflows/ring-controller-ci.yml
@@ -19,6 +21,8 @@ on:
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - services/ring-controller/**
+      - services/provisioning-controller/src/service/registerExport.ts
+      - services/provisioning-controller/test/unit/registerExport.test.ts
       - scripts/ring_controller_*.py
       - scripts/test_ring_controller_*.py
       - .github/workflows/ring-controller-ci.yml

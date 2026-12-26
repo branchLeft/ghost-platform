@@ -20,8 +20,8 @@ afterAll(() => {
 });
 
 const ROWS: readonly RegisterExportRow[] = [
-  { tenantId: '00000000-0000-4000-8000-0000000000bb', kind: 'REAL' },
-  { tenantId: '00000000-0000-4000-8000-0000000000aa', kind: 'DEMO' },
+  { tenantId: '00000000-0000-4000-8000-0000000000bb', kind: 'REAL', placed: true, demoId: null },
+  { tenantId: '00000000-0000-4000-8000-0000000000aa', kind: 'DEMO', placed: true, demoId: null },
 ];
 
 describe('register export round trip', () => {
