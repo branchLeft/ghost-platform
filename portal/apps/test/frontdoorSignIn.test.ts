@@ -33,10 +33,10 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
         clientId: CLIENT_PROSPECT,
         projectId: PROJECT_ID,
         prospectOrgId: PROSPECT_ORG,
+        allowPlaceholderCopy: true,
         databaseUrl: '',
         acceptsAccount: () => false,
         trustedProxies: parseTrustedProxies('192.0.2.250'),
-        allowPlaceholderCopy: true,
         port: 0,
       },
       { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }

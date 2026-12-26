@@ -1,4 +1,4 @@
-import { NoDemoToEndError } from 'ghost-platform-portal-data/prospect';
+import { DemoEndHeldError, NoDemoToEndError } from 'ghost-platform-portal-data/prospect';
 import { SIGNED_OUT_LINKS } from './accountPage.js';
 
 /**
@@ -45,6 +45,10 @@ const CONFIRM =
 const DONE =
   '<h1>Your trial is ending.</h1><p>Thank you for trying PublicPress. Your trial site is being deleted.</p>';
 const NO_DEMO = '<h1>No trial to end.</h1><p>There is no trial under this email address.</p>';
+const HELD =
+  "<h1>Your trial can't end yet.</h1>" +
+  "<p>You've asked to move to Essentials, so we're keeping your trial site while we look at your " +
+  'request. Changed your mind? Write to us from the Support page in your portal.</p>';
 
 export async function handleEnd(request: EndRequest, deps: EndDeps): Promise<EndResponse> {
   if (request.verifiedAddress === undefined) return { status: 401, body: SIGN_IN_REQUIRED };
@@ -54,6 +58,8 @@ export async function handleEnd(request: EndRequest, deps: EndDeps): Promise<End
     await deps.ports.requestEnd(request.verifiedAddress);
   } catch (error) {
     if (error instanceof NoDemoToEndError) return { status: 404, body: NO_DEMO };
+    // Not ended and not said to be ended: the held trial keeps its term until the upgrade is decided.
+    if (error instanceof DemoEndHeldError) return { status: 409, body: HELD };
     throw error;
   }
   return { status: 200, body: DONE };

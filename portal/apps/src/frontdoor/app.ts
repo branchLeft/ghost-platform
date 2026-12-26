@@ -4,14 +4,14 @@ import { renderPage, STYLESHEET } from '../shell/html.js';
 import { handleAccount, type AccountDeps, type AccountPorts } from './accountRoute.js';
 import { handleDemoRequest, type DemoRequestPorts } from './demoRequestRoute.js';
 import type { DemoRequestChoices } from './demoRequestPage.js';
+import { unfilledSlots } from './placeholderGuard.js';
+import { FORM_PATHS, ROUTE_COPY, unfilledInCopy, type FormPath } from './copyRegistry.js';
 import { handleEnd, type EndPorts } from './endRoute.js';
 import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import { refusalPage } from './refusalPage.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 import type { RequestLimits } from './requestLimit.js';
-import { unfilledSlots } from './placeholderGuard.js';
-import { FORM_PATHS, ROUTE_COPY, unfilledInCopy, type FormPath } from './copyRegistry.js';
 
 /**
  * The front door's HTTP surface: six paths, one origin check on every post,
@@ -110,6 +110,15 @@ export function createFrontDoor(options: FrontDoorOptions) {
     options.onError(JSON.stringify({ event: 'frontdoor.copy_withheld', slots }));
   };
 
+  // A rendered page with an unfilled slot is withheld. A signed-out caller keeps its 401; every
+  // other refusal is a 404, never a 5xx.
+  const screened = (status: number, page: string): [number, string] => {
+    const slots = unfilledSlots(page);
+    if (slots.length === 0 || options.allowPlaceholderCopy === true) return [status, page];
+    withheld(slots);
+    return status === 401 ? [401, 'UNAUTHORIZED'] : [404, 'NOT_FOUND'];
+  };
+
   // A form is closed when any copy module it can render from holds an unfilled slot. Decided
   // once, at start, from the copy itself: no handler runs to find out.
   const closedPaths = new Set<string>(
@@ -162,16 +171,16 @@ export function createFrontDoor(options: FrontDoorOptions) {
       return refuse(response, 503, 'UNAVAILABLE');
     }
 
-    // A closed form is refused before its body is read and before any handler acts. The session
-    // was read above, so a signed-out caller on a closed form still gets 401.
-    if (closedPaths.has(path) && options.allowPlaceholderCopy !== true) {
-      withheld(unfilledInCopy(ROUTE_COPY[path as FormPath]));
-      return session === undefined && !isAccount
-        ? send(response, 401, 'UNAUTHORIZED')
-        : send(response, 404, 'NOT_FOUND');
-    }
-
     try {
+      // A closed form is refused before its body is read and before any handler acts. The session
+      // was read above, so a signed-out caller on a closed form still gets 401.
+      if (closedPaths.has(path) && options.allowPlaceholderCopy !== true) {
+        withheld(unfilledInCopy(ROUTE_COPY[path as FormPath]));
+        return session === undefined && !isAccount
+          ? send(response, 401, 'UNAUTHORIZED')
+          : send(response, 404, 'NOT_FOUND');
+      }
+
       let fields: Readonly<Record<string, string | undefined>> = {};
       if (method === 'POST') {
         const form = await readForm(request, isAccount ? MAX_ACCOUNT_BODY_BYTES : MAX_BODY_BYTES);
@@ -225,24 +234,20 @@ export function createFrontDoor(options: FrontDoorOptions) {
         response.setHeader('retry-after', String(result.retryAfterSeconds));
         return refuse(response, result.status, 'TOO_MANY_TODAY');
       }
-      const page =
-        result.body === ''
-          ? ''
-          : renderPage({
-              title: 'PublicPress',
-              nav: [],
-              signOutLabel: 'Log out',
-              body: result.body,
-            });
-      const slots = unfilledSlots(page);
-      if (slots.length > 0 && options.allowPlaceholderCopy !== true) {
-        withheld(slots);
-        // A signed-out caller keeps its 401; every other refusal is a 404, never a 5xx.
-        return result.status === 401
-          ? send(response, 401, 'UNAUTHORIZED')
-          : send(response, 404, 'NOT_FOUND');
-      }
-      return send(response, result.status, page);
+      return send(
+        response,
+        ...screened(
+          result.status,
+          result.body === ''
+            ? ''
+            : renderPage({
+                title: 'PublicPress',
+                nav: [],
+                signOutLabel: 'Log out',
+                body: result.body,
+              })
+        )
+      );
     } catch (error) {
       report('route', error);
       return refuse(response, 500, 'FAILED');
