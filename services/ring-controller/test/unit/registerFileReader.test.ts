@@ -1,9 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createFileRegisterReader, REGISTER_MAX_BYTES } from '../../src/registerFileReader.js';
+import {
+  createFileRegisterReader,
+  REGISTER_MAX_AGE_MS,
+  REGISTER_MAX_BYTES,
+} from '../../src/registerFileReader.js';
 import { parseRegister } from '../../src/registerRingMembership.js';
 import { SourceUnavailableError } from '../../src/registerRingMembership.js';
 
@@ -82,6 +86,13 @@ describe('createFileRegisterReader', () => {
     const fifo = join(dir, 'pipe.json');
     execFileSync('mkfifo', [fifo]);
     await expect(createFileRegisterReader(fifo)()).rejects.toThrow(/regular/);
+  });
+
+  it('refuses an export older than the staleness limit', async () => {
+    const path = write('stale.json', '[{"tenantId":"x","kind":"demo"}]');
+    const old = new Date(Date.now() - REGISTER_MAX_AGE_MS - 60_000);
+    utimesSync(path, old, old);
+    await expect(createFileRegisterReader(path)()).rejects.toThrow(/stale/);
   });
 
   it('refuses a directory in place of the file', async () => {

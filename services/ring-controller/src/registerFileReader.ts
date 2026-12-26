@@ -21,7 +21,14 @@ import { SourceUnavailableError, type ReadRegister } from './registerRingMembers
 /** The largest register export read: far above any estate of tenants, far below memory pressure. */
 export const REGISTER_MAX_BYTES = 1024 * 1024;
 
-/** A register file is refused: not a regular file, a symlink, or too large. Never names the content. */
+/**
+ * The oldest register export read. The host rewrites the export on every change
+ * to the register; an export older than a day means the writer has stopped, so
+ * the tick holds rather than acting on a register that no longer tracks reality.
+ */
+export const REGISTER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** A register file is refused: not a regular file, a symlink, stale, or too large. Never names the content. */
 export class RegisterFileError extends Error {
   constructor(reason: string) {
     super(`register export refused: ${reason}`);
@@ -51,6 +58,9 @@ export function createFileRegisterReader(path: string): ReadRegister {
       const info = await handle.stat();
       if (!info.isFile()) throw new RegisterFileError('the export is not a regular file');
       if (info.size > REGISTER_MAX_BYTES) throw new RegisterFileError('the export is too large');
+      if (Date.now() - info.mtimeMs > REGISTER_MAX_AGE_MS) {
+        throw new RegisterFileError('the export is stale');
+      }
       const text = await readCapped(handle);
       try {
         return JSON.parse(text) as unknown;
