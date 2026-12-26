@@ -8,6 +8,12 @@ All notable changes to `@branchleft/ghost-platform-render-core` are recorded her
 
 - **Rendered output changed:** the default footer credit reads "Published on PublicPress. Powered by Ghost." (the owner's wording) instead of "Powered by PublicPress. Published with Ghost.". The same two links (PublicPress and Ghost) and the same segment shape; only the `text` values of segments 0, 2 and 4 change. `ghost-settings.json` goldens and the bundled-theme partial follow.
 
+## 0.14.0
+
+### Minor Changes
+
+- 4a8eadd: Additive: an optional `siteTitle` field on a demo descriptor, the publication name a trial site opens with. A tenant descriptor refuses it. Nothing renders from it, and a descriptor without it renders exactly what it rendered before.
+
 ## 0.13.0
 
 ### Minor Changes
