@@ -70,7 +70,7 @@ describe('one pass over the claimed demos', () => {
   it('with nothing claimed, reads no slots and still writes the heartbeat', async () => {
     const rig = lifecycleRig([]);
     await runLifecyclePass(rig.deps);
-    expect(rig.store.calls).toEqual(['exclusive', 'sweep', 'claimed']);
+    expect(rig.store.calls).toEqual(['exclusive', 'sweep', 'promote', 'claimed']);
     expect(rig.heartbeats).toHaveLength(1);
   });
 
@@ -120,7 +120,7 @@ describe('one pass over the claimed demos', () => {
     const rig = lifecycleRig([D1]);
     rig.store.swept = ['stuck-1', 'stuck-2'];
     const report = await runLifecyclePass(rig.deps);
-    expect(rig.store.calls.slice(0, 3)).toEqual(['exclusive', 'sweep', 'claimed']);
+    expect(rig.store.calls.slice(0, 4)).toEqual(['exclusive', 'sweep', 'promote', 'claimed']);
     expect(report).toMatchObject({ swept: 2 });
     expect(rig.logs).toContain('lifecycle: swept 2 stale provisioning');
   });
@@ -152,6 +152,25 @@ describe('one pass over the claimed demos', () => {
     release();
     expect(await first).toMatchObject({ skipped: false, live: 1 });
     expect(rig.heartbeats).toHaveLength(1);
+  });
+});
+
+describe('a cleared place goes to the longest-waiting request', () => {
+  it('fills a free place from the waiting list before the pass provisions, in the same pass', async () => {
+    const rig = lifecycleRig([D1]);
+    rig.store.states.set(D2, 'WAITING');
+    const report = await runLifecyclePass(rig.deps);
+    expect(rig.store.states.get(D2)).toBe('LIVE');
+    expect(report).toMatchObject({ live: 2, left: 0 });
+  });
+
+  it('moves the waiting request that has waited longest, and no one further back', async () => {
+    const rig = lifecycleRig([], { slots: [0] });
+    rig.store.states.set(D1, 'WAITING');
+    rig.store.states.set(D2, 'WAITING');
+    await runLifecyclePass(rig.deps);
+    expect(rig.store.states.get(D1)).toBe('LIVE');
+    expect(rig.store.states.get(D2)).toBe('WAITING');
   });
 });
 

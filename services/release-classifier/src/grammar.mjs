@@ -5,6 +5,7 @@
 
 import { parse } from 'acorn';
 import {
+  CALL_SITE_MODULES,
   HANDLES,
   KNOWN_MODULES,
   METHODS,
@@ -99,10 +100,13 @@ function keyName(key) {
 }
 
 class Checker {
-  constructor() {
+  // `undoRemovals`: the call nodes inside the undo that remove data (issue 6150). Their
+  // receiver is not read; their arguments are checked like any other expression.
+  constructor(undoRemovals = new Set()) {
     this.scopes = [new Map()];
     this.fnDepth = 0;
     this.depth = 0;
+    this.undoRemovals = undoRemovals;
   }
 
   declare(name, binding) {
@@ -179,7 +183,19 @@ class Checker {
   // imports are removed before this walk, so they never arrive here.
   importDeclaration(node) {
     const mod = node.source.value;
-    if (!Object.hasOwn(KNOWN_MODULES, mod)) throw new Reject(`import:${mod}`);
+    if (!Object.hasOwn(KNOWN_MODULES, mod)) {
+      // A call-site module binds only named imports, each as a helper; classify.mjs judges
+      // each name by the calls up reaches. Any other unknown module is refused.
+      if (!Object.hasOwn(CALL_SITE_MODULES, mod) || node.specifiers.length === 0) {
+        throw new Reject(`import:${mod}`);
+      }
+      for (const s of node.specifiers) {
+        if (s.type !== 'ImportSpecifier') throw new Reject(`import:${mod}`);
+        const key = s.imported.type === 'Identifier' ? s.imported.name : s.imported.value;
+        this.declare(s.local.name, { kind: 'helper', imported: key });
+      }
+      return;
+    }
     for (const s of node.specifiers) {
       if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') {
         this.declare(s.local.name, { kind: 'module' });
@@ -351,6 +367,13 @@ class Checker {
   }
 
   call(node) {
+    if (this.undoRemovals.has(node)) {
+      for (const a of node.arguments) {
+        if (a.type === 'SpreadElement') this.expression(a.argument);
+        else this.expression(a);
+      }
+      return OTHER;
+    }
     const c = node.callee;
     if (c.type === 'Identifier' && c.name === 'require' && !node.optional) {
       return this.requireCall(node);
@@ -453,9 +476,9 @@ class Checker {
 
 // Returns null when the file is made only of accepted forms, otherwise the name
 // of the first node that is not.
-export function checkGrammar(program) {
+export function checkGrammar(program, undoRemovals = new Set()) {
   try {
-    const checker = new Checker();
+    const checker = new Checker(undoRemovals);
     for (const s of program.body) checker.statement(s, true);
     return null;
   } catch (err) {

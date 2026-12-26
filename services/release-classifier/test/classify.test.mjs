@@ -952,6 +952,56 @@ test('undo: a contracting drop-column only in down is not read; a constraint dro
 // Undo step, the other way round: a removal is skipped only when it sits in a positively
 // identified undo and nothing else reaches it. Anything in doubt counts.
 const DEL = "await knex('t').del();";
+// Undo removals (issue 6150): a delete or drop found only in `down` must not hold a release,
+// and the grammar must not refuse it. A removal in `up`, and any other unknown call, still refuse.
+const emptyVerdict = () => ({
+  irreversible: [],
+  destructive: [],
+  contracting: [],
+  constraint: [],
+  schemaChange: [],
+  unclassified: [],
+});
+const UNDO_IMPORT = "const { createNonTransactionalMigration } = require('../../utils');\n";
+const UNDO_TS_IMPORT =
+  "import { createTransactionalMigration } from '../../utils';\nimport type { Knex } from 'knex';\n";
+test('undo removal 6150: a .del() only in a named down is fast-path, JS combinator', () => {
+  const src = `${UNDO_IMPORT}module.exports = createNonTransactionalMigration(
+  async function up(knex) { await knex('t').where('a', 1); },
+  async function down(knex) { await knex('t').del(); },
+);`;
+  assert.deepEqual(classifySource(src), emptyVerdict());
+});
+test('undo removal 6150: a typed .del() only in a named down is fast-path, TS combinator', () => {
+  const src = `${UNDO_TS_IMPORT}export default createTransactionalMigration(
+  async function up(knex: Knex) { await knex('t').where('id', 'x'); },
+  async function down(knex: Knex) { await knex('t').where('a', 1).del(); },
+);`;
+  assert.deepEqual(classifySource(src, 'ts'), emptyVerdict());
+});
+test('undo removal 6150: a schema drop only in down is fast-path, with its argument checked', () => {
+  const src = `${UNDO_TS_IMPORT}export default createTransactionalMigration(
+  async function up(knex: Knex) { await knex('t'); },
+  async function down(knex: Knex) { await knex.schema.dropTableIfExists('t'); },
+);`;
+  assert.deepEqual(classifySource(src, 'ts'), emptyVerdict());
+});
+test('undo removal 6150: the same .del() in up still holds, as data-delete and as unclassified', () => {
+  const src = `${UNDO_IMPORT}module.exports = createNonTransactionalMigration(
+  async function up(knex) { await knex('t').del(); },
+  async function down(knex) { await knex('t'); },
+);`;
+  const out = classifySource(src);
+  assert.deepEqual(out.contracting, ['data-delete']);
+  assert.deepEqual(out.unclassified, ['del']);
+});
+test('undo removal 6150: a non-removal unknown call in down still refuses', () => {
+  const src = `${UNDO_IMPORT}module.exports = createNonTransactionalMigration(
+  async function up(knex) { await knex('t'); },
+  async function down(knex) { await knex('t').update({ a: 1 }); },
+);`;
+  assert.deepEqual(classifySource(src).unclassified, ['update']);
+});
 test('doubt: a removal in an exported up (export const) counts', () => {
   const src = `export const up = async function up(knex) { ${DEL} };
 export const down = async function down(knex) { await knex('t'); };`;
@@ -984,4 +1034,231 @@ test('doubt: down passed where up is, before up, counts the removal', () => {
   async function up(knex) { await knex('t'); },
 );`;
   assert.deepEqual(classifySource(src).contracting, ['data-delete']);
+});
+
+// The module is ESM, so these sources are .ts files (read with their types removed).
+const tsOne = (src) =>
+  classifyRange({
+    from: 'v6.56.0',
+    to: 'v6.56.0',
+    migrations: [{ ...sample('6.56', 'a.ts', src), kind: 'ts' }],
+  });
+const assertFastTs = (src, why) => {
+  const r = tsOne(src);
+  assert.equal(r.route, 'fast-path', `${why}: ${JSON.stringify(r)}`);
+};
+// The route of a grammar-refused import is not the point of these tests: the drop hit is.
+const assertNoDropTs = (src, why) => {
+  const r = tsOne(src);
+  assert.deepEqual(r.constraint, [], why);
+};
+const assertConsentTs = (src, why) => {
+  const r = tsOne(src);
+  assert.equal(r.route, 'consent', `${why}: ${JSON.stringify(r)}`);
+  return r;
+};
+// An imported drop name counts only where the module uses it. The real shape is the
+// segment-slugs migration: dropUnique is imported, and only the undo calls it.
+const importedDrop = (
+  body,
+  imports = "import { addUnique, dropUnique } from '../../../schema/commands';"
+) => `${imports}\nimport { createNonTransactionalMigration } from '../../utils';\n${body}`;
+const SEGMENT_SLUGS = importedDrop(`const TABLE = 'segments';
+export default createNonTransactionalMigration(
+  async function up(knex) { await addUnique(TABLE, 'slug', knex); },
+  async function down(knex) { await dropUnique(TABLE, 'slug', knex); },
+);`);
+
+test('import: the real segment-slugs shape is fast-path, its drop is only in the undo', () => {
+  assertNoDropTs(SEGMENT_SLUGS, 'an imported drop called only in down');
+});
+
+test('import: an imported drop that nothing uses is fast-path', () => {
+  assertNoDropTs(
+    importedDrop(`export default createNonTransactionalMigration(
+  async function up(knex) { await addUnique('t', 'c', knex); },
+  async function down() {},
+);`),
+    'an unused import'
+  );
+});
+
+test('import: a drop called in up is a constraint hit', () => {
+  const r = assertConsentTs(
+    importedDrop(`export default createNonTransactionalMigration(
+  async function up(knex) { await dropUnique('t', 'c', knex); },
+  async function down() {},
+);`),
+    'a drop called in up'
+  );
+  assert.deepEqual(r.constraint, [{ path: 'a.ts', rule: 'drop-constraint' }]);
+});
+
+test('import: a drop aliased on import and called in down only is fast-path', () => {
+  assertNoDropTs(
+    importedDrop(
+      `export default createNonTransactionalMigration(
+  async function up(knex) { await addUnique('t', 'c', knex); },
+  async function down(knex) { await du('t', 'c', knex); },
+);`,
+      "import { addUnique, dropUnique as du } from '../../../schema/commands';"
+    ),
+    'an aliased drop called only in down'
+  );
+});
+
+test('import: a drop aliased on import and called in up is a constraint hit', () => {
+  const r = assertConsentTs(
+    importedDrop(
+      `export default createNonTransactionalMigration(
+  async function up(knex) { await du('t', 'c', knex); },
+  async function down() {},
+);`,
+      "import { addUnique, dropUnique as du } from '../../../schema/commands';"
+    ),
+    'an aliased drop called in up'
+  );
+  assert.deepEqual(r.constraint, [{ path: 'a.ts', rule: 'drop-constraint' }]);
+});
+
+test('import: a drop passed as a value in up is a constraint hit', () => {
+  assertConsentTs(
+    importedDrop(`export default createNonTransactionalMigration(
+  async function up(knex) { await runAll([dropUnique], knex); },
+  async function down() {},
+);`),
+    'a drop passed as a value in up'
+  );
+});
+
+test('import: a drop passed as a value only in down is fast-path', () => {
+  assertNoDropTs(
+    importedDrop(`export default createNonTransactionalMigration(
+  async function up(knex) { await addUnique('t', 'c', knex); },
+  async function down(knex) { await runAll([dropUnique], knex); },
+);`),
+    'a drop passed as a value only in down'
+  );
+});
+
+test('import: a drop called from a helper that up reaches is a constraint hit', () => {
+  assertConsentTs(
+    importedDrop(`async function drop(knex) { await dropUnique('t', 'c', knex); }
+export default createNonTransactionalMigration(
+  async function up(knex) { await drop(knex); },
+  async function down() {},
+);`),
+    'a helper up reaches'
+  );
+});
+
+test('import: a drop called from a helper that only down reaches is fast-path', () => {
+  assertNoDropTs(
+    importedDrop(`async function drop(knex) { await dropUnique('t', 'c', knex); }
+export default createNonTransactionalMigration(
+  async function up(knex) { await addUnique('t', 'c', knex); },
+  async function down(knex) { await drop(knex); },
+);`),
+    'a helper only down reaches'
+  );
+});
+
+// The commands module is not a known module, so its named imports are judged where each one is
+// called: a name used only in the undo is not held; a name reached from up keeps its verdict.
+const COMMANDS = "import { addUnique, dropUnique } from '../../../schema/commands';";
+const commandsFile = (up, down = '') =>
+  importedDrop(
+    `export default createNonTransactionalMigration(
+  async function up(knex) { ${up} },
+  async function down(knex) { ${down} },
+);`,
+    COMMANDS
+  );
+const rules = (r) => r.unclassified.map((u) => u.rule);
+
+test('commands: a named import used only in down (a drop) is not held', () => {
+  const r = tsOne(commandsFile('', "await dropUnique('t', 'c', knex);"));
+  assert.equal(r.route, 'fast-path', JSON.stringify(r));
+  assert.deepEqual(rules(r), []);
+});
+
+test('commands: a named import used only in down (an add) is not held', () => {
+  const r = tsOne(commandsFile('', "await addUnique('t', 'c', knex);"));
+  assert.deepEqual(rules(r), []);
+});
+
+test('commands: an unknown name called in up is held by name', () => {
+  const r = tsOne(commandsFile("await addUnique('t', 'c', knex);"));
+  assert.equal(r.route, 'consent');
+  assert.deepEqual(rules(r), ['unclassified:addUnique']);
+});
+
+test('commands: a drop called in up keeps its constraint verdict, an add in down is not held', () => {
+  const r = tsOne(
+    commandsFile("await dropUnique('t', 'c', knex);", "await addUnique('t', 'c', knex);")
+  );
+  assert.deepEqual(r.constraint, [{ path: 'a.ts', rule: 'drop-constraint' }]);
+  assert.deepEqual(rules(r), []);
+});
+
+test('commands: an unknown name passed as a value in up is held', () => {
+  const r = tsOne(commandsFile('const list = [addUnique];'));
+  assert.deepEqual(rules(r), ['unclassified:addUnique']);
+});
+
+test('commands: an alias of an unknown name, called in up, is held by the name it imports', () => {
+  const src = importedDrop(
+    `export default createNonTransactionalMigration(
+  async function up(knex) { await au('t', 'c', knex); },
+  async function down() {},
+);`,
+    "import { addUnique as au, dropUnique } from '../../../schema/commands';"
+  );
+  assert.deepEqual(rules(tsOne(src)), ['unclassified:addUnique']);
+});
+
+test('commands: an unknown name reached from up through a helper is held', () => {
+  const src = importedDrop(
+    `async function helper(k) { await addUnique('t', 'c', k); }
+export default createNonTransactionalMigration(
+  async function up(knex) { await helper(knex); },
+  async function down() {},
+);`,
+    COMMANDS
+  );
+  const r = tsOne(src);
+  assert.equal(r.route, 'consent', JSON.stringify(r));
+});
+
+test('commands: a whole-module import is held even when up does not use it', () => {
+  const src = importedDrop(
+    `export default createNonTransactionalMigration(
+  async function up(knex) { await c.addUnique('t', 'c', knex); },
+  async function down() {},
+);`,
+    "import * as c from '../../../schema/commands';"
+  );
+  assert.deepEqual(rules(tsOne(src)), ['unclassified:import:../../../schema/commands']);
+});
+
+test('commands: a default import of the module is held', () => {
+  const src = importedDrop(
+    `export default createNonTransactionalMigration(
+  async function up() {},
+  async function down() {},
+);`,
+    "import c from '../../../schema/commands';"
+  );
+  assert.deepEqual(rules(tsOne(src)), ['unclassified:import:../../../schema/commands']);
+});
+
+test('commands: a bare side-effect import of the module is held', () => {
+  const src = importedDrop(
+    `export default createNonTransactionalMigration(
+  async function up() {},
+  async function down() {},
+);`,
+    "import '../../../schema/commands';"
+  );
+  assert.deepEqual(rules(tsOne(src)), ['unclassified:import:../../../schema/commands']);
 });

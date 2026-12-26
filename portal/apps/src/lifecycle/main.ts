@@ -1,16 +1,19 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createSendArrival } from 'ghost-platform-broker/demo-arrival';
 import { createTunnelBroker } from 'ghost-platform-broker/demo-broker';
 import { issueDemoGate } from 'ghost-platform-broker/demo-gate';
 import { runLifecyclePass, writeHeartbeat } from 'ghost-platform-broker/lifecycle';
 import { assertOwnerDueDiligenceEmail } from 'ghost-platform-broker/owner-due-diligence';
 import { FileMailSink } from 'ghost-platform-broker/mail-sink-files';
-import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
+import { ControllerFactStore, ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createPortalPool } from '../shell/pool.js';
 import { LifecycleConfigError, loadLifecycleConfig, type LifecycleConfig } from './config.js';
 import { EstateFileError, parseEstate } from './estate.js';
 import { createTrialArrivalSender } from './arrivalMail.js';
 import { createOwnerMailer } from './ownerMailer.js';
+import { fileHoldLedger } from './promotionMail.js';
+import { promotionStepsEnabled, runPromotionPass, unbuiltMailQueue } from './promotionPass.js';
 
 // One pass of the demo lifecycle worker, then exit: a systemd timer runs it again.
 // Exit 0 when the pass reached its end (whatever each demo ended as, or another
@@ -106,6 +109,17 @@ async function main(): Promise<number> {
       writeHeartbeat: (heartbeat) => writeHeartbeat(config.stateDir, heartbeat),
       log: writeLine,
     });
+    if (promotionStepsEnabled(process.env)) {
+      await runPromotionPass({
+        facts: new ControllerFactStore(pool),
+        store,
+        broker: createTunnelBroker({ baseUrl: config.brokerUrl, privateKeyRaw: key }),
+        queue: unbuiltMailQueue,
+        ledger: fileHoldLedger(join(config.stateDir, 'promotion-holds.json')),
+        nowMs: Date.now,
+        log: writeLine,
+      });
+    }
     return 0;
   } catch (error) {
     writeLine(JSON.stringify({ event: 'lifecycle_pass_failed', error: nameOf(error) }));

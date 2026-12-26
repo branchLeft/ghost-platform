@@ -1,5 +1,5 @@
 import type { BlockList } from 'node:net';
-import { CALLBACK_PATH } from 'ghost-platform-identity/dist/index.js';
+import { CALLBACK_PATH, withOptionalIdentity } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import {
   TenantDb,
@@ -11,16 +11,11 @@ import {
 import { renderDocuments } from '../shell/documentsHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { CONFIRM_PATH, renderErasure, renderErasureConfirm } from '../shell/erasureHtml.js';
-import { escapeHtml } from '../shell/html.js';
+import { escapeHtml, type NavItem } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
 import { createShell } from '../shell/app.js';
 import { createAdmission } from './admission.js';
-import {
-  explainerLinks,
-  payingOnlyBody,
-  renderExplainerPage,
-  renderFaqPage,
-} from './explainerPages.js';
+import { explainerLinks, guideBody, payingOnlyBody, renderFaqPage } from './explainerPages.js';
 import { createDemoRoutes } from './demoScreen.js';
 import { federationBody } from './federationSettings.js';
 import { moderationBody, saveModeration } from './moderationSettings.js';
@@ -95,6 +90,12 @@ export function createTenantPortal(options: TenantPortalOptions) {
     fetchKeys: options.fetchKeys,
     fetch: options.fetch,
   });
+  // The name and the confirmed address the sign-in gives, asked with the token. They are
+  // optional: a sign-in that gives neither still signs the tenant in.
+  const verifier = withOptionalIdentity(admission.verifier, {
+    issuer: options.issuer,
+    fetch: options.fetch,
+  });
   const now = (): Date =>
     new Date((options.clock ?? (() => Math.floor(Date.now() / 1000)))() * 1000);
   const recorder = createTicketRecorder(options.provisioning, options.onError);
@@ -142,6 +143,24 @@ export function createTenantPortal(options: TenantPortalOptions) {
               query.get('id') ?? ''
             ),
         };
+  const navTail = [...demo.nav, ...site.nav, ...support.nav, ...promotion.nav];
+  const realNav: readonly NavItem[] = [
+    { label: 'NAV_HOME', href: '/' },
+    { label: 'NAV_DOCUMENTS', href: '/documents' },
+    { label: 'NAV_MODERATION', href: '/moderation' },
+    { label: 'NAV_FEDERATION', href: '/federation' },
+    { label: 'NAV_SITE_ACCESS', href: '/site-access' },
+    { label: 'NAV_ERASURE', href: '/erasure' },
+    ...navTail,
+  ];
+  const trialNav: readonly NavItem[] = [
+    { label: 'NAV_HOME', href: '/' },
+    { label: 'NAV_DOCUMENTS', href: '/documents' },
+    { label: 'NAV_GUIDE', href: '/explainer' },
+    { label: 'NAV_SITE_ACCESS', href: '/site-access' },
+    { label: 'NAV_ERASURE', href: '/erasure' },
+    ...navTail,
+  ];
   return createShell<TenantScope>({
     issuer: options.issuer,
     clientId: options.clientId,
@@ -149,21 +168,20 @@ export function createTenantPortal(options: TenantPortalOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'portal',
-    verifier: admission.verifier,
+    verifier,
     secureCookies: options.secureCookies,
     title: 'TENANT_PORTAL',
-    nav: [
-      { label: 'NAV_HOME', href: '/' },
-      { label: 'NAV_DOCUMENTS', href: '/documents' },
-      { label: 'NAV_MODERATION', href: '/moderation' },
-      { label: 'NAV_FEDERATION', href: '/federation' },
-      { label: 'NAV_SITE_ACCESS', href: '/site-access' },
-      { label: 'NAV_ERASURE', href: '/erasure' },
-      ...demo.nav,
-      ...site.nav,
-      ...support.nav,
-      ...promotion.nav,
-    ],
+    nav: realNav,
+    // A trial is offered only what a trial has: no comment checks, held comments
+    // or social web, and its own guide in place of the explainer. A kind that
+    // cannot be read gets the trial menu, never more than a trial is offered.
+    navFor: async (bound) => {
+      try {
+        return (await options.db.ownKind(bound)) === 'REAL' ? realNav : trialNav;
+      } catch {
+        return trialNav;
+      }
+    },
     signOutLabel: 'SIGN_OUT',
     clock: options.clock,
     fetch: options.fetch,
@@ -175,7 +193,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
     bind: admission.bind,
     rebindEachRequest: true,
     // Without this scope the sign-in service gives no address, and no customer is admitted.
-    extraScopes: ['email'],
+    // The profile scope gives the name the acceptance records (the name of the person accepting).
+    extraScopes: ['email', 'profile'],
     landing: async (scope) => {
       const own = await options.db.ownRegistration(scope);
       const id = own ? escapeHtml(own.tenantId) : 'NO_TENANT';
@@ -188,8 +207,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     },
     pages: {
       ...support.pages,
-      '/explainer': async (scope) =>
-        payingOnlyBody(scope, (bound) => options.db.ownKind(bound), renderExplainerPage),
+      '/explainer': async (scope) => guideBody(scope, (bound) => options.db.ownKind(bound)),
       '/faq': async (scope) =>
         payingOnlyBody(
           scope,
@@ -282,7 +300,14 @@ export function createTenantPortal(options: TenantPortalOptions) {
         const version = Number(form.get('version'));
         await options.db.acceptDocument(
           scope,
-          { kind: kind as DocumentKind, version, acceptedBy: identity.subject },
+          {
+            kind: kind as DocumentKind,
+            version,
+            acceptedBy: identity.subject,
+            // The name and address come from the verified sign-in, never from the form.
+            acceptedName: identity.name ?? null,
+            acceptedAddress: identity.address ?? null,
+          },
           now()
         );
         return '/documents';

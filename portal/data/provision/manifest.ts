@@ -242,6 +242,10 @@ export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 /** The prospect's request to end their own demo now. */
 const DEMO_END = '0027_demo_end_request';
+/** The owner's stop, on record: the stop worker carries each one out. */
+const DEMO_STOP = '0043_demo_stop_request';
+/** A move approval takes no demo that has a stop on record. */
+const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
@@ -267,6 +271,8 @@ const CONTROLLER_FACT_FIRST = '0031_controller_fact';
 const CONTROLLER_FACT = '0032_controller_fact';
 /** The customer's own words for their site, from the sign-up: its name and tagline. */
 const SITE_WORDS = '0036_signup_site_words';
+/** The name and the confirmed address the sign-in gave an acceptance: two nullable columns and their checks. */
+const DOCUMENT_ACCEPTANCE_IDENTITY = '0042_document_acceptance_identity';
 const ACCEPT_SIGNUP_WITH_WORDS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
@@ -375,6 +381,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.move_approval_guard()',
       since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.move_approval_stop_guard()',
+      since: DEMO_STOP_APPROVAL,
       grants: [],
     },
     {
@@ -1149,6 +1161,18 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // The owner's login records a stop from the admin screen, and only the
+    // stop worker reads it; the provisioner reads it too. No role updates or
+    // deletes a stop, so a recorded stop cannot be taken back or altered.
+    {
+      kind: 'table',
+      identity: 'portal.demo_stop_request',
+      since: DEMO_STOP,
+      grants: [
+        { grantee: 'ownerRole', privileges: ['INSERT'] },
+        { grantee: 'provisionerRole', privileges: ['SELECT'] },
+      ],
+    },
     // ProspectDb.requestAccount inserts and can read nothing back, so the front
     // door cannot be made to say who has asked. No other role holds anything on it.
     {
@@ -1208,6 +1232,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.controller_fact': { enabled: false, forced: false },
   'portal.move_approval': { enabled: true, forced: false },
   'portal.demo_end_request': { enabled: true, forced: false },
+  'portal.demo_stop_request': { enabled: true, forced: false },
   // One role may insert and none may read: there is no row to keep from anyone.
   'portal.account_request': { enabled: false, forced: false },
   'portal.erasure_owed': { enabled: false, forced: false },
@@ -1256,6 +1281,13 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=248eb527da621f742982e0e194aeeba98796827538063c350b427edf9f37e5a3 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.move_approval_stop_guard()': {
+    since: DEMO_STOP_APPROVAL,
+    definer: true,
+    fingerprint:
+      'src=638610426ce20347c010aeca125061dbbfeaeadea11f7881f162d6d25b948597 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.tenant_register_promotion_guard()': {
     since: CONTROLLER_FACT,
@@ -1467,6 +1499,7 @@ export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   { identity: 'portal.controller_fact:controller_fact_no_truncate', since: CONTROLLER_FACT },
   { identity: 'portal.move_approval:move_approval_guard', since: CONTROLLER_FACT },
   { identity: 'portal.move_approval:move_approval_no_truncate', since: CONTROLLER_FACT },
+  { identity: 'portal.move_approval:move_approval_stop_guard', since: DEMO_STOP_APPROVAL },
   // The register names a promotion once, for an approved request of the tenant.
   { identity: 'portal.tenant_register:tenant_register_promotion_guard', since: CONTROLLER_FACT },
   // The sign-up's register row names the demo its subject asked for, once.
@@ -1496,6 +1529,7 @@ export interface PolicyEntry {
   /** The principal the policy is written `TO`; the tenant role unless stated. */
   role:
     | 'tenantRole'
+    | 'ownerRole'
     | 'prospectRole'
     | 'provisionerRole'
     | 'controllerRole'
@@ -1508,6 +1542,7 @@ const BOUND = 'tenant_id = public.bound_tenant()';
 
 const POLICY_ROLE_NAMES: Record<PolicyEntry['role'], string> = {
   tenantRole: TENANT_ROLE,
+  ownerRole: OWNER_ROLE,
   prospectRole: PROSPECT_ROLE,
   provisionerRole: PROVISIONER_ROLE,
   controllerRole: CONTROLLER_ROLE,
@@ -1853,6 +1888,26 @@ export const POLICIES: readonly PolicyEntry[] = [
     'portal.demo_end_request',
     'provisioner_read',
     DEMO_END,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  // The owner's login alone records a stop, and only for a demo that has a request;
+  // the stop worker reads and carries each one out. A row is never edited.
+  policy(
+    'portal.demo_stop_request',
+    'stop_insert',
+    DEMO_STOP,
+    'a',
+    'null',
+    '(EXISTS ( SELECT 1\n   FROM portal.demo_request\n  WHERE (demo_request.demo_id = demo_stop_request.demo_id)))',
+    'ownerRole'
+  ),
+  policy(
+    'portal.demo_stop_request',
+    'provisioner_read',
+    DEMO_STOP,
     'r',
     'true',
     'null',
@@ -2247,6 +2302,14 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'trigger move_approval_no_truncate CREATE TRIGGER move_approval_no_truncate BEFORE TRUNCATE ON portal.move_approval FOR EACH STATEMENT EXECUTE FUNCTION portal.move_approval_guard()',
         ],
       },
+      {
+        since: DEMO_STOP_APPROVAL,
+        replaces: 'trigger move_approval_no_truncate',
+        lines: [
+          'trigger move_approval_no_truncate CREATE TRIGGER move_approval_no_truncate BEFORE TRUNCATE ON portal.move_approval FOR EACH STATEMENT EXECUTE FUNCTION portal.move_approval_guard()',
+          'trigger move_approval_stop_guard CREATE TRIGGER move_approval_stop_guard BEFORE INSERT ON portal.move_approval FOR EACH ROW EXECUTE FUNCTION portal.move_approval_stop_guard()',
+        ],
+      },
     ],
   },
   'portal.controller_fact': {
@@ -2445,6 +2508,23 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'index portal.document_acceptance_tenant_id_kind_version_pk CREATE UNIQUE INDEX ' +
         'document_acceptance_tenant_id_kind_version_pk ON portal.document_acceptance ' +
         'USING btree (tenant_id, kind, version)',
+    ],
+    // The name and the address the sign-in gave, added by the identity migration. The check
+    // text is as PostgreSQL 14 prints it; the run step in the run file compares it with a server.
+    added: [
+      {
+        since: DOCUMENT_ACCEPTANCE_IDENTITY,
+        lines: [
+          `column accepted_name text notnull=false ${PLAIN}`,
+          `column accepted_address text notnull=false ${PLAIN}`,
+          'constraint document_acceptance_accepted_address_shape CHECK (((accepted_address IS NULL) OR ' +
+            '(((char_length(accepted_address) >= 1) AND (char_length(accepted_address) <= 200)) AND ' +
+            "(accepted_address !~ '[[:cntrl:]]'::text))))",
+          'constraint document_acceptance_accepted_name_shape CHECK (((accepted_name IS NULL) OR ' +
+            '(((char_length(accepted_name) >= 1) AND (char_length(accepted_name) <= 200)) AND ' +
+            "(accepted_name !~ '[[:cntrl:]]'::text))))",
+        ],
+      },
     ],
   },
   'portal.moderation_setting': {
@@ -2759,6 +2839,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
         'portal.demo_end_request USING btree (demo_id)',
+    ],
+  },
+  'portal.demo_stop_request': {
+    since: DEMO_STOP,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default requested_at now()',
+      'constraint demo_stop_request_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id)',
+      'constraint demo_stop_request_pkey PRIMARY KEY (demo_id)',
+      'index portal.demo_stop_request_pkey CREATE UNIQUE INDEX demo_stop_request_pkey ON ' +
+        'portal.demo_stop_request USING btree (demo_id)',
     ],
   },
   'portal.erasure_owed': {

@@ -112,5 +112,11 @@ function defaultTransporterFactory(opts: DeliveryClientOptions): Transporter {
     port: opts.port,
     secure: opts.secure,
     auth: { user: opts.user, pass: opts.pass },
+    // Nothing is handed over before the greeting, so giving up early here
+    // cannot send a message twice. socketTimeout is deliberately left unset:
+    // it covers the wait for our mail server's answer after a message is
+    // handed over (RFC 5321 section 4.5.3.2.6).
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
   });
 }

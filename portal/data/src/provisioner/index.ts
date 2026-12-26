@@ -50,6 +50,7 @@ import {
 } from '../demoLifecycle.js';
 import {
   claimedDemoIdsOldestFirst,
+  waitingDemoIdsOldestFirst,
   countDemosIn,
   countFailedHoldingSlot,
   dueSlotHolder,
@@ -57,6 +58,8 @@ import {
   endRequestedDemoIds,
   eventsOf,
   expiredTermRows,
+  stopRequestExists,
+  stopRequestedDemoIds,
   heldSlotBindings,
   hostnameOf,
   latestEvent,
@@ -66,7 +69,14 @@ import {
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
 import { isReservedTestAddress } from '../reservedTestAddress.js';
-import { demoExtensionRequest, demoRequest, demoSlotBinding, demoStateEvent } from '../schema.js';
+import {
+  demoExtensionRequest,
+  demoRequest,
+  demoSlotBinding,
+  demoStateEvent,
+  moveApproval,
+} from '../schema.js';
+import { RUNNING_STATES } from '../demoStates.js';
 
 export * from '../demoLifecycle.js';
 export { isReservedTestAddress } from '../reservedTestAddress.js';
@@ -86,6 +96,14 @@ const ADMISSION_LOCK_KEY = 4_172_906_385;
  * admission lock.
  */
 const REAPER_SWEEP_LOCK_KEY = 4_172_906_386;
+
+/**
+ * The advisory lock one stop pass holds for its whole run. Its own key, not the
+ * reaper's: a stop must take effect within minutes, so it cannot wait behind a
+ * lifecycle pass that is building a trial (which holds the reaper's lock for up to
+ * five minutes). Distinct from the admission lock and from the reaper's.
+ */
+const STOP_SWEEP_LOCK_KEY = 4_172_906_387;
 
 /** The two columns of a term: what is written to them, as SQL the database evaluates. */
 interface Term {
@@ -251,18 +269,31 @@ export class ProvisionerDb {
    * a connection whose release fails is discarded, which drops the lock.
    */
   async exclusive<T>(work: () => Promise<T>): Promise<T | undefined> {
+    return this.guarded(REAPER_SWEEP_LOCK_KEY, work);
+  }
+
+  /**
+   * Runs `work` only if no other stop pass holds the stop lock, and holds that
+   * lock until `work` settles. The same guard as `exclusive`, on its own key, so
+   * a stop never waits for a build and a build never waits for a stop pass.
+   */
+  async exclusiveStop<T>(work: () => Promise<T>): Promise<T | undefined> {
+    return this.guarded(STOP_SWEEP_LOCK_KEY, work);
+  }
+
+  private async guarded<T>(key: number, work: () => Promise<T>): Promise<T | undefined> {
     const client = await this.pool.connect();
     let healthy = true;
     try {
       const { rows } = await client.query<{ got: boolean }>(
         'select pg_try_advisory_lock($1) as got',
-        [REAPER_SWEEP_LOCK_KEY]
+        [key]
       );
       if (rows[0]?.got !== true) return undefined;
       try {
         return await work();
       } finally {
-        await client.query('select pg_advisory_unlock($1)', [REAPER_SWEEP_LOCK_KEY]).catch(() => {
+        await client.query('select pg_advisory_unlock($1)', [key]).catch(() => {
           healthy = false;
         });
       }
@@ -399,6 +430,58 @@ export class ProvisionerDb {
     });
   }
 
+  /** The demos the owner has put on record to stop and that are not yet KILLED, oldest stop first. */
+  stopRequested(): Promise<string[]> {
+    return this.run((tx) => stopRequestedDemoIds(tx));
+  }
+
+  /**
+   * The stop worker's atomic recheck, in one transaction with the demo's row
+   * locked. True only while the demo is on the stop table, its latest state is
+   * LIVE or EXTENDED and its binding still names `slot`. Otherwise false, and
+   * nothing is written. The worker resets a slot only after this answers true.
+   */
+  claimStop(demoId: string, slot: string): Promise<boolean> {
+    return this.run(async (tx) => {
+      // The advisory lock the move-approval trigger takes too, before any check of approvals.
+      await lockDemoApprovals(tx, demoId);
+      if (!(await lockDemo(tx, demoId))) return false;
+      // A demo the customer has approved a move for is never reset here, stop or no stop.
+      if (await moveApprovalExists(tx, demoId)) return false;
+      if (!(await stopRequestExists(tx, demoId))) return false;
+      const latest = await latestEvent(tx, demoId);
+      if (latest === undefined || !RUNNING_STATES.includes(latest.toState)) return false;
+      const [bound] = await tx
+        .select({ slot: demoSlotBinding.slot })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.demoId, demoId));
+      return bound !== undefined && String(bound.slot) === slot;
+    });
+  }
+
+  /**
+   * Moves a slot-holding demo to KILLED, in the same transaction that checks it
+   * holds a slot. Refuses any other state.
+   *
+   * @throws UnknownDemoError
+   * @throws ConcurrentTransitionError
+   */
+  async markKilled(demoId: string): Promise<DemoEventView> {
+    return this.run(async (tx) => {
+      await lockDemoApprovals(tx, demoId);
+      if (!(await lockDemo(tx, demoId))) throw new UnknownDemoError(demoId);
+      if (await moveApprovalExists(tx, demoId)) {
+        throw new Error(`demo ${demoId} has a move approval, not killed`);
+      }
+      const latest = await this.latestOrThrow(tx, demoId);
+      if (!SLOT_HOLDING_STATES.includes(latest.toState)) {
+        throw new Error(`demo ${demoId} does not hold a slot (${latest.toState}), not killed`);
+      }
+      assertTransitionAllowed({ state: latest.toState, origin: latest.fromState }, 'KILLED');
+      return this.append(tx, latest, 'KILLED', carried(tx, latest), 0);
+    });
+  }
+
   /** The prospect's extension request for the demo; undefined when there is none. */
   extensionRequest(demoId: string): Promise<DemoExtensionView | undefined> {
     return this.run(async (tx) => {
@@ -493,6 +576,17 @@ export class ProvisionerDb {
     });
   }
 
+  /** Every demo whose binding names this slot. Read only. */
+  demosBoundToSlot(slot: number): Promise<string[]> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({ demoId: demoSlotBinding.demoId })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.slot, slot));
+      return rows.map((row) => row.demoId);
+    });
+  }
+
   /**
    * The slots a demo still holds, ascending: the binding of a demo in a
    * slot-holding state, or of a FAILED demo whose hostname is not retired (the
@@ -509,6 +603,35 @@ export class ProvisionerDb {
    */
   claimedDemoIds(): Promise<string[]> {
     return this.run((tx) => claimedDemoIdsOldestFirst(tx));
+  }
+
+  /**
+   * Gives each free place to the longest-waiting request: moves the oldest
+   * WAITING demos to CLAIMED, one per free place, under the same advisory
+   * lock `admit` takes, so a place is never given twice and nobody waiting is
+   * passed by a request made later. A place is free when fewer than `places`
+   * (never more than `SLOT_COUNT`) demos hold one, counting a FAILED demo
+   * whose hostname is not yet retired. Returns the ids moved, oldest first.
+   * The term is not issued here: it starts when the demo enters PROVISIONING.
+   *
+   * @throws ConcurrentTransitionError
+   */
+  async promoteWaiting(places: number = SLOT_COUNT): Promise<string[]> {
+    return this.run(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
+      const holding =
+        (await countDemosIn(tx, SLOT_HOLDING_STATES)) + (await countFailedHoldingSlot(tx));
+      const free = Math.min(places, SLOT_COUNT) - holding;
+      if (free <= 0) return [];
+      const promoted: string[] = [];
+      for (const demoId of (await waitingDemoIdsOldestFirst(tx)).slice(0, free)) {
+        const latest = await this.latestOrThrow(tx, demoId);
+        assertTransitionAllowed({ state: latest.toState, origin: latest.fromState }, 'CLAIMED');
+        await this.append(tx, latest, 'CLAIMED', carried(tx, latest), 0);
+        promoted.push(demoId);
+      }
+      return promoted;
+    });
   }
 
   /**
@@ -605,6 +728,33 @@ export class ProvisionerDb {
 }
 
 /**
+ * Locks the demo's request row until the end of the caller's transaction, so a
+ * concurrent write that takes the same lock waits. False when there is no such demo.
+ */
+async function lockDemo(tx: Tx, demoId: string): Promise<boolean> {
+  const [locked] = await tx
+    .select({ demoId: demoRequest.demoId })
+    .from(demoRequest)
+    .where(eq(demoRequest.demoId, demoId))
+    .for('update');
+  return locked !== undefined;
+}
+
+/** Takes the advisory lock shared with the move-approval trigger, so a claim and an approval of one demo run one after the other. */
+async function lockDemoApprovals(tx: Tx, demoId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${demoId}::uuid::text, 0))`);
+}
+
+/** Whether the demo has any move approval, live or ended. The provisioner may read its demo_id. */
+async function moveApprovalExists(tx: Tx, demoId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ demoId: moveApproval.demoId })
+    .from(moveApproval)
+    .where(eq(moveApproval.demoId, demoId));
+  return row !== undefined;
+}
+
+/**
  * The demos whose latest row is PROVISIONING and was recorded more than
  * `staleAfterSeconds` ago by the database's clock; all of them, or only
  * `demoId` when given. Read inside the caller's transaction.
@@ -658,3 +808,5 @@ function carried(tx: Tx, latest: DemoEventView): Term {
     endsAt: previous(demoStateEvent.leaseEndsAt),
   };
 }
+
+export { ControllerFactStore, type ControllerFact } from '../controllerFactStore.js';

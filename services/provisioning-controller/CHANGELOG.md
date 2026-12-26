@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.0
+
+### Minor
+
+- The controller can now run the departure (removal) programs on the app host and the database host, using the `departEntry` and `sshEntry` config keys.
+
+### Patch
+
+- The controller refuses to start from, or keep using, an owner credential or tenant key file that another user can read; the files the control-plane role writes (root:1000 0440) are still accepted.
+
+## v0.4.0
+
+### Minor
+
+- The rollout textfile gains ghost_platform_rollout_stopped_first_timestamp_seconds: the time a stop was first seen, kept across restarts while the same stop lasts, so monitoring can page once.
+
 ## v0.3.0
 
 ### Minor

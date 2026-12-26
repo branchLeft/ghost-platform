@@ -89,6 +89,16 @@ export function memoryWorkerStore(
     maxActive: 0,
     swept: [],
     sweepAsked: [],
+    async promoteWaiting(places) {
+      calls.push('promote');
+      const free = places - store.preBound.length - bindings.size;
+      const moved = [...states]
+        .filter(([, state]) => state === 'WAITING')
+        .map(([id]) => id)
+        .slice(0, Math.max(0, free));
+      for (const id of moved) states.set(id, 'CLAIMED');
+      return moved;
+    },
     async claimedDemoIds() {
       calls.push('claimed');
       if (store.failOn === 'claimed') throw new Error('claimed read failed');

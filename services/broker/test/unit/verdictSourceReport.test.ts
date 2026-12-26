@@ -5,6 +5,8 @@ import {
   slotNamesProductionVerdictSource,
 } from '../../src/verdictSourceReport.js';
 import { makeTempDir } from '../../src/atomicFile.js';
+import { slotDir } from '../../src/slotPorts.js';
+import { join } from 'node:path';
 import { demoDescriptor, TEST_ZONES } from '../helpers/fixtures.js';
 import { startTestBroker, type TestBroker } from '../helpers/testBroker.js';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
@@ -98,6 +100,43 @@ describe('slotNamesProductionVerdictSource', () => {
   it('is false for a slot that was never rendered', async () => {
     const base = await makeTempDir('verdict-source-');
     expect(await slotNamesProductionVerdictSource(base, '0' as SlotName)).toBe(false);
+  });
+
+  it('is false for an unclaimed slot with no probe', async () => {
+    const base = await makeTempDir('verdict-source-');
+    expect(await slotNamesProductionVerdictSource(base, '0' as SlotName)).toBe(false);
+  });
+
+  it('answers an unclaimed slot from what a claim would render', async () => {
+    const base = await makeTempDir('verdict-source-');
+    const probe = async () => renderWith('production');
+    expect(await slotNamesProductionVerdictSource(base, '0' as SlotName, probe)).toBe(true);
+  });
+
+  it('is false for an unclaimed slot whose probe renders no verdict source', async () => {
+    const base = await makeTempDir('verdict-source-');
+    const probe = async () => realRender();
+    expect(await slotNamesProductionVerdictSource(base, '0' as SlotName, probe)).toBe(false);
+  });
+
+  it('is false for an unclaimed slot whose probe throws or renders no compose file', async () => {
+    const base = await makeTempDir('verdict-source-');
+    const throwing = async () => {
+      throw new Error('render refused');
+    };
+    expect(await slotNamesProductionVerdictSource(base, '0' as SlotName, throwing)).toBe(false);
+    const noCompose = async () => [];
+    expect(await slotNamesProductionVerdictSource(base, '0' as SlotName, noCompose)).toBe(false);
+  });
+
+  it('reads a rendered compose.yml and never asks the probe', async () => {
+    const base = await makeTempDir('verdict-source-');
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const dir = slotDir(base, '0' as SlotName);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'compose.yml'), composeOf(realRender()), 'utf8');
+    const probe = async () => renderWith('production');
+    expect(await slotNamesProductionVerdictSource(base, '0' as SlotName, probe)).toBe(false);
   });
 });
 

@@ -12,11 +12,18 @@ export interface DocumentShown {
   readonly effectiveAt: Date;
 }
 
+/**
+ * One acceptance as the page shows it: what was accepted, when, who accepted it (the
+ * subject id, as before), and the name and confirmed address the sign-in gave. A null name or
+ * address is an older row, or a sign-in that gave none; the page says so in placeholder words.
+ */
 export interface AcceptanceShown {
   readonly kind: string;
   readonly version: number;
   readonly acceptedBy: string;
   readonly acceptedAt: Date;
+  readonly acceptedName: string | null;
+  readonly acceptedAddress: string | null;
 }
 
 /** A sub-processor list version announced and not yet in force. */
@@ -60,6 +67,10 @@ export function renderDocument(document: DocumentShown, pending: boolean): strin
   );
 }
 
+/** A value the sign-in gave, escaped; or the placeholder words when none was held. */
+const acceptedField = (value: string | null, placeholder: string): string =>
+  value === null ? placeholder : escapeHtml(value);
+
 const names = (entries: readonly { readonly name: string }[]): string =>
   entries.length === 0
     ? '<p>NONE</p>'
@@ -102,7 +113,10 @@ export function renderDocuments(
           .map(
             (a) =>
               `<li>${escapeHtml(a.kind.toUpperCase())} VERSION ${a.version} ACCEPTED_BY ` +
-              `${escapeHtml(a.acceptedBy)} ON <time datetime="${a.acceptedAt.toISOString()}">${day(a.acceptedAt)}</time></li>`
+              `${escapeHtml(a.acceptedBy)} ON <time datetime="${a.acceptedAt.toISOString()}">${day(a.acceptedAt)}</time>` +
+              `<dl><dt>ACCEPTED_BY_NAME_LABEL</dt><dd>${acceptedField(a.acceptedName, 'ACCEPTED_BY_NAME_NOT_RECORDED')}</dd>` +
+              `<dt>ACCEPTED_BY_ADDRESS_LABEL</dt><dd>${acceptedField(a.acceptedAddress, 'ACCEPTED_BY_ADDRESS_NOT_RECORDED')}</dd></dl>` +
+              `</li>`
           )
           .join('')}</ul>`;
   const coming =

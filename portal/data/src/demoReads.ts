@@ -9,6 +9,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  not,
   or,
   sql,
 } from 'drizzle-orm';
@@ -27,6 +28,7 @@ import {
   demoRequest,
   demoSlotBinding,
   demoStateEvent,
+  demoStopRequest,
   hostnameRegister,
   hostnameRetirement,
 } from './schema.js';
@@ -233,6 +235,37 @@ export async function endRequestedDemoIds(tx: Tx): Promise<string[]> {
   return rows.map((row) => row.demoId);
 }
 
+/**
+ * The demos the owner has put on record to stop whose latest row is not KILLED,
+ * oldest stop first. Read in the caller's transaction.
+ */
+export async function stopRequestedDemoIds(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const rows = await tx
+    .select({ demoId: latest.demoId })
+    .from(latest)
+    .innerJoin(demoStopRequest, eq(demoStopRequest.demoId, latest.demoId))
+    .where(not(eq(latest.toState, 'KILLED')))
+    .orderBy(asc(demoStopRequest.requestedAt), asc(latest.demoId));
+  return rows.map((row) => row.demoId);
+}
+
+/** Whether the owner has put this demo on record to stop. */
+export async function stopRequestExists(tx: Tx, demoId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ demoId: demoStopRequest.demoId })
+    .from(demoStopRequest)
+    .where(eq(demoStopRequest.demoId, demoId));
+  return row !== undefined;
+}
+
 /** Whether the prospect has asked to end this demo. */
 export async function endRequestExists(tx: Tx, demoId: string): Promise<boolean> {
   const [row] = await tx
@@ -262,6 +295,33 @@ export async function claimedDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
     .from(latest)
     .where(eq(latest.toState, 'CLAIMED'))
     .orderBy(asc(latest.recordedAt), asc(latest.demoId));
+  return rows.map((row) => row.demoId);
+}
+
+/**
+ * The demos on the waiting list, longest-waiting first: the order their
+ * `WAITING` event was recorded. Read only, inside the caller's transaction.
+ */
+export async function waitingDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const waiting = tx
+    .select({ demoId: demoStateEvent.demoId, recordedAt: demoStateEvent.recordedAt })
+    .from(demoStateEvent)
+    .where(eq(demoStateEvent.toState, 'WAITING'))
+    .as('entered');
+  const rows = await tx
+    .select({ demoId: latest.demoId })
+    .from(latest)
+    .innerJoin(waiting, eq(waiting.demoId, latest.demoId))
+    .where(eq(latest.toState, 'WAITING'))
+    .orderBy(asc(waiting.recordedAt), asc(latest.demoId));
   return rows.map((row) => row.demoId);
 }
 

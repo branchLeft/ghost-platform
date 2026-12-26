@@ -3,6 +3,7 @@ import {
   LIFECYCLE_VARIABLES as V,
   LifecycleConfigError,
   loadLifecycleConfig,
+  loadStopConfig,
 } from '../src/lifecycle/config.js';
 
 const DATABASE_FILE = '/run/lifecycle/database-url';
@@ -237,5 +238,76 @@ describe('anything missing or malformed is refused, naming the variable and no v
       expect(shown).not.toContain(marker);
     }
     expect(error.message).toContain(V.brokerUrl);
+  });
+});
+
+/** The three settings the stop pass reads, and nothing else. */
+const STOP_VALID: Record<string, string> = {
+  [V.databaseUrlFile]: DATABASE_FILE,
+  [V.brokerUrl]: 'http://127.0.0.1:18080',
+  [V.brokerKeyFile]: '/run/lifecycle/broker-signing-key',
+};
+
+function stopFailure(
+  env: Record<string, string | undefined>,
+  source = files()
+): LifecycleConfigError {
+  try {
+    loadStopConfig(env, source.read);
+  } catch (error) {
+    expect(error).toBeInstanceOf(LifecycleConfigError);
+    return error as LifecycleConfigError;
+  }
+  throw new Error('expected the stop configuration to be refused');
+}
+
+describe('the stop pass configuration', () => {
+  it('gives the database URL from its file, the broker URL and the key path, and nothing else', () => {
+    expect(loadStopConfig(STOP_VALID, files().read)).toEqual({
+      databaseUrl: DATABASE_URL,
+      brokerUrl: 'http://127.0.0.1:18080',
+      brokerKeyFile: '/run/lifecycle/broker-signing-key',
+    });
+  });
+
+  it('needs no mail, owner or estate setting: a stop is not held by a missing mail password file', () => {
+    const noMail = files({ [PASSWORD_FILE]: '' });
+    expect(() => loadStopConfig(STOP_VALID, noMail.read)).not.toThrow();
+    expect(noMail.reads).toEqual([DATABASE_FILE]);
+  });
+
+  it.each([V.databaseUrlFile, V.brokerUrl, V.brokerKeyFile])(
+    'refuses a missing %s, naming it',
+    (name) => {
+      const env: Record<string, string> = { ...STOP_VALID };
+      delete env[name];
+      expect(stopFailure(env).variables).toEqual([name]);
+    }
+  );
+
+  it.each([
+    [V.databaseUrlFile, 'relative/path'],
+    [V.brokerUrl, 'ftp://broker.example.org'],
+    [V.brokerUrl, 'http://user:pass@127.0.0.1:18080'],
+    [V.brokerKeyFile, 'key'],
+  ])('refuses %s = %j, naming it', (name, value) => {
+    expect(stopFailure({ ...STOP_VALID, [name]: value }).variables).toEqual([name]);
+  });
+
+  it('refuses a database file holding no database URL, naming the file variable', () => {
+    expect(
+      stopFailure(STOP_VALID, files({ [DATABASE_FILE]: 'mysql://db/portal' })).variables
+    ).toEqual([V.databaseUrlFile]);
+  });
+
+  it('names every bad variable at once, and carries no value', () => {
+    const error = stopFailure({
+      [V.brokerUrl]: 'http://user:URL_SECRET_MARKER@127.0.0.1',
+    });
+    expect(error.variables).toEqual([V.databaseUrlFile, V.brokerUrl, V.brokerKeyFile]);
+    const shown = `${error.message} ${JSON.stringify(error)} ${error.stack ?? ''}`;
+    expect(shown).not.toContain('URL_SECRET_MARKER');
+    expect(shown).not.toContain(DATABASE_URL);
+    expect(shown).not.toContain(DATABASE_FILE);
   });
 });

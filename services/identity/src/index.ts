@@ -3,6 +3,7 @@
  * here is `createTokenVerifier`, which checks it. */
 export { createTokenVerifier } from './verifier.js';
 export { withConfirmedAddress } from './confirmedAddress.js';
+export { withOptionalIdentity, type OptionalIdentityOptions } from './optionalIdentity.js';
 export type {
   Jwk,
   OrganisationAdmission,
