@@ -49,6 +49,7 @@ const SITE_URL = 'https://tenant.example.test';
 const DEMO = 'https://demo.example.test/';
 const RUNNER = '/opt/branchleft/export-bundler/site-import.cjs';
 const OWNER_EMAIL = 'owner-site-import@example.test';
+const READER = 'reader-one@example.test';
 const PASSWORD = `Pw-${crypto.randomBytes(12).toString('hex')}`;
 const MARKER = '/var/lib/ghost/content/data/site-import.marker';
 
@@ -146,11 +147,47 @@ function bundle(badMember = false): Buffer {
     post('About Us', '<p>page</p>', 'page'),
   ];
   const postTags = [{ post_id: posts[0]!.id, tag_id: tag.id }];
+  // The demo's own staff: its Owner, three extra staff and the support identity. None may arrive.
+  const demoOwner = id();
+  const staff = [id(), id(), id()];
+  const support = id();
+  const users = [
+    { id: demoOwner, email: 'demo-owner@example.test', slug: 'demo-owner' },
+    ...staff.map((u, i) => ({
+      id: u,
+      email: `staff-${String(i)}@example.test`,
+      slug: `staff-${String(i)}`,
+    })),
+    { id: support, email: 'support-identity@example.test', slug: 'support-identity' },
+  ];
+  // One real role, Administrator, held by every demo staff login.
+  const adminRole = {
+    id: id(),
+    name: 'Administrator',
+    description: 'Administrators',
+    created_at: at,
+    updated_at: at,
+  };
+  const rolesUsers = users.map((u) => ({ id: id(), user_id: u.id, role_id: adminRole.id }));
+  for (const p of posts) (p as Record<string, unknown>).created_by = demoOwner;
+  // The first post and the page have a demo author; the second post has no author row in the export.
+  const postsAuthors = [
+    { id: id(), post_id: posts[0]!.id, author_id: staff[0], sort_order: 0 },
+    { id: id(), post_id: posts[2]!.id, author_id: staff[1], sort_order: 0 },
+  ];
   const content = {
     db: [
       {
         meta: { exported_on: 1, version: '6.0.0' },
-        data: { posts, tags: [tag], posts_tags: postTags },
+        data: {
+          posts,
+          tags: [tag],
+          posts_tags: postTags,
+          users,
+          roles: [adminRole],
+          roles_users: rolesUsers,
+          posts_authors: postsAuthors,
+        },
       },
     ],
   };
@@ -232,11 +269,13 @@ function ghostQuery(site: Site, expression: string): string {
 }
 
 /** The runner, run in the site's container. Returns exit status and both streams. */
-function runRunner(site: Site, bundlePath: string, extra: string[] = []) {
+function runRunner(site: Site, bundlePath: string, extra: string[] = [], readerStays = false) {
   return spawnSync(
     'docker',
     [
       'exec',
+      '-e',
+      `BRANCHLEFT_READER_STAYS=${readerStays ? 'true' : 'false'}`,
       site.container.name,
       'node',
       RUNNER,
@@ -251,6 +290,10 @@ function runRunner(site: Site, bundlePath: string, extra: string[] = []) {
       '--marker',
       MARKER,
       ...extra,
+      '--reader',
+      READER,
+      '--provisioned-staff',
+      OWNER_EMAIL,
     ],
     { encoding: 'utf8', timeout: 900_000 }
   );
@@ -490,8 +533,11 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
     const report = JSON.parse(first.stdout) as {
       counts: Record<string, number>;
       uploads: Record<string, string>;
+      members: { leftOut: number };
     };
-    assert.deepEqual(report.counts, { posts: 2, pages: 2, members: 2 });
+    // The reader is left out on purpose: the member count is the bundle's two, less one, and it is counted.
+    assert.deepEqual(report.counts, { posts: 2, pages: 2, members: 1 });
+    assert.equal(report.members.leftOut, 1);
     assert.ok(report.uploads['images/2026/11/hero.png']?.startsWith(`${SITE_URL}/content/images/`));
 
     assert.equal(
@@ -503,7 +549,39 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
     );
     assert.equal(
       ghostQuery(site, "k('members').count({ n: '*' }).then((r) => Number(r[0].n))"),
-      '2'
+      '1'
+    );
+    assert.equal(
+      ghostQuery(
+        site,
+        `k('members').where({ email: '${READER}' }).count({ n: '*' }).then((r) => Number(r[0].n))`
+      ),
+      '0'
+    );
+    // Only the provisioned staff: the demo's Owner, its extra staff and its support identity are absent.
+    assert.equal(
+      ghostQuery(
+        site,
+        "k('users').whereNot({ slug: 'ghost-internal' }).select('email').then((r) => r.map((x) => x.email).join(','))"
+      ),
+      OWNER_EMAIL
+    );
+    // Every post keeps an author, and every author is the tenant's owner.
+    assert.equal(
+      ghostQuery(
+        site,
+        "k('posts as p').leftJoin('posts_authors as pa', 'pa.post_id', 'p.id').whereNull('pa.id').count({ n: '*' }).then((r) => Number(r[0].n))"
+      ),
+      '0',
+      'every post has an author'
+    );
+    assert.equal(
+      ghostQuery(
+        site,
+        `k('posts_authors as pa').join('users as u', 'u.id', 'pa.author_id').whereNot({ 'u.email': '${OWNER_EMAIL}' }).count({ n: '*' }).then((r) => Number(r[0].n))`
+      ),
+      '0',
+      'every author is the owner'
     );
     assert.equal(
       ghostQuery(
@@ -542,6 +620,19 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
       '2',
       'the second run wrote nothing'
     );
+  });
+
+  it('keeps the reader as a member when the recorded approval says it stays', async () => {
+    const site = await startSite('stays');
+    const tar = bundleInSite(site, 'bundle-stays.tar');
+    const run = runRunner(site, tar, [], true);
+    assert.equal(run.status, 0, `runner failed: ${run.stderr}`);
+    const report = JSON.parse(run.stdout) as {
+      counts: Record<string, number>;
+      members: { leftOut: number };
+    };
+    assert.deepEqual(report.counts, { posts: 2, pages: 2, members: 2 });
+    assert.equal(report.members.leftOut, 0);
   });
 
   it('a run that fails between content and members leaves the posts once, and a retry is refused', async () => {
@@ -721,6 +812,8 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
       const child = spawn('docker', [
         'exec',
         '-i',
+        '-e',
+        'BRANCHLEFT_READER_STAYS=false',
         site.container.name,
         'node',
         RUNNER,
@@ -734,6 +827,10 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
         '/dev/stdin',
         '--marker',
         MARKER,
+        '--reader',
+        READER,
+        '--provisioned-staff',
+        OWNER_EMAIL,
       ]);
       child.stderr.resume();
       child.stdout.resume();
@@ -1132,6 +1229,8 @@ function runRunnerAsync(
   return new Promise((resolve) => {
     const child = spawn('docker', [
       'exec',
+      '-e',
+      'BRANCHLEFT_READER_STAYS=false',
       site.container.name,
       'node',
       RUNNER,
@@ -1145,6 +1244,10 @@ function runRunnerAsync(
       bundlePath,
       '--marker',
       MARKER,
+      '--reader',
+      READER,
+      '--provisioned-staff',
+      OWNER_EMAIL,
     ]);
     let stdout = '';
     let stderr = '';

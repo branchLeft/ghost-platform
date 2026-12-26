@@ -277,3 +277,33 @@ describe('rewriteExport', () => {
     });
   });
 });
+
+describe('rewriteExport: every post keeps an author', () => {
+  it('gives a post with no author row the owner as its author', () => {
+    const demo = {
+      db: [
+        {
+          data: {
+            posts: [
+              { id: 'with', created_by: 'x' },
+              { id: 'without', created_by: 'x' },
+            ],
+            posts_authors: [{ id: 'a1', post_id: 'with', author_id: 'x', sort_order: 0 }],
+          },
+        },
+      ],
+    };
+    const { export: out } = rewriteExport(demo, {
+      uploads: new Map(),
+      demoAddress: DEMO,
+      ownerId: 'owner-1',
+    });
+    const links = (
+      out as { db: { data: { posts_authors: { post_id: string; author_id: string }[] } }[] }
+    ).db[0]!.data.posts_authors;
+    expect(links.map((l) => [l.post_id, l.author_id])).toEqual([
+      ['with', 'owner-1'],
+      ['without', 'owner-1'],
+    ]);
+  });
+});

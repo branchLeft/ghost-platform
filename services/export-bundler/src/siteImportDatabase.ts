@@ -134,6 +134,11 @@ export function databaseOf(
       const state = await this.siteState();
       return { posts: state.posts, pages: state.pages, members: state.members };
     },
+    async staffEmails(): Promise<string[]> {
+      // Ghost's own system account is not staff; every other user row is.
+      const rows = await table('users').whereNotIn('slug', ['ghost-internal']).select('email');
+      return rows.map((row) => String(row.email));
+    },
     async readBack(): Promise<string> {
       return JSON.stringify({
         db: [

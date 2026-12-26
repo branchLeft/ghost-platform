@@ -13,7 +13,14 @@ export const MODES = {
 export type Mode = 'import' | (typeof MODES)[keyof typeof MODES];
 
 export const USAGE =
-  'usage: [--reset --promotion ID | --site-state | --site-private] | --site-url --media-base --demo-address --bundle --marker [--promotion ID] [--settle-seconds]';
+  'usage: [--reset --promotion ID | --site-state | --site-private] | --site-url --media-base --demo-address --bundle --marker --reader ADDRESS --provisioned-staff LOGINS (env BRANCHLEFT_READER_STAYS=true|false) [--promotion ID] [--settle-seconds]';
+
+/** The owner's recorded ruling on the reader: `true` keeps it as a member, `false` leaves it out. */
+export function readerStays(): boolean {
+  const value = process.env.BRANCHLEFT_READER_STAYS ?? '';
+  if (value !== 'true' && value !== 'false') throw new Error('the reader ruling is not recorded');
+  return value === 'true';
+}
 
 export function modeOf(argv: readonly string[]): { mode: Mode; rest: readonly string[] } {
   const first = argv[0] as keyof typeof MODES | undefined;
