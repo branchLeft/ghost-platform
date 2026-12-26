@@ -128,7 +128,13 @@ jobs:
 
       - name: List the mirrored name and digest pairs
         id: list
-        run: printf 'subjects=%s\n' "$(jq -c '[.images[] | {name, digest}]' .github/image-mirror/images.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          # The mirror copies the Dockerfile's derived Ghost pins too (mirror-images.py --dockerfile),
+          # so each one is an attestation subject as well.
+          derived="$(python3 scripts/ghost_pins.py mirror-pins --dockerfile Dockerfile)"
+          subjects="$(jq -c --argjson derived "$derived" '([.images[] | {name, digest}] + $derived) | unique_by(.digest)' .github/image-mirror/images.json)"
+          printf 'subjects=%s\n' "$subjects" >> "$GITHUB_OUTPUT"
 
   attest:
     name: Attest ${{ matrix.subject.name }}

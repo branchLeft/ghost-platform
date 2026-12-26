@@ -4,6 +4,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { EXIT } from './cli.mjs';
 import { execFileSync } from 'node:child_process';
@@ -16,7 +17,11 @@ const dockerfile = read('Dockerfile');
 const mirror = JSON.parse(read('.github', 'image-mirror', 'images.json'));
 const GHOST_REF = /ghost:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}/g;
 
-const matrix = JSON.parse(read('rollback-proof', 'matrix.json')).cases;
+// The cases the proof plan runs: the data file with its pinned fields derived from the Dockerfile,
+// and the derived newest pair (from git history) left out, as the cases above name only the fixed ones.
+const matrix = JSON.parse(
+  execFileSync('python3', ['scripts/ghost_pins.py', 'matrix', '--dockerfile', 'Dockerfile', '--matrix', 'rollback-proof/matrix.json'], { cwd: ROOT, encoding: 'utf8' })
+).cases.filter((c) => !c.case.startsWith('derived-'));
 
 describe('the live matrix', () => {
   it('has the accepted case and the warned case, each with the exit code and outcome the CLI gives', () => {
@@ -30,14 +35,19 @@ describe('the live matrix', () => {
     );
   });
 
-  it('is the file ghost_pins derives from the Dockerfile, so no pin is kept by hand', () => {
-    // A new Ghost pin lands in the Dockerfile only; the matrix's pinned fields follow it.
-    // A hand edit that differs from the derivation fails here.
-    execFileSync(
-      'python3',
-      ['scripts/ghost_pins.py', 'sync-matrix', '--check', '--dockerfile', 'Dockerfile', '--matrix', 'rollback-proof/matrix.json'],
-      { cwd: ROOT, encoding: 'utf8' }
-    );
+  it('derives the pinned cases when the plan runs, so a stale file cannot fail the next pin', () => {
+    // The bump PR changes only the Dockerfile's FROM line, so the proof plan derives the pinned
+    // cases from the Dockerfile itself, from a copy of the file that still names the old pin.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'matrix-derive-'));
+    const stale = JSON.parse(read('rollback-proof', 'matrix.json'));
+    for (const c of stale.cases) if (c.case === 'accepted') c.old = c.new = `ghost:6.85.0-alpine@sha256:${'da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb'}`;
+    const file = path.join(dir, 'matrix.json');
+    fs.writeFileSync(file, JSON.stringify(stale));
+    const pinned = dockerfile.match(/^ARG GHOST_BASE=(ghost:\S+-alpine@sha256:[0-9a-f]{64})$/m)?.[1];
+    const planned = JSON.parse(
+      execFileSync('python3', ['scripts/ghost_pins.py', 'matrix', '--dockerfile', 'Dockerfile', '--matrix', file], { cwd: ROOT, encoding: 'utf8' })
+    ).cases;
+    assert.equal(planned.find((m) => m.case === 'accepted')?.old, pinned);
   });
 
   it('runs the 6.78 to 6.85 pair with the new side on the image the Dockerfile pins', () => {
@@ -95,6 +105,11 @@ describe('the live matrix', () => {
     for (const ref of planned.flatMap((m) => [m.old, m.new])) {
       assert.ok(mirrored.includes(ref.split('@')[1]), `${ref} is copied by the mirror`);
     }
+  });
+
+  it('checks out full history in the proof job, so the derived pair is read in CI', () => {
+    const proof = code.slice(code.indexOf('  proof:'), code.indexOf('  live:'));
+    assert.match(proof, /fetch-depth: 0/);
   });
 
   it('names no Ghost image outside the matrix', () => {
@@ -180,5 +195,12 @@ describe('what the workflow may do', () => {
       (code.match(/if: \$\{\{ github\.event_name != 'workflow_call' \}\}/g) ?? []).length,
       3
     );
+  });
+});
+
+describe('the mirror attestation subjects', () => {
+  it('include the derived Ghost pins the mirror copies, not only images.json', () => {
+    const mirror = read('.github', 'workflows', 'image-mirror.yml').replace(/^[ \t]*#.*$/gm, '');
+    assert.match(mirror, /ghost_pins\.py mirror-pins --dockerfile Dockerfile/);
   });
 });

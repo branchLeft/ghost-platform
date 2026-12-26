@@ -125,7 +125,9 @@ def derived_mirror_entries(pins: Sequence[Pin], images: list[dict]) -> list[dict
 
 
 def matrix_cases(matrix: Path, dockerfile: Path) -> dict:
-    cases = json.loads(matrix.read_text())["cases"]
+    # The pinned fields follow the Dockerfile at the time the plan runs, so a bump PR that changes
+    # only its FROM line needs no matrix edit.
+    cases = pinned_matrix(json.loads(matrix.read_text())["cases"], current_pin(dockerfile))
     pair = newest_pair(dockerfile)
     if pair is not None:
         prev, cur = pair
@@ -181,6 +183,7 @@ def main(argv: list[str]) -> int:
     m.add_argument("--matrix", type=Path, required=True)
     s = sub.add_parser("show")
     s.add_argument("--dockerfile", type=Path, required=True)
+    sub.add_parser("mirror-pins").add_argument("--dockerfile", type=Path, required=True)
     y = sub.add_parser("sync-matrix")
     y.add_argument("--dockerfile", type=Path, required=True)
     y.add_argument("--matrix", type=Path, required=True)
@@ -195,6 +198,8 @@ def main(argv: list[str]) -> int:
                     file=sys.stderr,
                 )
                 return 1
+        elif args.command == "mirror-pins":
+            print(json.dumps([{"name": "ghost", "digest": p.digest} for p in pairs_to_mirror(args.dockerfile)]))
         elif args.command == "matrix":
             print(json.dumps(matrix_cases(args.matrix, args.dockerfile)))
         else:
