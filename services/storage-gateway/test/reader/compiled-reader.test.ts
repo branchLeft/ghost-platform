@@ -327,7 +327,7 @@ describe.runIf(sharpResolves())('the reader over a real unix socket, with the re
 // adapter reads from it (the stored pixels, then its white and black drawings), not the first alone.
 describe.runIf(sharpResolves())('a transparent picture, through the real child', () => {
   let pool: FingerprintPool | undefined;
-  let transparent = Buffer.alloc(0);
+  let transparent: Buffer = Buffer.alloc(0);
   let expected: string[] = [];
 
   beforeAll(async () => {
