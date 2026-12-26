@@ -952,6 +952,55 @@ test('undo: a contracting drop-column only in down is not read; a constraint dro
 // Undo step, the other way round: a removal is skipped only when it sits in a positively
 // identified undo and nothing else reaches it. Anything in doubt counts.
 const DEL = "await knex('t').del();";
+// Undo removals (issue 6150): a delete or drop found only in `down` must not hold a release,
+// and the grammar must not refuse it. A removal in `up`, and any other unknown call, still refuse.
+const emptyVerdict = () => ({
+  irreversible: [],
+  destructive: [],
+  contracting: [],
+  constraint: [],
+  schemaChange: [],
+  unclassified: [],
+});
+const UNDO_IMPORT = "const { createNonTransactionalMigration } = require('../../utils');\n";
+const UNDO_TS_IMPORT = "import { createTransactionalMigration } from '../../utils';\nimport type { Knex } from 'knex';\n";
+test('undo removal 6150: a .del() only in a named down is fast-path, JS combinator', () => {
+  const src = `${UNDO_IMPORT}module.exports = createNonTransactionalMigration(
+  async function up(knex) { await knex('t').where('a', 1); },
+  async function down(knex) { await knex('t').del(); },
+);`;
+  assert.deepEqual(classifySource(src), emptyVerdict());
+});
+test('undo removal 6150: a typed .del() only in a named down is fast-path, TS combinator', () => {
+  const src = `${UNDO_TS_IMPORT}export default createTransactionalMigration(
+  async function up(knex: Knex) { await knex('t').where('id', 'x'); },
+  async function down(knex: Knex) { await knex('t').where('a', 1).del(); },
+);`;
+  assert.deepEqual(classifySource(src, 'ts'), emptyVerdict());
+});
+test('undo removal 6150: a schema drop only in down is fast-path, with its argument checked', () => {
+  const src = `${UNDO_TS_IMPORT}export default createTransactionalMigration(
+  async function up(knex: Knex) { await knex('t'); },
+  async function down(knex: Knex) { await knex.schema.dropTableIfExists('t'); },
+);`;
+  assert.deepEqual(classifySource(src, 'ts'), emptyVerdict());
+});
+test('undo removal 6150: the same .del() in up still holds, as data-delete and as unclassified', () => {
+  const src = `${UNDO_IMPORT}module.exports = createNonTransactionalMigration(
+  async function up(knex) { await knex('t').del(); },
+  async function down(knex) { await knex('t'); },
+);`;
+  const out = classifySource(src);
+  assert.deepEqual(out.contracting, ['data-delete']);
+  assert.deepEqual(out.unclassified, ['del']);
+});
+test('undo removal 6150: a non-removal unknown call in down still refuses', () => {
+  const src = `${UNDO_IMPORT}module.exports = createNonTransactionalMigration(
+  async function up(knex) { await knex('t'); },
+  async function down(knex) { await knex('t').update({ a: 1 }); },
+);`;
+  assert.deepEqual(classifySource(src).unclassified, ['update']);
+});
 test('doubt: a removal in an exported up (export const) counts', () => {
   const src = `export const up = async function up(knex) { ${DEL} };
 export const down = async function down(knex) { await knex('t'); };`;
