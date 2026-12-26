@@ -177,6 +177,12 @@ jobs:
             fi
             echo "refused by the wrapper (exit $status), no systemctl call made, as required"
 
+            # A start reads the slot files the broker writes, and owns the data
+            # volume the fake docker does not make.
+            install -d /opt/branchleft/demo-0 /var/lib/docker/volumes/ghost-demo-30001-data/_data
+            cp demo-host/provision/slot-files.golden/demo-0/compose.yml \
+              demo-host/provision/slot-files.golden/demo-0/image.env /opt/branchleft/demo-0/
+
             echo "--- real sudo + real wrapper: the same invocation correctly split into two real arguments ---"
             : > /var/log/fake-systemctl.log
             su broker -c "sudo -n /usr/local/sbin/branchleft-slot 0 a start"

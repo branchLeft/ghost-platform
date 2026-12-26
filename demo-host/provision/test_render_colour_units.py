@@ -92,11 +92,23 @@ class EffectiveUnitTests(unittest.TestCase):
     def test_starts_exactly_one_colours_service_from_the_slot_compose_file(self):
         for colour in ("a", "b"):
             eff = effective(rcu.render("3", colour))
-            self.assertEqual(eff[("Service", "WorkingDirectory")], ["/run/branchleft/slots/demo-3"])
+            self.assertEqual(eff[("Service", "WorkingDirectory")], ["-/run/branchleft/slots/demo-3"])
             self.assertEqual(
                 eff[("Service", "ExecStart")],
                 [f"/usr/bin/docker compose -f /run/branchleft/slots/demo-3/compose.yml up -d --wait ghost-{colour}"],
             )
+
+    def test_stopping_a_colour_needs_nothing_from_root_s_copy(self):
+        # A colour already running when this drop-in is first loaded has no
+        # copy: systemd must still run its stop commands. A start still does.
+        for text in rcu.render_all().values():
+            eff = effective(text)
+            for setting in (("Service", "WorkingDirectory"), ("Service", "EnvironmentFile")):
+                for value in eff[setting]:
+                    if "/run/branchleft/slots/" in value:
+                        self.assertTrue(value.startswith("-"), value)
+            asserted = eff[("Unit", "AssertPathExists")]
+            self.assertEqual([p.rsplit("/", 1)[1] for p in asserted[:2]], ["compose.yml", "image.env"])
 
     def test_no_unit_reads_anything_from_the_broker_written_directory(self):
         for slot in ("0", "3", "5"):
@@ -121,7 +133,7 @@ class EffectiveUnitTests(unittest.TestCase):
         self.assertEqual(
             eff[("Service", "EnvironmentFile")],
             [
-                "/run/branchleft/slots/demo-5/image.env",
+                "-/run/branchleft/slots/demo-5/image.env",
                 "/etc/branchleft/demo-sidecar.image.env",
                 "-/etc/branchleft/demo-5-a.env",
             ],

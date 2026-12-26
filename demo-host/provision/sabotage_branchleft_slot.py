@@ -68,7 +68,7 @@ SABOTAGES = [
      '    except subprocess.CalledProcessError:\n        if ops.unit_is_stopped',
      '    except Exception:\n        if ops.unit_is_stopped'),
     ('start no longer creates the slot volumes',
-     '                ops.ensure_slot_volumes(SLOT_DIR.format(slot=invocation.slot), invocation.slot)\n',
+     '                ops.ensure_slot_volumes(copy_dir, invocation.slot)\n',
      '                pass\n'),
     ('stop and read verbs create the slot volumes too',
      '            if invocation.verb == "start":\n',
@@ -363,6 +363,9 @@ SABOTAGES = [
      "        for colour in COLOURS:\n"
      "            unit = UNIT_TEMPLATE.format(slot=invocation.slot, colour=colour)\n"
      "            _stop_colour_for_reset(ops, unit)\n"
+     "        # Before anything is read or wiped: no container of this slot may be left\n"
+     "        # running, whatever the units reported.\n"
+     "        ops.stop_slot_ghosts(invocation.slot)\n"
      "\n"
      "        # The tenant's Ghost data lives in two Docker volumes outside the slot\n"
      "        # directory. The content volume's name is only on disk in that\n"
@@ -416,9 +419,24 @@ SABOTAGES = [
     ("a repeated YAML key in the compose file is believed",
      '                    raise RefusedSlotFile(f"refused: the slot\'s compose.yml repeats the key {key!r}")',
      "                    pass"),
-    ("the seed copies the broker's bytes unchecked at deploy",
-     "        compose_copy, image_copy = check_slot_files(slot, compose, image)",
-     '        compose_copy, image_copy = compose or "", image or ""'),
+    ("a reset does not look for a running container",
+     "        ops.stop_slot_ghosts(invocation.slot)\n",
+     "        pass\n"),
+    ("a container found running is not stopped",
+     '                ["docker", "stop", container],\n',
+     '                ["docker", "inspect", container],\n'),
+    ("a container still running after the stop is wiped under",
+     "        if self._running_slot_containers(slot):\n            raise",
+     "        if False:\n            raise"),
+    ("a failed container listing reads as nothing running (check=True dropped)",
+     '                check=True,\n                capture_output=True,\n                text=True,\n                timeout=_GHOST_LIST_TIMEOUT_SECONDS,\n',
+     '                capture_output=True,\n                text=True,\n                timeout=_GHOST_LIST_TIMEOUT_SECONDS,\n'),
+    ("a listing that is not container ids is trusted",
+     "            if not all(_CONTAINER_ID.fullmatch(each) for each in listed):\n",
+     "            if False:\n"),
+    ("only the demo-N project is looked at",
+     '    return (f"demo-{slot}", f"slot-{slot}")\n',
+     '    return (f"demo-{slot}",)\n'),
     ("the quarantine directory name is changed (the contract test goes red)",
      'QUARANTINE_DIR = "quarantine"\n',
      'QUARANTINE_DIR = "quarantines"\n'),

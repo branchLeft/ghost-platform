@@ -10,13 +10,14 @@ shape is the golden slot-0 pair in slot-files.golden/demo-0.
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import branchleft_slot as bs
-import render_colour_units as rcu
+import demo_sidecar
 
 GOLDEN_DIR = Path(__file__).resolve().parent / "slot-files.golden" / "demo-0"
 GOLDEN_COMPOSE = (GOLDEN_DIR / "compose.yml").read_text()
@@ -251,57 +252,118 @@ class RunCopyFilesystemTests(unittest.TestCase):
         self.assertEqual(Path(victim).read_text(), "keep")
 
 
-class _SeedOps:
-    """Broker files by (slot_dir, name); records what would be copied."""
+class _Docker:
+    """A `subprocess.run` double: `running` maps a container id to its Compose
+    project. `systemctl stop` reports success and stops nothing, which is a
+    colour whose unit stop commands never ran."""
 
-    def __init__(self, files: dict[tuple[str, str], str]) -> None:
-        self.files = files
-        self.copies: dict[str, tuple[str, str]] = {}
+    def __init__(self, running: dict[str, str], data_file: str) -> None:
+        self.running = running
+        self.data_file = data_file
+        self.stopped: list[str] = []
+        self.data_present_at_stop: list[bool] = []
+        self.ignores_stop = False
+        self.fails: str | None = None
+        self.listing: str | None = None
 
-    def read_slot_file(self, slot_dir: str, name: str) -> str | None:
-        return self.files.get((slot_dir, name))
+    def __call__(self, argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        verb = argv[1] if argv[0] == "docker" else argv[0]
+        if verb == self.fails:
+            if kwargs.get("check"):
+                raise subprocess.CalledProcessError(1, argv)
+            return subprocess.CompletedProcess(argv, 1, stdout="")
+        out = ""
+        if verb == "ps":
+            project = argv[-1].removeprefix("label=com.docker.compose.project=")
+            ids = [each for each, owner in self.running.items() if owner == project]
+            out = self.listing if self.listing is not None else "".join(f"{each}\n" for each in ids)
+        elif verb == "stop":
+            self.stopped.append(argv[2])
+            self.data_present_at_stop.append(os.path.exists(self.data_file))
+            if not self.ignores_stop:
+                del self.running[argv[2]]
+        return subprocess.CompletedProcess(argv, 0, stdout=out)
 
-    def write_run_copy(self, slot: str, compose_text: str, image_line: str) -> str:
-        self.copies[slot] = (compose_text, image_line)
-        return bs.run_dir(slot)
+
+GHOST_ID = "c" * 64
 
 
-def _slot_zero_files(compose: str = GOLDEN_COMPOSE) -> dict[tuple[str, str], str]:
-    slot_dir = bs.SLOT_DIR.format(slot="0")
-    return {(slot_dir, "compose.yml"): compose, (slot_dir, "image.env"): GOLDEN_IMAGE}
+class ResetStopsRunningContainersTests(unittest.TestCase):
+    """A reset never wipes under a running container, whatever the colour units
+    reported. No run copy exists in any of these: the colour was running before
+    root kept one."""
 
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = tmp.name
+        volumes = Path(root) / "volumes"
+        data = volumes / bs._data_volume_name("1") / "_data"
+        data.mkdir(parents=True)
+        self.data_file = data / "ghost.db"
+        self.data_file.write_text("tenant")
+        for name, value in (
+            ("LOCK_DIR", root),
+            ("SLOT_DIR", os.path.join(root, "demo-{slot}")),
+            ("ETC_DIR", root),
+            ("RUN_ROOT", os.path.join(root, "run")),
+            ("DOCKER_VOLUME_ROOT", volumes),
+            ("OCCUPANCY_DIR", os.path.join(root, "occupancy")),
+        ):
+            patch = mock.patch.object(bs, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
 
-class SeedRunCopiesTests(unittest.TestCase):
-    """The deploy seeds root's copies before the drop-ins change, so a colour
-    already running has the working directory its stop needs."""
+    def reset(self, docker: _Docker) -> None:
+        with mock.patch("branchleft_slot.subprocess.run", docker):
+            bs.perform(bs.ResetInvocation(slot="1"), bs.RealSlotOps())
 
-    def test_seeds_the_copy_of_a_slot_whose_files_pass_and_skips_empty_slots(self) -> None:
-        ops = _SeedOps(_slot_zero_files())
-        bs.seed_run_copies(ops)
-        self.assertEqual(list(ops.copies), ["0"])
-        self.assertIn("name: demo-0\n", ops.copies["0"][0])
+    def assertRefusedWithDataKept(self, docker: _Docker, error: type[Exception]) -> None:
+        with self.assertRaises(error):
+            self.reset(docker)
+        self.assertEqual(self.data_file.read_text(), "tenant")
 
-    def test_a_slot_whose_compose_refuses_stops_the_seed(self) -> None:
-        bad = GOLDEN_COMPOSE.replace("read_only: true", "read_only: false", 1)
-        ops = _SeedOps(_slot_zero_files(bad))
-        with self.assertRaises(bs.RefusedSlotFile):
-            bs.seed_run_copies(ops)
-        self.assertEqual(ops.copies, {})
+    def test_a_running_colour_is_stopped_before_its_data_is_wiped(self) -> None:
+        docker = _Docker({GHOST_ID: "demo-1"}, str(self.data_file))
+        self.reset(docker)
+        self.assertEqual(docker.stopped, [GHOST_ID])
+        self.assertEqual(docker.data_present_at_stop, [True])
+        self.assertFalse(self.data_file.exists())
 
-    def test_install_writes_no_drop_in_when_a_slot_refuses(self) -> None:
-        bad = GOLDEN_COMPOSE.replace("read_only: true", "read_only: false", 1)
-        with tempfile.TemporaryDirectory() as root:
-            with self.assertRaises(bs.RefusedSlotFile):
-                rcu.install(root, ops=_SeedOps(_slot_zero_files(bad)))
-            self.assertEqual(os.listdir(root), [])
+    def test_the_slot_project_name_is_looked_at_too(self) -> None:
+        docker = _Docker({GHOST_ID: "slot-1"}, str(self.data_file))
+        self.reset(docker)
+        self.assertEqual(docker.stopped, [GHOST_ID])
 
-    def test_install_seeds_then_writes_the_drop_ins(self) -> None:
-        ops = _SeedOps(_slot_zero_files())
-        with tempfile.TemporaryDirectory() as root, mock.patch.object(rcu, "_write") as write:
-            paths = rcu.install(root, ops=ops)
-        self.assertEqual(len(paths), 14)
-        self.assertEqual(write.call_count, 14)
-        self.assertIn("0", ops.copies)
+    def test_another_slots_container_is_left_alone(self) -> None:
+        docker = _Docker({GHOST_ID: "demo-2"}, str(self.data_file))
+        self.reset(docker)
+        self.assertEqual(docker.stopped, [])
+
+    def test_a_container_still_running_after_the_stop_refuses(self) -> None:
+        docker = _Docker({GHOST_ID: "demo-1"}, str(self.data_file))
+        docker.ignores_stop = True
+        self.assertRefusedWithDataKept(docker, bs.GhostStillRunning)
+
+    def test_a_failed_container_stop_refuses(self) -> None:
+        docker = _Docker({GHOST_ID: "demo-1"}, str(self.data_file))
+        docker.fails = "stop"
+        self.assertRefusedWithDataKept(docker, subprocess.CalledProcessError)
+
+    def test_a_failed_listing_is_not_read_as_nothing_running(self) -> None:
+        docker = _Docker({GHOST_ID: "demo-1"}, str(self.data_file))
+        docker.fails = "ps"
+        self.assertRefusedWithDataKept(docker, subprocess.CalledProcessError)
+
+    def test_a_listing_that_is_not_ids_refuses(self) -> None:
+        docker = _Docker({}, str(self.data_file))
+        docker.listing = "--help\n"
+        self.assertRefusedWithDataKept(docker, bs.GhostStillRunning)
+
+    def test_the_project_names_and_label_are_the_sidecars(self) -> None:
+        self.assertEqual(bs.COMPOSE_PROJECT_LABEL, demo_sidecar.COMPOSE_PROJECT_LABEL)
+        for slot in bs.SLOT_NAMES:
+            self.assertEqual(bs._slot_compose_projects(slot), demo_sidecar.compose_projects(slot))
 
 
 if __name__ == "__main__":

@@ -692,6 +692,24 @@ def count_submitting_email_batches(slot: str) -> int:
     return _read_submitting_count_as_uid(slot, uid)
 
 
+# Duplicated from `demo_sidecar.py` (this file runs alone); a test fails if
+# either copy drifts.
+COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
+_CONTAINER_ID = re.compile(r"[0-9a-f]{12,64}")
+_GHOST_LIST_TIMEOUT_SECONDS = 60
+# Over the containers' own 60 s grace period.
+_GHOST_STOP_TIMEOUT_SECONDS = 75
+
+
+class GhostStillRunning(RuntimeError):
+    """A reset found a container of the slot it could not show was stopped."""
+
+
+def _slot_compose_projects(slot: str) -> tuple[str, ...]:
+    """The Compose project names a slot's containers can run under."""
+    return (f"demo-{slot}", f"slot-{slot}")
+
+
 class InvalidInvocation(ValueError):
     """Raised for anything that is not exactly one of the enumerated shapes.
 
@@ -780,6 +798,7 @@ def parse_invocation(argv: Sequence[str]) -> Invocation:
 class SlotOps(Protocol):
     def systemctl(self, action: str, unit: str) -> None: ...
     def unit_is_stopped(self, unit: str) -> bool: ...
+    def stop_slot_ghosts(self, slot: str) -> None: ...
     def ensure_slot_volumes(self, slot_dir: str, slot: str) -> None: ...
     def read_slot_file(self, slot_dir: str, name: str) -> str | None: ...
     def write_run_copy(self, slot: str, compose_text: str, image_line: str) -> str: ...
@@ -1369,6 +1388,42 @@ class RealSlotOps:
             properties.get("LoadState") == "not-found"
             or properties.get("ActiveState") == "inactive"
         )
+
+    def stop_slot_ghosts(self, slot: str) -> None:
+        """Stops any container of the slot's Compose projects that is still
+        running, then refuses unless none is left (`GhostStillRunning`). A
+        stopped colour unit is not taken as proof that its containers stopped."""
+        for container in self._running_slot_containers(slot):
+            subprocess.run(
+                ["docker", "stop", container],
+                check=True,
+                capture_output=True,
+                timeout=_GHOST_STOP_TIMEOUT_SECONDS,
+            )
+        if self._running_slot_containers(slot):
+            raise GhostStillRunning(f"refused: slot {slot} still has a running container")
+
+    @staticmethod
+    def _running_slot_containers(slot: str) -> list[str]:
+        """The ids of the running containers of the slot's Compose projects. A
+        listing that fails raises, and so does anything listed that is not an id:
+        neither is read as "nothing running"."""
+        ids: list[str] = []
+        for project in _slot_compose_projects(slot):
+            listed = subprocess.run(
+                [
+                    "docker", "ps", "-q", "--no-trunc",
+                    "--filter", f"label={COMPOSE_PROJECT_LABEL}={project}",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=_GHOST_LIST_TIMEOUT_SECONDS,
+            ).stdout.split()
+            if not all(_CONTAINER_ID.fullmatch(each) for each in listed):
+                raise GhostStillRunning(f"refused: slot {slot}'s containers could not be listed")
+            ids.extend(listed)
+        return ids
 
     def load_image(self, path: str) -> None:
         """Opens `path` (always `IMAGE_LOAD_PATH`) with `O_NOFOLLOW` and
@@ -2040,23 +2095,6 @@ def check_slot_files(slot: str, compose_text: str | None, image_text: str | None
     return check_slot_compose(compose_text, slot), check_slot_image(image_text)
 
 
-def seed_run_copies(ops: SlotOps) -> None:
-    """Puts root's checked copy in place for every slot that has broker files,
-    before the drop-ins that run from the copy are written. A colour already
-    running was started from files that passed, so its copy is the same bytes:
-    its ExecStop then finds its working directory. A slot whose files refuse
-    raises `RefusedSlotFile`, so the deploy stops with nothing written. A slot
-    with no files at all has no colour running and is skipped."""
-    for slot in SLOT_NAMES:
-        slot_dir = SLOT_DIR.format(slot=slot)
-        compose = ops.read_slot_file(slot_dir, "compose.yml")
-        image = ops.read_slot_file(slot_dir, "image.env")
-        if compose is None and image is None:
-            continue
-        compose_copy, image_copy = check_slot_files(slot, compose, image)
-        ops.write_run_copy(slot, compose_copy, image_copy)
-
-
 def run_dir(slot: str) -> str:
     """Where root keeps its own checked copy of `slot`'s two files, and where
     the slot's colour unit runs from. Root-only (`write_run_copy`)."""
@@ -2187,6 +2225,9 @@ def perform(invocation: Invocation, ops: SlotOps) -> None:
         for colour in COLOURS:
             unit = UNIT_TEMPLATE.format(slot=invocation.slot, colour=colour)
             _stop_colour_for_reset(ops, unit)
+        # Before anything is read or wiped: no container of this slot may be left
+        # running, whatever the units reported.
+        ops.stop_slot_ghosts(invocation.slot)
 
         # The tenant's Ghost data lives in two Docker volumes outside the slot
         # directory. The content volume's name is only on disk in that

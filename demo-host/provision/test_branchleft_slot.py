@@ -346,6 +346,10 @@ class FakeSlotOps:
     def ensure_slot_volumes(self, slot_dir: str, slot: str) -> None:
         self._record(("ensure_slot_volumes", slot_dir, slot))
 
+    def stop_slot_ghosts(self, slot: str) -> None:
+        # Kept out of `calls`, so the exact-order tests stand as written.
+        self._record(("stop_slot_ghosts", slot), occupancy_op=True)
+
     def write_run_copy(self, slot: str, compose_text: str, image_line: str) -> str:
         self._record(("write_run_copy", slot), occupancy_op=True)
         self.run_copies[slot] = (compose_text, image_line)
@@ -1061,10 +1065,15 @@ class RealSlotOpsWiringTests(unittest.TestCase):
                 mock.patch.object(bs, "ETC_DIR", tmp), \
                 mock.patch.object(bs, "DOCKER_VOLUME_ROOT", Path(tmp) / "volumes"), \
                 mock.patch("branchleft_slot.subprocess.run") as run:
+                run.return_value = _show("")
                 bs.perform(bs.ResetInvocation(slot="1"), bs.RealSlotOps())
         for call in run.call_args_list:
             argv = call.args[0]
-            self.assertEqual(argv[0], "systemctl")
+            self.assertIsInstance(argv, list)
+            self.assertNotIn("shell", call.kwargs)
+            # The one docker call a reset with nothing running makes is a listing.
+            if argv[0] != "systemctl":
+                self.assertEqual(argv[:2], ["docker", "ps"])
 
 
 def _show(stdout: str) -> subprocess.CompletedProcess:
@@ -2103,7 +2112,7 @@ class ResetOnVolumesThatDoNotExistYetTests(unittest.TestCase):
     """A slot that was never started has no volumes, since they are now made
     by `start`. `reset` of it must still finish, and must not make one."""
 
-    def test_reset_empties_the_slot_when_none_of_its_volumes_exist_and_runs_no_docker(self):
+    def test_reset_empties_the_slot_when_none_of_its_volumes_exist_and_makes_none(self):
         with tempfile.TemporaryDirectory() as tmp:
             slot_dir = Path(tmp, "demo-1")
             slot_dir.mkdir()
@@ -2121,7 +2130,9 @@ class ResetOnVolumesThatDoNotExistYetTests(unittest.TestCase):
             self.assertEqual(list(slot_dir.iterdir()), [])
             self.assertEqual(list(volumes.iterdir()), [])
         for call in run.call_args_list:
-            self.assertEqual(call.args[0][0], "systemctl")
+            argv = call.args[0]
+            if argv[0] != "systemctl":
+                self.assertEqual(argv[:2], ["docker", "ps"])
 
 
 class VolumeEmptyingResetTests(unittest.TestCase):
@@ -2220,12 +2231,14 @@ class VolumeEmptyingResetTests(unittest.TestCase):
         self.assertEqual(os.listdir(self.slot_dir), [])
         self.assertFalse((self.etc / "demo-1-a.env").exists())
 
-    def test_reset_runs_only_systemctl(self):
+    def test_reset_runs_only_systemctl_and_a_container_listing(self):
         self._seed(self.data)
         self.assertEqual(self._reset(), 0, self.stderr)
         self.assertTrue(self.run_mock.call_args_list)
         for call in self.run_mock.call_args_list:
-            self.assertEqual(call.args[0][0], "systemctl")
+            argv = call.args[0]
+            if argv[0] != "systemctl":
+                self.assertEqual(argv[:2], ["docker", "ps"])
 
     def test_reset_with_no_volumes_on_the_host_succeeds(self):
         shutil.rmtree(self.volumes)
@@ -3788,10 +3801,11 @@ class OccupancyResetDispatchTests(unittest.TestCase):
         bs.perform(bs.ResetInvocation(slot="4"), ops)
         names = self.names(ops)
         self.assertEqual(
-            names[:6],
+            names[:7],
             [
                 "systemctl",
                 "systemctl",
+                "stop_slot_ghosts",
                 "read_content_volume_name",
                 "read_occupancy",
                 "purge_occupancy_mail",
