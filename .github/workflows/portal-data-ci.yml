@@ -18,13 +18,31 @@ on:
       - '.github/actions/setup-pnpm-node/**'
       - 'portal/data/**'
       - '.github/workflows/portal-data-ci.yml'
-  # Same set as the push filter above: the data layer.
+      # Files outside portal/data that its tests read.
+      - 'infra/hosts/projects.ts'
+      - 'registers/tenant-names.json'
+      - 'services/identity/test/signupKeyVectors.json'
+      - 'services/provisioning-controller/src/plan.ts'
+      - 'services/provisioning-controller/src/ports.ts'
+      - 'services/provisioning-controller/src/promotion*.ts'
+      - 'services/provisioning-controller/src/validate.ts'
+      - 'services/ring-controller/src/rings.ts'
+  # Same set as the push filter above.
   pull_request:
     branches: [main]
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - 'portal/data/**'
       - '.github/workflows/portal-data-ci.yml'
+      # Files outside portal/data that its tests read.
+      - 'infra/hosts/projects.ts'
+      - 'registers/tenant-names.json'
+      - 'services/identity/test/signupKeyVectors.json'
+      - 'services/provisioning-controller/src/plan.ts'
+      - 'services/provisioning-controller/src/ports.ts'
+      - 'services/provisioning-controller/src/promotion*.ts'
+      - 'services/provisioning-controller/src/validate.ts'
+      - 'services/ring-controller/src/rings.ts'
 
 # `packages: read` because this package takes a dev dependency on
 # `@branchleft/tsconfig`, which is hosted on GitHub Packages and answers 401
