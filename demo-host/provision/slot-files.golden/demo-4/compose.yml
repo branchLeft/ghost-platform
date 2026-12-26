@@ -43,6 +43,8 @@ services:
       - '127.0.0.1:9308:2368'
     environment:
       url: 'https://k7mvalebrightq2w3e4r5.trypublicpress.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/demo-4/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'
@@ -71,10 +73,13 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      BRANCHLEFT_DEMO_SLUG: 'demo-4'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
+      privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       mail__options__auth__pass: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-4.env}'
       bulkEmail__mailgun__apiKey: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-4.env}'
@@ -130,6 +135,8 @@ services:
       - '127.0.0.1:9309:2368'
     environment:
       url: 'https://k7mvalebrightq2w3e4r5.trypublicpress.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/demo-4/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'
@@ -158,10 +165,13 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      BRANCHLEFT_DEMO_SLUG: 'demo-4'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
+      privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       mail__options__auth__pass: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-4.env}'
       bulkEmail__mailgun__apiKey: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-4.env}'

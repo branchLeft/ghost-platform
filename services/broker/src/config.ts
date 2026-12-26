@@ -34,6 +34,8 @@ export interface BrokerConfig {
   /** The longer bound `detach` runs under: it hashes a whole tenancy. */
   readonly wrapperDetachTimeoutMs: number;
   readonly zones: ZoneConfig;
+  /** The machine's hop group gid, read from `BROKER_VERDICT_HOP_GID` (see `verdictHopGidFromEnv`). */
+  readonly verdictHopGid: number;
   /**
    * The closed set of legal slot literals -- LLD-2 §02's whole point is
    * that this set is finite and known before any request arrives, mirrored
@@ -136,6 +138,21 @@ export function zonesFromEnv(env: BrokerEnv): ZoneConfig {
 }
 
 /**
+ * The one place `BROKER_VERDICT_HOP_GID` is read. It is the machine's hop group, a public
+ * numeric gid (not a secret). It has no default: an unset or malformed value throws, so a
+ * render that names the production verdict source cannot proceed on a guessed group. Exported
+ * for the same reason as `zonesFromEnv`: `renderCorePlugin.ts` is loaded by `loadPlugin` and
+ * never receives a `BrokerConfig`.
+ */
+export function verdictHopGidFromEnv(env: BrokerEnv): number {
+  const raw = requireEnv(env, 'BROKER_VERDICT_HOP_GID');
+  if (!/^[1-9][0-9]*$/.test(raw) || Number(raw) > 2_147_483_647) {
+    throw new Error('BROKER_VERDICT_HOP_GID must be a whole number from 1 to 2147483647');
+  }
+  return Number(raw);
+}
+
+/**
  * The one place `BROKER_WRAPPER_COMMAND`/`BROKER_WRAPPER_PREFIX`/
  * `BROKER_WRAPPER_TIMEOUT_MS` are read -- `loadConfig` calls it for
  * `BrokerConfig.wrapperCommand`/`wrapperPrefix`/`wrapperTimeoutMs`, and
@@ -229,6 +246,7 @@ export function loadConfig(
     wrapperTimeoutMs: wrapper.timeoutMs,
     wrapperDetachTimeoutMs: wrapper.detachTimeoutMs ?? wrapper.timeoutMs,
     zones: zonesFromEnv(env),
+    verdictHopGid: verdictHopGidFromEnv(env),
     slotLiterals: (env.BROKER_SLOT_LITERALS ?? '0,1,2,3,4,5,6')
       .split(',')
       .map((s) => s.trim())

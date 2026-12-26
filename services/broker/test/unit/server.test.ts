@@ -41,6 +41,7 @@ function fakeConfig(overrides: Partial<BrokerConfig> = {}): BrokerConfig {
     wrapperTimeoutMs: 1000,
     wrapperDetachTimeoutMs: 1000,
     zones: TEST_ZONES,
+    verdictHopGid: 31200,
     slotLiterals: ['0'],
     drainPollTimeoutMs: 1000,
     drainConfirmTimeoutMs: 1000,

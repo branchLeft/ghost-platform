@@ -24,6 +24,7 @@ describe('renderCorePlugin — the adapter itself', () => {
     process.env.BROKER_PLATFORM_ZONE = TEST_ZONES.platformZone;
     process.env.BROKER_OWNED_DOMAINS = TEST_ZONES.ownedDomains.join(',');
     process.env.BROKER_DEMO_MAIL_DOMAIN = TEST_ZONES.demoMailDomain;
+    process.env.BROKER_VERDICT_HOP_GID = '31200';
     const mod = (await import('../../src/plugins/renderCorePlugin.js')) as {
       default: { render: (d: unknown) => Promise<readonly { path: string; content: string }[]> };
     };
@@ -40,6 +41,23 @@ describe('renderCorePlugin — the adapter itself', () => {
       'ghost-settings.json',
       'identity.json',
     ]);
+  });
+
+  it('refuses to render when the hop group env var is missing, naming it, and never defaults it', async () => {
+    const saved = process.env.BROKER_VERDICT_HOP_GID;
+    delete process.env.BROKER_VERDICT_HOP_GID;
+    process.env.BROKER_DEMO_ZONE = TEST_ZONES.demoZone;
+    process.env.BROKER_PLATFORM_ZONE = TEST_ZONES.platformZone;
+    process.env.BROKER_OWNED_DOMAINS = TEST_ZONES.ownedDomains.join(',');
+    process.env.BROKER_DEMO_MAIL_DOMAIN = TEST_ZONES.demoMailDomain;
+    try {
+      const mod = (await import('../../src/plugins/renderCorePlugin.js')) as {
+        default: { render: (d: unknown) => Promise<unknown> };
+      };
+      await expect(mod.default.render(demoDescriptor())).rejects.toThrow(/BROKER_VERDICT_HOP_GID/);
+    } finally {
+      if (saved !== undefined) process.env.BROKER_VERDICT_HOP_GID = saved;
+    }
   });
 
   it('refuses to render when a zone env var is missing, naming it', async () => {

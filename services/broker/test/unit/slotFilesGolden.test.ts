@@ -43,6 +43,9 @@ const ENV: Record<string, string> = {
   BROKER_PLATFORM_ZONE: ZONES.platformZone,
   BROKER_OWNED_DOMAINS: ZONES.ownedDomains.join(','),
   BROKER_DEMO_MAIL_DOMAIN: ZONES.demoMailDomain,
+  // The machine's hop group, as the broker env template names it (render-core 0.13.0
+  // requires verdictHopGid on every render). Demo files do not render it, so the goldens hold.
+  BROKER_VERDICT_HOP_GID: '31200',
 };
 const DIGEST = 'a'.repeat(64);
 const OWNER = 'owner@example.com';
