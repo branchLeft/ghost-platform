@@ -38,6 +38,15 @@ export const RUNNING_STATES: readonly DemoState[] = ['LIVE', 'EXTENDED'];
 export const SLOT_COUNT = 6;
 
 /**
+ * How many demos the portal admits at once: the places the demo worker is
+ * given on demo1 (`LIFECYCLE_SLOTS` in shared-infra's control_plane role,
+ * which lists slots 1 to 5; slot 0 is held by the demo started by hand). A
+ * request that finds all of them held goes onto the waiting list. Mirrored
+ * there by a test; change both together.
+ */
+export const ADMITTED_DEMOS = 5;
+
+/**
  * How many slots must be free before a request from a reserved test address is
  * admitted, so a live test can never take a prospect's last free slot. A
  * prospect's own request needs one.

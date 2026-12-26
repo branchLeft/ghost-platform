@@ -33,7 +33,7 @@ import {
   HostnameRetiredError,
   HostnameReusedError,
   LEASE_DAYS,
-  SLOT_COUNT,
+  ADMITTED_DEMOS,
   SLOT_HOLDING_STATES,
   TEST_ADDRESS_FREE_SLOTS,
   UnknownDemoError,
@@ -169,7 +169,7 @@ export class ProvisionerDb {
    * that finds every slot held is a lead on the list, with the contact
    * details its recorded request already carries.
    *
-   * It is CLAIMED only when fewer than `SLOT_COUNT` demos hold a slot (a
+   * It is CLAIMED only when fewer than `ADMITTED_DEMOS` demos hold a slot (a
    * demo in a slot-holding state, or one FAILED whose hostname is not yet
    * retired: its slot has not been freed) and nobody is waiting, so a later request never passes an earlier one. The
    * decision is made under one advisory lock held to the end of the
@@ -199,11 +199,11 @@ export class ProvisionerDb {
       const waiting = await countDemosIn(tx, ['WAITING']);
       if (
         isReservedTestAddress(request.verifiedAddress) &&
-        (waiting > 0 || SLOT_COUNT - holding < TEST_ADDRESS_FREE_SLOTS)
+        (waiting > 0 || ADMITTED_DEMOS - holding < TEST_ADDRESS_FREE_SLOTS)
       ) {
         return { event: latest, state: 'HELD_BACK', queuePosition: null };
       }
-      const state = holding < SLOT_COUNT && waiting === 0 ? 'CLAIMED' : 'WAITING';
+      const state = holding < ADMITTED_DEMOS && waiting === 0 ? 'CLAIMED' : 'WAITING';
       const event = await this.append(tx, latest, state, carried(tx, latest), 0);
       return { event, state, queuePosition: state === 'WAITING' ? waiting + 1 : null };
     });
@@ -616,18 +616,18 @@ export class ProvisionerDb {
    * WAITING demos to CLAIMED, one per free place, under the same advisory
    * lock `admit` takes, so a place is never given twice and nobody waiting is
    * passed by a request made later. A place is free when fewer than `places`
-   * (never more than `SLOT_COUNT`) demos hold one, counting a FAILED demo
+   * (never more than `ADMITTED_DEMOS`) demos hold one, counting a FAILED demo
    * whose hostname is not yet retired. Returns the ids moved, oldest first.
    * The term is not issued here: it starts when the demo enters PROVISIONING.
    *
    * @throws ConcurrentTransitionError
    */
-  async promoteWaiting(places: number = SLOT_COUNT): Promise<string[]> {
+  async promoteWaiting(places: number = ADMITTED_DEMOS): Promise<string[]> {
     return this.run(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
       const holding =
         (await countDemosIn(tx, SLOT_HOLDING_STATES)) + (await countFailedHoldingSlot(tx));
-      const free = Math.min(places, SLOT_COUNT) - holding;
+      const free = Math.min(places, ADMITTED_DEMOS) - holding;
       if (free <= 0) return [];
       const promoted: string[] = [];
       for (const demoId of (await waitingDemoIdsOldestFirst(tx)).slice(0, free)) {

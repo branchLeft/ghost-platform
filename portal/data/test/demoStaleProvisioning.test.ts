@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
-import { SLOT_COUNT, type DemoState } from '../src/demoLifecycle.js';
+import { ADMITTED_DEMOS, type DemoState } from '../src/demoLifecycle.js';
 import type { DemoRequestInput } from '../src/demoRequest.js';
 import { ProspectDb } from '../src/prospect/index.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
@@ -85,10 +85,10 @@ describe('a demo left in PROVISIONING', () => {
   });
 
   it('keeps its slot: the hostname is unretired, so admit still counts it', async () => {
-    // Fill every slot with a claimed demo that holds a hostname, then leave one
+    // Fill every admitted place with a claimed demo that holds a hostname, then leave one
     // of them in PROVISIONING and let the sweep fail it.
     const holders: string[] = [];
-    for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
+    for (let slot = 0; slot < ADMITTED_DEMOS; slot += 1) {
       const { demoId } = await prospect.submit(request());
       await provisioner.beginDemo(demoId);
       expect((await provisioner.admit(demoId)).state).toBe('CLAIMED');
@@ -103,7 +103,7 @@ describe('a demo left in PROVISIONING', () => {
     expect(swept).toEqual([stuck]);
     expect((await provisioner.currentState(stuck))?.toState).toBe('FAILED');
     expect(await provisioner.hostname(stuck)).not.toBeNull();
-    // A new request finds all six slots still held: the failed demo counts.
+    // A new request finds every admitted place still held: the failed demo counts.
     const { demoId: late } = await prospect.submit(request());
     await provisioner.beginDemo(late);
     expect((await provisioner.admit(late)).state).toBe('WAITING');
