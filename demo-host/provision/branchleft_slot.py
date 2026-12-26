@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Protocol, Sequence, Union, cast
 
+import yaml  # PyYAML: the host's Python must provide it, or the wrapper refuses to start
+
 # Mirrors `render_slot_sudoers.SLOT_NAMES` -- duplicated rather than
 # imported, because this file is installed alone at
 # `/usr/local/sbin/branchleft-slot` and must run with nothing else from this
@@ -1786,6 +1788,214 @@ class RealSlotOps:
 
     def recreate_empty_dir(self, path: str) -> None:
         os.makedirs(path, exist_ok=True)
+
+
+# --- The broker's slot files, checked by root --------------------------------
+#
+# The broker can write the slot directory, so `compose.yml` and `image.env`
+# there are untrusted input to this root process. `check_slot_compose` accepts
+# only the one shape render-core writes for the slot, field for field, and
+# `check_slot_image` only `IMAGE=<digest>`. Anything else raises
+# `RefusedSlotFile`. Root then writes its own copy of what it checked (see
+# `render_run_copy`), and the unit runs from that copy.
+
+TENANT_IMAGE_REPOSITORY = "ghcr.io/branchleft/ghost-tenant"
+RUN_ROOT = "/run/branchleft/slots"
+_ALLOWED_ENV_IMAGE = re.compile(
+    rf"IMAGE=({re.escape(TENANT_IMAGE_REPOSITORY)}@sha256:[0-9a-f]{{64}})\n?"
+)
+_HOST_URL = re.compile(r"https://[a-z0-9][a-z0-9.-]{0,252}")
+_IMAGE_FILE_MAX_BYTES = 4096
+
+
+class RefusedSlotFile(ValueError):
+    """A broker-written slot file is not the shape root accepts. Names what
+    was refused, never the file's contents."""
+
+
+class _StrictSlotLoader(yaml.SafeLoader):
+    """A safe loader that refuses what the rendered shape never contains:
+    aliases, merge keys, and duplicate keys (which YAML would otherwise
+    resolve silently by taking the last one)."""
+
+    def compose_node(self, parent, index):  # type: ignore[no-untyped-def]
+        if self.check_event(yaml.AliasEvent):
+            raise RefusedSlotFile("refused: the slot's compose.yml uses a YAML alias")
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node, deep=False):  # type: ignore[no-untyped-def]
+        if isinstance(node, yaml.MappingNode):
+            seen: set[object] = set()
+            for key_node, _ in node.value:
+                key = self.construct_object(key_node, deep=True)
+                if key == "<<":
+                    raise RefusedSlotFile("refused: the slot's compose.yml uses a YAML merge key")
+                try:
+                    duplicate = key in seen
+                    seen.add(key)
+                except TypeError as exc:
+                    raise RefusedSlotFile("refused: the slot's compose.yml has an unhashable key") from exc
+                if duplicate:
+                    raise RefusedSlotFile(f"refused: the slot's compose.yml repeats the key {key!r}")
+        return super().construct_mapping(node, deep)
+
+
+def _parse_slot_compose(text: str) -> object:
+    try:
+        return yaml.load(text, Loader=_StrictSlotLoader)  # noqa: S506 -- strict SafeLoader subclass
+    except RefusedSlotFile:
+        raise
+    except yaml.YAMLError as exc:
+        raise RefusedSlotFile("refused: the slot's compose.yml is not YAML this wrapper reads") from exc
+
+
+def _expected_compose(slot: str, url: str, content_slug: str) -> dict[str, object]:
+    """The one document render-core writes for `slot`, with the two per-lease
+    values (`url`, the content slug) passed in. Every other field is derived
+    from the slot exactly as render-core derives it."""
+    uid = _slot_uid(slot)
+    name = f"demo-{slot}"
+    data_dir = f"/data/{name}"
+    mail_domain = _mail_credential_domain(slot)
+    mail_from = f"{_slot_local_part(slot)}@{DEMO_MAIL_DOMAIN}"
+    mail_net = f"branchleft-mail-{uid}"
+    data_vol = _data_volume_name(slot)
+    content_vol = f"ghost-{content_slug}-content"
+    adapters_vol = f"ghost-{content_slug}-adapters"
+    pass_ref = f"${{GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in {ETC_DIR}/{name}.env}}"
+    environment: dict[str, object] = {
+        "url": url,
+        "database__client": "sqlite3",
+        "database__connection__filename": f"{data_dir}/ghost.db",
+        "storage__images__adapter": "ScanningStorageAdapter",
+        "storage__images__wraps": "LocalImagesStorage",
+        "storage__images__quarantinePath": "/var/lib/ghost/content/quarantine",
+        "storage__media__adapter": "ScanningStorageAdapter",
+        "storage__media__wraps": "LocalMediaStorage",
+        "storage__media__quarantinePath": "/var/lib/ghost/content/quarantine",
+        "storage__files__adapter": "ScanningStorageAdapter",
+        "storage__files__wraps": "LocalFilesStorage",
+        "storage__files__quarantinePath": "/var/lib/ghost/content/quarantine",
+        "BRANCHLEFT_ALLOW_LOCAL_STORAGE": True,
+        "mail__transport": "SMTP",
+        "mail__options__host": "mail-spool",
+        "mail__options__port": 2525,
+        "mail__options__secure": False,
+        "mail__options__auth__user": mail_domain,
+        "mail__options__connectionTimeout": 5000,
+        "mail__options__greetingTimeout": 5000,
+        "mail__options__socketTimeout": 10000,
+        "mail__from": mail_from,
+        "bulkEmail__mailgun__baseUrl": "http://mail-spool:8080",
+        "bulkEmail__mailgun__domain": mail_domain,
+        "hostSettings__limits__members__max": 50,
+        "hostSettings__limits__staff__max": 1,
+        "security__allowWebhookInternalIPs": False,
+        "hostSettings__limits__limitSocialWeb__disabled": True,
+        "hostSettings__limits__limitStripeConnect__disabled": True,
+        "theme__uploadLimits__compressedBytes": 33554432,
+        "theme__uploadLimits__entryUncompressedBytes": 33554432,
+        "theme__uploadLimits__totalUncompressedBytes": 67108864,
+        "privacy__useUpdateCheck": False,
+        "logging__transports": '["stdout"]',
+        "mail__options__auth__pass": pass_ref,
+        "bulkEmail__mailgun__apiKey": pass_ref,
+    }
+
+    def service(colour_index: int) -> dict[str, object]:
+        port = 9300 + 2 * int(slot) + colour_index
+        return {
+            "image": "${IMAGE}",
+            "restart": "unless-stopped",
+            "stop_grace_period": "60s",
+            "user": f"{uid}:{uid}",
+            "init": True,
+            "read_only": True,
+            "tmpfs": ["/tmp:rw,noexec,nosuid,nodev,size=128m"],
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges:true"],
+            "pids_limit": 256,
+            "mem_limit": "640m",
+            "memswap_limit": "640m",
+            "cpus": "1.0",
+            "cpu_shares": 512,
+            "ulimits": {"nofile": {"soft": 4096, "hard": 4096}},
+            "logging": {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}},
+            "ports": [f"127.0.0.1:{port}:2368"],
+            "environment": dict(environment),
+            "networks": ["default", mail_net],
+            "volumes": [
+                f"{content_vol}:/var/lib/ghost/content",
+                f"{adapters_vol}:/var/lib/ghost/content/adapters:ro",
+                f"{data_vol}:{data_dir}",
+            ],
+            "healthcheck": {
+                "test": ["CMD", "wget", "-q", "-O", "/dev/null", "--header",
+                         "X-Forwarded-Proto: https", "http://127.0.0.1:2368/"],
+                "interval": "30s",
+                "timeout": "5s",
+                "retries": 3,
+                "start_period": "60s",
+            },
+        }
+
+    return {
+        "name": name,
+        "services": {"ghost-a": service(0), "ghost-b": service(1)},
+        "networks": {mail_net: {"name": mail_net, "external": True}},
+        "volumes": {
+            content_vol: {"external": True},
+            adapters_vol: {"external": True},
+            data_vol: {"external": True},
+        },
+    }
+
+
+def check_slot_compose(text: str, slot: str) -> str:
+    """Checks the broker's `compose.yml` for `slot` and returns root's own
+    serialisation of it. Raises `RefusedSlotFile` for any other shape."""
+    if slot not in SLOT_NAMES:
+        raise RefusedSlotFile(f"refused: unknown slot {slot!r}")
+    if len(text.encode("utf-8", errors="replace")) > _COMPOSE_MAX_BYTES:
+        raise RefusedSlotFile("refused: the slot's compose.yml is over the size bound")
+    doc = _parse_slot_compose(text)
+    if not isinstance(doc, dict):
+        raise RefusedSlotFile("refused: the slot's compose.yml is not a mapping")
+    services = doc.get("services")
+    if not isinstance(services, dict) or not isinstance(services.get("ghost-a"), dict):
+        raise RefusedSlotFile("refused: the slot's compose.yml has no ghost-a service")
+    env = services["ghost-a"].get("environment")
+    url = env.get("url") if isinstance(env, dict) else None
+    if not isinstance(url, str) or not _HOST_URL.fullmatch(url):
+        raise RefusedSlotFile("refused: the slot's compose.yml names a url that is not a bare https host")
+    volumes = doc.get("volumes")
+    if not isinstance(volumes, dict):
+        raise RefusedSlotFile("refused: the slot's compose.yml has no volumes block")
+    slugs = {
+        m.group(1)
+        for key in volumes
+        if isinstance(key, str) and (m := re.fullmatch(rf"ghost-({_SLUG_PATTERN})-content", key))
+        and len(m.group(1)) <= _MAX_SLUG_LENGTH
+    }
+    if len(slugs) != 1:
+        raise RefusedSlotFile("refused: the slot's compose.yml does not name exactly one content volume")
+    expected = _expected_compose(slot, url, next(iter(slugs)))
+    if doc != expected:
+        raise RefusedSlotFile(
+            f"refused: the slot's compose.yml is not the shape render-core writes for demo-{slot}"
+        )
+    return yaml.safe_dump(expected, default_flow_style=False, sort_keys=True)
+
+
+def check_slot_image(text: str) -> str:
+    """Checks the broker's `image.env` and returns the one line root copies:
+    `IMAGE=<tenant image>@sha256:<digest>`. Nothing else in the file counts."""
+    if len(text.encode("utf-8", errors="replace")) > _IMAGE_FILE_MAX_BYTES:
+        raise RefusedSlotFile("refused: the slot's image.env is over the size bound")
+    match = _ALLOWED_ENV_IMAGE.fullmatch(text)
+    if match is None:
+        raise RefusedSlotFile("refused: the slot's image.env is not exactly IMAGE=<digest>")
+    return f"IMAGE={match.group(1)}"
 
 
 def _lock_path(slot: str) -> str:
