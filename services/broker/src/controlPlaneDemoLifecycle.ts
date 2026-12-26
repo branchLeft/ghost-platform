@@ -62,7 +62,8 @@ export interface Heartbeat {
    */
   readonly freeSlots: number;
   /**
-   * Candidate slots whose status answer was missing, unusable or not healthy when the pass ended, held or not.
+   * Candidate slots the broker shows as broken when the pass ended, held or not: no usable status answer,
+   * a throw, phase `error`, or phase `running` with `healthy: false`. A free slot is never counted.
    * A dead slot no demo holds counts here as well as in `freeSlots`.
    */
   readonly unhealthySlots: number;
@@ -97,7 +98,7 @@ export interface CompletedPass {
   readonly noFreeSlot: boolean;
   /** Candidate slots no demo holds when the pass ended. */
   readonly freeSlots: number;
-  /** Candidate slots whose status answer was missing or not healthy when the pass ended. */
+  /** Candidate slots the broker shows as broken when the pass ended: no usable answer, phase `error`, or `running` with `healthy: false`. A free slot is never counted. */
   readonly unhealthySlots: number;
 }
 
@@ -225,7 +226,7 @@ export function renderHeartbeat(heartbeat: Heartbeat): string {
     '# HELP branchleft_demo_lifecycle_free_slots Candidate demo slots no demo holds when the last completed pass ended.',
     '# TYPE branchleft_demo_lifecycle_free_slots gauge',
     `branchleft_demo_lifecycle_free_slots ${heartbeat.freeSlots}`,
-    '# HELP branchleft_demo_lifecycle_unhealthy_slots Candidate demo slots whose status the broker did not answer healthy when the last completed pass ended.',
+    '# HELP branchleft_demo_lifecycle_unhealthy_slots Candidate demo slots the broker shows as broken (no usable answer, phase error, or running with healthy false) when the last completed pass ended.',
     '# TYPE branchleft_demo_lifecycle_unhealthy_slots gauge',
     `branchleft_demo_lifecycle_unhealthy_slots ${heartbeat.unhealthySlots}`,
     '',
