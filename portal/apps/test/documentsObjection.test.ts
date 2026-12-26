@@ -68,7 +68,16 @@ describe('the documents page acceptance list', () => {
     const html = renderDocuments(
       [],
       new Set(),
-      [{ kind: 'terms', version: 1, acceptedAt: at }],
+      [
+        {
+          kind: 'terms',
+          version: 1,
+          acceptedBy: 'ACCEPTED_BY_TEST_VALUE',
+          acceptedAt: at,
+          acceptedName: null,
+          acceptedAddress: null,
+        },
+      ],
       []
     );
     expect(html).toContain('TERMS VERSION 1 ACCEPTED ON');
