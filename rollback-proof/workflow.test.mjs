@@ -20,7 +20,18 @@ const GHOST_REF = /ghost:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}/g;
 // The cases the proof plan runs: the data file with its pinned fields derived from the Dockerfile,
 // and the derived newest pair (from git history) left out, as the cases above name only the fixed ones.
 const matrix = JSON.parse(
-  execFileSync('python3', ['scripts/ghost_pins.py', 'matrix', '--dockerfile', 'Dockerfile', '--matrix', 'rollback-proof/matrix.json'], { cwd: ROOT, encoding: 'utf8' })
+  execFileSync(
+    'python3',
+    [
+      'scripts/ghost_pins.py',
+      'matrix',
+      '--dockerfile',
+      'Dockerfile',
+      '--matrix',
+      'rollback-proof/matrix.json',
+    ],
+    { cwd: ROOT, encoding: 'utf8' }
+  )
 ).cases.filter((c) => !c.case.startsWith('derived-'));
 
 describe('the live matrix', () => {
@@ -40,12 +51,21 @@ describe('the live matrix', () => {
     // cases from the Dockerfile itself, from a copy of the file that still names the old pin.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'matrix-derive-'));
     const stale = JSON.parse(read('rollback-proof', 'matrix.json'));
-    for (const c of stale.cases) if (c.case === 'accepted') c.old = c.new = `ghost:6.85.0-alpine@sha256:${'da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb'}`;
+    for (const c of stale.cases)
+      if (c.case === 'accepted')
+        c.old =
+          c.new = `ghost:6.85.0-alpine@sha256:${'da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb'}`;
     const file = path.join(dir, 'matrix.json');
     fs.writeFileSync(file, JSON.stringify(stale));
-    const pinned = dockerfile.match(/^ARG GHOST_BASE=(ghost:\S+-alpine@sha256:[0-9a-f]{64})$/m)?.[1];
+    const pinned = dockerfile.match(
+      /^ARG GHOST_BASE=(ghost:\S+-alpine@sha256:[0-9a-f]{64})$/m
+    )?.[1];
     const planned = JSON.parse(
-      execFileSync('python3', ['scripts/ghost_pins.py', 'matrix', '--dockerfile', 'Dockerfile', '--matrix', file], { cwd: ROOT, encoding: 'utf8' })
+      execFileSync(
+        'python3',
+        ['scripts/ghost_pins.py', 'matrix', '--dockerfile', 'Dockerfile', '--matrix', file],
+        { cwd: ROOT, encoding: 'utf8' }
+      )
     ).cases;
     assert.equal(planned.find((m) => m.case === 'accepted')?.old, pinned);
   });
@@ -98,7 +118,14 @@ describe('the live matrix', () => {
     const planned = JSON.parse(
       execFileSync(
         'python3',
-        ['scripts/ghost_pins.py', 'matrix', '--dockerfile', 'Dockerfile', '--matrix', 'rollback-proof/matrix.json'],
+        [
+          'scripts/ghost_pins.py',
+          'matrix',
+          '--dockerfile',
+          'Dockerfile',
+          '--matrix',
+          'rollback-proof/matrix.json',
+        ],
         { cwd: ROOT, encoding: 'utf8' }
       )
     ).cases;
@@ -132,7 +159,10 @@ describe('the job steps', () => {
 
   it('checks the outcome the case states, not only the exit code', () => {
     assert.match(code, /OUTCOME: \$\{\{ matrix\.outcome \}\}/);
-    assert.match(code, /jq -e --arg outcome "\$OUTCOME" '\.outcome as \$o \| \(\$outcome \| split\("\|"\)\) \| index\(\$o\) != null'/);
+    assert.match(
+      code,
+      /jq -e --arg outcome "\$OUTCOME" '\.outcome as \$o \| \(\$outcome \| split\("\|"\)\) \| index\(\$o\) != null'/
+    );
   });
 
   it('the command line puts the warning in the job summary and as a log annotation under Actions', () => {
@@ -162,7 +192,10 @@ describe('the job steps', () => {
   });
 
   it('reads its cases from the data file, and names no Ghost image of its own', () => {
-    assert.match(code, /python3 scripts\/ghost_pins\.py matrix --dockerfile Dockerfile --matrix rollback-proof\/matrix\.json \| jq -c '\{include: \.cases\}'/);
+    assert.match(
+      code,
+      /python3 scripts\/ghost_pins\.py matrix --dockerfile Dockerfile --matrix rollback-proof\/matrix\.json \| jq -c '\{include: \.cases\}'/
+    );
     assert.match(code, /matrix: \$\{\{ fromJSON\(needs\.plan\.outputs\.matrix\) \}\}/);
     assert.doesNotMatch(code, /ghost:\S*@sha256/);
     assert.doesNotMatch(code, /\b[0-9a-f]{64}\b/);
