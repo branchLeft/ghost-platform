@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { IncomingMessage } from 'node:http';
-import { listedAdmission, parseAudience } from '../src/frontdoor/audience.js';
+import {
+  listedAccepts,
+  listedAddressBehind,
+  listedAdmission,
+  parseAudience,
+} from '../src/frontdoor/audience.js';
 import { loadFrontDoorConfig } from '../src/frontdoor/config.js';
 import { ConfigError } from '../src/shell/config.js';
 
@@ -85,6 +90,45 @@ describe('the listed admission test', () => {
     });
     expect(await signedOut(request)).toBe(false);
     expect(await unlisted(request)).toBe(false);
+  });
+
+  it('admits the derived +signup address of a listed address, and only that one', async () => {
+    const admit = listedAdmission({
+      session: () => Promise.resolve({ subject: 's4', address: 'listed+signup@example.test' }),
+      acceptsAccount: accepts,
+    });
+    expect(await admit(request)).toBe(true);
+  });
+
+  it('refuses the derived address of an unlisted address, a nested +signup, another suffix and another domain', async () => {
+    for (const address of [
+      'other+signup@example.test',
+      'listed+signup+signup@example.test',
+      'listed+other@example.test',
+      'listed+signup@example.org',
+      'listed.signup@example.test',
+      'listed+signupx@example.test',
+      'listed+signup@sub.example.test',
+    ]) {
+      const admit = listedAdmission({
+        session: () => Promise.resolve({ subject: 's5', address }),
+        acceptsAccount: accepts,
+      });
+      expect(await admit(request), address).toBe(false);
+    }
+  });
+
+  it('refuses a nested derived address even when the nested base is itself on the list', () => {
+    const onList = (a: string) => a === 'listed+signup@example.test';
+    expect(listedAccepts('listed+signup+signup@example.test', onList)).toBe(false);
+    expect(listedAccepts('listed+signup@example.test', onList)).toBe(true);
+  });
+
+  it('finds the listed address behind a derived one, and none for anything else', () => {
+    expect(listedAddressBehind('listed+signup@example.test')).toBe('listed@example.test');
+    expect(listedAddressBehind('listed@example.test')).toBeUndefined();
+    expect(listedAddressBehind('listed+signup+signup@example.test')).toBeUndefined();
+    expect(listedAddressBehind('+signup@example.test')).toBeUndefined();
   });
 
   it('refuses, and logs only the error name, when the session cannot be read', async () => {
