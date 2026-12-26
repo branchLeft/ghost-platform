@@ -66,7 +66,8 @@ describe('ProvisionerDb.demosBoundToSlot', () => {
     await provisioner.transition(demoId, 'CLAIMED');
     await provisioner.allocateHostname(demoId);
     await provisioner.transition(demoId, 'PROVISIONING');
-    const slot = 7;
+    // Migration 0028 allows slots 0 to 5; no other case in this file binds one.
+    const slot = 3;
     await provisioner.bindSlot(demoId, slot);
     expect(await provisioner.demosBoundToSlot(slot)).toEqual([demoId]);
     expect(await provisioner.demosBoundToSlot(slot + 1)).not.toContain(demoId);

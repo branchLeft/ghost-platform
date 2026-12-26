@@ -67,6 +67,7 @@ export async function runPromotionPass(args: {
         })
       );
     }
+    return true;
   });
   if (ran === undefined) {
     args.log(JSON.stringify({ event: 'promotion_pass_skipped', reason: 'guard-held' }));
