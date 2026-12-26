@@ -29,6 +29,7 @@ const BASE = {
   FRONTDOOR_PUBLIC_ORIGIN: 'https://signup.example.test',
   FRONTDOOR_ISSUER_URL: 'https://id.example.test',
   FRONTDOOR_DATABASE_URL_FILE: '/db-url',
+  FRONTDOOR_TRUSTED_PROXIES: '10.0.0.0/8',
 };
 
 describe('the front door configuration', () => {
@@ -42,6 +43,7 @@ describe('the front door configuration', () => {
       prospectOrgId: 'org-prospect',
       databaseUrl: 'postgres://login@db/portal',
       acceptsAccount: expect.any(Function),
+      trustedProxies: expect.any(Object),
       port: 8082,
     });
   });
@@ -80,10 +82,12 @@ describe('the front door configuration', () => {
 
   for (const name of Object.keys(BASE) as (keyof typeof BASE)[]) {
     it(`refuses to start without ${name}`, () => {
+      const said: Partial<Record<keyof typeof BASE, string>> = {
+        FRONTDOOR_PUBLIC_ORIGIN: 'public origin is not a URL',
+        FRONTDOOR_TRUSTED_PROXIES: `${name} is required`,
+      };
       expect(() => loadFrontDoorConfig({ ...BASE, [name]: undefined }, read)).toThrow(
-        new ConfigError(
-          name === 'FRONTDOOR_PUBLIC_ORIGIN' ? 'public origin is not a URL' : `${name} is not set`
-        )
+        new ConfigError(said[name] ?? `${name} is not set`)
       );
     });
   }
