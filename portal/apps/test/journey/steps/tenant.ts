@@ -31,6 +31,9 @@ export const essentialsRequested: JourneyStep = {
   go: async ({ pages }) => {
     // The customer ticks the consent box first: the form refuses an Essentials request without it.
     await pages.tenant.getByRole('checkbox').check();
+    // The form also asks for a period and a mail choice; neither is defaulted.
+    await pages.tenant.locator('input[name="period"][value="monthly"]').check();
+    await pages.tenant.locator('input[name="mail"][value="ours"]').check();
     await pages.tenant.getByRole('button', { name: 'REQUEST_ESSENTIALS' }).click();
     await pages.tenant.waitForURL(/\/essentials\/sent$/);
   },

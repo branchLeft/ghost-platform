@@ -17,6 +17,8 @@ export type PromotionRefusal =
   | 'READ_FAILED'
   /** The customer did not tick the consent box on the request form, so nothing is asked. */
   | 'CONSENT_NOT_GIVEN'
+  /** The customer did not choose a period and a mail choice, or chose a value the form does not offer. */
+  | 'CHOICE_NOT_GIVEN'
   /** The trial is already being ended (its term passed and the sweep has begun), so the request is not taken and nothing is asked. */
   | 'TRIAL_ENDING';
 
@@ -28,6 +30,7 @@ const MESSAGES: Readonly<Record<PromotionRefusal, string>> = {
   UNEXPECTED_ANSWER: 'the provisioning API answered with something the contract does not allow',
   READ_FAILED: 'the tenant data needed for the request could not be read',
   CONSENT_NOT_GIVEN: 'the customer did not tick the consent box',
+  CHOICE_NOT_GIVEN: 'the customer did not choose a period and a mail choice',
   TRIAL_ENDING: 'the trial is already being ended, so the upgrade request was not taken',
 };
 

@@ -15,7 +15,7 @@ const { requestPromotion } = vi.hoisted(() => ({ requestPromotion: vi.fn() }));
 vi.mock('../src/tenant/promotionRequest.js', () => ({ requestPromotion }));
 
 const SCOPE = { tenantId: '11111111-1111-4111-8111-111111111111' } as TenantScope;
-const FORM = new URLSearchParams({ consent: 'yes' });
+const FORM = new URLSearchParams({ consent: 'yes', period: 'monthly', mail: 'ours' });
 const SETTINGS = {} as ProvisioningSettings;
 
 /** A hold port that records every call in order, with the answer each test sets. */

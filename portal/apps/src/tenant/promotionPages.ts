@@ -1,4 +1,20 @@
+import { MAIL_CHOICES, PERIODS, type MailChoice, type Period } from './essentialsChoices.js';
 import { escapeHtml } from '../shell/html.js';
+
+/**
+ * The words a customer reads beside each radio button. The posted values stay
+ * the internal enum values; only the visible words are placeholders until the
+ * owner approves them.
+ */
+const PERIOD_LABEL: Record<Period, string> = {
+  monthly: 'PERIOD_MONTHLY_LABEL',
+  yearly: 'PERIOD_YEARLY_LABEL',
+};
+const MAIL_LABEL: Record<MailChoice, string> = {
+  ours: 'MAIL_OURS_LABEL',
+  sweego: 'MAIL_SWEEGO_LABEL',
+  mailgun: 'MAIL_MAILGUN_LABEL',
+};
 import type { ConsentWording } from './consentWording.js';
 import { MAX_CONTACT_LENGTH, MAX_MESSAGE_CHARACTERS } from './supportValidation.js';
 
@@ -26,6 +42,18 @@ export function renderEssentialsForm(wording: ConsentWording, thirdPartyOffLine 
     `<form method="post" action="${escapeHtml(ESSENTIALS_SEND_PATH)}">` +
     `<p><label><input type="checkbox" name="consent" value="yes"> ${escapeHtml(wording.sentence)}</label></p>` +
     `<p>${escapeHtml(wording.line)}</p>` +
+    '<fieldset><legend>PERIOD_CHOICE_LEGEND</legend>' +
+    PERIODS.map(
+      (p) =>
+        `<label><input type="radio" name="period" value="${p}" required> ${PERIOD_LABEL[p]}</label> `
+    ).join('') +
+    '</fieldset>' +
+    '<fieldset><legend>MAIL_CHOICE_LEGEND</legend>' +
+    MAIL_CHOICES.map(
+      (m) =>
+        `<label><input type="radio" name="mail" value="${m}" required> ${MAIL_LABEL[m]}</label> `
+    ).join('') +
+    '</fieldset>' +
     '<p><button type="submit">REQUEST_ESSENTIALS</button></p></form>'
   );
 }
