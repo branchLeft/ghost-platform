@@ -70,8 +70,10 @@ describe('a stop of a trial held for an upgrade', () => {
 
   it('the stop worker recheck does not claim a held trial, even with a stop on record', async () => {
     const { tenantId, demoId } = await trial(1, 'held-claim-refused');
-    await fx.adminDb.insert(demoStopRequest).values({ demoId });
+    // The hold lands first: migration 0045 refuses a hold once a stop is on record, so the stop row
+    // is written after the hold. The worker's recheck must still refuse the held trial.
     await openHold(tenantId, demoId);
+    await fx.adminDb.insert(demoStopRequest).values({ demoId });
     expect(await provisioner.claimStop(demoId, '1')).toBe(false);
   });
 
