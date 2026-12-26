@@ -8,6 +8,12 @@ All notable changes to `@branchleft/ghost-platform-render-core` are recorded her
 
 - **Rendered output changed:** the default footer credit reads "Published on PublicPress. Powered by Ghost." (the owner's wording) instead of "Powered by PublicPress. Published with Ghost.". The same two links (PublicPress and Ghost) and the same segment shape; only the `text` values of segments 0, 2 and 4 change. `ghost-settings.json` goldens and the bundled-theme partial follow.
 
+## 0.14.1
+
+### Patch Changes
+
+- aff35c6: A gateway tenant's Ghost now sets `NODE_EXTRA_CA_CERTS` to the storage gateway's CA file, so its uploads can reach the gateway over TLS. The file is placed on the app host by the controller in a later part; until then Node only warns.
+
 ## 0.14.0
 
 ### Minor Changes
