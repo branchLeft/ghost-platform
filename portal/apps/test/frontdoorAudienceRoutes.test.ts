@@ -1,0 +1,172 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createFrontDoor, type FrontDoorSession } from '../src/frontdoor/app.js';
+import { listedAdmission } from '../src/frontdoor/audience.js';
+import { createRouter } from '../src/frontdoor/router.js';
+
+/**
+ * Every route, in both audiences. The listed audience refuses everything except the health check
+ * and the sign-in start and return paths; the public audience serves the front door as before.
+ */
+
+const PUBLIC_ORIGIN = 'https://front.example.test';
+const CALLBACK_PATH = '/callback';
+const ACCEPTED = 'listed@example.test';
+const LISTED_ROUTES = ['/', '/request', '/provision', '/end', '/signup', '/account', '/shell.css'];
+const SIGNED_IN_UNLISTED: FrontDoorSession = { subject: 'sub-2', address: 'other@example.test' };
+const SIGNED_IN_LISTED: FrontDoorSession = { subject: 'sub-1', address: ACCEPTED };
+
+interface Served {
+  readonly port: number;
+  readonly errors: string[];
+  readonly close: () => Promise<void>;
+}
+
+async function serve(options: {
+  readonly session: (request: IncomingMessage) => Promise<FrontDoorSession | undefined>;
+  readonly listed: boolean;
+}): Promise<Served> {
+  const errors: string[] = [];
+  const frontDoor = createFrontDoor({
+    publicOrigin: PUBLIC_ORIGIN,
+    session: options.session,
+    demo: {
+      submit: () => Promise.resolve({ demoId: 'unused' }),
+      ownRequest: () => Promise.resolve(undefined),
+      requestEnd: () => Promise.resolve({ demoId: 'unused' }),
+      signUp: () => Promise.resolve('created'),
+      ...{ requestAccount: () => Promise.resolve() },
+    },
+    acceptsAccount: (address) => address === ACCEPTED,
+    choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
+    logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+    onError: (line) => errors.push(line),
+  });
+  const route = createRouter({
+    publicOrigin: PUBLIC_ORIGIN,
+    callbackPath: CALLBACK_PATH,
+    signIn: (_request: IncomingMessage, response: ServerResponse) => {
+      response.writeHead(200, { 'content-type': 'text/plain' });
+      response.end('SIGN_IN');
+      return Promise.resolve();
+    },
+    frontDoor,
+    onError: (line) => errors.push(line),
+    admits: options.listed
+      ? listedAdmission({
+          session: options.session,
+          acceptsAccount: (address) => address === ACCEPTED,
+          onError: (line) => errors.push(line),
+        })
+      : undefined,
+  });
+  const server: Server = createServer((request, response) => void route(request, response));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    port: (server.address() as AddressInfo).port,
+    errors,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+/** Sends raw bytes over a plain socket and returns the status code and the body text. */
+function exchange(port: number, payload: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1');
+    let data = '';
+    socket.setEncoding('utf8');
+    socket.setTimeout(5000, () => socket.destroy(new Error('no answer within 5 seconds')));
+    socket.on('data', (chunk: string) => {
+      data += chunk;
+    });
+    socket.on('error', reject);
+    socket.on('close', () => {
+      const split = data.indexOf('\r\n\r\n');
+      resolve({ status: Number(data.slice(0, split).split(' ')[1]), body: data.slice(split + 4) });
+    });
+    socket.write(payload);
+  });
+}
+
+const get = (port: number, path: string) =>
+  exchange(port, `GET ${path} HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n`);
+
+const postCrossOrigin = (port: number, path: string) =>
+  exchange(
+    port,
+    `POST ${path} HTTP/1.1\r\nHost: front\r\nOrigin: https://evil.example.test\r\n` +
+      'Content-Length: 0\r\nConnection: close\r\n\r\n'
+  );
+
+let open: Served | undefined;
+afterEach(async () => {
+  await open?.close();
+  open = undefined;
+});
+
+const signedOut = () => Promise.resolve(undefined);
+const signedInUnlisted = () => Promise.resolve(SIGNED_IN_UNLISTED);
+const signedInListed = () => Promise.resolve(SIGNED_IN_LISTED);
+
+describe('the listed audience refuses every route but the open ones', () => {
+  it('answers a signed-out caller with the bare 404 on every route, /account included', async () => {
+    open = await serve({ session: signedOut, listed: true });
+    for (const path of [...LISTED_ROUTES, '/logout', '/no-such-page']) {
+      const answer = await get(open.port, path);
+      expect(answer, path).toEqual({ status: 404, body: 'NOT_FOUND' });
+    }
+    expect(await postCrossOrigin(open.port, '/request')).toEqual({ status: 404, body: 'NOT_FOUND' });
+    expect(await postCrossOrigin(open.port, '/account')).toEqual({ status: 404, body: 'NOT_FOUND' });
+  });
+
+  it('answers a signed-in address the account list does not accept with the bare 404', async () => {
+    open = await serve({ session: signedInUnlisted, listed: true });
+    for (const path of [...LISTED_ROUTES, '/logout']) {
+      expect((await get(open.port, path)).status, path).toBe(404);
+    }
+  });
+
+  it('refuses, and logs the error name only, when the session cannot be read', async () => {
+    open = await serve({
+      session: () => Promise.reject(new TypeError('detail')),
+      listed: true,
+    });
+    expect(await get(open.port, '/')).toEqual({ status: 404, body: 'NOT_FOUND' });
+    expect(open.errors).toEqual(['frontdoor.audience TypeError']);
+  });
+
+  it('serves each route to a signed-in, listed address as the front door does', async () => {
+    open = await serve({ session: signedInListed, listed: true });
+    for (const path of LISTED_ROUTES) {
+      expect((await get(open.port, path)).status, path).not.toBe(404);
+    }
+    expect((await get(open.port, '/no-such-page')).status).toBe(404);
+    expect((await get(open.port, '/healthz')).status).toBe(200);
+  });
+
+  it('always answers /healthz and the sign-in start and return paths, to anybody', async () => {
+    open = await serve({ session: signedOut, listed: true });
+    expect(await get(open.port, '/healthz')).toEqual({ status: 200, body: 'OK' });
+    for (const path of ['/login', CALLBACK_PATH]) {
+      expect(await get(open.port, path), path).toEqual({ status: 200, body: 'SIGN_IN' });
+    }
+  });
+});
+
+describe('the public audience keeps the front door as it was', () => {
+  it('serves every front door route to a signed-out caller, and 404s only unknown paths', async () => {
+    open = await serve({ session: signedOut, listed: false });
+    for (const path of LISTED_ROUTES) {
+      expect((await get(open.port, path)).status, path).not.toBe(404);
+    }
+    expect((await get(open.port, '/no-such-page')).status).toBe(404);
+    expect((await get(open.port, '/healthz')).status).toBe(200);
+    expect(await get(open.port, '/logout')).toEqual({ status: 200, body: 'SIGN_IN' });
+  });
+
+  it('still refuses a cross-origin post with 403, not a 404', async () => {
+    open = await serve({ session: signedOut, listed: false });
+    expect(await postCrossOrigin(open.port, '/request')).toEqual({ status: 403, body: 'FORBIDDEN' });
+  });
+});
