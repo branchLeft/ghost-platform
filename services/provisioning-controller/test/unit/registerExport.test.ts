@@ -64,6 +64,26 @@ describe('renderRegisterExport', () => {
     expect(renderRegisterExport([])).toBe('[]\n');
   });
 
+  it('writes the exact bytes the ring controller round-trip test reads back', () => {
+    // Pinned here and in the ring controller's round-trip test, which cannot import this source.
+    const rows: readonly RegisterExportRow[] = [
+      { tenantId: '00000000-0000-4000-8000-0000000000bb', kind: 'REAL', placed: true, demoId: null },
+      { tenantId: '00000000-0000-4000-8000-0000000000aa', kind: 'DEMO', placed: true, demoId: null },
+    ];
+    expect(renderRegisterExport(rows)).toBe(
+      '[\n' +
+        '  {\n' +
+        '    "tenantId": "00000000-0000-4000-8000-0000000000aa",\n' +
+        '    "kind": "demo"\n' +
+        '  },\n' +
+        '  {\n' +
+        '    "tenantId": "00000000-0000-4000-8000-0000000000bb",\n' +
+        '    "kind": "tenant"\n' +
+        '  }\n' +
+        ']\n',
+    );
+  });
+
   it('refuses a duplicate id rather than writing a file the reader would refuse', () => {
     expect(() => renderRegisterExport([ROWS[0]!, ROWS[0]!])).toThrow(/duplicate/);
   });
