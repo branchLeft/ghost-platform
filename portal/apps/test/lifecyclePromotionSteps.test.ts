@@ -8,11 +8,14 @@ import {
 } from '../src/lifecycle/promotionSteps.js';
 
 const DEMO = 'd1';
+const OTHER = 'd2';
 const SLOT = 2;
 const LABEL = 'abc';
 
 interface World {
   demoState: string;
+  /** The state of the other demo that may be bound to the slot. */
+  otherState: string;
   promotionState: string;
   boundTo: string[];
   label: string | null;
@@ -33,6 +36,7 @@ interface World {
 function freshWorld(overrides: Partial<World> = {}): World {
   return {
     demoState: 'PROMOTING',
+    otherState: 'LIVE',
     promotionState: 'PROMOTED',
     boundTo: [DEMO],
     label: LABEL,
@@ -79,7 +83,9 @@ function depsFor(world: World): PromotionStepDeps {
     },
     store: {
       async currentState(demoId) {
-        return demoId === DEMO ? { toState: world.demoState } : undefined;
+        if (demoId === DEMO) return { toState: world.demoState };
+        if (demoId === OTHER) return { toState: world.otherState };
+        return undefined;
       },
       async transition(_demoId, to) {
         write(world, `state:${to}`);
@@ -138,32 +144,47 @@ const outcomeOf = (report: { outcomes: ReadonlyMap<string, { status: string; rea
   report.outcomes.get(DEMO);
 
 describe('promotion steps', () => {
-  it('runs the four steps in order for a PROMOTING demo', async () => {
+  it('runs the steps in order for a PROMOTING demo, state last', async () => {
     const world = freshWorld();
     const report = await runPromotionSteps(depsFor(world));
     expect(outcomeOf(report)).toEqual({ status: 'done', reason: '' });
-    expect(world.writes).toEqual(['state:PROMOTED', 'mail', `retire:${LABEL}`, 'reset']);
+    expect(world.writes).toEqual(['mail', `retire:${LABEL}`, 'reset', 'state:PROMOTED']);
     expect(world.demoState).toBe('PROMOTED');
   });
 
-  it('a demo already PROMOTED skips the state write and still finishes', async () => {
-    const world = freshWorld({ demoState: 'PROMOTED' });
+  it('a demo already PROMOTED is finished: nothing is written and the slot is not reset again', async () => {
+    const world = freshWorld({ demoState: 'PROMOTED', queued: 1 });
     const report = await runPromotionSteps(depsFor(world));
-    expect(outcomeOf(report)?.status).toBe('done');
-    expect(world.writes).toEqual(['mail', `retire:${LABEL}`, 'reset']);
+    expect(outcomeOf(report)).toEqual({ status: 'done', reason: '' });
+    expect(world.writes).toEqual([]);
   });
 
   it('a name already retired counts as done', async () => {
     const world = freshWorld({ retired: new Set([LABEL]) });
     const report = await runPromotionSteps(depsFor(world));
     expect(outcomeOf(report)?.status).toBe('done');
-    expect(world.writes).toEqual(['state:PROMOTED', 'mail', 'reset']);
+    expect(world.writes).toEqual(['mail', 'reset', 'state:PROMOTED']);
   });
 
-  it('a reset the broker holds is held for the next pass, not done', async () => {
+  it('a reset the broker holds is held for the next pass, and the demo is not yet PROMOTED', async () => {
     const world = freshWorld({ slotReply: 'locked' });
     const report = await runPromotionSteps(depsFor(world));
     expect(outcomeOf(report)).toEqual({ status: 'held', reason: 'reset-locked' });
+    expect(world.demoState).toBe('PROMOTING');
+    expect(world.writes).not.toContain('state:PROMOTED');
+  });
+
+  it('a finished holder of the slot does not block a later demo bound to it', async () => {
+    const world = freshWorld({ boundTo: [OTHER, DEMO], otherState: 'PROMOTED' });
+    const report = await runPromotionSteps(depsFor(world));
+    expect(outcomeOf(report)).toEqual({ status: 'done', reason: '' });
+  });
+
+  it('an unfinished other holder of the slot still refuses, before any write', async () => {
+    const world = freshWorld({ boundTo: [OTHER, DEMO], otherState: 'PROMOTING' });
+    const report = await runPromotionSteps(depsFor(world));
+    expect(outcomeOf(report)).toEqual({ status: 'refused', reason: 'slot-rebound' });
+    expect(world.writes).toEqual([]);
   });
 
   it('refuses a slot whose binding names another demo, before any write', async () => {
@@ -234,11 +255,12 @@ describe('promotion steps', () => {
     expect(world.writes.filter((w) => w === `retire:${LABEL}`)).toHaveLength(1);
   });
 
-  it('a queue that never empties holds: no reset, no retirement, nothing written after the state', async () => {
+  it('a queue that never empties holds: no retirement, no reset, and the demo stays PROMOTING', async () => {
     const world = freshWorld({ stuck: true });
     const report = await runPromotionSteps(depsFor(world));
     expect(outcomeOf(report)).toEqual({ status: 'held', reason: 'unsent-mail' });
-    expect(world.writes).toEqual(['state:PROMOTED']);
+    expect(world.writes).toEqual([]);
+    expect(world.demoState).toBe('PROMOTING');
     expect(world.retired.size).toBe(0);
   });
 
@@ -248,7 +270,8 @@ describe('promotion steps', () => {
     world.now += MAIL_HOLD_MS;
     const report = await runPromotionSteps(depsFor(world));
     expect(outcomeOf(report)).toEqual({ status: 'held', reason: 'unsent-mail-overdue' });
-    expect(world.writes).toEqual(['state:PROMOTED']);
+    expect(world.writes).toEqual([]);
+    expect(world.demoState).toBe('PROMOTING');
   });
 
   it('a hold that clears is forgotten, so a later hold counts from its own start', async () => {

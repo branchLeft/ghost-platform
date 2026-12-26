@@ -1,9 +1,10 @@
 // The four steps that close a demo once its promotion is PROMOTED, run by the
-// lifecycle worker: (1) the demo's state moves to PROMOTED, (2) mail still queued
-// on the demo is taken, (3) the demo's name is retired, (4) the slot is reset.
-// Every step is safe to run again: a retry after a death finds each one done
-// and moves on. Nothing here is wired into the worker yet: the worker has no
-// read access to the provisioning controller (see PromotionSource).
+// lifecycle worker: (1) mail still queued on the demo is taken, (2) the demo's
+// name is retired, (3) the slot is reset, (4) the demo's state moves to PROMOTED.
+// The state is written last: PROMOTED is a finished demo, and a finished demo
+// holds no slot, so the slot is never offered to another demo before its reset
+// is free. Every step is safe to run again: a retry after a death finds each one
+// done and moves on. A demo already PROMOTED is finished and is not touched.
 // Reason codes only: never a name, an address, a slot's contents or a body.
 
 import { drainQueueBeforeReset, type HoldLedger, type MailQueue } from './promotionMail.js';
@@ -20,12 +21,8 @@ export interface ControllerPromotion {
 }
 
 /**
- * Where the promotion states come from. The worker has no such source today:
- * it holds the portal database login, the broker tunnel key, the estate file
- * and the mail login, and none of these reads the controller. A source needs a
- * controller address and a read credential, which this change does not add.
- * `promotions` throws when the controller does not answer; the pass then
- * changes nothing.
+ * Where the promotion states come from. `promotions` throws when the controller
+ * does not answer; the pass then changes nothing.
  */
 export interface PromotionSource {
   promotions(): Promise<readonly ControllerPromotion[]>;
@@ -94,11 +91,25 @@ async function promoteOne(
   const { store } = deps;
   const { demoId } = promotion;
   try {
+    // A finished demo was finished by an earlier pass: nothing is written, and
+    // its slot is not reset again.
+    const demo = await store.currentState(demoId);
+    if (demo === undefined) return refuse('demo-unknown');
+    if (demo.toState === 'PROMOTED') return done;
+    if (demo.toState !== 'PROMOTING') return refuse('demo-state');
+
     // Every refusal is checked before the first write.
     const slot = await store.boundSlot(demoId);
     if (slot === undefined) return refuse('no-binding');
+    // A finished holder (PROMOTED) freed its slot before it was finished, so
+    // it does not count against this demo. Any other holder does.
     const holders = await store.demosBoundToSlot(slot);
-    if (holders.length !== 1 || holders[0] !== demoId) return refuse('slot-rebound');
+    if (!holders.includes(demoId)) return refuse('slot-rebound');
+    for (const holder of holders) {
+      if (holder === demoId) continue;
+      const holderState = await store.currentState(holder);
+      if (holderState?.toState !== 'PROMOTED') return refuse('slot-rebound');
+    }
 
     const label = await store.hostname(demoId);
     if (label !== null) {
@@ -111,15 +122,7 @@ async function promoteOne(
       if (live) return refuse('name-published');
     }
 
-    const demo = await store.currentState(demoId);
-    if (demo === undefined) return refuse('demo-unknown');
-    if (demo.toState !== 'PROMOTING' && demo.toState !== 'PROMOTED') {
-      return refuse('demo-state');
-    }
-
-    // (1) the demo's state.
-    if (demo.toState === 'PROMOTING') await store.transition(demoId, 'PROMOTED');
-    // (2) the queued mail: the slot is reset only after an empty poll.
+    // (1) the queued mail: the slot is reset only after an empty poll.
     const mail = await drainQueueBeforeReset({
       queue: deps.queue,
       ledger: deps.ledger,
@@ -131,7 +134,7 @@ async function promoteOne(
       return { status: 'held', reason: mail.overdue ? 'unsent-mail-overdue' : 'unsent-mail' };
     }
     deps.log(`promotion steps demo ${demoId}: kept ${mail.kept} queued item(s)`);
-    // (3) the name. A name already retired is done.
+    // (2) the name. A name already retired is done.
     if (label !== null) {
       try {
         await store.retireHostname(label);
@@ -139,9 +142,11 @@ async function promoteOne(
         if (nameOf(error) !== 'HostnameRetiredError') throw error;
       }
     }
-    // (4) the slot. Held replies are retried by the next pass.
+    // (3) the slot. Held replies are retried by the next pass.
     const reply = await deps.reset(slot);
     if (reply !== 'free') return { status: 'held', reason: `reset-${reply}` };
+    // (4) the state. Only now is the demo finished.
+    await store.transition(demoId, 'PROMOTED');
     return done;
   } catch (error) {
     return { status: 'failed', reason: nameOf(error) };

@@ -12,7 +12,7 @@ import { LifecycleConfigError, loadLifecycleConfig, type LifecycleConfig } from 
 import { EstateFileError, parseEstate } from './estate.js';
 import { createOwnerMailer } from './ownerMailer.js';
 import { fileHoldLedger } from './promotionMail.js';
-import { runPromotionPass, unbuiltMailQueue } from './promotionPass.js';
+import { promotionStepsEnabled, runPromotionPass, unbuiltMailQueue } from './promotionPass.js';
 
 // One pass of the demo lifecycle worker, then exit: a systemd timer runs it again.
 // Exit 0 when the pass reached its end (whatever each demo ended as, or another
@@ -93,7 +93,7 @@ async function main(): Promise<number> {
       writeHeartbeat: (heartbeat) => writeHeartbeat(config.stateDir, heartbeat),
       log: writeLine,
     });
-    if (process.env['LIFECYCLE_PROMOTION_STEPS'] === 'on') {
+    if (promotionStepsEnabled(process.env)) {
       await runPromotionPass({
         facts: new ControllerFactStore(pool),
         store,

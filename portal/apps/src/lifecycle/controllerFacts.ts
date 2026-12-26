@@ -1,15 +1,12 @@
 import type { ControllerPromotion, PromotionSource } from './promotionSteps.js';
 
-// The two facts the controller must put in the portal database for the lifecycle
-// worker to act on them: which promotions are PROMOTED, and which host names a
-// live site publishes. Neither exists there today. Writing them needs a table the
-// portal database does not have, and a grant to the controller's login that is
-// not in the closed list of grants the design allows. See the PR for the exact
-// grant. Until then the worker reads through `FactReader`, and nothing is wired.
+// The two facts the lifecycle worker reads from the portal database, written there
+// by the provisioning controller: which promotions are PROMOTED (with the demo
+// each one names), and which host names a live site publishes.
 
 /** Reads the controller's facts from the portal database. Throws when it cannot read them. */
 export interface FactReader {
-  /** Every promotion recorded as PROMOTED, with its demo and request. */
+  /** Every promotion recorded as PROMOTED, with the demo its approval names. */
   promotedRequests(): Promise<readonly { readonly demoId: string; readonly requestId: string }[]>;
   /** The latest state of each host name with a fact. A name with none is absent. */
   nameStates(): Promise<ReadonlyMap<string, 'published' | 'withdrawn'>>;
