@@ -8,10 +8,11 @@ import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { writeFileSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, mkdtempSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import netModule from 'node:net';
+import http from 'node:http';
 import zlib from 'node:zlib';
 import { docker, reservePort } from '../../../../test-support/image-harness.mjs';
 import { GhostAdmin } from '../../../../test-support/ghost-admin.mjs';
@@ -98,6 +99,26 @@ mailSink.server.on('connection', (socket) => {
   });
 });
 
+/**
+ * Ghost's bulk email (newsletters) goes to its Mailgun-shaped route, not SMTP. This sink takes every
+ * request on it and keeps the request line: the proof that a newsletter was sent. Nothing is delivered
+ * to anyone; the test's addresses are example.test and the route is local.
+ */
+async function startBulkSink(): Promise<{ port: number; requests: string[]; close: () => void }> {
+  const requests: string[] = [];
+  const server = http.createServer((req, res) => {
+    requests.push(`${req.method ?? ''} ${req.url ?? ''}`);
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"id":"<sink@sink.example.test>","message":"Queued"}');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '0.0.0.0', resolve));
+  const port = (server.address() as netModule.AddressInfo).port;
+  return { port, requests, close: () => server.close() };
+}
+
 const names: string[] = [];
 
 function png(): Buffer {
@@ -118,7 +139,7 @@ function png(): Buffer {
 }
 
 /** The bundle a promotion carries: two posts, one page, one tag, one image, two members. */
-function bundle(badMember = false): Buffer {
+function bundle(badMember = false, scheduledDue?: string): Buffer {
   const image = png();
   const id = () => crypto.randomBytes(12).toString('hex');
   const at = '2026-11-01T00:00:00.000Z';
@@ -145,29 +166,43 @@ function bundle(badMember = false): Buffer {
     post('Second Story', '<p>two</p>', 'post'),
     post('About Us', '<p>page</p>', 'page'),
   ];
+  if (scheduledDue !== undefined) {
+    // Second Story is a scheduled post with a newsletter, due at scheduledDue.
+    posts[1] = {
+      ...posts[1]!,
+      status: 'scheduled',
+      published_at: scheduledDue,
+      newsletter_id: 'src-weekly',
+      email_recipient_filter: 'all',
+    } as (typeof posts)[number];
+  }
+  const newsletters =
+    scheduledDue === undefined ? [] : [{ id: 'src-weekly', slug: 'weekly', name: 'Weekly' }];
   const postTags = [{ post_id: posts[0]!.id, tag_id: tag.id }];
   const content = {
     db: [
       {
         meta: { exported_on: 1, version: '6.0.0' },
-        data: { posts, tags: [tag], posts_tags: postTags },
+        data: { posts, tags: [tag], posts_tags: postTags, newsletters },
       },
     ],
   };
+  const subscribedTo = () =>
+    scheduledDue === undefined ? [] : [{ status: 'active', newsletter: { id: 'src-weekly' } }];
   const members = [
     {
       id: id(),
       email: 'reader-one@example.test',
       name: 'Reader One',
       tiers: [],
-      subscriptions: [],
+      subscriptions: subscribedTo(),
     },
     {
       id: id(),
       email: badMember ? 'not-an-address' : 'reader-two@example.test',
       name: 'Reader Two',
       tiers: [],
-      subscriptions: [],
+      subscriptions: subscribedTo(),
     },
   ];
   const sha256 = crypto.createHash('sha256').update(image).digest('hex');
@@ -211,6 +246,11 @@ interface Site {
   readonly dbRoot: string;
   /** The owner's own session, for doing what a person does to the site. */
   readonly admin: GhostAdmin;
+  /**
+   * What the host does just before the site's address opens: a restart with the real mail transport,
+   * on the same database and content. The address answers 503, as the edge does, until `open`.
+   */
+  readonly releaseMail: () => Promise<{ container: GhostContainer; open: () => void }>;
 }
 
 /**
@@ -312,7 +352,48 @@ async function waitForMysql(name: string, dbRoot: string): Promise<void> {
   }
 }
 
-async function startSite(tag: string, memory?: string): Promise<Site> {
+/** Node, in the site's container: https on the site's own name, passed on to Ghost as the edge does. */
+const FRONT = `
+const fs = require('node:fs'), http = require('node:http'), https = require('node:https');
+https.createServer({ key: fs.readFileSync('/tmp/front.key'), cert: fs.readFileSync('/tmp/front.crt') }, (req, res) => {
+  if (fs.existsSync('/tmp/front.closed')) return res.writeHead(503).end('No site is served at this name.');
+  const headers = { ...req.headers, 'x-forwarded-proto': 'https' };
+  const up = http.request({ host: '127.0.0.1', port: 2368, method: req.method, path: req.url, headers }, (r) => {
+    res.writeHead(r.statusCode, r.headers);
+    r.pipe(res);
+  });
+  up.on('error', () => { res.statusCode = 502; res.end(); });
+  req.pipe(up);
+}).listen(443);`;
+
+/** A one-day certificate for the site's name, which only this run's containers trust. */
+function frontCertificate(): { key: string; crt: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'site-front-'));
+  const [key, crt] = [join(dir, 'front.key'), join(dir, 'front.crt')];
+  const host = new URL(SITE_URL).host;
+  const made = spawnSync(
+    'openssl',
+    [
+      ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', `/CN=${host}`],
+      ...['-addext', `subjectAltName=DNS:${host}`, '-keyout', key, '-out', crt],
+    ],
+    { encoding: 'utf8' }
+  );
+  assert.equal(made.status, 0, `no certificate for the site's front: ${made.stderr}`);
+  chmodSync(crt, 0o644);
+  return { key, crt };
+}
+
+/**
+ * `ownFront` lets the site reach itself at its public address, as a real one does through the edge.
+ * `mail` is the transport it starts with: `stub` is a site made for a move, whose mail is held.
+ */
+async function startSite(
+  tag: string,
+  memory?: string,
+  extraEnv: readonly string[] = [],
+  { ownFront = false, mail = 'SMTP' }: { ownFront?: boolean; mail?: 'SMTP' | 'stub' } = {}
+): Promise<Site> {
   if (mailSink.port === 0) {
     await new Promise<void>((resolve) => mailSink.server.listen(0, '0.0.0.0', resolve));
     mailSink.server.unref();
@@ -348,88 +429,121 @@ async function startSite(tag: string, memory?: string): Promise<Site> {
   await waitForMysql(mysqlName, dbRoot);
 
   const port = await reservePort();
+  const front = ownFront ? frontCertificate() : undefined;
+  const create = (name: string, transport: string, ...more: string[]) => {
+    docker(
+      'create',
+      ...more,
+      ...(memory === undefined ? [] : ['--memory', memory, '--memory-swap', memory]),
+      '--name',
+      name,
+      '--network',
+      net,
+      '--label',
+      LABEL,
+      '-p',
+      `127.0.0.1:${port}:2368`,
+      '-e',
+      `url=${SITE_URL}`,
+      '-e',
+      'database__client=mysql2',
+      '-e',
+      `database__connection__host=${mysqlName}`,
+      '-e',
+      'database__connection__user=ghost',
+      '-e',
+      `database__connection__password=${dbPassword}`,
+      '-e',
+      'database__connection__database=ghost',
+      '-e',
+      'privacy__useUpdateCheck=false',
+      '-e',
+      // Log to stdout only, as production does (render-core sets the same). The image bakes in
+      // ["file","stdout"]; with the file transport on, Ghost's bunyan rotates production.error.log
+      // and a runner exec'd into the same container can have that file renamed away underneath it.
+      'logging__transports=["stdout"]',
+      '-e',
+      `mail__transport=${transport}`,
+      '-e',
+      'mail__options__host=host.docker.internal',
+      '-e',
+      `mail__options__port=${String(mailSink.port)}`,
+      '-e',
+      'mail__options__secure=false',
+      '--add-host',
+      'host.docker.internal:host-gateway',
+      '-e',
+      'BRANCHLEFT_ALLOW_LOCAL_STORAGE=true',
+      '-e',
+      'storage__images__adapter=ScanningStorageAdapter',
+      '-e',
+      'storage__images__wraps=LocalImagesStorage',
+      '-e',
+      'storage__images__quarantinePath=/var/lib/ghost/content/quarantine',
+      '-e',
+      'storage__images__verdictSource=in-process-fake',
+      '-e',
+      'storage__media__adapter=ScanningStorageAdapter',
+      '-e',
+      'storage__media__wraps=LocalMediaStorage',
+      '-e',
+      'storage__media__quarantinePath=/var/lib/ghost/content/quarantine',
+      '-e',
+      'storage__media__verdictSource=in-process-fake',
+      '-e',
+      // The import carries an mp4, an mp3 and a PDF, which only the professional
+      // tier stores (image-kind.md, tier-policy.md).
+      'storage__media__tier=professional',
+      '-e',
+      'storage__files__adapter=ScanningStorageAdapter',
+      '-e',
+      'storage__files__wraps=LocalFilesStorage',
+      '-e',
+      'storage__files__tier=professional',
+      '-e',
+      'storage__files__quarantinePath=/var/lib/ghost/content/quarantine',
+      '-e',
+      'storage__files__verdictSource=in-process-fake',
+      ...extraEnv.flatMap((pair) => ['-e', pair]),
+      ...(ownFront
+        ? [
+            // A name in the network's own DNS: Ghost's HTTP client does not read the hosts file.
+            ...['--network-alias', new URL(SITE_URL).host],
+            ...['-e', 'NODE_EXTRA_CA_CERTS=/tmp/front.crt'],
+          ]
+        : []),
+      process.env.IMAGE ?? 'ghost-platform:ci'
+    );
+    names.push(name);
+    if (front !== undefined) {
+      docker('cp', front.key, `${name}:/tmp/front.key`);
+      docker('cp', front.crt, `${name}:/tmp/front.crt`);
+    }
+  };
+  const start = async (name: string, closed: boolean): Promise<GhostContainer> => {
+    docker('start', name);
+    if (closed) docker('exec', '-u', 'root', name, 'touch', '/tmp/front.closed');
+    if (ownFront) docker('exec', '-d', '-u', 'root', name, 'node', '-e', FRONT);
+    const container = new GhostContainer(name, port);
+    const booted = await container.waitForHome();
+    assert.ok(booted.ok, `Ghost did not boot: ${booted.detail}`);
+    return container;
+  };
   const name = `site-import-ghost-${id}`;
-  docker(
-    'create',
-    ...(memory === undefined ? [] : ['--memory', memory, '--memory-swap', memory]),
-    '--name',
-    name,
-    '--network',
-    net,
-    '--label',
-    LABEL,
-    '-p',
-    `127.0.0.1:${port}:2368`,
-    '-e',
-    `url=${SITE_URL}`,
-    '-e',
-    'database__client=mysql2',
-    '-e',
-    `database__connection__host=${mysqlName}`,
-    '-e',
-    'database__connection__user=ghost',
-    '-e',
-    `database__connection__password=${dbPassword}`,
-    '-e',
-    'database__connection__database=ghost',
-    '-e',
-    'privacy__useUpdateCheck=false',
-    '-e',
-    // Log to stdout only, as production does (render-core sets the same). The image bakes in
-    // ["file","stdout"]; with the file transport on, Ghost's bunyan rotates production.error.log
-    // and a runner exec'd into the same container can have that file renamed away underneath it.
-    'logging__transports=["stdout"]',
-    '-e',
-    'mail__transport=SMTP',
-    '-e',
-    'mail__options__host=host.docker.internal',
-    '-e',
-    `mail__options__port=${String(mailSink.port)}`,
-    '-e',
-    'mail__options__secure=false',
-    '--add-host',
-    'host.docker.internal:host-gateway',
-    '-e',
-    'BRANCHLEFT_ALLOW_LOCAL_STORAGE=true',
-    '-e',
-    'storage__images__adapter=ScanningStorageAdapter',
-    '-e',
-    'storage__images__wraps=LocalImagesStorage',
-    '-e',
-    'storage__images__quarantinePath=/var/lib/ghost/content/quarantine',
-    '-e',
-    'storage__images__verdictSource=in-process-fake',
-    '-e',
-    'storage__media__adapter=ScanningStorageAdapter',
-    '-e',
-    'storage__media__wraps=LocalMediaStorage',
-    '-e',
-    'storage__media__quarantinePath=/var/lib/ghost/content/quarantine',
-    '-e',
-    'storage__media__verdictSource=in-process-fake',
-    '-e',
-    // The import carries an mp4, an mp3 and a PDF, which only the professional
-    // tier stores (image-kind.md, tier-policy.md).
-    'storage__media__tier=professional',
-    '-e',
-    'storage__files__adapter=ScanningStorageAdapter',
-    '-e',
-    'storage__files__wraps=LocalFilesStorage',
-    '-e',
-    'storage__files__tier=professional',
-    '-e',
-    'storage__files__quarantinePath=/var/lib/ghost/content/quarantine',
-    '-e',
-    'storage__files__verdictSource=in-process-fake',
-    process.env.IMAGE ?? 'ghost-platform:ci'
-  );
-  names.push(name);
-  docker('start', name);
-  const container = new GhostContainer(name, port);
-  const booted = await container.waitForHome();
-  assert.ok(booted.ok, `Ghost did not boot: ${booted.detail}`);
+  create(name, mail);
+  const container = await start(name, false);
+  const releaseMail = async () => {
+    const released = `${name}-released`;
+    docker('stop', name);
+    create(released, 'SMTP', '--volumes-from', name);
+    const next = await start(released, true);
+    return {
+      container: next,
+      open: () => void docker('exec', '-u', 'root', released, 'rm', '/tmp/front.closed'),
+    };
+  };
   const admin = new GhostAdmin(container);
-  const site: Site = { container, mysql: mysqlName, dbRoot, admin };
+  const site: Site = { container, mysql: mysqlName, dbRoot, admin, releaseMail };
   await admin.setupOwner({ email: OWNER_EMAIL, password: PASSWORD, siteTitle: 'SITE_IMPORT_TEST' });
   // A set-up site as the owner step leaves it: the seeded post is removed, the owner has not signed in.
   ghostQuery(
@@ -458,10 +572,15 @@ function ownByGhostUser(site: Site, path: string): void {
   assert.equal(out.status, 0, 'the bundle belongs to the runner user');
 }
 
-function bundleInSite(site: Site, tarName: string, badMember = false): string {
+function bundleInSite(
+  site: Site,
+  tarName: string,
+  badMember = false,
+  scheduledDue?: string
+): string {
   const dir = mkdtempSync(join(tmpdir(), 'site-import-'));
   const local = join(dir, 'bundle.tar');
-  writeFileSync(local, bundle(badMember));
+  writeFileSync(local, bundle(badMember, scheduledDue));
   const target = `/tmp/${tarName}`;
   const copied = spawnSync('docker', ['cp', local, `${site.container.name}:${target}`], {
     encoding: 'utf8',
@@ -542,6 +661,159 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
       '2',
       'the second run wrote nothing'
     );
+  });
+
+  it('a scheduled newsletter due during a move is sent to nobody until its mail is released, then once', async () => {
+    // Two sites in the same image, each with its own bulk sink: MOVED starts with its mail held and
+    // is imported with the runner; CONTROL is an open site made the normal way. Both have the same
+    // newsletter due at DUE.
+    // Ghost's scheduler publishes by calling the site's own address, so both sites can reach
+    // theirs: with an address nobody answers, no site ever sends and the silence means nothing.
+    const movedSink = await startBulkSink();
+    const controlSink = await startBulkSink();
+    try {
+      const bulkEnv = (sink: { port: number }) => [
+        `bulkEmail__mailgun__baseUrl=http://host.docker.internal:${String(sink.port)}`,
+        'bulkEmail__mailgun__domain=sink.example.test',
+        'bulkEmail__mailgun__apiKey=sink-key',
+      ];
+      const moved = await startSite('scheduled-moved', undefined, bulkEnv(movedSink), {
+        ownFront: true,
+        mail: 'stub',
+      });
+      const control = await startSite('scheduled-control', undefined, bulkEnv(controlSink), {
+        ownFront: true,
+      });
+
+      for (const site of [moved, control]) {
+        const reach = spawnSync(
+          'docker',
+          [
+            ...['exec', site.container.name, 'node', '-e'],
+            `fetch('${SITE_URL}/').then((r) => console.log(r.status), (e) => console.log(String(e.cause ?? e)))`,
+          ],
+          { encoding: 'utf8' }
+        );
+        assert.equal(reach.stdout.trim(), '200', 'the site reaches itself at its own address');
+      }
+
+      // Due 60 s from now: the import must finish before it, or the test says so.
+      const due = new Date(Date.now() + 60_000).toISOString();
+      const tar = bundleInSite(moved, 'bundle-scheduled.tar', false, due);
+      const run = runRunner(moved, tar);
+      assert.equal(run.status, 0, `runner failed: ${run.stderr}`);
+      assert.ok(Date.now() < Date.parse(due), 'the import finished before the newsletter was due');
+
+      // CONTROL: the same newsletter, made the normal way on an open site, due at the same moment.
+      const { newsletters } = (await control.admin.json('/newsletters/')) as {
+        newsletters: { id: string; slug: string }[];
+      };
+      const newsletter = newsletters[0]!;
+      for (const email of ['reader-one@example.test', 'reader-two@example.test']) {
+        await control.admin.createMember({
+          email,
+          name: email,
+          newsletters: [{ id: newsletter.id }],
+        });
+      }
+      await control.admin.createPost({
+        title: 'Control Story',
+        slug: 'control-story',
+        html: '<p>control</p>',
+        status: 'draft',
+      });
+      // Ghost takes a post's newsletter only here, on the change from draft to scheduled.
+      const { posts } = (await control.admin.json('/posts/slug/control-story/')) as {
+        posts: { id: string; updated_at: string }[];
+      };
+      const draft = posts[0]!;
+      const scheduled = await control.admin.call(
+        'PUT',
+        `/posts/${draft.id}/?newsletter=${newsletter.slug}&email_segment=all`,
+        { posts: [{ status: 'scheduled', published_at: due, updated_at: draft.updated_at }] }
+      );
+      assert.equal(scheduled.status, 200, `the control's post is scheduled: ${scheduled.text}`);
+
+      // Both posts would send: each names a newsletter of its own site that has readers.
+      const readersOf = (site: Site, slug: string) =>
+        ghostQuery(
+          site,
+          `k('posts as p').join('members_newsletters as mn', 'mn.newsletter_id', 'p.newsletter_id').where({ 'p.slug': '${slug}' }).count({ n: '*' }).then((r) => Number(r[0].n))`
+        );
+      assert.equal(
+        readersOf(control, 'control-story'),
+        '2',
+        "the control's newsletter has two readers"
+      );
+      assert.notEqual(
+        readersOf(moved, 'second-story'),
+        '0',
+        "the moved post's newsletter has readers"
+      );
+
+      // Wait until the control has sent, or 45 s after due. Both sites run side by side.
+      const deadline = Date.parse(due) + 45_000;
+      const statusOf = (site: Site, slug: string) =>
+        ghostQuery(
+          site,
+          `k('posts').where({ slug: '${slug}' }).select('status').then((r) => r[0]?.status ?? '')`
+        );
+      const messages = (sink: { requests: string[] }) =>
+        sink.requests.filter((r) => r.includes('/messages'));
+      while (messages(controlSink).length === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+      // Time for a second send, and for a moved site that is slower than the control.
+      await new Promise((resolve) => setTimeout(resolve, 10_000));
+      const controlStatus = statusOf(control, 'control-story');
+      const movedStatus = statusOf(moved, 'second-story');
+      console.log(
+        `BULK_RESULT control=${String(messages(controlSink).length)} (${controlStatus}) ` +
+          `moved=${String(messages(movedSink).length)} (${movedStatus})`
+      );
+
+      // The control is checked first: if it does not send, the scheduler or the sink does not work,
+      // and nothing about the move can be read from the moved site.
+      const controlSends = messages(controlSink);
+      assert.ok(
+        ['sent', 'published'].includes(controlStatus) && controlSends.length === 1,
+        `the control did not send exactly once (status "${controlStatus}", ${String(controlSends.length)} requests): ` +
+          `the scheduler or the sink does not work, so the move is not read. Its log:\n${control.container.logs()}`
+      );
+
+      // The moved site, at the same moment: still scheduled, and no request to its sink.
+      assert.equal(
+        movedStatus,
+        'scheduled',
+        'the moved post is still scheduled after its due time'
+      );
+      assert.deepEqual(
+        messages(movedSink),
+        [],
+        'no newsletter was sent by the moved site before it is published'
+      );
+
+      // Mail is released, and the address opens a little later: nothing goes out in between, and the
+      // overdue newsletter goes out once.
+      const released = await moved.releaseMail();
+      await new Promise((resolve) => setTimeout(resolve, 12_000));
+      assert.deepEqual(messages(movedSink), [], 'nothing is sent while the address is closed');
+      released.open();
+      const lastTry = Date.now() + 45_000;
+      while (messages(movedSink).length === 0 && Date.now() < lastTry) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10_000));
+      const afterwards = statusOf({ ...moved, container: released.container }, 'second-story');
+      console.log(`RELEASE_RESULT moved=${String(messages(movedSink).length)} (${afterwards})`);
+      assert.ok(
+        afterwards === 'published' && messages(movedSink).length === 1,
+        `the moved site sends its newsletter once after the release. Its log:\n${released.container.logs()}`
+      );
+    } finally {
+      movedSink.close();
+      controlSink.close();
+    }
   });
 
   it('a run that fails between content and members leaves the posts once, and a retry is refused', async () => {

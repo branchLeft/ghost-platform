@@ -152,8 +152,8 @@ RUN set -eux; \
 # The export colour's no-op scheduler (services/export-bundler/README.md). Ghost
 # has no setting that stops its scheduler; this adapter is the off switch, and
 # it is inert until a colour's config sets
-# adapters__scheduling__active=SchedulingDisabled -- which only the export
-# bundler's colour does. Internal adapters directory, never content: a tenant
+# adapters__scheduling__active=SchedulingDisabled -- which the export bundler's
+# colour does, and the entrypoint for a site whose mail is held. Internal adapters directory, never content: a tenant
 # can write to content.
 COPY --chown=node:node services/export-bundler/ghost-adapter/SchedulingDisabled.js services/export-bundler/ghost-adapter/scheduling-disabled.js /var/lib/ghost/current/core/server/adapters/scheduling/
 
