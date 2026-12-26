@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createRunningEngineReader } from '../../src/runningEngineReader.js';
-import {
-  engineFromClient,
-  RingAssignmentError,
-  SourceUnavailableError,
-} from '../../src/registerRingMembership.js';
+import { RingAssignmentError } from '../../src/ringMembership.js';
+import { engineFromClient, SourceUnavailableError } from '../../src/registerRingMembership.js';
 
 describe('createRunningEngineReader', () => {
   it('returns the client the running site reports for the tenant it asked about', async () => {
