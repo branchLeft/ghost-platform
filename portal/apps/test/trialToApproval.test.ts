@@ -322,7 +322,11 @@ describe('a customer who asks for erasure between the approval and its record', 
     const other = await signUpFromTrial(fx, 2, 'erasure-other');
     await tenant.requestOwnErasure(bindTenant(other.tenantId));
     const customer = await signedInAsCustomer(portal.origin, subject);
-    await postForm(customer, portal.origin, '/essentials/request', { consent: 'yes' });
+    await postForm(customer, portal.origin, '/essentials/request', {
+      consent: 'yes',
+      period: 'monthly',
+      mail: 'ours',
+    });
     await owner.markPaid(tenantId, 'INV-1');
     const [request] = api.service.store.listRequests('pending');
     beforeWrite = () => tenant.requestOwnErasure(bindTenant(tenantId));
