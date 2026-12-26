@@ -168,3 +168,28 @@ export async function readPlacesFigure(
     return { kind: 'unreadable' };
   }
 }
+
+/** The two paid plans a visitor or customer chooses between. */
+export const PAID_PLANS = ['essentials', 'professional'] as const;
+export type PaidPlan = (typeof PAID_PLANS)[number];
+
+/**
+ * The places reading for each paid plan. Both plans take their places from the
+ * same hosts and the same per-host limit, and the register does not tell the
+ * plans apart, so both carry the one estate figure. Professional's larger share
+ * of a host is not counted here (#4518).
+ */
+export type PlacesByPlan = Readonly<Record<PaidPlan, PlacesReading>>;
+
+/**
+ * The places reading for every paid plan, from the register's count per host.
+ * Read only; it never writes and never allocates. An unreadable count is
+ * unreadable for every plan, never a wrong figure for one.
+ */
+export async function placesByPlan(
+  settings: EstateSettings,
+  occupiedOn: OccupiedOn
+): Promise<PlacesByPlan> {
+  const reading = await readPlacesFigure(settings, occupiedOn);
+  return { essentials: reading, professional: reading };
+}
