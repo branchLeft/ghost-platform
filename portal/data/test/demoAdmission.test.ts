@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AdmissionRefusedError,
   InvalidDemoIdError,
+  ADMITTED_DEMOS,
   SLOT_COUNT,
   SLOT_HOLDING_STATES,
   UnknownDemoError,
@@ -269,7 +270,7 @@ describe('simultaneous requests', () => {
       arrivals.push(demoId);
     }
     const outcomes = await Promise.all(arrivals.map((demoId) => provisioner.admit(demoId)));
-    expect(outcomes.filter((x) => x.state === 'CLAIMED')).toHaveLength(SLOT_COUNT);
+    expect(outcomes.filter((x) => x.state === 'CLAIMED')).toHaveLength(ADMITTED_DEMOS);
     const queue = outcomes.filter((x) => x.state === 'WAITING');
     expect(queue).toHaveLength(4);
     expect(queue.map((x) => x.queuePosition).sort()).toEqual([1, 2, 3, 4]);

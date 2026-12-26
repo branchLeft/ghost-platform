@@ -736,14 +736,14 @@ list for this (rendered as `GRANT INSERT (...) ON TABLE ...`, checked by M07). T
 `listHostnames`); the tenant role holds nothing on them. The internet-facing
 prospect path is a separate role, `portal_prospect`, below.
 
-**The waiting list.** Six slots are offered (`SLOT_COUNT`). A demo holds one
+**The waiting list.** Five demos are admitted (`ADMITTED_DEMOS`, the demo worker's places on demo1; `SLOT_COUNT` is the slot range, 0 to 5). A demo holds one
 from `CLAIMED` to `PROMOTING`; `ProvisionerDb.admit` decides, for a demo at
 `VERIFIED` whose request is recorded, whether it is `CLAIMED` or `WAITING`. A
 full house is an outcome and never an error: the request goes onto the list as
 `WAITING`, keeps the request row the front door wrote (the same contact details,
 consent and explainer wording, read through `ProvisionerDb.request` and
 `OwnerDb.demoRequest`), holds no term and no hostname, and comes back with its
-place in the queue. A request is `CLAIMED` only when fewer than six demos hold a
+place in the queue. A request is `CLAIMED` only when fewer than `ADMITTED_DEMOS` demos hold a
 slot and nobody is waiting (a demo holds one in a state from `CLAIMED` to
 `PROMOTING`, and also when it is `FAILED` with its hostname not yet retired:
 the worker retires a failed demo's hostname only once its slot is free, so an
