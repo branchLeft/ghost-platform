@@ -46,7 +46,16 @@ export function tilesFor(places: readonly PlaceInput[], now: Date): PlaceTile[] 
   const held = places
     .flatMap((place) =>
       place.kind === 'held'
-        ? [{ termEnd: place.termEnd, tile: { kind: 'taken' as const, sharePassed: placeShare(place.termStart, place.termEnd, now), dueDay: dueDayOf(place.termEnd) } }]
+        ? [
+            {
+              termEnd: place.termEnd,
+              tile: {
+                kind: 'taken' as const,
+                sharePassed: placeShare(place.termStart, place.termEnd, now),
+                dueDay: dueDayOf(place.termEnd),
+              },
+            },
+          ]
         : []
     )
     .sort((a, b) => a.termEnd.getTime() - b.termEnd.getTime())
