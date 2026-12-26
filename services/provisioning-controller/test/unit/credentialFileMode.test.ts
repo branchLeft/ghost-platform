@@ -13,6 +13,7 @@ const regular = (mode: number, uid = self.uid, gid = self.gid) => ({
   uid,
   gid,
 });
+const controller = { uid: 1000, gid: 1000 };
 
 let dir: string;
 let ownerFile: string;
@@ -81,36 +82,28 @@ describe('the owner credential file is read only when only its owner can read it
 describe('the deployed shape passes the check', () => {
   // ansible/roles/control_plane writes both files root:1000 0440; the controller runs as uid 1000, gid 1000.
   it('accepts root:1000 mode 0440 for a controller running as 1000:1000', () => {
-    expect(
-      credentialFileAdmissible(regular(0o440, 0, 1000), { uid: 1000, gid: 1000 })
-    ).toBe(true);
+    expect(credentialFileAdmissible(regular(0o440, 0, 1000), controller)).toBe(true);
   });
 
   it('accepts a 0600 file owned by the controller user', () => {
-    expect(credentialFileAdmissible(regular(0o600, 1000, 1000), { uid: 1000, gid: 1000 })).toBe(
-      true
-    );
+    expect(credentialFileAdmissible(regular(0o600, 1000, 1000), controller)).toBe(true);
   });
 
   it('refuses 0440 whose group is not the controller group', () => {
-    expect(credentialFileAdmissible(regular(0o440, 0, 2000), { uid: 1000, gid: 1000 })).toBe(
-      false
-    );
+    expect(credentialFileAdmissible(regular(0o440, 0, 2000), controller)).toBe(false);
   });
 
   it('refuses a file owned by another user', () => {
-    expect(credentialFileAdmissible(regular(0o600, 2000, 1000), { uid: 1000, gid: 1000 })).toBe(
-      false
-    );
+    expect(credentialFileAdmissible(regular(0o600, 2000, 1000), controller)).toBe(false);
   });
 
   it('refuses a group-readable 0640 and a writable file', () => {
-    expect(credentialFileAdmissible(regular(0o640, 0, 1000), { uid: 1000, gid: 1000 })).toBe(false);
-    expect(credentialFileAdmissible(regular(0o660, 0, 1000), { uid: 1000, gid: 1000 })).toBe(false);
+    expect(credentialFileAdmissible(regular(0o640, 0, 1000), controller)).toBe(false);
+    expect(credentialFileAdmissible(regular(0o660, 0, 1000), controller)).toBe(false);
   });
 
   it('refuses a path that is not a regular file', () => {
     const notFile = { ...regular(0o600, 1000, 1000), isFile: () => false };
-    expect(credentialFileAdmissible(notFile, { uid: 1000, gid: 1000 })).toBe(false);
+    expect(credentialFileAdmissible(notFile, controller)).toBe(false);
   });
 });
