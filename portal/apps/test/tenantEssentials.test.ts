@@ -4,6 +4,7 @@ import { TenantDb } from 'ghost-platform-portal-data/tenant';
 import {
   afterSignUp,
   createFixture,
+  makeLive,
   newAccount,
   ORG_A,
   ORG_B,
@@ -36,7 +37,8 @@ const TICKED = { consent: 'yes' };
 
 beforeAll(async () => {
   fixture = await createFixture();
-  await afterSignUp(fixture, TENANT_B);
+  // The trial is LIVE: the hold that the request writes is refused for any other state.
+  await makeLive(fixture, await afterSignUp(fixture, TENANT_B), 1);
   await fixture.adminDb.insert(tenantRegister).values({
     tenantId: DEMO_SLOT,
     zitadelOrgId: DEMO_ORG,

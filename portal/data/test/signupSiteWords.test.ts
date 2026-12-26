@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { OwnerDb } from '../src/owner/index.js';
 import {
@@ -8,6 +7,7 @@ import {
   TAGLINE_MAX,
 } from '../src/prospect/index.js';
 import { createFixture, type Fixture } from './helpers.js';
+import { withFunctionChanged } from './sqlSabotage.js';
 
 // The words a customer gives for their site at sign-up are kept on their register row as
 // typed, are readable by the controller's roles and by no visitor, and go with an erasure.
@@ -227,21 +227,18 @@ describe('erasure empties the words', () => {
   });
 
   it('with the step cut from the function, the words stay: the test above would be red', async () => {
-    const migration = readFileSync(
-      new URL('../drizzle/0036_signup_site_words.sql', import.meta.url),
-      'utf8'
+    const kept = await withFunctionChanged(
+      fx.admin,
+      'portal.erase_tenant_history(uuid)',
+      [
+        [
+          'SET publication_name = NULL, tagline = NULL',
+          'SET publication_name = t.publication_name',
+          1,
+        ],
+      ],
+      () => wordsAfterErasure('words-kept')
     );
-    const text =
-      /CREATE OR REPLACE FUNCTION portal\.erase_tenant_history[\s\S]*?\n\$\$;/.exec(
-        migration
-      )?.[0] ?? '';
-    const step = 'SET publication_name = NULL, tagline = NULL';
-    expect(text.split(step)).toHaveLength(2);
-    await fx.admin.query(text.replace(step, 'SET publication_name = t.publication_name'));
-    try {
-      expect((await wordsAfterErasure('words-kept'))?.publication_name).toBe('ERASED_NAME');
-    } finally {
-      await fx.admin.query(text);
-    }
+    expect(kept?.publication_name).toBe('ERASED_NAME');
   });
 });

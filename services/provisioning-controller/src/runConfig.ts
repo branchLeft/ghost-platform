@@ -6,9 +6,11 @@ import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { parseDatabaseConfig, type DatabaseConfig } from './dbConfig.js';
 import {
   parseDbEntry,
+  parseDepartEntry,
   parseEdgeEntry,
   parseSshEntry,
   type ParsedDbEntry,
+  type ParsedDepartEntry,
   type ParsedEdgeEntry,
 } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
@@ -34,6 +36,11 @@ export interface RunConfig {
   readonly dbEntry?: ParsedDbEntry;
   /** The tenant edge's entry program and the platform zone; needs `sshEntry`, and absent unless named. */
   readonly edgeEntry?: ParsedEdgeEntry;
+  /**
+   * The two departure programs' accounts and their key; needs `sshEntry`. Absent (the default), the
+   * departure's removal steps have no program and are refused, so nothing is removed from a host.
+   */
+  readonly departEntry?: ParsedDepartEntry;
   /**
    * The backup enrolment's exchange directory on this host (root's; `requests/` is this account's,
    * `results/` is read-only here). Absent, the controller does not take part in backup enrolment.
@@ -90,6 +97,7 @@ const TOP_KEYS = [
   'sshEntry',
   'dbEntry',
   'edgeEntry',
+  'departEntry',
   'backupEnrolDir',
   'retry',
   'reportTimeoutMs',
@@ -282,6 +290,20 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? parseEdgeEntry(rawEdge, ssh.transport, problems)
       : undefined;
 
+  const rawDepart = value['departEntry'];
+  if (value['sshEntry'] === undefined && rawDepart !== undefined) {
+    problems.push('departEntry needs sshEntry');
+  }
+  const depart =
+    ssh !== undefined && rawDepart !== undefined
+      ? parseDepartEntry(rawDepart, ssh.transport, problems, [
+          { name: 'sshEntry.keyFile', path: ssh.transport.keyFile },
+          ...(edge !== undefined && edge.keyFile !== undefined
+            ? [{ name: 'edgeEntry.keyFile', path: edge.keyFile }]
+            : []),
+        ])
+      : undefined;
+
   // The customer's stack facts: with the database source they are what the register does not hold,
   // and a configured sshEntry cannot build a stack without them. Absent for the file source.
   const rawCustomer = value['customerStack'];
@@ -363,6 +385,7 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(ssh !== undefined && { sshEntry: ssh.transport, tenantEntryFiles: ssh.files }),
     ...(db !== undefined && { dbEntry: db }),
     ...(edge !== undefined && { edgeEntry: edge }),
+    ...(depart !== undefined && { departEntry: depart }),
     ...(backupEnrolDir !== undefined && { backupEnrolDir: backupEnrolDir as string }),
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),

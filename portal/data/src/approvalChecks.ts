@@ -98,13 +98,20 @@ export function signInOf(tenant: CheckedTenant): SignInState {
 }
 
 /** The rules the approval is held to, in the order they are reported. */
-export type CheckFailure = 'no-trial' | 'not-paid' | 'name-missing' | 'sign-in-not-ready';
+export type CheckFailure =
+  'no-trial' | 'not-paid' | 'name-missing' | 'sign-in-not-ready' | 'no-open-hold';
 
 /**
  * Every rule a real tenant fails. `payment` is null when the tenant has no
  * billing record, which is unpaid. The demo-tenant is held to neither.
+ * `holdOpen` says whether the approval's trial has its upgrade hold open; it is
+ * asked only for a move, so it defaults to open and a sign-up with no trial is not held to it.
  */
-export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null): CheckFailure[] {
+export function failedChecks(
+  tenant: CheckedTenant,
+  payment: PaymentState | null,
+  holdOpen = true
+): CheckFailure[] {
   if (isDemoTenantSlotZero(tenant)) return [];
   const failed: CheckFailure[] = [];
   // First: with no trial nothing else can make the approval possible, so payment is not asked for.
@@ -112,6 +119,7 @@ export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null
   if (payment !== 'paid') failed.push('not-paid');
   if (tenant.tenantName === null) failed.push('name-missing');
   if (signInOf(tenant) === 'refused') failed.push('sign-in-not-ready');
+  if (!holdOpen) failed.push('no-open-hold');
   return failed;
 }
 

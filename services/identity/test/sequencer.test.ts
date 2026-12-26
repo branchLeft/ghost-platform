@@ -61,4 +61,23 @@ describe('the blank-instance sequencer', () => {
       'proof.local.test.ts',
     ]);
   });
+
+  it('runs the confirmation log-in right after the check, before the mail-stalling smtp file', async () => {
+    const sequencer = new BlankInstanceFirstSequencer(context);
+    const given = [
+      'smtp.local.test.ts',
+      'confirmation.local.test.ts',
+      'proof.local.test.ts',
+      'check.local.test.ts',
+    ];
+
+    const sorted = await sequencer.sort(given.map(spec));
+
+    expect(names(sorted)).toEqual([
+      'check.local.test.ts',
+      'confirmation.local.test.ts',
+      'smtp.local.test.ts',
+      'proof.local.test.ts',
+    ]);
+  });
 });

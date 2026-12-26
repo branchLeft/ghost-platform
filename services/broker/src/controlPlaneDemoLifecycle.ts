@@ -30,6 +30,12 @@ export const HEARTBEAT_FILE = 'branchleft_demo_lifecycle.prom';
  * on the portal.
  */
 export interface LifecycleWorkerStore extends LifecycleStore {
+  /**
+   * Gives each free place (at most `places`) to the longest-waiting request,
+   * moving it to CLAIMED; returns the ids moved. Run first in each pass, so a
+   * place that cleared since the last pass is filled before the pass provisions.
+   */
+  promoteWaiting(places: number): Promise<readonly string[]>;
   /** The demos whose latest state is CLAIMED, oldest claim first. */
   claimedDemoIds(): Promise<readonly string[]>;
   /** The slot of each binding a demo still holds, in any order: not a PURGED demo's, nor a FAILED demo's once its hostname is retired. */
@@ -109,6 +115,8 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
   const report = await store.exclusive(async (): Promise<CompletedPass> => {
     const swept = (await store.sweepStaleProvisioning(staleSeconds)).length;
     if (swept > 0) log(`lifecycle: swept ${swept} stale provisioning`);
+    const promoted = (await store.promoteWaiting(deps.slots.length)).length;
+    if (promoted > 0) log(`lifecycle: promoted ${promoted} waiting to CLAIMED`);
 
     const claimed = await store.claimedDemoIds();
     let live = 0;

@@ -87,18 +87,22 @@ describe('the console expiry', () => {
     expect(db.asked).toEqual([named]);
   });
 
-  it('asks the database nothing when an approval is left unwritten, and says why', async () => {
+  it('goes on when an approval is left unwritten, hands its tenant over as any other, and says so', async () => {
     const db = database({ freed: 1, heldBack: 0 });
+    const named = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
     const lines: string[] = [];
     const outcome = await createSignupExpiry(
       db,
-      reconciler({ ...CLEAN, seen: 2, failed: 2 }),
+      reconciler({ ...CLEAN, seen: 2, failed: 2, tenants: named }),
       createSignupLock(),
       (line) => lines.push(line)
     ).run();
-    expect(outcome).toEqual({ freed: 0, heldBack: 0, skipped: 'approvals-unwritten' });
-    expect(db.calls).toBe(0);
-    expect(lines).toEqual(['SignupExpiry skipped: 2 approval(s) not yet written']);
+    expect(outcome).toEqual({ freed: 1, heldBack: 0 });
+    expect(db.asked).toEqual([named]);
+    expect(lines).toEqual([
+      'SignupExpiry kept the customers of 2 unwritten approval(s)',
+      'SignupExpiry freed 1, held back 0',
+    ]);
   });
 
   it('asks the database nothing when the API cannot be read', async () => {

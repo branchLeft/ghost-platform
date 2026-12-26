@@ -16,6 +16,7 @@ import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createBillingScreen } from './billingScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
 import { createSettingsScreen } from './settingsScreen.js';
+import { createHoldsScreen } from './holdsScreen.js';
 import {
   approvalRecorder,
   createRequestsScreen,
@@ -26,6 +27,7 @@ import {
 } from './requestsScreen.js';
 import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
+import { createTrialsScreen } from './trialsScreen.js';
 
 /** The line under a list for approvals the API has and the database is holding back, by reason. */
 const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
@@ -118,9 +120,22 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     async () => (await options.db.listHealth()).map((tenant) => tenant.tenantId),
     recorder
   );
+  const trials = createTrialsScreen(
+    options.ownerOrgId,
+    async () =>
+      (await options.db.runningDemos()).map((demo) => ({
+        demoId: demo.demoId,
+        state: demo.state,
+        hostname: demo.hostname,
+        leaseEndsAt: demo.leaseEndsAt,
+      })),
+    () => options.db.movedDemoIds(),
+    (demoId) => options.db.requestDemoStop(demoId)
+  );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
   const billing = createBillingScreen(options.db, options.ownerOrgId, options.onError);
   const settings = createSettingsScreen(options.db, options.ownerOrgId, options.onError);
+  const holds = createHoldsScreen(options.db);
   // An approval the API accepted but the database write lost is written again when the owner
   // opens either list (and on the timer in main.ts): see approvalReconcile.ts.
   const reconciler =
@@ -168,16 +183,20 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...requests.nav,
       ...tickets.nav,
       ...departures.nav,
+      ...trials.nav,
       ...documents.nav,
       ...billing.nav,
+      ...holds.nav,
       ...settings.nav,
     ],
     pages: {
       ...reconciling(requests.pages, [QUEUE_PATH]),
       ...tickets.pages,
       ...reconciling(departures.pages, [DEPARTURES_PATH]),
+      ...trials.pages,
       ...documents.pages,
       ...billing.pages,
+      ...holds.pages,
       ...settings.pages,
     },
     formLimits: documents.formLimits,
@@ -208,6 +227,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...requests.actions,
       ...tickets.actions,
       ...departures.actions,
+      ...trials.actions,
       ...documents.actions,
       ...billing.actions,
       ...settings.actions,

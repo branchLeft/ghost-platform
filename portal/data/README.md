@@ -157,6 +157,13 @@ cannot fill the register the approval API reads (it stops answering above 10,000
 The reserved names are read by a test from `infra/hosts/projects.ts`, the placement
 rings, the tiers and the products, which fails when one is not reserved.
 
+**The number waiting.** `portal.signups_waiting()` returns how many sign-ups wait
+unapproved, as one number with no name, id or date. The cap reads that same number under
+the same lock, so the monitoring and the cap cannot disagree. The read-only `look` login
+may hold two grants for it, `USAGE` on schema `portal` and `EXECUTE` on the function, and
+nothing else of the portal's; it may also hold neither. Nothing grants the function to
+`look` in the migration, and a grant on it is not expected until migration 0041 is applied.
+
 **Expiry.** A sign-up the owner has not approved and whose invoice is not recorded as paid
 is let go 30 days after it was made, or as soon as the customer asks for it to be erased:
 `portal.expire_signups(uuid[])` (migration 0039, which replaces the one of 0034)
@@ -201,19 +208,19 @@ API) can hold one this database does not: a write that was lost, or an approval 
 last day. So the console never calls it on its own. Its timer (every 15 minutes and at start,
 only where the API is configured) runs one tick: it takes the console's in-process sign-up
 lock, reads the API's approvals afresh and writes every one into this table (the reconcile),
-and only if the read succeeded and no write failed does it call the function, with every
-tenant those approvals name. An unreadable API or a failed write frees nothing that tick, and
-the log says why. An approval the database holds back for now (unpaid, say) keeps its own
-sign-up and nobody else's. The two approving
+and only if the read succeeded does it call the function, with every tenant those approvals
+name, written or not. An unreadable API frees nothing that tick, and the log says why. An
+approval that was not written, whatever the reason (unpaid, or a write that failed), keeps its
+own sign-up and nobody else's; the log counts the failed ones each tick. The two approving
 actions take the same lock, so no approval is sent while a tick decides, and each first asks the
 register whether the sign-up still exists: a freed one is never offered in the queue and an
 approval for it is refused at once, by a named page, before the API is asked. This holds for
 one console process, the only sender of approvals. If an approval for a freed sign-up
 turns up anyway, the reconcile reports it once as a named fault and keeps it: it is tried
 again at every pass, and when the register row appears it is written and that is reported
-once. While there is no row it does not hold the expiry back (there is nothing to free); an
-approval that fails for any other reason does, and the log says so at every tick. The others
-go on. A payment or invoice reference for a freed sign-up is refused by a named page
+once. An approval that fails for any other reason is reported once by its id and tried again
+the same way, and one whose customer asked for erasure after the API approved is refused for
+good. None of them holds the expiry back. A payment or invoice reference for a freed sign-up is refused by a named page
 and logged as a billing fault, never dropped silently. The console cannot tell a freed
 sign-up from an id that never existed.
 
@@ -749,8 +756,13 @@ slot and nobody is waiting (a demo holds one in a state from `CLAIMED` to
 the worker retires a failed demo's hostname only once its slot is free, so an
 unretired hostname on a `FAILED` demo is the record that the slot still needs a
 reset or a person), so a later request never passes an earlier one; a
-slot that frees while someone waits is for the front of the list, offered by a
-later step that is not built here (the move is `WAITING` to `CLAIMED`). The
+slot that frees while someone waits is for the front of the list:
+`ProvisionerDb.promoteWaiting` moves the longest-waiting request to `CLAIMED` for
+each free place, under the same advisory lock. The lifecycle worker runs it at
+the start of each pass, and the reaper runs it after each purge, so a cleared
+place is filled at once and a missed run mends itself at the next pass. A
+reserved test address is never queued, so a real person on the list is never
+passed by one. The
 decision is made under one advisory lock held to the end of the transaction, so
 simultaneous requests are decided one at a time and the seventh can never also
 take the sixth slot. A demo that is not at `VERIFIED`, or that has no recorded

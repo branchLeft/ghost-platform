@@ -45,14 +45,14 @@ export const faqPage: JourneyStep = {
   forbid: ['DEMO_NO_EXPLAINER'],
 };
 
-/** A demo slot's explainer: the placeholder notice, and none of the content. */
+/** A demo slot's /explainer: its trial guide, and none of the paying explainer's content. */
 export const demoExplainer: JourneyStep = {
   id: 'demo-explainer',
   actor: 'tenant',
   go: async ({ pages, portalOrigin }) => {
     await pages.tenant.goto(`${portalOrigin}/explainer`);
   },
-  expect: ['DEMO_NO_EXPLAINER'],
+  expect: ['TRIAL_GUIDE_START_HEADING'],
   forbid: PAYING_CONTENT,
 };
 
