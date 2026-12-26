@@ -38,7 +38,8 @@ volume's upload quarantine holds a refusal record, in which case the reset
 refuses and wipes nothing (see "Content volume emptying" below; the adapters
 volume is never touched). For every
 slot/colour/reset invocation it never touches the Docker socket directly, with
-two exceptions: `start` creates the slot's volumes (see "Start creates the slot's
+three exceptions: `reset` stops any container of the slot still running (see "No
+container is left running" below), `start` creates the slot's volumes (see "Start creates the slot's
 volumes" below), and `start` and `reset` run the mail spool's own CLI inside the
 spool container (see "The occupancy record" below), each with an explicit argv
 list. systemctl is the privileged primitive everywhere else -- a docker command
@@ -407,6 +408,15 @@ must this.
 a slot that was never started has none, and the reset skips a volume directory
 that is missing (see below), so it finishes and the next `start` creates them.
 
+## No container is left running
+
+`reset` stops both colour units and then, before anything is read or wiped, asks
+Docker which containers of the slot's Compose projects (`demo-<slot>`,
+`slot-<slot>`) are still running, stops each, and asks again. It refuses, wiping
+nothing, when a container is still listed, a `docker` call fails, or the listing
+is not container ids. A unit that reports stopped is not proof: its stop commands
+may not have run, and the data under a running Ghost must not be emptied.
+
 ## Content volume emptying
 
 `reset` empties the contents of two Docker volumes, after both colours are
@@ -436,7 +446,7 @@ What it never does:
   read-only platform code, not tenant state. The adapters name is not computed
   anywhere in this file, and a test pins that a marker in a fake adapters
   volume survives a reset.
-- It never uses the Docker CLI or socket. The volumes are emptied by direct
+- The emptying never uses the Docker CLI or socket. The volumes are emptied by direct
   filesystem access under `DOCKER_VOLUME_ROOT`, the same way
   `_data_directory` is already read.
 
