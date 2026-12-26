@@ -128,5 +128,35 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(derived["case"], "derived-6.0.0-alpine-to-6.1.0-alpine")
 
 
+class SyncMatrix(unittest.TestCase):
+    def pin(self, version: str, digest: str) -> "gp.Pin":
+        return gp.Pin(ref=f"ghost:{version}-alpine@{digest}", tag=f"{version}-alpine", digest=digest)
+
+    def test_pinned_fields_follow_the_current_pin_and_the_rest_are_kept(self) -> None:
+        cases = [
+            {"case": "accepted", "old": "old", "new": "old", "expect": "0", "outcome": "accepted"},
+            {"case": "warned", "old": "ghost:6.55.0", "new": "ghost:6.69.0", "expect": "0", "outcome": "warned"},
+            {"case": "warned-6.78-to-6.85", "old": "ghost:6.78.0", "new": "old", "expect": "0", "outcome": "warned"},
+        ]
+        out = gp.pinned_matrix(cases, self.pin("6.85.1", DIGEST_C))
+        self.assertEqual(out[0]["old"], self.pin("6.85.1", DIGEST_C).ref)
+        self.assertEqual(out[0]["new"], self.pin("6.85.1", DIGEST_C).ref)
+        self.assertEqual(out[1], cases[1])
+        self.assertEqual(out[2]["old"], "ghost:6.78.0")
+        self.assertEqual(out[2]["new"], self.pin("6.85.1", DIGEST_C).ref)
+
+    def test_check_refuses_a_hand_edited_pin_and_write_makes_it_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q", "-b", "main")
+            commit(root, dockerfile("6.1.0", DIGEST_B), "bump")
+            matrix = root / "matrix.json"
+            matrix.write_text(json.dumps({"cases": [{"case": "accepted", "old": "x", "new": "x", "expect": "0", "outcome": "accepted"}]}))
+            self.assertFalse(gp.sync_matrix(matrix, root / "Dockerfile", check=True))
+            self.assertTrue(gp.sync_matrix(matrix, root / "Dockerfile", check=False))
+            self.assertTrue(gp.sync_matrix(matrix, root / "Dockerfile", check=True))
+            self.assertIn(f"ghost:6.1.0-alpine@{DIGEST_B}", matrix.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

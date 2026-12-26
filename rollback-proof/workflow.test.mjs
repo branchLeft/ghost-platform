@@ -30,6 +30,16 @@ describe('the live matrix', () => {
     );
   });
 
+  it('is the file ghost_pins derives from the Dockerfile, so no pin is kept by hand', () => {
+    // A new Ghost pin lands in the Dockerfile only; the matrix's pinned fields follow it.
+    // A hand edit that differs from the derivation fails here.
+    execFileSync(
+      'python3',
+      ['scripts/ghost_pins.py', 'sync-matrix', '--check', '--dockerfile', 'Dockerfile', '--matrix', 'rollback-proof/matrix.json'],
+      { cwd: ROOT, encoding: 'utf8' }
+    );
+  });
+
   it('runs the 6.78 to 6.85 pair with the new side on the image the Dockerfile pins', () => {
     const pinned = dockerfile.match(
       /^ARG GHOST_BASE=(ghost:\S+-alpine@sha256:[0-9a-f]{64})$/m

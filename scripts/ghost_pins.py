@@ -9,6 +9,9 @@ rollback proof runs the newest pair, with no list edited by hand.
 Usage:
     ghost_pins.py matrix --dockerfile PATH --matrix PATH   # {"cases": [...]} on stdout
     ghost_pins.py show --dockerfile PATH                   # the current and previous pins
+    ghost_pins.py sync-matrix --dockerfile PATH --matrix PATH [--check]
+        # writes the matrix's pinned fields from the Dockerfile's current pin; --check exits 1
+        # when the file differs from that derivation (a hand edit of a pin)
 """
 
 from __future__ import annotations
@@ -139,6 +142,37 @@ def matrix_cases(matrix: Path, dockerfile: Path) -> dict:
     return {"cases": cases}
 
 
+# The matrix cases whose image fields are the Dockerfile's current pin. Every other field of every
+# case is a fixed, historic fact and is kept as written.
+PINNED_CASES: dict[str, tuple[str, ...]] = {
+    "accepted": ("old", "new"),
+    "warned-6.78-to-6.85": ("new",),
+}
+
+
+def pinned_matrix(cases: list[dict], current: Pin) -> list[dict]:
+    """The cases with each pinned field set to the current pin; nothing else changed."""
+    out: list[dict] = []
+    for case in cases:
+        fields = PINNED_CASES.get(case.get("case", ""), ())
+        out.append({**case, **{field: current.ref for field in fields}})
+    return out
+
+
+def render_matrix(cases: list[dict]) -> str:
+    return json.dumps({"cases": cases}, indent=2) + "\n"
+
+
+def sync_matrix(matrix: Path, dockerfile: Path, check: bool) -> bool:
+    """Writes the derived matrix, or with `check` only compares. True when the file matches."""
+    current = current_pin(dockerfile)
+    text = render_matrix(pinned_matrix(json.loads(matrix.read_text())["cases"], current))
+    if check:
+        return matrix.read_text() == text
+    matrix.write_text(text)
+    return True
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -147,9 +181,21 @@ def main(argv: list[str]) -> int:
     m.add_argument("--matrix", type=Path, required=True)
     s = sub.add_parser("show")
     s.add_argument("--dockerfile", type=Path, required=True)
+    y = sub.add_parser("sync-matrix")
+    y.add_argument("--dockerfile", type=Path, required=True)
+    y.add_argument("--matrix", type=Path, required=True)
+    y.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     try:
-        if args.command == "matrix":
+        if args.command == "sync-matrix":
+            if not sync_matrix(args.matrix, args.dockerfile, args.check):
+                print(
+                    f"ghost_pins: {args.matrix} is not the derivation of the Dockerfile's pin; "
+                    "run sync-matrix, do not edit the pins by hand",
+                    file=sys.stderr,
+                )
+                return 1
+        elif args.command == "matrix":
             print(json.dumps(matrix_cases(args.matrix, args.dockerfile)))
         else:
             pair = newest_pair(args.dockerfile)
