@@ -242,8 +242,6 @@ export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 /** The prospect's request to end their own demo now. */
 const DEMO_END = '0027_demo_end_request';
-/** The customer's hold on a trial with an open upgrade request (0040). */
-const DEMO_HOLD = '0040_demo_upgrade_hold';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */

@@ -59,7 +59,6 @@ import {
   tenantHistory,
   tenantRegister,
   approval,
-  demoUpgradeHold,
 } from '../schema.js';
 import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
 import {
