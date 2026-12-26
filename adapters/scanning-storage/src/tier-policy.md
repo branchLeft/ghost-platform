@@ -36,7 +36,9 @@ tenant can write, and it is not inferred from limits, caps or hostnames.
   with the same metric and log silence as video and audio on Professional.
 
 An image (`image-kind.md`) that is not video or audio goes to the existing
-check on every tier, as before.
+check on every tier, as before. A file that names a picture brand and is also
+video or audio is refused with a typed 415 on every tier, Professional
+included, and counted as `reason="cannot-judge"` (`media-kind.md`).
 
 ## Holds
 

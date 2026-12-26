@@ -28,10 +28,12 @@ const {
   buildUncheckableError,
   buildVideoAudioRefusedError,
   buildNotImageRefusedError,
+  buildCannotJudgeRefusedError,
+  buildResizeDeclinedError,
   buildNamesFullError,
   buildNameLapsedError,
 } = require('./refusal-error');
-const { detectVideoAudioFamily } = require('./media-kind');
+const { detectVideoAudioFamily, namesPictureBrand } = require('./media-kind');
 const { isRecognisedImage } = require('./image-kind');
 const { stampImageContentType } = require('./content-type');
 const { HOLD_OR_FLAG_NOT_IMPLEMENTED } = require('./policy');
@@ -559,15 +561,23 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       // responsive derivative generated now would be a new copy of withheld
       // material.
       this.#refuseIfFrozen(targetPath);
-      return this.#scanAndProceed(buffer, {
-        hintPath: targetPath,
-        proceed: async (scanned) => {
-          const url = await this.wrapped.saveRaw(buffer, targetPath);
-          if (scanned) this.#recordCopy(targetPath, buffer);
-          return url;
+      // Ghost's size middleware writes its resized copies here, under a
+      // `/size/<dimensions>/` path. Only that caller is answered by a redirect
+      // to the original; any other write is refused with a 415.
+      const sizeRequest = /\/size\/[^/]+\//.test(targetPath);
+      return this.#scanAndProceed(
+        buffer,
+        {
+          hintPath: targetPath,
+          proceed: async (scanned) => {
+            const url = await this.wrapped.saveRaw(buffer, targetPath);
+            if (scanned) this.#recordCopy(targetPath, buffer);
+            return url;
+          },
+          onHold: (digest) => this.#registerHold(digest, buffer, targetPath),
         },
-        onHold: (digest) => this.#registerHold(digest, buffer, targetPath),
-      });
+        { sizeRequest }
+      );
     }
 
     async save(file, targetDir) {
@@ -1189,6 +1199,18 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       throw buildNotImageRefusedError(GhostErrors);
     }
 
+    // Declined with a 415, on every tier: nothing is sealed, held or written.
+    #refuseCannotJudge(sizeRequest) {
+      if (this.metrics) {
+        this.metrics.recordRefusal('cannot-judge');
+      }
+      this.logger.error(
+        `ScanningStorageAdapter: UPLOAD_REFUSED_CANNOT_JUDGE wraps=${this.wrapsName}`
+      );
+      if (sizeRequest) throw buildResizeDeclinedError(GhostErrors);
+      throw buildCannotJudgeRefusedError(GhostErrors);
+    }
+
     async #proceedWithWriteTimeout(proceed, scanned = true) {
       try {
         return await withWriteTimeout(proceed(scanned), this.writeTimeoutMs);
@@ -1202,8 +1224,18 @@ function defineScanningStorageAdapter(StorageBase, deps) {
 
     // `isMediaUpload` is false only for a theme tree, whose files are served
     // as theme assets and are not uploads to a media feature.
-    async #scanAndProceed(buffer, { proceed, onHold, hintPath }, { isMediaUpload = true } = {}) {
+    async #scanAndProceed(
+      buffer,
+      { proceed, onHold, hintPath },
+      { isMediaUpload = true, sizeRequest = false } = {}
+    ) {
       const videoAudioFamily = isMediaUpload ? detectVideoAudioFamily(buffer) : null;
+      if (videoAudioFamily !== null && namesPictureBrand(buffer)) {
+        // It says it is a picture and also holds a video or sound track, or
+        // cannot be read to its end. A reader may show the picture, so no tier
+        // stores it unchecked, and the check cannot judge it whole.
+        return this.#refuseCannotJudge(sizeRequest);
+      }
       if (videoAudioFamily !== null) {
         return this.#decideVideoAudio(videoAudioFamily, proceed);
       }
@@ -1254,6 +1286,12 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       }
 
       if (decision === 'hold') {
+        // A media upload the check cannot judge whole is declined now, not
+        // held: nothing is sealed, quarantined or written. A theme tree keeps
+        // the hold it has always had.
+        if (verdict.cannotJudge && isMediaUpload) {
+          return this.#refuseCannotJudge(sizeRequest);
+        }
         // Accept the upload and hold the bytes until a verdict
         // arrives. `verdict.evidence` is the digest checks.js already
         // computed -- reusing it rather than re-hashing.

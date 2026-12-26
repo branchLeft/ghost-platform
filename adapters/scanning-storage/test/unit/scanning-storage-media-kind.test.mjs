@@ -395,6 +395,24 @@ describe('video and audio on Professional', () => {
     });
   });
 
+  // The brands phones, cameras and encoders write on ordinary recordings.
+  it.each([
+    ['an MP4 from an encoder', 'isom', ['isom', 'iso2', 'avc1', 'mp41'], 'vide'],
+    ['an MP4 of AV1 video', 'isom', ['isom', 'av01', 'iso2', 'mp41'], 'vide'],
+    ['an MP4 of HEVC video', 'mp42', ['isom', 'mp42', 'hvc1'], 'vide'],
+    ['a fragmented MP4', 'iso6', ['iso6', 'mp41', 'dash'], 'vide'],
+    ['a MOV', 'qt  ', ['qt  '], 'vide'],
+    ['an M4A', 'M4A ', ['M4A ', 'mp42', 'isom'], 'soun'],
+    ['a 3GP', '3gp4', ['3gp4', 'isom'], 'vide'],
+  ])('still stores %s', async (_label, first, compatible, track) => {
+    const { instance, verdictClient, metrics } = buildAdapter({ allowVideoAudio: true });
+    const recording = bytes.isoFileBytes({ first, compatible, track });
+    await instance.saveRaw(recording, '2026/10/x.mp4');
+    expect(instance.wrapped.savedRaw).toHaveLength(1);
+    expect(verdictClient.asked).toEqual([]);
+    expect(metrics.calls).toEqual([]);
+  });
+
   it('stores the video bytes unchanged', async () => {
     const { instance } = buildAdapter({ allowVideoAudio: true });
     const video = bytes.mp4Bytes();
@@ -461,6 +479,45 @@ describe('an image, on every tier and feature: the check decides, as before', ()
           expect(storedCount(instance)).toBe(0);
           expect(instance.hold.heldSummary().count).toBe(1);
         });
+      });
+    });
+  });
+});
+
+describe('a file that names a picture brand, on every tier: checked or refused, never stored unchecked', () => {
+  describe.each(TIER_CLASSES)('%s', (_tierName, allowVideoAudio) => {
+    describe.each(ENTRY_POINTS)('through %s', (_entryName, upload) => {
+      it.each([
+        ['an HEVC sequence brand', { first: 'hevc' }],
+        ['a picture brand after a video one', { first: 'mp42', compatible: ['isom', 'heic'] }],
+        ['a picture track', { first: 'hevx', compatible: ['msf1'], track: 'pict' }],
+      ])('asks the check about %s', async (_label, shape) => {
+        const { instance, verdictClient } = buildAdapter({ allowVideoAudio });
+        const buffer = bytes.isoFileBytes(shape);
+        await upload(instance, buffer);
+        expect(verdictClient.asked).toEqual([digestBytes(buffer)]);
+        expect(storedCount(instance)).toBe(1);
+      });
+
+      it.each([
+        [
+          'a video track, picture brand first',
+          () => bytes.isoFileBytes({ first: 'heic', compatible: ['isom'], track: 'vide' }),
+        ],
+        [
+          'a video track, picture brand compatible',
+          () => bytes.isoFileBytes({ first: 'isom', compatible: ['mif1'], track: 'vide' }),
+        ],
+        ['a sound track', () => bytes.isoFileBytes({ first: 'avif', track: 'soun' })],
+        ['boxes that cannot be read to the end', imageBrandWithUnprintableBoxBeforeMovieBox],
+      ])('refuses one with %s, stores nothing and counts it', async (_label, build) => {
+        const { instance, verdictClient, metrics, logged } = buildAdapter({ allowVideoAudio });
+        await expectRefusedAsNotImage(upload(instance, build()));
+        expect(verdictClient.asked).toEqual([]);
+        expect(storedCount(instance)).toBe(0);
+        expect(instance.hold.heldSummary().count).toBe(0);
+        expect(refusalReasons(metrics)).toEqual(['cannot-judge']);
+        expect(logged.join('\n')).toContain('UPLOAD_REFUSED_CANNOT_JUDGE');
       });
     });
   });

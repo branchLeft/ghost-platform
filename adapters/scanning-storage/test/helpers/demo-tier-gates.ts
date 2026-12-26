@@ -81,14 +81,16 @@ export const FIXTURES = {
 // same function the adapter calls: nothing in the adapter's hash stage is
 // replaced. The stand-in service answers on these keys.
 const { pdqHashOfImage, digestBytes } = require('../../src/pdq.js') as {
-  pdqHashOfImage: (buffer: Buffer) => Promise<{ hash: string | null; reason: string | null }>;
+  pdqHashOfImage: (buffer: Buffer) => Promise<{ hashes: string[]; reason: string | null }>;
   digestBytes: (buffer: Buffer) => string;
 };
 const FIXTURE_KEYS = new Map<string, string>();
 for (const picture of Object.values(FIXTURES)) {
-  const { hash, reason } = await pdqHashOfImage(picture);
-  if (hash === null) throw new Error(`a fixture picture has no PDQ hash (${reason})`);
-  FIXTURE_KEYS.set(picture.toString('hex'), hash);
+  const { hashes, reason } = await pdqHashOfImage(picture);
+  // The first hash is always the stored pixels; a picture with transparency has more.
+  const [stored] = hashes;
+  if (stored === undefined) throw new Error(`a fixture picture has no PDQ hash (${reason})`);
+  FIXTURE_KEYS.set(picture.toString('hex'), stored);
 }
 export const keyOf = (bytes: Buffer): string => FIXTURE_KEYS.get(bytes.toString('hex')) ?? '';
 

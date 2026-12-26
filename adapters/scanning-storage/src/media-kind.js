@@ -16,27 +16,24 @@ const ID3_FOOTER_FLAG = 0x10;
 const ID3_MAX_TAGS = 8;
 const TRANSPORT_PACKET_COUNT = 4;
 
-// Still-picture and picture-sequence brands of HEIF-family images. A file
-// with one of these is an image unless its movie box carries a video or
-// sound track.
-const IMAGE_BRANDS = new Set([
-  'avif',
-  'avis',
-  'heic',
-  'heix',
-  'heim',
-  'heis',
-  'hevc',
-  'hevx',
-  'hevm',
-  'hevs',
-  'mif1',
-  'mif2',
-  'msf1',
-  'miaf',
-  'MA1A',
-  'MA1B',
+// The brands an `ftyp` box names for a picture, a picture collection or a
+// picture sequence of the HEIF family, AVIF included. media-kind.md says which
+// registers they were read from.
+const PICTURE_BRANDS = new Set([
+  // HEIF, ISO/IEC 23008-12
+  ...['1pic', 'avci', 'avcs', 'evbi', 'evbs', 'evmi', 'evms', 'heic', 'heim', 'heis', 'heix'],
+  ...['hevc', 'hevm', 'hevs', 'hevx', 'jpeg', 'jpgs', 'mif1', 'mif2', 'mif3', 'msf1', 'pred'],
+  ...['tmap', 'vvic', 'vvis'],
+  // AVIF
+  ...['avif', 'avis', 'avio', 'MA1A', 'MA1B'],
+  // MIAF, ISO/IEC 23000-22
+  ...['miaf', 'MiAB', 'MiAC', 'MiAn', 'MiBu', 'MiCm', 'MiHA', 'MiHB', 'MiHE', 'MiPr'],
+  // Other codecs and profiles whose pictures are carried in HEIF files
+  ...['j2ki', 'j2is', 'j2ks', 'jxsi', 'jxss', 'jaii', 'heoi', 'jpoi', 'vvoi'],
 ]);
+const BRAND_BYTES = 4;
+// Room for about a thousand brands; a real file names fewer than twenty.
+const MAX_FILE_TYPE_BYTES = 4096;
 // Boxes an ISO or QuickTime file may start with when it has no ftyp.
 const LEADING_BOX_TYPES = new Set(['moov', 'mdat', 'free', 'wide', 'skip', 'pnot']);
 const MEDIA_HANDLER_TYPES = new Set(['vide', 'soun']);
@@ -208,12 +205,48 @@ function hasVideoOrSoundTrack(buffer, movieBox) {
   return true;
 }
 
-function isVideoOrAudioWithFileType(buffer, boxes, consumed) {
-  const brand = latin1At(buffer, ISO_BOX_HEADER_BYTES, 4);
-  if (brand === null || !IMAGE_BRANDS.has(brand)) {
+// Whether one `ftyp` box names a picture brand: its first brand, or a
+// compatible one after the four-byte version number. A box longer than any real
+// one is not read through, and counts as naming one, so it is never stored
+// unchecked.
+function boxNamesPictureBrand(buffer, box) {
+  if (box.end - box.start > MAX_FILE_TYPE_BYTES) {
     return true;
   }
-  // An image brand is the claim of the file, not a fact about its tracks. Only
+  const first = box.start + box.headerBytes;
+  for (let at = first; at + BRAND_BYTES <= box.end; at += BRAND_BYTES) {
+    const isVersion = at === first + BRAND_BYTES;
+    if (!isVersion && PICTURE_BRANDS.has(latin1At(buffer, at, BRAND_BYTES))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// True when an `ftyp` box names a picture brand, first or compatible. A reader
+// that knows any one of a file's brands may show it, so one is enough. A first
+// brand is read even from a box whose declared size is not plausible.
+function namesPictureBrand(input) {
+  const buffer = asBuffer(input);
+  if (buffer === null) {
+    return false;
+  }
+  if (
+    latin1At(buffer, BRAND_BYTES, BRAND_BYTES) === 'ftyp' &&
+    PICTURE_BRANDS.has(latin1At(buffer, ISO_BOX_HEADER_BYTES, BRAND_BYTES))
+  ) {
+    return true;
+  }
+  return readTopLevelIsoBoxes(buffer)
+    .boxes.filter((box) => box.type === 'ftyp')
+    .some((box) => boxNamesPictureBrand(buffer, box));
+}
+
+function isVideoOrAudioWithFileType(buffer, boxes, consumed) {
+  if (!namesPictureBrand(buffer)) {
+    return true;
+  }
+  // A picture brand is the claim of the file, not a fact about its tracks. Only
   // a walk that consumed the whole file cleanly can show an image; any other
   // stop leaves the file undecided, so it is refused. The format allows one
   // movie box, but a reader may use a later one, so every movie box is checked
@@ -399,4 +432,10 @@ function classifyMediaKind(input) {
   return detectVideoAudioFamily(input) === null ? MEDIA_KIND.OTHER : MEDIA_KIND.VIDEO_OR_AUDIO;
 }
 
-module.exports = { MEDIA_KIND, classifyMediaKind, detectVideoAudioFamily };
+module.exports = {
+  MEDIA_KIND,
+  PICTURE_BRANDS,
+  classifyMediaKind,
+  detectVideoAudioFamily,
+  namesPictureBrand,
+};

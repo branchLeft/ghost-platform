@@ -46,7 +46,8 @@ serves nothing until one arrives. It does **not** build:
   (`src/verdict-socket.md`), which the entry file passes for `production`.
   Under `production` it asks about the picture's PDQ perceptual hash
   (`src/pdq.js`, `src/pdq.md`), never the SHA-256 digest of the bytes; bytes
-  that are not a decodable picture have no hash and are held, never allowed.
+  that have no hash are held, or refused when the check cannot judge the file
+  whole (`src/pdq.md`), never allowed.
 - **An automated check for video, audio or arbitrary files.** PDQ is an
   image hash and no automated check for video or arbitrary files exists; it
   is not built here, and no frame sampling or fingerprinting is designed.
@@ -71,6 +72,7 @@ decides the rest: `storage__<feature>__tier`.
 | Image of an accepted kind, including a video's poster image | existing check | existing check | existing check | existing check |
 | File that is not an image: PDF, SVG, ICO, archive, text, unrecognised bytes | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
 | Video or audio, recognised by container signature | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
+| Video or audio that also names a HEIF or AVIF brand | refused, 415 | refused, 415 | refused, 415 | refused, 415 |
 
 - **The existing check** is the blocking check, refusal records, policy and
   hold path described in the rest of this file, unchanged in what it asks.
@@ -261,10 +263,13 @@ is ever invoked by this adapter -- it can never acquire the power to refuse
 a customer's upload by construction. `PdqKnownMaterialCheck` (`src/checks.js`)
 ships `blocking: true`; its two primitives are injected: `digestBytes`
 (SHA-256, which names the bytes: quarantine files and the evidence of every
-verdict) and the verdict key (`src/pdq.js`'s `pdqHashOfImage`, the PDQ hash the
-hash source is asked about; matching by distance is the verdict channel's job,
-not this decorator's). Bytes with no hash are `unavailable` and held
-(`src/pdq.md`).
+verdict) and the verdict keys (`src/pdq.js`'s `pdqHashOfImage`: the PDQ hashes the
+hash source is asked about, one of the stored pixels and, for a picture with real
+transparency, of it drawn on white and on black; matching by distance is the verdict
+channel's job, not this decorator's). The file gets the most serious answer among
+its hashes, and is clean only when every hash is clean. Bytes with no hash are
+`unavailable`: held, or refused on a media upload when the check cannot judge
+the file whole (`src/pdq.md`).
 
 ### No verdict source
 

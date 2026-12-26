@@ -24,14 +24,13 @@ its own leading bytes:
 | `gif` | `GIF87a` or `GIF89a` |
 | `webp` | `RIFF` at 0 and `WEBP` at 8 |
 | `tiff` | classic TIFF, little- or big-endian (`II*\0`, `MM\0*`) |
-| `heif` | an `ftyp` box whose brand is `avif`, `avis`, `heic`, `heix`, `mif1` or `msf1` |
+| `heif` | an `ftyp` box that names any HEIF, AVIF or MIAF brand, first or compatible (`PICTURE_BRANDS` in `media-kind.js`; the sources are in `media-kind.md`) |
 
 What the check does with these, measured with the decoder the check uses
 (sharp 0.35.5, a libvips build): PNG, JPEG, GIF, WebP and TIFF decode; an
 AVIF the decoder itself encodes decodes as `heif`. HEIC and the other HEIF
 brands are recognised here, and whether the decoder can read them depends on
-the build: where it cannot, the check says the file has no hash and holds it,
-which is today's behaviour.
+the build: where it cannot, a media upload is refused with a 415 (`pdq.md`).
 
 Not accepted, so refused on a tier that takes only images:
 
@@ -46,16 +45,13 @@ Not accepted, so refused on a tier that takes only images:
 - **BigTIFF** (`II+\0`, `MM\0+`). The check may read it, but it is not in this
   list, so it is refused on demo and Essentials. This is a narrower gate than
   the decoder; widening it needs a BigTIFF fixture first.
-- **HEVC sequence and multi-view brands** (`hevc`, `hevx`, `hevm`, `hevs`,
-  `heim`, `heis`), and the miaf profile brands. Not picture brands the list
-  names.
 
 ## Recognised but undecodable
 
 Bytes that carry an accepted signature but that the decoder cannot read are
-still images here. They pass the gate and keep the check's path, so the check
-gives them no hash and holds them, as before. The gate never judges a picture
-by whether it decodes.
+still images here. They pass the gate and reach the check, which gives them no
+hash, and a media upload of them is refused with a 415 (`pdq.md`). The gate
+itself never judges a picture by whether it decodes.
 
 ## Ghost's zip import and a refused file
 

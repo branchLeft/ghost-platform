@@ -46,7 +46,6 @@ describe('recognisedImageKind: the kinds the image check decodes, by their own b
     ['a zip', bytes.zipBytes()],
     ['plain text', bytes.textBytes()],
     ['an MP4 that claims no image brand', bytes.mp4Bytes()],
-    ['a HEVC image sequence brand, which is not accepted', bytes.stillImageBytes('hevc')],
     ['an empty buffer', Buffer.alloc(0)],
     ['a truncated PNG signature', pngBytes('kind').subarray(0, 5)],
     ['a string', 'GIF89a'],
@@ -65,6 +64,62 @@ describe('recognisedImageKind: the kinds the image check decodes, by their own b
   it('keeps bytes with an image signature the decoder cannot read: they are still images here', () => {
     const corrupt = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(40, 1)]);
     expect(recognisedImageKind(corrupt)).toBe(IMAGE_KIND.JPEG);
+  });
+});
+
+describe('a file that names a picture brand is a picture', () => {
+  // Read from the brand register (mp4ra.org) and the HEIF and AVIF texts, as
+  // media-kind.md records; written out here so that dropping one is seen.
+  const NAMED =
+    '1pic avci avcs evbi evbs evmi evms heic heim heis heix hevc hevm hevs hevx jpeg jpgs mif1 ' +
+    'mif2 mif3 msf1 pred tmap vvic vvis avif avis avio MA1A MA1B miaf MiAB MiAC MiAn MiBu MiCm ' +
+    'MiHA MiHB MiHE MiPr j2ki j2is j2ks jxsi jxss jaii heoi jpoi vvoi';
+
+  it.each(NAMED.split(' '))('%s, as the first brand and as a compatible one', (brand) => {
+    expect(recognisedImageKind(bytes.isoFileBytes({ first: brand }))).toBe(IMAGE_KIND.HEIF);
+    const compatible = bytes.isoFileBytes({ first: 'isom', compatible: ['iso2', brand] });
+    expect(recognisedImageKind(compatible)).toBe(IMAGE_KIND.HEIF);
+  });
+
+  it('is found in an ftyp box with a 64-bit size, and in one that is not the first box', () => {
+    const plain = bytes.isoFileBytes({ first: 'isom', compatible: ['heic'] });
+    const sizeOfFileType = plain.readUInt32BE(0);
+    const longSize = Buffer.alloc(8);
+    longSize.writeBigUInt64BE(BigInt(sizeOfFileType + 8));
+    const long = Buffer.concat([
+      Buffer.from([0, 0, 0, 1]),
+      plain.subarray(4, 8),
+      longSize,
+      plain.subarray(8),
+    ]);
+    expect(isRecognisedImage(long)).toBe(true);
+    expect(isRecognisedImage(Buffer.concat([bytes.box('free'), plain]))).toBe(true);
+  });
+
+  it('is assumed in an ftyp box longer than any real one, which is not read through', () => {
+    const many = (count) =>
+      bytes.isoFileBytes({ first: 'isom', compatible: Array(count).fill('mp42') });
+    expect(isRecognisedImage(many(1020))).toBe(false);
+    expect(isRecognisedImage(many(1021))).toBe(true);
+    // Declares four gigabytes and holds 64 million bytes: answered at once.
+    const huge = Buffer.concat([
+      Buffer.from('\xff\xff\xff\xffftypisom', 'latin1'),
+      Buffer.alloc(64e6),
+    ]);
+    const started = performance.now();
+    expect(isRecognisedImage(huge)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('is not found in the version number between the brands, or outside the ftyp box', () => {
+    const version = bytes.isoFileBytes({ first: 'isom', compatible: ['mp42'] });
+    version.write('heic', 12, 'latin1');
+    expect(isRecognisedImage(version)).toBe(false);
+    const elsewhere = Buffer.concat([
+      bytes.isoFileBytes({ first: 'isom', compatible: ['mp42'] }),
+      bytes.box('free', Buffer.from('heicavif', 'latin1')),
+    ]);
+    expect(isRecognisedImage(elsewhere)).toBe(false);
   });
 });
 

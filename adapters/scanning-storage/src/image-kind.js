@@ -10,16 +10,12 @@
 // decoder then cannot read are still an image here; they keep the check's
 // path, and the check says they have no hash.
 
+const { namesPictureBrand } = require('./media-kind');
+
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
 const TIFF_LITTLE_ENDIAN = Buffer.from([0x49, 0x49, 0x2a, 0x00]);
 const TIFF_BIG_ENDIAN = Buffer.from([0x4d, 0x4d, 0x00, 0x2a]);
-const ISO_BOX_HEADER_BYTES = 8;
-
-// Still-picture brands (and the AVIF sequence brand) of HEIF-family images.
-// Not the HEVC sequence or multi-view brands, which are video-like and are
-// refused with everything else that is not a picture.
-const HEIF_IMAGE_BRANDS = new Set(['avif', 'avis', 'heic', 'heix', 'mif1', 'msf1']);
 
 const IMAGE_KIND = Object.freeze({
   JPEG: 'jpeg',
@@ -73,10 +69,7 @@ function recognisedImageKind(input) {
   if (startsWith(buffer, TIFF_LITTLE_ENDIAN) || startsWith(buffer, TIFF_BIG_ENDIAN)) {
     return IMAGE_KIND.TIFF;
   }
-  if (
-    latin1At(buffer, 4, 4) === 'ftyp' &&
-    HEIF_IMAGE_BRANDS.has(latin1At(buffer, ISO_BOX_HEADER_BYTES, 4))
-  ) {
+  if (namesPictureBrand(buffer)) {
     return IMAGE_KIND.HEIF;
   }
   return null;
@@ -86,4 +79,4 @@ function isRecognisedImage(input) {
   return recognisedImageKind(input) !== null;
 }
 
-module.exports = { IMAGE_KIND, HEIF_IMAGE_BRANDS, recognisedImageKind, isRecognisedImage };
+module.exports = { IMAGE_KIND, recognisedImageKind, isRecognisedImage };

@@ -112,7 +112,7 @@ describe('the entry file passes the socket transport for verdictSource=productio
     await adapter.saveRaw(CLEAN_BYTES, '2026/11/clean.png');
 
     // The hash source is asked about the perceptual hash, never the content digest.
-    expect(asked).toEqual([(await pdqHashOfImage(CLEAN_BYTES)).hash]);
+    expect(asked).toEqual([(await pdqHashOfImage(CLEAN_BYTES)).hashes[0] ?? null]);
     expect(adapter.wrapped.savedRaw).toHaveLength(1);
     expect(adapter.wrapped.savedRaw[0].buffer.equals(CLEAN_BYTES)).toBe(true);
   });
@@ -124,7 +124,7 @@ describe('the entry file passes the socket transport for verdictSource=productio
     const listed = await texturedPng(21, 256);
     const copy = await resizedPng(listed, 192);
     expect(digestBytes(copy)).not.toBe(digestBytes(listed));
-    const listedBytes = Buffer.from((await pdqHashOfImage(listed)).hash, 'base64');
+    const listedBytes = Buffer.from((await pdqHashOfImage(listed)).hashes[0] ?? null, 'base64');
     const { socketPath, asked } = await lineServer((key) => {
       const bytes = Buffer.from(key, 'base64');
       const near = bytes.length === 32 && hammingDistance(bytes, listedBytes) <= 31;
@@ -138,13 +138,13 @@ describe('the entry file passes the socket transport for verdictSource=productio
       statusCode: 415,
     });
 
-    expect(asked).toEqual([(await pdqHashOfImage(copy)).hash]);
+    expect(asked).toEqual([(await pdqHashOfImage(copy)).hashes[0] ?? null]);
     nothingWritten(adapter);
   });
 
   it('allow: an unrelated picture is not near the listed one, and goes through', async () => {
     const listedBytes = Buffer.from(
-      (await pdqHashOfImage(await texturedPng(21, 256))).hash,
+      (await pdqHashOfImage(await texturedPng(21, 256))).hashes[0] ?? null,
       'base64'
     );
     const { socketPath } = await lineServer((key) => {
