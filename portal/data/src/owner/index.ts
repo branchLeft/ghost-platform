@@ -87,7 +87,9 @@ import {
   PLACEMENT_LOCK_KEY,
   TenantReturnRefusedError,
   parseEstateSettings,
+  placesByPlan,
   type EstateSettings,
+  type PlacesByPlan,
 } from '../estatePlacement.js';
 import {
   TenantTrialError,
@@ -869,6 +871,22 @@ export class OwnerDb {
         .where(inArray(tenantRegister.tenantId, ids));
       return new Set(rows.map((row) => row.tenantId));
     });
+  }
+
+  /**
+   * The free places for each paid plan, counted from the register's occupied rows per host
+   * (the same count `choosePlace` takes). It writes nothing and allocates nothing.
+   */
+  async placesReading(settings: EstateSettings): Promise<PlacesByPlan> {
+    return this.run((tx) =>
+      placesByPlan(settings, async (host) => {
+        const [counted] = await tx
+          .select({ occupied: sql<number>`count(*)::int` })
+          .from(tenantRegister)
+          .where(eq(tenantRegister.host, host));
+        return counted?.occupied ?? 0;
+      })
+    );
   }
 
   /**
