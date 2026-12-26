@@ -510,5 +510,4 @@ describe('Whose Mailgun account a real Ghost sends with', () => {
       assert.equal(MESSAGES_TO(oursL).length, oursBefore, 'ours received nothing new');
     }
   );
-
 });
