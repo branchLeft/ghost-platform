@@ -10,6 +10,7 @@ import configparser
 import os
 import pathlib
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import unittest
 from unittest import mock
 
 import install_backup_worker as ibw
+import sealed_env
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
@@ -791,6 +793,69 @@ class NonRegularConfig(SandboxCase):
             self.box.paths, FakeRun(), group_gid=None, owner_uid=self.uid, which=_which_all
         )
         self.assertEqual(problems, [f"the database CA {self.box.ca} must be a world-readable regular file"])
+
+
+class FakeAge:
+    """Stands in for `age --decrypt`: returns the plaintext it was built with."""
+
+    def __init__(self, plain: str, *, returncode: int = 0) -> None:
+        self.plain = plain
+        self.returncode = returncode
+        self.argv: list[list[str]] = []
+
+    def __call__(self, argv, **kwargs):
+        self.argv.append(list(argv))
+        return subprocess.CompletedProcess(argv, self.returncode, self.plain.encode(), b"")
+
+
+class SealedEnvWiring(SandboxCase):
+    """The sealed backup-storage env reaches the host only through install_sealed_env."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.example = ibw.BACKUP_WORKER_EXAMPLE.read_text()
+        self.cipher = self.box.root / "backup-worker.env.age"
+        self.cipher.write_bytes(b"ciphertext-placeholder")
+        self.identity = self.box.root / "host.key"
+        self.identity.write_text("identity-placeholder\n")
+
+    def _filled(self) -> str:
+        names = sealed_env.example_values(self.example)
+        return "".join(f"{name}=filled-{name.lower()}\n" for name in names)
+
+    def test_installs_every_example_name_with_a_checked_text_at_mode_0600(self) -> None:
+        age = FakeAge(self._filled())
+        names = ibw.install_sealed_env(self.cipher, self.identity, self.box.paths.env_file, run=age)
+        self.assertEqual(names, sorted(sealed_env.example_values(self.example)))
+        self.assertEqual(age.argv, [["age", "--decrypt", "--identity", str(self.identity)]])
+        self.assertEqual(stat.S_IMODE(self.box.paths.env_file.stat().st_mode), 0o600)
+        self.assertIn("DB_DUMP_MYSQL_PWD=filled-db_dump_mysql_pwd\n", self.box.paths.env_file.read_text())
+
+    def test_refuses_and_writes_nothing_when_a_name_still_holds_its_placeholder(self) -> None:
+        with self.assertRaises(ibw.InstallError) as caught:
+            ibw.install_sealed_env(self.cipher, self.identity, self.box.paths.env_file, run=FakeAge(self.example))
+        self.assertIn("still holds the example placeholder", str(caught.exception))
+        self.assertFalse(self.box.paths.env_file.exists())
+
+    def test_refuses_when_this_host_cannot_open_the_ciphertext(self) -> None:
+        age = FakeAge("", returncode=1)
+        with self.assertRaises(ibw.InstallError):
+            ibw.install_sealed_env(self.cipher, self.identity, self.box.paths.env_file, run=age)
+        self.assertFalse(self.box.paths.env_file.exists())
+
+    def test_main_accepts_the_sealed_file_only_with_its_identity(self) -> None:
+        with mock.patch.object(ibw.os, "geteuid", return_value=0), mock.patch.object(
+            ibw, "install_sealed_env", side_effect=ibw.InstallError("refused")
+        ) as sealed:
+            code = ibw.main(
+                ["--sealed-env", str(self.cipher), "--identity", str(self.identity)],
+                run=FakeRun(),
+                paths=self.box.paths,
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(sealed.call_args.args[:2], (self.cipher, self.identity))
+        with self.assertRaises(SystemExit):
+            ibw.main(["--sealed-env", str(self.cipher)], run=FakeRun(), paths=self.box.paths)
 
 
 if __name__ == "__main__":

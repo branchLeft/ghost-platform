@@ -22,10 +22,13 @@ from collections.abc import Callable, Sequence
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "infra" / "provisioning" / "scripts"))
 import backup_recipients  # noqa: E402
+import sealed_env  # noqa: E402
 
 SERVICE_USER = "backup-worker"
 SERVICE_UNIT = "branchleft-backup-worker.service"
 TIMER_UNIT = "branchleft-backup-worker.timer"
+# The names the env file must hold; the sealed copy is checked against them.
+BACKUP_WORKER_EXAMPLE = pathlib.Path(__file__).resolve().with_name("backup-worker.env.example")
 # The first dump of a newly enrolled tenant: copied into place so that
 # enrol_tenant_backup.py can start an instance, but never enabled or started here.
 FIRST_DUMP_UNIT_TEMPLATE = "branchleft-backup-worker-first-dump@.service"
@@ -53,6 +56,7 @@ REQUIRED_RELEASE_FILES = (
     "infra/provisioning/scripts/restore_drill.py",
     "db/recovery/restore_drained.py",
     "control/provision/install_backup_worker.py",
+    "control/provision/sealed_env.py",
     "control/provision/branchleft-backup-worker.service",
     "control/provision/branchleft-backup-worker.timer",
     f"control/provision/{FIRST_DUMP_UNIT_TEMPLATE}",
@@ -344,6 +348,25 @@ def _service_gid() -> int | None:
             return None
 
 
+def install_sealed_env(
+    cipher: pathlib.Path,
+    identity: pathlib.Path,
+    dest: pathlib.Path,
+    *,
+    run: Runner = subprocess.run,
+    example: pathlib.Path = BACKUP_WORKER_EXAMPLE,
+) -> list[str]:
+    """Open the sealed env with this host's identity, check it against the
+    example, and write `dest` mode 0600. Nothing is written on any failure.
+    Returns the names written; only names are ever printed."""
+    try:
+        return sealed_env.install(
+            cipher.read_bytes(), identity, sealed_env.example_values(example.read_text()), dest, run
+        )
+    except sealed_env.SealError as exc:
+        raise InstallError(str(exc)) from exc
+
+
 def install(
     release_root: pathlib.Path,
     paths: Paths,
@@ -396,7 +419,11 @@ def main(argv: Sequence[str] | None = None, *, run: Runner = subprocess.run, pat
         action="store_true",
         help="the unit's pre-start check of the tenants and recipients files; exits 1 to refuse the run",
     )
+    parser.add_argument("--sealed-env", type=pathlib.Path, help="ciphertext from sealed_env.py seal")
+    parser.add_argument("--identity", type=pathlib.Path, help="this host's age identity, to open --sealed-env")
     args = parser.parse_args(argv)
+    if (args.sealed_env is None) != (args.identity is None):
+        parser.error("--sealed-env and --identity must be given together")
     paths = paths or Paths()
 
     if args.preflight:
@@ -411,6 +438,9 @@ def main(argv: Sequence[str] | None = None, *, run: Runner = subprocess.run, pat
             print("install_backup_worker: must run as root", file=sys.stderr)
             return 1
         try:
+            if args.sealed_env is not None:
+                install_sealed_env(args.sealed_env, args.identity, paths.env_file, run=run)
+                print(f"install_backup_worker: env file installed from {args.sealed_env}; names only, no values")
             problems = install(release_root_of(pathlib.Path(__file__)), paths, run)
         except (InstallError, OSError, subprocess.CalledProcessError) as exc:
             print(f"install_backup_worker: {exc}", file=sys.stderr)

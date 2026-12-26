@@ -137,3 +137,34 @@ The timer fires at 01:40 UTC, with up to five minutes of random delay.
 `Persistent=true` catches up on a night the host was down. The time sits
 well clear of db1's own 03:00 UTC all-databases dump, so the two never wait
 on each other's read lock.
+
+## Backup-storage keys: the hand steps
+
+The S3 keys named in `backup-worker.env.example` are minted by a person in
+the hosting supplier's console. The supplier has no API for S3 credentials,
+so no pipeline can mint them (IAC-1 kind: vendor console, irreducible). This
+section is the whole hand procedure; it holds no values and no host detail.
+
+1. A person creates each key in the console and notes it on their own
+   machine. Keys: the copy (worker PUT) keys, the restore-drill keys, and the
+   spare enrol and erase keys named in the example files.
+2. On that machine, copy `backup-worker.env.example` to a new file and replace
+   every placeholder with its real value. Keep the file's names exactly as
+   they are.
+3. Seal it to the host's own public age recipient:
+   `python3 sealed_env.py seal --example backup-worker.env.example --recipient <host age1...> --plain-file <filled file> --out <cipher file>`
+   The seal refuses any missing, extra, empty or still-placeholder name, and
+   prints names only. Delete the plain file afterwards.
+4. Carry the cipher file to the host by the route the owner names in the
+   host's runbook. It is ciphertext, but treat it as sensitive all the same.
+5. On the host, as root, from the staged release:
+   `python3 install_backup_worker.py --sealed-env <cipher file> --identity <host age identity>`
+   It opens the file, runs the same checks, writes `/etc/branchleft/backup-worker.env`
+   mode 0600, then runs the normal install. It writes nothing when a check fails.
+6. Confirm with `python3 install_backup_worker.py --check`, which lists any
+   missing name by name only.
+
+Blocker: `DB_DUMP_MYSQL_PWD` is in the example, so step 3 refuses a file
+without it, and a person must not invent it. It is meant to be generated on
+the host once the backup database account exists (workspace#5039 S64). Until
+that lands, the example and this step need the owner's decision.
