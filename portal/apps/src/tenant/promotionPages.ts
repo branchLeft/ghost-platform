@@ -28,10 +28,14 @@ export function renderEssentialsForm(wording: ConsentWording, thirdPartyOffLine 
     `<p><label><input type="checkbox" name="consent" value="yes"> ${escapeHtml(wording.sentence)}</label></p>` +
     `<p>${escapeHtml(wording.line)}</p>` +
     '<fieldset><legend>PERIOD_CHOICE_LEGEND</legend>' +
-    PERIODS.map((p) => `<label><input type="radio" name="period" value="${p}" required> ${p}</label> `).join('') +
+    PERIODS.map(
+      (p) => `<label><input type="radio" name="period" value="${p}" required> ${p}</label> `
+    ).join('') +
     '</fieldset>' +
     '<fieldset><legend>MAIL_CHOICE_LEGEND</legend>' +
-    MAIL_CHOICES.map((m) => `<label><input type="radio" name="mail" value="${m}" required> ${m}</label> `).join('') +
+    MAIL_CHOICES.map(
+      (m) => `<label><input type="radio" name="mail" value="${m}" required> ${m}</label> `
+    ).join('') +
     '</fieldset>' +
     '<p><button type="submit">REQUEST_ESSENTIALS</button></p></form>'
   );

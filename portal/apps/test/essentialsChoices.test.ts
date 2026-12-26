@@ -21,8 +21,12 @@ describe('the Essentials choices', () => {
   });
 
   it('refuses an unknown value for either choice', () => {
-    expect(() => readEssentialsChoices(new URLSearchParams({ period: 'weekly', mail: 'ours' }))).toThrow(PromotionError);
-    expect(() => readEssentialsChoices(new URLSearchParams({ period: 'monthly', mail: 'gmail' }))).toThrow(PromotionError);
+    expect(() =>
+      readEssentialsChoices(new URLSearchParams({ period: 'weekly', mail: 'ours' }))
+    ).toThrow(PromotionError);
+    expect(() =>
+      readEssentialsChoices(new URLSearchParams({ period: 'monthly', mail: 'gmail' }))
+    ).toThrow(PromotionError);
   });
 
   it('the form offers both periods and all three mail choices as radio buttons', () => {
