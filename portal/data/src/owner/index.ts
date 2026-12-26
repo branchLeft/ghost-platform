@@ -1552,8 +1552,7 @@ export class OwnerDb {
       // A trial held for an upgrade is not stopped: the refusal is written in the same transaction
       // as the hold check, under the hold's lock, so no stop lands while a hold is open.
       await lockDemoHold(tx, demoId);
-      if ((await openHoldId(tx, demoId)) !== undefined)
-        throw new UpgradeHoldRefusedError('held');
+      if ((await openHoldId(tx, demoId)) !== undefined) throw new UpgradeHoldRefusedError('held');
       await tx.insert(demoStopRequest).values({ demoId }).onConflictDoNothing();
     });
   }

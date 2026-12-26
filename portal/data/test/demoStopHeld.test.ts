@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProvisionerDb } from '../src/provisioner/index.js';
 import { OwnerDb } from '../src/owner/index.js';
-import { UpgradeHoldRefusedError } from '../src/upgradeHold.js';
+import { refusalOf, UpgradeHoldRefusedError } from '../src/upgradeHold.js';
 import { demoStopRequest, demoUpgradeHold } from '../src/schema.js';
 import { createFixture, signUpFromTrial, type Fixture } from './helpers.js';
 
@@ -64,9 +64,7 @@ describe('a stop of a trial held for an upgrade', () => {
     );
     expect(refusal).toBeInstanceOf(UpgradeHoldRefusedError);
     expect((refusal as UpgradeHoldRefusedError).refusal).toBe('held');
-    const rows = await fx.adminDb
-      .select()
-      .from(demoStopRequest);
+    const rows = await fx.adminDb.select().from(demoStopRequest);
     expect(rows.some((row) => row.demoId === demoId)).toBe(false);
   });
 
@@ -81,6 +79,18 @@ describe('a stop of a trial held for an upgrade', () => {
     const { tenantId, demoId } = await trial(2, 'held-listed');
     await openHold(tenantId, demoId);
     expect((await owner.heldDemoIds()).has(demoId)).toBe(true);
+  });
+
+  it('a hold opened after a stop is on record is refused, and the stop still proceeds', async () => {
+    const { tenantId, demoId } = await trial(4, 'stop-then-held-refused');
+    await owner.requestDemoStop(demoId);
+    const refusal = await openHold(tenantId, demoId).then(
+      () => undefined,
+      (error: unknown) => refusalOf(error)
+    );
+    expect(refusal?.refusal).toBe('too-late');
+    expect((await owner.heldDemoIds()).has(demoId)).toBe(false);
+    expect(await provisioner.claimStop(demoId, '4')).toBe(true);
   });
 
   it('can be stopped once its hold is released, and the worker then claims it', async () => {

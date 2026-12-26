@@ -255,6 +255,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
             }))
           ),
         movedDemoIds: () => Promise.resolve(new Set(options.approved ?? [])),
+        heldDemoIds: () => Promise.resolve(new Set<string>()),
         requestDemoStop: (demoId: string) => {
           stops.push(demoId);
           return Promise.resolve();
