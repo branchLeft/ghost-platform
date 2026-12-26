@@ -32,10 +32,10 @@ class FakeRun:
         self.fail_on_substring = fail_on_substring
         self.timeout_on_substring = timeout_on_substring
 
-    def __call__(self, argv, env=None, capture_output=None, text=None, check=None, timeout=None):
-        self.calls.append({"argv": list(argv), "env": dict(env or {})})
+    def __call__(self, argv, env=None, capture_output=None, text=None, check=None, timeout=None, input=None):
+        self.calls.append({"argv": list(argv), "env": dict(env or {}), "sql": input})
         self.timeouts.append(timeout)
-        sql = argv[argv.index("-e") + 1] if "-e" in argv else ""
+        sql = input if input is not None else ""
         if self.timeout_on_substring is not None and self.timeout_on_substring in sql:
             expired = subprocess.TimeoutExpired(
                 cmd=argv, timeout=FAKE_TIMEOUT_SECONDS if timeout is None else timeout
@@ -67,7 +67,7 @@ class ProvisionNewTenantTests(unittest.TestCase):
         self.assertEqual(result.password, "generated-pw")
 
         provisioning_call = self.run.calls[-1]
-        sql = provisioning_call["argv"][provisioning_call["argv"].index("-e") + 1]
+        sql = provisioning_call["sql"]
         self.assertIn("CREATE DATABASE IF NOT EXISTS `ghost_blog`", sql)
         self.assertIn("CREATE USER 'ghost_blog'@'10.20.1.%' IDENTIFIED BY 'generated-pw'", sql)
         self.assertIn(r"GRANT ALL PRIVILEGES ON `ghost\_blog`.*", sql)
@@ -85,6 +85,21 @@ class ProvisionNewTenantTests(unittest.TestCase):
         for call in self.run.calls:
             self.assertNotIn("super-secret", call["argv"])
             self.assertEqual(call["env"]["MYSQL_PWD"], "super-secret")
+
+    def test_the_generated_password_never_lands_on_the_command_line(self):
+        ptd.provision_tenant_database(
+            "blog",
+            socket_path="/tmp/mysqld.sock",
+            admin_user="root",
+            admin_password="secret",
+            password_factory=lambda: "generated-pw",
+            run=self.run,
+        )
+        for call in self.run.calls:
+            self.assertNotIn("generated-pw", " ".join(call["argv"]))
+            self.assertNotIn("-e", call["argv"])
+        self.assertTrue(any("CREATE USER" in call["sql"] for call in self.run.calls))
+        self.assertTrue(any("generated-pw" in call["sql"] for call in self.run.calls))
 
     def test_folds_a_hyphenated_tenant_name(self):
         result = ptd.provision_tenant_database(
@@ -130,7 +145,7 @@ class GrantTargetEscapingTests(unittest.TestCase):
             run=run,
         )
         call = run.calls[-1]
-        sql = call["argv"][call["argv"].index("-e") + 1]
+        sql = call["sql"]
         grant_line = next(line for line in sql.split("\n") if line.startswith("GRANT ALL"))
         return sql, grant_line
 
@@ -199,7 +214,7 @@ class ProvisionExistingTenantTests(unittest.TestCase):
         self.assertIsNone(result.password)
 
         provisioning_call = run.calls[-1]
-        sql = provisioning_call["argv"][provisioning_call["argv"].index("-e") + 1]
+        sql = provisioning_call["sql"]
         self.assertNotIn("CREATE USER", sql)
         self.assertIn("GRANT ALL PRIVILEGES", sql)
         self.assertIn("WITH MAX_USER_CONNECTIONS 10", sql)
@@ -216,7 +231,7 @@ class ProvisionExistingTenantTests(unittest.TestCase):
             run=run,
         )
         provisioning_call = run.calls[-1]
-        sql = provisioning_call["argv"][provisioning_call["argv"].index("-e") + 1]
+        sql = provisioning_call["sql"]
         self.assertIn("WITH MAX_USER_CONNECTIONS 25", sql)
         self.assertFalse(result.created)
 
@@ -310,7 +325,8 @@ class MysqlTimeoutTests(unittest.TestCase):
             self._provision(run)
 
         self.assertEqual(len(run.raised_timeouts), 1)
-        self.assertIn("generated-pw", " ".join(run.raised_timeouts[0].cmd))
+        self.assertIn("generated-pw", run.calls[-1]["sql"])
+        self.assertNotIn("generated-pw", " ".join(run.raised_timeouts[0].cmd))
 
         self.assertIsNone(raised.exception.__cause__)
         self.assertIsNone(raised.exception.__context__)
