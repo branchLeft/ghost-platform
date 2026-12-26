@@ -781,6 +781,7 @@ class SlotOps(Protocol):
     def systemctl(self, action: str, unit: str) -> None: ...
     def unit_is_stopped(self, unit: str) -> bool: ...
     def ensure_slot_volumes(self, slot_dir: str, slot: str) -> None: ...
+    def read_slot_file(self, slot_dir: str, name: str) -> str | None: ...
     def read_content_volume_name(self, slot_dir: str) -> str | None: ...
     def refuse_if_evidence_held(self, volume_dir: str) -> None: ...
     def remove_volume_contents(self, volume_dir: str) -> None: ...
@@ -1563,6 +1564,12 @@ class RealSlotOps:
         if any(line.startswith(f"{domain} (") for line in listed):
             _run_spool_cli("remove", domain, "--confirm", domain)
 
+    def read_slot_file(self, slot_dir: str, name: str) -> str | None:
+        """`<slot_dir>/<name>` as text, read exactly as `_read_compose_text`
+        reads `compose.yml`: None for a missing, linked, non-regular or
+        over-bound file. Input to `check_slot_files`, never trusted as is."""
+        return self._read_slot_text(slot_dir, name)
+
     @staticmethod
     def _read_compose_text(slot_dir: str) -> str | None:
         """`<slot_dir>/compose.yml` as text, or None when there is nothing to
@@ -1570,7 +1577,13 @@ class RealSlotOps:
         `_COMPOSE_MAX_BYTES`. Opened `O_NOFOLLOW | O_NONBLOCK`, so a planted
         link or FIFO is skipped rather than followed or waited on.
         """
-        path = os.path.join(slot_dir, "compose.yml")
+        return RealSlotOps._read_slot_text(slot_dir, "compose.yml")
+
+    @staticmethod
+    def _read_slot_text(slot_dir: str, name: str) -> str | None:
+        """`<slot_dir>/<name>` as text; the bounds and open flags are those of
+        `_read_compose_text`, which is this for `compose.yml`."""
+        path = os.path.join(slot_dir, name)
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
@@ -1998,6 +2011,18 @@ def check_slot_image(text: str) -> str:
     return f"IMAGE={match.group(1)}"
 
 
+def check_slot_files(slot: str, compose_text: str | None, image_text: str | None) -> tuple[str, str]:
+    """Both broker-written files for `slot`, checked. Returns root's own
+    `(compose, image)` text to copy: the checked compose document and the one
+    `IMAGE=` line. A file that could not be read (`None`) refuses, as does any
+    shape `check_slot_compose` or `check_slot_image` does not accept."""
+    if compose_text is None:
+        raise RefusedSlotFile("refused: the slot has no readable compose.yml")
+    if image_text is None:
+        raise RefusedSlotFile("refused: the slot has no readable image.env")
+    return check_slot_compose(compose_text, slot), check_slot_image(image_text)
+
+
 def _lock_path(slot: str) -> str:
     return os.path.join(LOCK_DIR, f"branchleft-slot-{slot}.lock")
 
@@ -2081,6 +2106,15 @@ def perform(invocation: Invocation, ops: SlotOps) -> None:
         if isinstance(invocation, ColourInvocation):
             unit = UNIT_TEMPLATE.format(slot=invocation.slot, colour=invocation.colour)
             if invocation.verb == "start":
+                # The broker's files are input to root: both must pass their
+                # checks before anything else in `start` runs. A refusal here
+                # leaves the slot, its volumes and the unit untouched.
+                slot_dir = SLOT_DIR.format(slot=invocation.slot)
+                check_slot_files(
+                    invocation.slot,
+                    ops.read_slot_file(slot_dir, "compose.yml"),
+                    ops.read_slot_file(slot_dir, "image.env"),
+                )
                 # The slot's `compose.yml` declares its volumes `external: true`,
                 # so `docker compose up` fails on one that does not exist yet.
                 # Created here, before the unit starts, and a no-op once they
