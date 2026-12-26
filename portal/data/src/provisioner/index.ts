@@ -97,6 +97,14 @@ const ADMISSION_LOCK_KEY = 4_172_906_385;
  */
 const REAPER_SWEEP_LOCK_KEY = 4_172_906_386;
 
+/**
+ * The advisory lock one stop pass holds for its whole run. Its own key, not the
+ * reaper's: a stop must take effect within minutes, so it cannot wait behind a
+ * lifecycle pass that is building a trial (which holds the reaper's lock for up to
+ * five minutes). Distinct from the admission lock and from the reaper's.
+ */
+const STOP_SWEEP_LOCK_KEY = 4_172_906_387;
+
 /** The two columns of a term: what is written to them, as SQL the database evaluates. */
 interface Term {
   issuedAt: SQL;
@@ -261,18 +269,31 @@ export class ProvisionerDb {
    * a connection whose release fails is discarded, which drops the lock.
    */
   async exclusive<T>(work: () => Promise<T>): Promise<T | undefined> {
+    return this.guarded(REAPER_SWEEP_LOCK_KEY, work);
+  }
+
+  /**
+   * Runs `work` only if no other stop pass holds the stop lock, and holds that
+   * lock until `work` settles. The same guard as `exclusive`, on its own key, so
+   * a stop never waits for a build and a build never waits for a stop pass.
+   */
+  async exclusiveStop<T>(work: () => Promise<T>): Promise<T | undefined> {
+    return this.guarded(STOP_SWEEP_LOCK_KEY, work);
+  }
+
+  private async guarded<T>(key: number, work: () => Promise<T>): Promise<T | undefined> {
     const client = await this.pool.connect();
     let healthy = true;
     try {
       const { rows } = await client.query<{ got: boolean }>(
         'select pg_try_advisory_lock($1) as got',
-        [REAPER_SWEEP_LOCK_KEY]
+        [key]
       );
       if (rows[0]?.got !== true) return undefined;
       try {
         return await work();
       } finally {
-        await client.query('select pg_advisory_unlock($1)', [REAPER_SWEEP_LOCK_KEY]).catch(() => {
+        await client.query('select pg_advisory_unlock($1)', [key]).catch(() => {
           healthy = false;
         });
       }

@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SOURCE_ROOT = fileURLToPath(new URL('../src/', import.meta.url));
@@ -62,8 +62,48 @@ export const POOL: Target = {
  */
 export const MUTANT_DIR = fileURLToPath(new URL('./.mutants/', import.meta.url));
 
+/** The provisioner module of the data package, for a sabotage of its stop lock. */
+export const PROVISIONER_SOURCE = fileURLToPath(
+  new URL('../../data/src/provisioner/index.ts', import.meta.url)
+);
+
+/** Mutant copies of data-package modules: under portal/data, so its bare imports resolve from its own node_modules. */
+const DATA_MUTANT_DIR = fileURLToPath(new URL('../../data/test/.mutants/', import.meta.url));
+
 export function clearMutants(): void {
   rmSync(MUTANT_DIR, { recursive: true, force: true });
+  rmSync(DATA_MUTANT_DIR, { recursive: true, force: true });
+}
+
+/**
+ * The data-package twin of `importSabotaged`: loads a copy of `file` with one exact
+ * piece of text replaced. Relative imports become absolute paths to the original
+ * folder, so the copy resolves exactly what the real module resolves. Same
+ * exactly-once rule as `importSabotaged`.
+ */
+export async function importSabotagedData<T>(
+  name: string,
+  file: string,
+  target: string,
+  replacement: string
+): Promise<T> {
+  const original = readFileSync(file, 'utf8');
+  const folder = dirname(file);
+  const pointed = original.replace(
+    /from '(\.[^']*)'/g,
+    (_match, spec: string) => `from '${resolve(folder, spec)}'`
+  );
+  const occurrences = pointed.split(target).length - 1;
+  if (occurrences !== 1) {
+    throw new Error(`sabotage target must occur exactly once, found ${occurrences}`);
+  }
+  mkdirSync(DATA_MUTANT_DIR, { recursive: true });
+  const mutantFile = `${DATA_MUTANT_DIR}${name}.ts`;
+  writeFileSync(
+    mutantFile,
+    pointed.replace(target, () => replacement)
+  );
+  return (await import(/* @vite-ignore */ mutantFile)) as T;
 }
 
 /**
