@@ -44,12 +44,14 @@ export function renderEssentialsForm(wording: ConsentWording, thirdPartyOffLine 
     `<p>${escapeHtml(wording.line)}</p>` +
     '<fieldset><legend>PERIOD_CHOICE_LEGEND</legend>' +
     PERIODS.map(
-      (p) => `<label><input type="radio" name="period" value="${p}" required> ${PERIOD_LABEL[p]}</label> `
+      (p) =>
+        `<label><input type="radio" name="period" value="${p}" required> ${PERIOD_LABEL[p]}</label> `
     ).join('') +
     '</fieldset>' +
     '<fieldset><legend>MAIL_CHOICE_LEGEND</legend>' +
     MAIL_CHOICES.map(
-      (m) => `<label><input type="radio" name="mail" value="${m}" required> ${MAIL_LABEL[m]}</label> `
+      (m) =>
+        `<label><input type="radio" name="mail" value="${m}" required> ${MAIL_LABEL[m]}</label> `
     ).join('') +
     '</fieldset>' +
     '<p><button type="submit">REQUEST_ESSENTIALS</button></p></form>'
