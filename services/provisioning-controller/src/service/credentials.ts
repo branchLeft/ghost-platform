@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { credentialMatches, issuedBy, same, type Credentials } from './auth.js';
 
 /** A credential shorter than this is refused as not configured: it is guessable. */
@@ -26,11 +26,50 @@ type Parsed =
   | { readonly ok: true; readonly keys: Keys }
   | { readonly ok: false; readonly problem: CredentialProblem };
 
+/** The part of a file's stat the owner-only check reads. */
+export interface FileStat {
+  isFile(): boolean;
+  uid: number;
+  gid: number;
+  mode: number;
+}
+
+/**
+ * Whether a credential file may be read by this process. Its owner is root or the controller's own
+ * user; its permission bits are exactly `0400` or `0600`, or `0440` when its group is the controller's
+ * group (the shape the control-plane role writes: `root:1000 0440`). Anything else, including any
+ * group-readable file of another group and any file others can read, is refused.
+ */
+export function credentialFileAdmissible(
+  stat: FileStat,
+  self: { readonly uid: number; readonly gid: number }
+): boolean {
+  if (!stat.isFile()) return false;
+  if (stat.uid !== 0 && stat.uid !== self.uid) return false;
+  const bits = stat.mode & 0o777;
+  if (bits === 0o400 || bits === 0o600) return true;
+  return bits === 0o440 && stat.gid === self.gid;
+}
+
+/**
+ * Reads a credential file through one descriptor opened without following a symlink, so what is
+ * checked is what is read. Returns undefined when the file is missing, a symlink, or not admissible.
+ */
 function read(path: string): string | undefined {
+  let fd: number;
   try {
-    return readFileSync(path, 'utf8');
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch {
     return undefined;
+  }
+  try {
+    const self = { uid: process.getuid?.() ?? -1, gid: process.getgid?.() ?? -1 };
+    if (!credentialFileAdmissible(fstatSync(fd), self)) return undefined;
+    return readFileSync(fd, 'utf8');
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
   }
 }
 
