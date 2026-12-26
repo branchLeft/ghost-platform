@@ -14,7 +14,10 @@ import {
   unfilledInCopy,
   type FormPath,
 } from '../src/frontdoor/copyRegistry.js';
+import { createRequestLimits } from '../src/frontdoor/requestLimit.js';
 import { handleSignup } from '../src/frontdoor/signupRoute.js';
+import { parseTrustedProxies } from 'ghost-platform-request-guard/dist/index.js';
+import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import {
   InvalidSignupError,
   InvalidSiteWordsError,
@@ -39,6 +42,8 @@ const demo = new Proxy(
   { get: () => () => Promise.resolve(undefined) }
 ) as unknown as FrontDoorOptions['demo'];
 
+const limits = () => createRequestLimits({ trustedProxies: parseTrustedProxies('192.0.2.250') });
+
 interface Walk {
   readonly status: number;
   readonly body: string;
@@ -53,6 +58,7 @@ async function walk(allow: boolean, lines: string[]): Promise<Walk[]> {
     session: () => Promise.resolve(signed),
     demo,
     acceptsAccount: () => false,
+    limits: limits(),
     choices: {
       themes: [],
       fonts: [],
@@ -129,18 +135,48 @@ describe('the placeholder gate', () => {
     }
   });
 
-  it('refuses the placeholder pages with a 404, and keeps a signed-out 401', () => {
-    const withSlots = shown.filter((page) => unfilledSlots(page.body).length > 0);
+  it('refuses the placeholder pages with a 404, and keeps a signed-out 401', async () => {
+    const withSlots = (await serve(COVERAGE, true)).filter(
+      (page) => unfilledSlots(page.body).length > 0
+    );
     expect(withSlots.length).toBeGreaterThan(0);
     for (const page of withSlots) {
-      expect(
-        refused.find((r) => r.path === page.path && r.signedIn === page.signedIn)?.status
-      ).toBe(page.status === 401 ? 401 : 404);
+      const withheld = await serveOne(page.probe, false);
+      expect(withheld.status, page.probe.path).toBe(page.status === 401 ? 401 : 404);
+      expect(unfilledSlots(withheld.body.replace(/NOT_FOUND|UNAUTHORIZED/, ''))).toEqual([]);
     }
   });
 
-  it('renders the same pages when the variable is 1', () => {
-    expect(shown.filter((page) => unfilledSlots(page.body).length > 0).length).toBeGreaterThan(0);
+  it('shows the pages whose words are filled, switch or no switch', () => {
+    for (const path of ['/provision', '/end', '/signup', '/account']) {
+      const at = (walked: Walk[]) => walked.find((page) => page.path === path && page.signedIn);
+      expect(at(refused), path).toEqual(at(shown));
+    }
+  });
+
+  it('withholds a page from an open form when what it renders carries a slot', async () => {
+    const handler = createFrontDoor({
+      publicOrigin: ORIGIN,
+      session: () => Promise.resolve(SIGNED_IN),
+      demo: {
+        ownRequest: () =>
+          Promise.resolve({ publicationName: 'SOME_SLOT', submittedAt: new Date(0) }),
+      } as unknown as FrontDoorOptions['demo'],
+      acceptsAccount: () => false,
+      limits: limits(),
+      choices: CHOICES,
+      logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+    });
+    const server = createServer((request, response) => void handler(request, response));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/provision`);
+      expect(response.status).toBe(404);
+      expect(await response.text()).toBe('NOT_FOUND');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it('logs the unfilled slot names once, and no page text', () => {
@@ -155,6 +191,7 @@ describe('the placeholder gate', () => {
       session: () => Promise.resolve(undefined),
       demo,
       acceptsAccount: () => false,
+      limits: limits(),
       choices: {
         themes: [],
         fonts: [],
@@ -240,6 +277,7 @@ async function serve(probes: readonly Probe[], allow: boolean): Promise<Served[]
     session: () => Promise.resolve(signed),
     demo: recording,
     acceptsAccount: () => false,
+    limits: limits(),
     choices: CHOICES,
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
     allowPlaceholderCopy: allow,
@@ -332,49 +370,54 @@ describe('handleSignup answers each state with its own copy', () => {
     fields: { name: SITE_NAME, publicationName: 'Example' },
   };
   const never = (): Promise<never> => Promise.resolve(undefined as never);
+  const limit = () => ({ giveBack: () => undefined });
 
   const cases: ReadonlyArray<
     readonly [string, ErrorClass, Record<string, string>, number, string]
   > = [
-    ['InvalidTenantNameError', InvalidTenantNameError, {}, 422, 'SIGNUP_NAME_INVALID'],
+    ['InvalidTenantNameError', InvalidTenantNameError, {}, 422, words['paid-name.1']],
     [
       'InvalidSiteWordsError (tagline)',
       InvalidSiteWordsError,
       { field: 'tagline' },
       422,
-      'SIGNUP_TAGLINE_INVALID',
+      words['paid-tagline.bad'],
     ],
     [
       'InvalidSiteWordsError (publication)',
       InvalidSiteWordsError,
       { field: 'publicationName' },
       422,
-      'SIGNUP_PUBLICATION_NAME_INVALID',
+      words['paid-publication.bad'],
     ],
-    ['TenantNameTakenError', TenantNameTakenError, {}, 409, 'SIGNUP_NAME_UNAVAILABLE'],
-    ['TenantNameReservedError', TenantNameReservedError, {}, 409, 'SIGNUP_NAME_UNAVAILABLE'],
-    ['TenantNameLookalikeError', TenantNameLookalikeError, {}, 409, 'SIGNUP_NAME_UNAVAILABLE'],
-    ['SignupAlreadyOpenError', SignupAlreadyOpenError, {}, 409, 'SIGNUP_OPEN_HEADING'],
-    ['SignupErasureOwedError', SignupErasureOwedError, {}, 409, 'SIGNUP_ERASURE_OWED_HEADING'],
-    ['SignupCapacityError', SignupCapacityError, {}, 503, 'SIGNUP_BUSY_HEADING'],
-    ['InvalidSignupError', InvalidSignupError, {}, 401, 'SIGN_IN_REQUIRED_HEADING'],
+    ['TenantNameTakenError', TenantNameTakenError, {}, 409, words['paid-name.2']],
+    ['TenantNameReservedError', TenantNameReservedError, {}, 409, words['paid-name.2']],
+    ['TenantNameLookalikeError', TenantNameLookalikeError, {}, 409, words['paid-name.2']],
+    ['SignupAlreadyOpenError', SignupAlreadyOpenError, {}, 409, words['paid-open.1']],
+    ['SignupErasureOwedError', SignupErasureOwedError, {}, 409, words['paid-owed.1']],
+    ['SignupCapacityError', SignupCapacityError, {}, 503, words['paid-busy.1']],
+    ['InvalidSignupError', InvalidSignupError, {}, 401, words['login-first.1']],
   ];
 
   it.each(cases)('%s gives status %i with %s', async (_name, cls, extra, status, marker) => {
     const result = await handleSignup(request, {
       ports: { signUp: () => failWith(cls, extra) },
+      limit,
     });
     expect(result.status).toBe(status);
-    expect(result.body).toContain(marker);
+    expect(result.body.replaceAll('&#39;', "'")).toContain(marker);
   });
 
   it('shows the form on GET, and the received page on success', async () => {
-    const form = await handleSignup({ ...request, method: 'GET' }, { ports: { signUp: never } });
+    const form = await handleSignup(
+      { ...request, method: 'GET' },
+      { ports: { signUp: never }, limit }
+    );
     expect(form.status).toBe(200);
-    expect(form.body).toContain('SIGNUP_HEADING');
-    const received = await handleSignup(request, { ports: { signUp: never } });
+    expect(form.body).toContain(words['paid-form.1']);
+    const received = await handleSignup(request, { ports: { signUp: never }, limit });
     expect(received.status).toBe(200);
-    expect(received.body).toContain('SIGNUP_RECEIVED_HEADING');
+    expect(received.body).toContain(words['paid-thanks.1']);
   });
 
   it('answers a missing name, a signed-out caller and another method without a sign-up', async () => {
@@ -385,27 +428,29 @@ describe('handleSignup answers each state with its own copy', () => {
         return never();
       },
     };
-    const missing = await handleSignup({ ...request, fields: {} }, { ports });
+    const missing = await handleSignup({ ...request, fields: {} }, { ports, limit });
     expect(missing.status).toBe(422);
-    expect(missing.body).toContain('SIGNUP_NAME_INVALID');
-    const out = await handleSignup({ ...request, verifiedSubject: undefined }, { ports });
+    expect(missing.body.replaceAll('&#39;', "'")).toContain(words['paid-name.1']);
+    const out = await handleSignup({ ...request, verifiedSubject: undefined }, { ports, limit });
     expect(out.status).toBe(401);
-    expect(out.body).toContain('SIGN_IN_REQUIRED_HEADING');
-    const put = await handleSignup({ ...request, method: 'PUT' }, { ports });
+    expect(out.body).toContain(words['login-first.1']);
+    const put = await handleSignup({ ...request, method: 'PUT' }, { ports, limit });
     expect(put.status).toBe(405);
     expect(calls).toBe(0);
   });
 });
 
 describe('a valid POST reaches its side-effect port only when the copy is shown', () => {
-  const EFFECTS: ReadonlyArray<readonly [FormPath, string, string]> = [
+  const CLOSED: ReadonlyArray<readonly [FormPath, string, string]> = [
     ['/', 'submit', DEMO_VALID],
     ['/request', 'submit', DEMO_VALID],
+  ];
+  const FILLED: ReadonlyArray<readonly [FormPath, string, string]> = [
     ['/signup', 'signUp', SIGNUP_VALID],
     ['/end', 'requestEnd', ''],
   ];
 
-  it.each(EFFECTS)(
+  it.each(CLOSED)(
     'POST %s calls %s only when allowPlaceholderCopy is true',
     async (path, port, body) => {
       const probe: Probe = { path, method: 'POST', signedIn: true, body };
@@ -417,6 +462,12 @@ describe('a valid POST reaches its side-effect port only when the copy is shown'
       expect(withheld.calls, path).toEqual([]);
     }
   );
+
+  it.each(FILLED)('POST %s, whose words are filled, calls %s', async (path, port, body) => {
+    const served = await serveOne({ path, method: 'POST', signedIn: true, body }, false);
+    expect(served.status, path).toBe(200);
+    expect(served.calls, path).toEqual([port]);
+  });
 
   it('answers POST /provision 405 with no side effect', async () => {
     const served = await serveOne({ path: '/provision', method: 'POST', signedIn: true }, true);

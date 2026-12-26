@@ -3,7 +3,6 @@ import * as accountRoute from './accountRoute.js';
 import * as demoRequestPage from './demoRequestPage.js';
 import * as demoRequestRoute from './demoRequestRoute.js';
 import * as endRoute from './endRoute.js';
-import * as provisionPage from './provisionPage.js';
 import * as provisionRoute from './provisionRoute.js';
 import * as signupRoute from './signupRoute.js';
 import { unfilledSlots } from './placeholderGuard.js';
@@ -23,7 +22,7 @@ export type FormPath = (typeof FORM_PATHS)[number];
 export const ROUTE_COPY: Readonly<Record<FormPath, readonly object[]>> = {
   '/': [demoRequestPage, demoRequestRoute],
   '/request': [demoRequestPage, demoRequestRoute],
-  '/provision': [provisionPage, provisionRoute],
+  '/provision': [provisionRoute],
   '/end': [endRoute],
   '/signup': [signupRoute],
   '/account': [accountPage, accountRoute],

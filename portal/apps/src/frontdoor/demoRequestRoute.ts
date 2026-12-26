@@ -124,3 +124,6 @@ export async function handleDemoRequest(
   }
   return { status: 200, body: REQUEST_RECEIVED };
 }
+
+/** The pages this route answers with, listed for the placeholder gate to scan. */
+export const ROUTE_PAGES = [SIGN_IN_REQUIRED, REQUEST_RECEIVED, REQUEST_EXISTS, ERASURE_OWED];
