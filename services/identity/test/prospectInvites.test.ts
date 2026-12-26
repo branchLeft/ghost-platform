@@ -312,14 +312,12 @@ describe('ensureProspectLogins', () => {
       state: 'USER_STATE_ACTIVE',
     });
     await ensureProspectLogins(fake, SCOPE, [LISTED]);
-    const second = new FakeInviteClient();
-    second.users = fake.users;
-    second.userGrants = fake.userGrants;
-    const actions = await ensureProspectLogins(second, SCOPE, [LISTED]);
+    fake.calls.length = 0;
+    const actions = await ensureProspectLogins(fake, SCOPE, [LISTED]);
     expect(actions.map((a) => a.status)).toEqual(['unchanged']);
-    expect(second.opCount('createInvitableUser')).toBe(0);
-    expect(second.opCount('sendInvite')).toBe(0);
-    expect(second.opCount('createUserGrant')).toBe(0);
+    expect(fake.opCount('createInvitableUser')).toBe(0);
+    expect(fake.opCount('sendInvite')).toBe(0);
+    expect(fake.opCount('createUserGrant')).toBe(0);
   });
 
   it('leaves the address alone when its derived +signup address is a login elsewhere too', async () => {
