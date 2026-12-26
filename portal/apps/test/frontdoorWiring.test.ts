@@ -30,6 +30,7 @@ const ENV: Record<string, string> = {
   FRONTDOOR_PUBLIC_ORIGIN: 'https://signup.example.test',
   FRONTDOOR_ISSUER_URL: 'https://id.example.test',
   FRONTDOOR_DATABASE_URL_FILE: '/db-url',
+  FRONTDOOR_TRUSTED_PROXIES: '10.0.0.0/8',
   FRONTDOOR_ACCOUNTS: 'listed',
   FRONTDOOR_ACCOUNT_LIST_FILE: '/accounts.txt',
 };
