@@ -428,6 +428,17 @@ s3 list-objects-v2 --bucket branchleft-db-backups --max-keys 1
 echo hello > /tmp/probe.txt
 s3 put-object --bucket "$BUCKET" --key probe.txt --body /tmp/probe.txt
 
+# CONTROLS FOR THE SHAPES THE DENIAL PROBES USE, through `signed` with the
+# operator's key, which the policy permits to do both. g3 covers only a GET with
+# a valued query string; these cover a request with a body (c and d are such
+# requests) and a valueless query parameter (`?policy`, `?versioning`, used by e).
+# Expect HTTP 200 on both. Any 403 means `signed` cannot sign that shape, and
+# every denial it reports is uninterpretable -- stop and fix `signed` first.
+# CONTROL, body shape. Rewrites probe.txt with the same bytes it already holds.
+signed -X PUT --upload-file /tmp/probe.txt "https://hel1.your-objectstorage.com/$BUCKET/probe.txt"
+# CONTROL, valueless query parameter. Expect the bucket policy XML back.
+signed "https://hel1.your-objectstorage.com/$BUCKET?policy="
+
 # Hetzner's policy read path is cached for 15-20s (INC-5). Every probe below
 # expects a denial, so a read taken inside that window returns the PRE-policy
 # answer and reads as "the fence did not land" -- which this block's own rule
@@ -529,7 +540,9 @@ export AWS_ACCESS_KEY_ID="$OP_KEY"; export AWS_SECRET_ACCESS_KEY="$OP_SECRET"
 
 **Every one of (b) through (f) must return `AccessDenied`, (a) must return
 `hello`, and all three controls — the operator's `branchleft-db-backups`
-listing, g1 and g2 — must succeed.** Read the error code as well as the
+listing, g1 and g2 — must succeed, and so must the two shape controls (a signed
+PUT with a body, and a signed `?policy` read) and g3, because a denial through a
+shape that has no passing control proves nothing about that shape.** Read the error code as well as the
 status: a 403 whose code is `SignatureDoesNotMatch` (or anything other than
 `AccessDenied`) means the instrument failed, not that the fence held. Stop,
 fix `signed`, and re-run the block rather than recording it. If any tenant probe succeeds,
