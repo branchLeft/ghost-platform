@@ -782,6 +782,7 @@ class SlotOps(Protocol):
     def unit_is_stopped(self, unit: str) -> bool: ...
     def ensure_slot_volumes(self, slot_dir: str, slot: str) -> None: ...
     def read_slot_file(self, slot_dir: str, name: str) -> str | None: ...
+    def write_run_copy(self, slot: str, compose_text: str, image_line: str) -> str: ...
     def read_content_volume_name(self, slot_dir: str) -> str | None: ...
     def refuse_if_evidence_held(self, volume_dir: str) -> None: ...
     def remove_volume_contents(self, volume_dir: str) -> None: ...
@@ -1564,6 +1565,22 @@ class RealSlotOps:
         if any(line.startswith(f"{domain} (") for line in listed):
             _run_spool_cli("remove", domain, "--confirm", domain)
 
+    def write_run_copy(self, slot: str, compose_text: str, image_line: str) -> str:
+        """Writes root's checked copy of the slot's two files into `run_dir(slot)`
+        and returns that directory. The directory must be owned by this
+        process's effective user with no group or other bits, so a broker-made
+        or linked directory refuses. Files are written through a fresh
+        `O_EXCL | O_NOFOLLOW` name and renamed into place."""
+        directory = run_dir(slot)
+        os.makedirs(RUN_ROOT, mode=0o700, exist_ok=True)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        info = os.lstat(directory)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise RefusedSlotFile("refused: the run directory is not a root-only directory")
+        for name, text in (("compose.yml", compose_text), ("image.env", image_line + "\n")):
+            _write_root_only_file(os.path.join(directory, name), text)
+        return directory
+
     def read_slot_file(self, slot_dir: str, name: str) -> str | None:
         """`<slot_dir>/<name>` as text, read exactly as `_read_compose_text`
         reads `compose.yml`: None for a missing, linked, non-regular or
@@ -2023,6 +2040,25 @@ def check_slot_files(slot: str, compose_text: str | None, image_text: str | None
     return check_slot_compose(compose_text, slot), check_slot_image(image_text)
 
 
+def run_dir(slot: str) -> str:
+    """Where root keeps its own checked copy of `slot`'s two files, and where
+    the slot's colour unit runs from. Root-only (`write_run_copy`)."""
+    return os.path.join(RUN_ROOT, f"demo-{slot}")
+
+
+def _write_root_only_file(path: str, text: str) -> None:
+    tmp = os.path.join(os.path.dirname(path), f".new-{secrets.token_hex(8)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+        raise
+
+
 def _lock_path(slot: str) -> str:
     return os.path.join(LOCK_DIR, f"branchleft-slot-{slot}.lock")
 
@@ -2059,7 +2095,7 @@ def _stop_colour_for_reset(ops: SlotOps, unit: str) -> None:
         raise
 
 
-def _provision_occupancy(ops: SlotOps, slot: str, colour: str) -> None:
+def _provision_occupancy(ops: SlotOps, slot: str, colour: str, copy_dir: str) -> None:
     """What a colour's `start` does about the slot's occupant, before the unit
     starts. A slot with no record is a new occupant: mint an id, record it, register
     the spool credential for it and write the key into both colours' env files,
@@ -2074,7 +2110,7 @@ def _provision_occupancy(ops: SlotOps, slot: str, colour: str) -> None:
     if occupancy is None:
         # Read before anything is written, so a compose file that is not the
         # demo's own leaves no record behind.
-        local_part = ops.mail_local_part(SLOT_DIR.format(slot=slot), slot)
+        local_part = ops.mail_local_part(copy_dir, slot)
         occupancy = _mint_occupancy_id()
         ops.write_occupancy(slot, occupancy)
         fresh = True
@@ -2086,7 +2122,7 @@ def _provision_occupancy(ops: SlotOps, slot: str, colour: str) -> None:
                 f"refused: slot {slot} has an occupancy but no mail key file for colour {colour}; "
                 "reset the slot"
             )
-        local_part = ops.mail_local_part(SLOT_DIR.format(slot=slot), slot) if fresh else None
+        local_part = ops.mail_local_part(copy_dir, slot) if fresh else None
     if fresh:
         key = ops.register_mail_credential(slot, occupancy, local_part)
         for each in COLOURS:
@@ -2110,17 +2146,20 @@ def perform(invocation: Invocation, ops: SlotOps) -> None:
                 # checks before anything else in `start` runs. A refusal here
                 # leaves the slot, its volumes and the unit untouched.
                 slot_dir = SLOT_DIR.format(slot=invocation.slot)
-                check_slot_files(
+                compose_copy, image_copy = check_slot_files(
                     invocation.slot,
                     ops.read_slot_file(slot_dir, "compose.yml"),
                     ops.read_slot_file(slot_dir, "image.env"),
                 )
+                # From here on root works only from its own copy, never the
+                # broker's files.
+                copy_dir = ops.write_run_copy(invocation.slot, compose_copy, image_copy)
                 # The slot's `compose.yml` declares its volumes `external: true`,
                 # so `docker compose up` fails on one that does not exist yet.
                 # Created here, before the unit starts, and a no-op once they
                 # exist. See branchleft_slot.md#start-creates-the-slots-volumes.
-                ops.ensure_slot_volumes(SLOT_DIR.format(slot=invocation.slot), invocation.slot)
-                _provision_occupancy(ops, invocation.slot, invocation.colour)
+                ops.ensure_slot_volumes(copy_dir, invocation.slot)
+                _provision_occupancy(ops, invocation.slot, invocation.colour, copy_dir)
             ops.systemctl(invocation.verb, unit)
             return
 
