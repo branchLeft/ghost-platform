@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DemoEndHeldError,
   DemoRequestErasureOwedError,
   InvalidSiteWordsError,
   InvalidTenantNameError,
@@ -122,6 +123,11 @@ describe('the front door pages say what the owner approved', () => {
     expect(seen(await end('POST', new NoDemoToEndError(), who))).toBe(
       said('end-none.1', 'end-none.2')
     );
+  });
+
+  it('a trial that cannot end while the paid plan is asked for', async () => {
+    const page = await end('POST', new DemoEndHeldError(), WHO.verifiedAddress);
+    expect(seen(page)).toBe(said('trial-held.1', 'trial-held.2'));
   });
 
   it('the request on record', async () => {

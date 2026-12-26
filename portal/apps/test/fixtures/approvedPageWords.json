@@ -59,6 +59,8 @@
   "paid-publication.bad": "Your publication needs a name of 100 characters or fewer.",
   "paid-tagline.label": "A line that says what it is about, if you have one",
   "paid-tagline.bad": "That line is too long. Shorten it, or leave it out.",
+  "trial-held.1": "Your trial can't end yet.",
+  "trial-held.2": "You've asked to move to Essentials, so we're keeping your trial site while we look at your request. Changed your mind? Write to us from the Support page in your portal.",
   "paid-owed.1": "You asked us to erase your data.",
   "paid-owed.2": "We have not finished yet. Until we have, you cannot sign up again with this log-in.",
   "trial-owed.1": "You asked us to erase your data.",
