@@ -125,8 +125,10 @@ export function freeSlotCount(candidates: readonly number[], bound: readonly num
 }
 
 /**
- * How many candidate slots the broker does not report healthy: no usable answer, a throw, or
- * `healthy: false`. Uses the same `status` call provisioning already makes; a throw counts, it does not fail the pass.
+ * How many candidate slots the broker shows as broken: no usable answer, a throw, phase `error`,
+ * or phase `running` with `healthy: false`. A free slot (phase `free`) is not broken, healthy or not,
+ * and transitional phases are not counted. Uses the same `status` call provisioning already makes;
+ * a throw counts, it does not fail the pass.
  */
 export async function countUnhealthySlots(
   broker: Pick<DemoBroker, 'status'>,
@@ -136,7 +138,9 @@ export async function countUnhealthySlots(
   for (const slot of candidates) {
     try {
       const reading = await broker.status(String(slot) as SlotName);
-      if (reading === undefined || !reading.healthy) unhealthy += 1;
+      if (reading === undefined) unhealthy += 1;
+      else if (reading.phase === 'error') unhealthy += 1;
+      else if (reading.phase === 'running' && !reading.healthy) unhealthy += 1;
     } catch {
       unhealthy += 1;
     }

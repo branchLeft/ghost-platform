@@ -113,6 +113,18 @@ describe('one pass over the claimed demos', () => {
     expect(rig.heartbeats[0]).toMatchObject({ freeSlots: 1, unhealthySlots: 1 });
   });
 
+  it('counts a healthy free slot as zero: the broker answers phase free, healthy false, and that is not broken', async () => {
+    const rig = lifecycleRig([D1], { slots: [0, 1, 2], sick: { '1': 'free', '2': 'free' } });
+    await runLifecyclePass(rig.deps);
+    expect(rig.heartbeats[0]).toMatchObject({ freeSlots: 2, unhealthySlots: 0 });
+  });
+
+  it('counts a slot the broker shows in phase error as unhealthy, free or held', async () => {
+    const rig = lifecycleRig([D1], { slots: [0, 1], sick: { '1': 'error' } });
+    await runLifecyclePass(rig.deps);
+    expect(rig.heartbeats[0]).toMatchObject({ freeSlots: 1, unhealthySlots: 1 });
+  });
+
   it('writes into the heartbeat how many candidate slots no demo holds at the end of the pass', async () => {
     const full = lifecycleRig([D1, D2, D3], { slots: [0, 1] });
     await runLifecyclePass(full.deps);

@@ -13,8 +13,12 @@ export interface SlotRecordingBroker extends DemoBroker {
   readonly reconciled: string[];
 }
 
-/** How a slot's status answer is faked: healthy by default; `unhealthy` answers healthy false; `unanswered` gives no reading; `throws` rejects. */
-export type SickSlot = 'unhealthy' | 'unanswered' | 'throws';
+/**
+ * How a slot's status answer is faked: healthy by default; `unhealthy` answers a running slot whose health check fails;
+ * `error` answers phase error; `free` answers as the real broker does for an unbound slot (phase free, healthy false);
+ * `unanswered` gives no reading; `throws` rejects.
+ */
+export type SickSlot = 'unhealthy' | 'error' | 'free' | 'unanswered' | 'throws';
 
 export function slotRecordingBroker(sick: Readonly<Record<string, SickSlot>> = {}): SlotRecordingBroker {
   const reconciled: string[] = [];
@@ -28,7 +32,9 @@ export function slotRecordingBroker(sick: Readonly<Record<string, SickSlot>> = {
       const mode = sick[slot];
       if (mode === 'throws') throw new Error('status unreachable');
       if (mode === 'unanswered') return undefined;
-      if (mode === 'unhealthy') return { phase: 'stopped', healthy: false };
+      if (mode === 'unhealthy') return { phase: 'running', healthy: false };
+      if (mode === 'error') return { phase: 'error', healthy: false };
+      if (mode === 'free') return { phase: 'free', healthy: false };
       return { phase: 'running', healthy: true };
     },
     async reset() {
