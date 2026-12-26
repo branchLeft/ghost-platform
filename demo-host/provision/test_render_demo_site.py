@@ -134,6 +134,8 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(rds.InvalidTrialFormUrl):
             rds.render_caddyfile(BASE, [("0", EDGE)], tls=LOCAL_TLS, trial_form_url=None)  # type: ignore[arg-type]
         with self.assertRaises(rds.InvalidTrialFormUrl):
+            rds.render_caddyfile(BASE, [], tls=LOCAL_TLS, trial_form_url=None)  # type: ignore[arg-type]
+        with self.assertRaises(rds.InvalidTrialFormUrl):
             rds.render_front_door_caddyfile(BASE, ["3"], EDGE, tls=LOCAL_TLS, trial_form_url="")
 
     def test_only_the_gates_own_paths_skip_forward_auth(self):
