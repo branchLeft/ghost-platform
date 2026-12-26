@@ -1,0 +1,62 @@
+name: Portal data previous release CI
+
+# Standards clause DB-7: a portal database migration must not break the portal
+# release that is live. The check names that release from the digest of the
+# live portal image (its commit is the tag the image was pushed under), reads
+# that commit's migrations, and fails only on a breaking migration: a drop,
+# rename, type change, NOT NULL with no default, foreign key, or a rewrite of
+# rows or of an applied migration. Additive migrations pass. See
+# portal/data/tools/previous_release/previous_release.py for the rule.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'portal/data/drizzle/**'
+      - 'portal/data/tools/previous_release/**'
+      - '.github/workflows/portal-data-previous-release-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'portal/data/drizzle/**'
+      - 'portal/data/tools/previous_release/**'
+      - '.github/workflows/portal-data-previous-release-ci.yml'
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  previous-release:
+    name: Migrations are additive for the live portal release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The previous release's commit is read from history by the check.
+          fetch-depth: 0
+
+      - name: Unit tests of the check
+        run: python3 -m unittest test_previous_release
+        working-directory: portal/data/tools/previous_release
+
+      - name: Type check of the check
+        run: |
+          python3 -m pip install --quiet mypy==2.4.1
+          python3 -m mypy --strict previous_release.py
+        working-directory: portal/data/tools/previous_release
+
+      - name: Breaking-migration check against the live release
+        run: >-
+          python3 tools/previous_release/previous_release.py
+          --repo "$GITHUB_WORKSPACE"
+          --head-drizzle "$GITHUB_WORKSPACE/portal/data/drizzle"
