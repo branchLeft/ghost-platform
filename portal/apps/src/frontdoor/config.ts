@@ -4,11 +4,11 @@ import {
   parseOrigin,
   parseOutputs,
   parsePort,
-  parseTrustedProxyList,
   readText,
   requireEnv,
   type FileReader,
 } from '../shell/config.js';
+import { parseAudience, type Audience } from './audience.js';
 
 export interface FrontDoorConfig {
   readonly publicOrigin: string;
@@ -24,8 +24,10 @@ export interface FrontDoorConfig {
   readonly databaseUrl: string;
   /** Whether an address, in lower case, may ask for an account. */
   readonly acceptsAccount: (address: string) => boolean;
-  /** The edge, whose word on who is asking is believed; the limits count by it. */
-  readonly trustedProxies: NonNullable<ReturnType<typeof parseTrustedProxyList>>;
+  /** Who may reach the front door at all; see `audience.ts`. */
+  readonly audience: Audience;
+  /** True when `FRONTDOOR_ACCOUNTS` is `everyone`: the account list then admits anybody. */
+  readonly accountsEveryone: boolean;
   readonly port: number;
 }
 
@@ -56,11 +58,6 @@ export function loadFrontDoorConfig(
   if (outputs.prospectOrgId === undefined || outputs.prospectClientId === undefined) {
     throw new ConfigError('outputs file names no prospect application or organisation');
   }
-  // Required, unlike the portal's: without it every visitor would count as one.
-  const trustedProxies = parseTrustedProxyList(env, 'FRONTDOOR_TRUSTED_PROXIES');
-  if (trustedProxies === undefined) {
-    throw new ConfigError('FRONTDOOR_TRUSTED_PROXIES is required');
-  }
   return {
     publicOrigin: origin.origin,
     secureCookies: origin.secureCookies,
@@ -70,7 +67,8 @@ export function loadFrontDoorConfig(
     prospectOrgId: outputs.prospectOrgId,
     databaseUrl: read(requireEnv(env, 'FRONTDOOR_DATABASE_URL_FILE')).trim(),
     acceptsAccount: parseAccepted(env, read),
-    trustedProxies,
+    audience: parseAudience(env),
+    accountsEveryone: env['FRONTDOOR_ACCOUNTS'] === 'everyone',
     port: parsePort(env['PORT'], 8082),
   };
 }
