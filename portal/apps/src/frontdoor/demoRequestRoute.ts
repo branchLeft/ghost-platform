@@ -5,7 +5,7 @@ import {
   type DemoRequestInput,
 } from 'ghost-platform-portal-data/prospect';
 import { checkLogo, LogoRefusedError, type LogoCheckOptions } from './logoCheck.js';
-import { SIGNED_OUT_LINKS } from './accountPage.js';
+import { SIGN_IN_REQUIRED } from './accountPage.js';
 import {
   DEMO_CONSENT_WORDING,
   DEMO_EXPLAINER_WORDING,
@@ -55,14 +55,12 @@ export interface DemoRequestDeps {
   readonly logo: LogoCheckOptions;
 }
 
-export const SIGN_IN_REQUIRED =
-  "<h1>Log in first.</h1><p>You need a PublicPress log-in to see this page. If you don't have one yet, you can make one.</p>" +
-  SIGNED_OUT_LINKS;
-export const REQUEST_RECEIVED = "<h1>Thank you. We're on it.</h1><p>DEMO_REQUEST_RECEIVED_BODY</p>";
-export const REQUEST_EXISTS =
+const REQUEST_RECEIVED = "<h1>Thank you. We're on it.</h1><p>DEMO_REQUEST_RECEIVED_BODY</p>";
+const REQUEST_EXISTS =
   '<h1>You already have a trial.</h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';
-export const ERASURE_OWED =
-  '<h1>DEMO_REQUEST_ERASURE_OWED_HEADING</h1><p>DEMO_REQUEST_ERASURE_OWED_BODY</p>';
+const ERASURE_OWED =
+  '<h1>You asked us to erase your data.</h1>' +
+  '<p>We have not finished yet. Until we have, you cannot start a trial with this log-in.</p>';
 
 export async function handleDemoRequest(
   request: DemoRequestRequest,

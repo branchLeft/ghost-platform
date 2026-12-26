@@ -7,6 +7,7 @@ import {
 } from 'ghost-platform-identity/dist/index.js';
 import { createShell, type Shell } from '../shell/app.js';
 import type { FrontDoorConfig } from './config.js';
+import { refusalPage } from './refusalPage.js';
 
 /**
  * The front door's sign-in: the shell's own `/login` and callback, with the
@@ -54,6 +55,8 @@ export function createFrontDoorSignIn(
     title: 'PublicPress',
     nav: [],
     signOutLabel: 'Log out',
+    refusalPage,
+    clientLimit: { trustedProxies: config.trustedProxies },
     bind: () => Promise.resolve(true),
     // The front door serves its own pages; the shell's landing is never routed.
     landing: () => Promise.resolve(''),

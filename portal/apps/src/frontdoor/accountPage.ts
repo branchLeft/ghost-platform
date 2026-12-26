@@ -1,9 +1,9 @@
 import type { AccountRequestInput } from 'ghost-platform-portal-data/prospect';
 import { escapeHtml } from '../shell/html.js';
+import { LEGEND, STAR } from './demoRequestPage.js';
 
 /**
- * The page where someone with no account asks for one. Every word is an ALL_CAPS
- * placeholder for the owner's copy.
+ * The page where someone with no account asks for one.
  */
 
 /** The form's field names. */
@@ -15,26 +15,15 @@ export const ACCOUNT_FIELDS = {
 
 type Field = keyof typeof ACCOUNT_FIELDS;
 
-/** The words the account form renders. The placeholder gate scans this object. */
-export const ACCOUNT_COPY = {
-  heading: 'ACCOUNT_HEADING',
-  body: 'ACCOUNT_BODY',
-  requiredLegend: 'REQUIRED_LEGEND',
-  submit: 'ACCOUNT_SUBMIT',
-  signInLink: 'SIGN_IN_LINK',
-  labels: {
-    address: 'ACCOUNT_ADDRESS_LABEL',
-    givenName: 'ACCOUNT_GIVEN_NAME_LABEL',
-    familyName: 'ACCOUNT_FAMILY_NAME_LABEL',
-  },
-  refused: {
-    address: 'ACCOUNT_ADDRESS_REFUSED',
-    givenName: 'ACCOUNT_GIVEN_NAME_REFUSED',
-    familyName: 'ACCOUNT_FAMILY_NAME_REFUSED',
-  },
-} as const;
-
-const STAR = ' <span class="required" aria-hidden="true">*</span>';
+/** What each box is called, and what the page says when it is refused. */
+const TEXTS: Readonly<Record<Field, readonly [label: string, refused: string]>> = {
+  address: [
+    'Email address',
+    "That isn't an email address we can write to. Check it and try again.",
+  ],
+  givenName: ['First name', 'Enter your first name.'],
+  familyName: ['Last name', 'Enter your last name.'],
+};
 
 /**
  * The form, holding what was typed. `refused` names the field the last try was
@@ -42,19 +31,21 @@ const STAR = ' <span class="required" aria-hidden="true">*</span>';
  */
 export function renderAccountForm(typed: AccountRequestInput = {}, refused?: Field): string {
   const input = (field: Field, attributes: string): string =>
-    (field === refused ? `<p role="alert" id="refused">${ACCOUNT_COPY.refused[field]}</p>` : '') +
-    `<p><label>${ACCOUNT_COPY.labels[field]}${STAR} <input name="${ACCOUNT_FIELDS[field]}" ${attributes} required ` +
+    (field === refused
+      ? `<p class="required" role="alert" id="refused">${TEXTS[field][1]}</p>`
+      : '') +
+    `<p><label>${TEXTS[field][0]}${STAR} <input name="${ACCOUNT_FIELDS[field]}" ${attributes} required ` +
     `value="${escapeHtml(typed[field] ?? '')}"` +
     `${field === refused ? ' aria-invalid="true" aria-describedby="refused"' : ''}></label></p>`;
   return (
-    `<h1>${ACCOUNT_COPY.heading}</h1><p>${ACCOUNT_COPY.body}</p>` +
-    `<p><span class="required">*</span> ${ACCOUNT_COPY.requiredLegend}</p>` +
+    '<h1>Make your log-in.</h1><p>You log in with your email address. We send a link to it, and you choose a password from there.</p>' +
+    LEGEND +
     '<form method="post" action="/account">' +
     input('address', 'type="email" autocomplete="email" maxlength="254"') +
     input('givenName', 'autocomplete="given-name" maxlength="100"') +
     input('familyName', 'autocomplete="family-name" maxlength="100"') +
-    `<button type="submit">${ACCOUNT_COPY.submit}</button></form>` +
-    `<p><a href="/login">${ACCOUNT_COPY.signInLink}</a></p>`
+    '<button type="submit">Make my log-in</button></form>' +
+    '<p><a href="/login">I have a log-in</a></p>'
   );
 }
 
@@ -63,9 +54,15 @@ export function renderAccountForm(typed: AccountRequestInput = {}, refused?: Fie
  * was not, and one that already has an account. The words must be true of all three.
  */
 export const ACCOUNT_RECEIVED =
-  '<h1>ACCOUNT_RECEIVED_HEADING</h1><p>ACCOUNT_RECEIVED_BODY</p>' +
-  '<p><a href="/login">SIGN_IN_LINK</a></p>';
+  '<h1>Check your email.</h1><p>If we can write to that address, an email with a link is on its way. Open it to carry on.</p>' +
+  '<p><a href="/account">Correct the address</a></p>';
 
-/** The two ways on from a page that needs a sign-in. */
+/** The two ways on from a page that needs a log-in. */
 export const SIGNED_OUT_LINKS =
-  '<p><a href="/login">SIGN_IN_LINK</a></p><p><a href="/account">ACCOUNT_LINK</a></p>';
+  '<p><a href="/login">Log in</a></p><p><a href="/account">Make a log-in</a></p>';
+
+/** What a signed-out visitor sees where a log-in is needed. */
+export const SIGN_IN_REQUIRED =
+  '<h1>Log in first.</h1>' +
+  "<p>You need a PublicPress log-in to see this page. If you don't have one yet, you can make one.</p>" +
+  SIGNED_OUT_LINKS;

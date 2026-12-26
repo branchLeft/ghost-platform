@@ -5,6 +5,7 @@ import { ANSWER_MS, handleAccount, type AccountDeps } from '../src/frontdoor/acc
 import type * as acceptance from '../src/shell/acceptance.js';
 import { loadFrontDoorConfig, parseAccepted } from '../src/frontdoor/config.js';
 import { ConfigError } from '../src/shell/config.js';
+import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 // The page where a stranger asks for an account. The control cases: an address the
@@ -25,6 +26,7 @@ function deps(accepts: AccountDeps['accepts']) {
     asked,
     waited,
     accepts,
+    limit: () => ({ giveBack: () => undefined }),
     ports: {
       requestAccount: (row: NewAccountRequest | undefined) => {
         asked.push(row);
@@ -104,7 +106,7 @@ describe('the account route', () => {
     const d = deps(() => true);
     const answer = await handleAccount(post('not an address', { given_name: '"><b>' }), d);
     expect(answer.status).toBe(422);
-    expect(answer.body).toContain('ACCOUNT_ADDRESS_REFUSED');
+    expect(answer.body).toContain(words['account.bad-address']);
     expect(answer.body.match(/aria-invalid/g)).toHaveLength(1);
     expect(answer.body).toContain('value="&quot;&gt;&lt;b&gt;"');
     expect((await handleAccount({ method: 'POST', fields: {} }, d)).status).toBe(422);
@@ -160,12 +162,19 @@ describe('whose address may ask', () => {
       FRONTDOOR_ISSUER_URL: 'https://id.example.test',
       FRONTDOOR_OUTPUTS_FILE: '/outputs',
       FRONTDOOR_DATABASE_URL_FILE: '/database',
+      FRONTDOOR_TRUSTED_PROXIES: '192.0.2.250',
     };
     const read = (path: string): string => files[path] ?? '';
     expect(loadFrontDoorConfig(env, read).acceptsAccount(LISTED)).toBe(false);
     const withList = { FRONTDOOR_ACCOUNTS: 'listed', FRONTDOOR_ACCOUNT_LIST_FILE: LIST_FILE };
     const { acceptsAccount } = loadFrontDoorConfig({ ...env, ...withList }, read);
     expect([acceptsAccount(LISTED), acceptsAccount(STRANGER)]).toEqual([true, false]);
+    for (const proxies of [undefined, '', ' ']) {
+      const unset = { ...env, FRONTDOOR_TRUSTED_PROXIES: proxies };
+      expect(() => loadFrontDoorConfig(unset, read)).toThrow(
+        'FRONTDOOR_TRUSTED_PROXIES is required'
+      );
+    }
   });
 });
 
@@ -187,7 +196,7 @@ describe('sabotage: each control taken out', () => {
   it('without the pause, the answer comes as soon as the database is done', async () => {
     const mutant = await importSabotaged<typeof route>(
       'account-no-pause',
-      '(deps.wait ?? sleep)(ANSWER_MS),',
+      ', (deps.wait ?? sleep)(ANSWER_MS)',
       '',
       ROUTE
     );
