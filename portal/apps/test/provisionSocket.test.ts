@@ -33,7 +33,10 @@ interface Reply {
 }
 
 /** Reads server frames (unmasked) from the socket's bytes. */
-function parseServerFrames(buffer: Buffer): { frames: { opcode: number; text: string }[]; rest: Buffer } {
+function parseServerFrames(buffer: Buffer): {
+  frames: { opcode: number; text: string }[];
+  rest: Buffer;
+} {
   const frames: { opcode: number; text: string }[] = [];
   let at = 0;
   for (;;) {
@@ -184,12 +187,14 @@ describe('provision push: the visitor sees their own state move', () => {
       address: 'k7m.demo.example.test',
       contact: CONTACT,
     });
-    const last = await reply.waitFor((r) => r.frames.some((f) => f.text.includes('DEMO_READY_HEADING')));
+    const last = await reply.waitFor((r) =>
+      r.frames.some((f) => f.text.includes('DEMO_READY_HEADING'))
+    );
     expect(last.frames.at(-1)!.opcode).toBe(0x8);
     reply.socket.destroy();
   });
 
-  it('a second session cannot listen to the first one\'s state', async () => {
+  it("a second session cannot listen to the first one's state", async () => {
     start();
     port = await listening();
     states.views.set('a@example.test', {

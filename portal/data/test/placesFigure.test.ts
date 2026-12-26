@@ -34,16 +34,20 @@ describe('readPlacesFigure', () => {
 
   it('sums the free places across shared hosts', async () => {
     const estate = settings(['a.example', 'b.example'], 4);
-    expect(
-      await readPlacesFigure(estate, counts({ 'a.example': 4, 'b.example': 1 }))
-    ).toEqual({ kind: 'figure', free: 3, total: 8 });
+    expect(await readPlacesFigure(estate, counts({ 'a.example': 4, 'b.example': 1 }))).toEqual({
+      kind: 'figure',
+      free: 3,
+      total: 8,
+    });
   });
 
   it('shows zero free when every host is full', async () => {
     const estate = settings(['a.example', 'b.example'], 2);
-    expect(
-      await readPlacesFigure(estate, counts({ 'a.example': 2, 'b.example': 2 }))
-    ).toEqual({ kind: 'figure', free: 0, total: 4 });
+    expect(await readPlacesFigure(estate, counts({ 'a.example': 2, 'b.example': 2 }))).toEqual({
+      kind: 'figure',
+      free: 0,
+      total: 4,
+    });
   });
 
   it('takes a count above the limit as full, never as negative places', async () => {
