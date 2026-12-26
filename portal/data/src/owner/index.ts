@@ -103,7 +103,7 @@ import {
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
-import { lockDemoHold, openHoldId } from '../upgradeHold.js';
+import { lockDemoHold, openHoldId, UpgradeHoldRefusedError } from '../upgradeHold.js';
 import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,
@@ -1549,8 +1549,22 @@ export class OwnerDb {
     if (!UUID_PATTERN.test(demoId))
       throw new TypeError('requestDemoStop: the demo id is not a UUID');
     await this.run(async (tx) => {
+      // A trial held for an upgrade is not stopped: the refusal is written in the same transaction
+      // as the hold check, under the hold's lock, so no stop lands while a hold is open.
+      await lockDemoHold(tx, demoId);
+      if ((await openHoldId(tx, demoId)) !== undefined)
+        throw new UpgradeHoldRefusedError('held');
       await tx.insert(demoStopRequest).values({ demoId }).onConflictDoNothing();
     });
+  }
+
+  /**
+   * The demos whose trial has an upgrade hold open. Such a trial is never stopped, so the console
+   * shows it as not stoppable. A read: the owner role reads the hold table's columns it needs.
+   */
+  async heldDemoIds(): Promise<Set<string>> {
+    const holds = await this.openHolds();
+    return new Set(holds.map((hold) => hold.demoId));
   }
 
   /**

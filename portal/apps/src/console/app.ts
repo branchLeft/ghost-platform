@@ -129,7 +129,14 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
         hostname: demo.hostname,
         leaseEndsAt: demo.leaseEndsAt,
       })),
-    () => options.db.movedDemoIds(),
+    async () => {
+      // A trial is not stoppable when a move is approved for it or an upgrade hold is open on it.
+      const [moved, held] = await Promise.all([
+        options.db.movedDemoIds(),
+        options.db.heldDemoIds(),
+      ]);
+      return new Set([...moved, ...held]);
+    },
     (demoId) => options.db.requestDemoStop(demoId)
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);

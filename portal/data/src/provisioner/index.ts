@@ -449,6 +449,9 @@ export class ProvisionerDb {
       // The advisory lock the move-approval trigger takes too, before any check of approvals.
       await lockDemoApprovals(tx, demoId);
       if (!(await lockDemo(tx, demoId))) return false;
+      // A trial whose customer has asked for the paid plan is never reset while the hold is open.
+      await lockDemoHold(tx, demoId);
+      if ((await openHoldId(tx, demoId)) !== undefined) return false;
       // A demo the customer has approved a move for is never reset here, stop or no stop.
       if (await moveApprovalExists(tx, demoId)) return false;
       if (!(await stopRequestExists(tx, demoId))) return false;
