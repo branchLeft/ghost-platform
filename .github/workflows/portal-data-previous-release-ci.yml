@@ -90,6 +90,7 @@ jobs:
       - name: Set up pnpm and Node
         uses: ./head/.github/actions/setup-pnpm-node
         with:
+          package-json-file: previous/portal/data/package.json
           node-version-file: previous/portal/data/.nvmrc
           cache-dependency-path: previous/portal/data/pnpm-lock.yaml
 
