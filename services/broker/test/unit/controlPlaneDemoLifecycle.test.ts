@@ -62,6 +62,7 @@ describe('one pass over the claimed demos', () => {
       errored: 0,
       noFreeSlot: false,
       freeSlots: 3,
+      unhealthySlots: 0,
     });
     expect(rig.broker.reconciled).toEqual(['0', '1', '2']);
     expect([...rig.store.bindings]).toEqual([
@@ -77,7 +78,7 @@ describe('one pass over the claimed demos', () => {
     const rig = lifecycleRig([]);
     await runLifecyclePass(rig.deps);
     expect(rig.heartbeats).toEqual([
-      { atSeconds: Math.floor(rig.deps.nowMs() / 1000), demosHandled: 0, freeSlots: 6 },
+      { atSeconds: Math.floor(rig.deps.nowMs() / 1000), demosHandled: 0, freeSlots: 6, unhealthySlots: 0 },
     ]);
   });
 
@@ -86,6 +87,30 @@ describe('one pass over the claimed demos', () => {
     await runLifecyclePass(rig.deps);
     expect(rig.store.calls).toEqual(['exclusive', 'sweep', 'promote', 'claimed', 'bound']);
     expect(rig.heartbeats).toHaveLength(1);
+  });
+
+  it('writes into the heartbeat how many candidate slots answer unhealthy at the end of the pass, held or not', async () => {
+    const rig = lifecycleRig([D1], { slots: [0, 1, 2, 3], sick: { '1': 'unhealthy', '3': 'unhealthy' } });
+    const report = await runLifecyclePass(rig.deps);
+    expect(rig.heartbeats[0]?.unhealthySlots).toBe(2);
+    expect(report).toMatchObject({ freeSlots: 3, unhealthySlots: 2 });
+  });
+
+  it('counts a slot whose status is unanswered or throws as unhealthy, and the pass still ends', async () => {
+    const rig = lifecycleRig([D1], {
+      slots: [0, 1, 2],
+      sick: { '1': 'unanswered', '2': 'throws' },
+    });
+    const report = await runLifecyclePass(rig.deps);
+    expect(report.skipped).toBe(false);
+    expect(rig.heartbeats).toHaveLength(1);
+    expect(rig.heartbeats[0]?.unhealthySlots).toBe(2);
+  });
+
+  it('counts a dead slot that no demo holds as unhealthy and still as free', async () => {
+    const rig = lifecycleRig([D1], { slots: [0, 1], sick: { '1': 'unhealthy' } });
+    await runLifecyclePass(rig.deps);
+    expect(rig.heartbeats[0]).toMatchObject({ freeSlots: 1, unhealthySlots: 1 });
   });
 
   it('writes into the heartbeat how many candidate slots no demo holds at the end of the pass', async () => {
@@ -289,8 +314,9 @@ describe('the heartbeat file', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('renders the three gauges in the textfile format', () => {
-    const text = renderHeartbeat({ atSeconds: 1_765_000_000, demosHandled: 4, freeSlots: 2 });
+  it('renders the four gauges in the textfile format', () => {
+    const text = renderHeartbeat({ atSeconds: 1_765_000_000, demosHandled: 4, freeSlots: 2, unhealthySlots: 1 });
+    expect(text).toContain('branchleft_demo_lifecycle_unhealthy_slots 1\n');
     expect(text).toContain('branchleft_demo_lifecycle_last_pass_timestamp_seconds 1765000000\n');
     expect(text).toContain('branchleft_demo_lifecycle_demos_handled 4\n');
     expect(text).toContain('branchleft_demo_lifecycle_free_slots 2\n');
@@ -298,18 +324,18 @@ describe('the heartbeat file', () => {
   });
 
   it('writes the textfile, mode 0644, and leaves no temp file', async () => {
-    await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0 });
+    await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0, unhealthySlots: 0 });
     expect(await readdir(dir)).toEqual([HEARTBEAT_FILE]);
     expect((await stat(join(dir, HEARTBEAT_FILE))).mode & 0o777).toBe(0o644);
     expect(await readFile(join(dir, HEARTBEAT_FILE), 'utf8')).toBe(
-      renderHeartbeat({ atSeconds: 10, demosHandled: 1, freeSlots: 0 })
+      renderHeartbeat({ atSeconds: 10, demosHandled: 1, freeSlots: 0, unhealthySlots: 0 })
     );
   });
 
   it('is mode 0644 whatever the process umask says', async () => {
     const before = process.umask(0o077);
     try {
-      await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0 });
+      await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0, unhealthySlots: 0 });
     } finally {
       process.umask(before);
     }
@@ -317,23 +343,23 @@ describe('the heartbeat file', () => {
   });
 
   it('replaces the last one whole', async () => {
-    await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0 });
-    await writeHeartbeat(dir, { atSeconds: 20, demosHandled: 0, freeSlots: 0 });
+    await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0, unhealthySlots: 0 });
+    await writeHeartbeat(dir, { atSeconds: 20, demosHandled: 0, freeSlots: 0, unhealthySlots: 0 });
     expect(await readFile(join(dir, HEARTBEAT_FILE), 'utf8')).toBe(
-      renderHeartbeat({ atSeconds: 20, demosHandled: 0, freeSlots: 0 })
+      renderHeartbeat({ atSeconds: 20, demosHandled: 0, freeSlots: 0, unhealthySlots: 0 })
     );
     expect(await readdir(dir)).toEqual([HEARTBEAT_FILE]);
   });
 
   it('writes a temp name the exporter would not read, then renames it', async () => {
     await writeFile(join(dir, HEARTBEAT_FILE), 'old');
-    await writeHeartbeat(dir, { atSeconds: 30, demosHandled: 2, freeSlots: 0 });
+    await writeHeartbeat(dir, { atSeconds: 30, demosHandled: 2, freeSlots: 0, unhealthySlots: 0 });
     for (const name of await readdir(dir)) expect(name.endsWith('.prom')).toBe(true);
   });
 
   it('fails, leaving nothing behind, when the directory is not there', async () => {
     const missing = join(dir, 'absent');
-    await expect(writeHeartbeat(missing, { atSeconds: 1, demosHandled: 0, freeSlots: 0 })).rejects.toThrow();
+    await expect(writeHeartbeat(missing, { atSeconds: 1, demosHandled: 0, freeSlots: 0, unhealthySlots: 0 })).rejects.toThrow();
     await mkdir(missing);
     expect(await readdir(missing)).toEqual([]);
   });
