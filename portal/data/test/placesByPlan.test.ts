@@ -50,10 +50,13 @@ describe('placesByPlan', () => {
   });
 
   it('shows no number at all when a host count cannot be read', async () => {
-    const reading = await placesByPlan(estate(['a.example', 'missing.example'], 10), async (host) => {
-      if (host === 'missing.example') throw new Error('unreachable');
-      return 1;
-    });
+    const reading = await placesByPlan(
+      estate(['a.example', 'missing.example'], 10),
+      async (host) => {
+        if (host === 'missing.example') throw new Error('unreachable');
+        return 1;
+      }
+    );
     expect(reading.essentials).toEqual({ kind: 'unreadable' });
     expect(reading.professional).toEqual({ kind: 'unreadable' });
   });
