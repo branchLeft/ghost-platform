@@ -62,7 +62,7 @@ test('attests only after the mirror job verifies, one subject per listed digest'
   assert.match(attestBlock, /repo: branchLeft\/ghost-platform\n/);
   assert.match(
     planAndBelow,
-    /jq -c '\[\.images\[\] \| \{name, digest\}\]' \.github\/image-mirror\/images\.json/
+    /jq -c --argjson derived "\$derived" '\(\[\.images\[\] \| \{name, digest\}\] \+ \$derived\) \| unique_by\(\.digest\)' \.github\/image-mirror\/images\.json/
   );
 });
 

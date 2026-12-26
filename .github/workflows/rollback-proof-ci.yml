@@ -29,6 +29,8 @@ on:
       - test-support/ghost-admin.mjs
       - test-support/ghost-container.mjs
       - .github/workflows/rollback-proof-ci.yml
+      - Dockerfile
+      - scripts/ghost_pins.py
   pull_request:
     branches: [main]
     paths:
@@ -37,6 +39,8 @@ on:
       - test-support/ghost-admin.mjs
       - test-support/ghost-container.mjs
       - .github/workflows/rollback-proof-ci.yml
+      - Dockerfile
+      - scripts/ghost_pins.py
   workflow_call:
     inputs:
       old-image:
@@ -75,11 +79,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The newest pair comes from the Dockerfile's git history.
+          fetch-depth: 0
 
       - name: Read the cases
         id: read
         run: |
-          echo "matrix=$(jq -c '{include: .cases}' rollback-proof/matrix.json)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 scripts/ghost_pins.py matrix --dockerfile Dockerfile --matrix rollback-proof/matrix.json | jq -c '{include: .cases}')" >> "$GITHUB_OUTPUT"
 
   proof:
     name: Rollback proof unit tests and sabotage
@@ -91,6 +97,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history: the derived pair comes from the Dockerfile git history.
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -174,7 +182,7 @@ jobs:
           OUTCOME: ${{ matrix.outcome }}
           REPORT: ${{ runner.temp }}/rollback-report-${{ matrix.case }}.json
         run: |
-          jq -e --arg outcome "$OUTCOME" '.outcome == $outcome' "$REPORT"
+          jq -e --arg outcome "$OUTCOME" '.outcome as $o | ($outcome | split("|")) | index($o) != null' "$REPORT"
 
       # A warning is only the right warning if it names the measured break and
       # the rollback route.

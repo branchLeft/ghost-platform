@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghost_pins  # noqa: E402
 import probe_private_packages as probe  # noqa: E402
 
 DEFAULT_LIST = Path(__file__).resolve().parent.parent / ".github" / "image-mirror" / "images.json"
@@ -212,6 +213,11 @@ def main(
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--only", help="mirror only the entries with this package name")
     parser.add_argument(
+        "--dockerfile",
+        type=Path,
+        help="also mirror the Ghost pin in this Dockerfile and the one it replaced (from git history)",
+    )
+    parser.add_argument(
         "--allow-new-packages",
         action="store_true",
         help="allow a push that creates a package; only after the org's package creation is private-only",
@@ -223,6 +229,13 @@ def main(
     except ListError as err:
         print(f"bad list: {err}", file=sys.stderr)
         return 2
+    if args.dockerfile is not None:
+        try:
+            pins = ghost_pins.pairs_to_mirror(args.dockerfile)
+            images = images + ghost_pins.derived_mirror_entries(pins, images)
+        except ghost_pins.PinError as err:
+            print(f"bad Dockerfile pin: {err}", file=sys.stderr)
+            return 2
     if args.only:
         images = [e for e in images if e["name"] == args.only]
         if not images:
