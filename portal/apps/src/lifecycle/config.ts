@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { SLOT_COUNT } from 'ghost-platform-portal-data/provisioner';
+import { parseAcceptance } from '../shell/acceptance.js';
 import { parsePort, readText, type FileReader } from '../shell/config.js';
 import { assertHeaderValue, validateContact } from '../tenant/supportValidation.js';
 
@@ -20,6 +21,9 @@ export const LIFECYCLE_VARIABLES = {
   smtpUser: 'LIFECYCLE_SMTP_USER',
   smtpPasswordFile: 'LIFECYCLE_SMTP_PASSWORD_FILE',
   smtpSender: 'LIFECYCLE_SMTP_SENDER',
+  arrivalAccounts: 'LIFECYCLE_ARRIVAL_ACCOUNTS',
+  arrivalAccountListFile: 'LIFECYCLE_ARRIVAL_ACCOUNT_LIST_FILE',
+  trialPageUrl: 'LIFECYCLE_TRIAL_PAGE_URL',
 } as const;
 
 /** The owner copy's mail login, in the shape `createOwnerMailer` takes. The password is a secret: never log it. */
@@ -48,6 +52,13 @@ export interface LifecycleConfig {
   readonly slots: readonly number[];
   readonly ownerEmail: string;
   readonly smtp: LifecycleSmtp;
+  /**
+   * Which real prospect addresses get their trial mail. Undefined means nobody:
+   * the worker then passes no real mail path, and a real address is refused.
+   */
+  readonly arrivalAccepts: ((address: string) => boolean) | undefined;
+  /** The "Your trial" page the trial mail points at. Set whenever `arrivalAccepts` is. */
+  readonly trialPageUrl: string | undefined;
 }
 
 /**
@@ -79,6 +90,65 @@ function addressOf(value: string | undefined): string | undefined {
     return validateContact(value);
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The trial page address, with the same rules as demo-gate's trial page setting:
+ * https, no user name, password, query, fragment, space or control character.
+ */
+function trialPageUrlOf(value: string | undefined): string | undefined {
+  if (!present(value)) return undefined;
+  if ([...value].some((char) => char.charCodeAt(0) <= 0x20 || char.charCodeAt(0) === 0x7f)) {
+    return undefined;
+  }
+  if (value.includes('?') || value.includes('#')) return undefined;
+  try {
+    const url = new URL(value);
+    const plain = url.protocol === 'https:' && url.username === '' && url.password === '';
+    return plain ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whose trial mail may go to a real prospect address, and the page it points at.
+ * Each problem adds its variable's name to `bad`, never a value or a path. Nothing
+ * set means nobody and no page, exactly as before the variables existed.
+ */
+function arrivalRulesOf(
+  env: Env,
+  read: FileReader,
+  bad: string[]
+): {
+  readonly accepts: ((address: string) => boolean) | undefined;
+  readonly trialPageUrl: string | undefined;
+} {
+  const names = LIFECYCLE_VARIABLES;
+  const who = env[names.arrivalAccounts] ?? '';
+  const trialPageUrl = trialPageUrlOf(env[names.trialPageUrl]);
+  if (present(env[names.trialPageUrl]) && trialPageUrl === undefined) {
+    bad.push(names.trialPageUrl);
+  }
+  if (who === '') return { accepts: undefined, trialPageUrl };
+  if (who !== 'listed' && who !== 'everyone') {
+    bad.push(names.arrivalAccounts);
+    return { accepts: undefined, trialPageUrl };
+  }
+  if (trialPageUrl === undefined) bad.push(names.trialPageUrl);
+  const rule = { who: names.arrivalAccounts, listFile: names.arrivalAccountListFile };
+  if (who === 'everyone') return { accepts: parseAcceptance(env, read, rule), trialPageUrl };
+  if (pathOf(env[names.arrivalAccountListFile]) === undefined) {
+    bad.push(names.arrivalAccountListFile);
+    return { accepts: undefined, trialPageUrl };
+  }
+  try {
+    return { accepts: parseAcceptance(env, read, rule), trialPageUrl };
+  } catch {
+    // The read error can carry a path: only the variable's name is kept.
+    bad.push(names.arrivalAccountListFile);
+    return { accepts: undefined, trialPageUrl };
   }
 }
 
@@ -189,6 +259,7 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
   if (sender !== undefined && user !== undefined && domainOf(sender) !== domainOf(user)) {
     bad.push(names.smtpSender, names.smtpUser);
   }
+  const arrival = arrivalRulesOf(env, read, bad);
 
   if (
     bad.length > 0 ||
@@ -218,5 +289,54 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     slots,
     ownerEmail,
     smtp: { host, port, security: 'STARTTLS', user, password, sender },
+    // The broker passes a lower-case address already; lower-casing here as well keeps
+    // the comparison case-blind whatever calls it.
+    arrivalAccepts:
+      arrival.accepts === undefined
+        ? undefined
+        : (address: string) => arrival.accepts?.(address.trim().toLowerCase()) === true,
+    trialPageUrl: arrival.trialPageUrl,
   };
+}
+
+/** The settings the stop pass reads: the database login, the broker and its signing key. Nothing else. */
+export interface StopConfig {
+  /** The provisioner login's connection URL, read from its file. A secret: never log it. */
+  readonly databaseUrl: string;
+  readonly brokerUrl: string;
+  /** Path of the 32 raw bytes of the broker signing key. The caller reads it. */
+  readonly brokerKeyFile: string;
+}
+
+/**
+ * The stop pass's settings from its environment, with the same names, validation
+ * and error as `loadLifecycleConfig`. It asks for no mail, owner or estate setting,
+ * so a stop is never held up by a mail credential it does not send with.
+ *
+ * @throws LifecycleConfigError
+ */
+export function loadStopConfig(env: Env, read: FileReader = readText): StopConfig {
+  const names = LIFECYCLE_VARIABLES;
+  const bad: string[] = [];
+  const need = <T>(value: T | undefined, name: string): T | undefined => {
+    if (value === undefined) bad.push(name);
+    return value;
+  };
+
+  const databaseUrl = need(
+    databaseUrlOf(readOnce(read, pathOf(env[names.databaseUrlFile]))),
+    names.databaseUrlFile
+  );
+  const brokerUrl = need(brokerUrlOf(env[names.brokerUrl]), names.brokerUrl);
+  const brokerKeyFile = need(pathOf(env[names.brokerKeyFile]), names.brokerKeyFile);
+
+  if (
+    bad.length > 0 ||
+    databaseUrl === undefined ||
+    brokerUrl === undefined ||
+    brokerKeyFile === undefined
+  ) {
+    throw new LifecycleConfigError([...new Set(bad)]);
+  }
+  return { databaseUrl, brokerUrl, brokerKeyFile };
 }

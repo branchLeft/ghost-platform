@@ -63,6 +63,9 @@ export function makeRig(): Rig {
   };
   writeFileSync(files.owner, `${OWNER_CREDENTIAL}\n`);
   writeFileSync(files.tenantKey, `${TENANT_KEY}\n`);
+  // The credential files are owner-only, as the control-plane role writes them; the controller refuses others.
+  chmodSync(files.owner, 0o600);
+  chmodSync(files.tenantKey, 0o600);
   writeFileSync(
     files.demos,
     demoRegister([

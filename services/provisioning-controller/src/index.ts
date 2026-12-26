@@ -179,3 +179,14 @@ export {
   StateStoreUnreadableError,
   StateStoreWriteError,
 } from './errors.js';
+
+export {
+  APP_DEPART_EXIT,
+  APP_DEPART_VERBS,
+  AppHostDepartEntry,
+  DB_DEPART_EXIT,
+  DB_DEPART_VERBS,
+  DbHostDepartEntry,
+  departDatabaseNameOf,
+} from './departEntryHost.js';
+export type { DepartTransport } from './departEntryHost.js';

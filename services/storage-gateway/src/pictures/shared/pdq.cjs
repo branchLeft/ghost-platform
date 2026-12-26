@@ -63,7 +63,6 @@ function loadDecoder() {
     return sharpModule || null;
   }
   try {
-    // eslint-disable-next-line global-require
     sharpModule = require('sharp');
   } catch (err) {
     sharpLoadError = err;

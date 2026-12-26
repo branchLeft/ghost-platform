@@ -23,6 +23,7 @@ import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
 import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
+import { ACCEPTED_IDENTITY_MAX_CHARS } from './acceptedIdentity.js';
 import {
   APP_HOST_PORT_MAX,
   APP_HOST_PORT_MIN,
@@ -733,6 +734,10 @@ export const documentAcceptance = portal
       version: integer('version').notNull(),
       acceptedBy: text('accepted_by').notNull(),
       acceptedAt: timestamp('accepted_at', { withTimezone: true }).notNull(),
+      // The name and the address the sign-in service gave the person when they accepted;
+      // null when the sign-in gave none. Written once with the row, never changed by a tenant.
+      acceptedName: text('accepted_name'),
+      acceptedAddress: text('accepted_address'),
     },
     (table) => [
       primaryKey({ columns: [table.tenantId, table.kind, table.version] }),
@@ -741,6 +746,14 @@ export const documentAcceptance = portal
         foreignColumns: [documentVersion.kind, documentVersion.version],
       }),
       check('document_acceptance_kind_acceptable', sql`${table.kind} IN ('terms', 'usage')`),
+      check(
+        'document_acceptance_accepted_name_shape',
+        sql`${table.acceptedName} IS NULL OR (char_length(${table.acceptedName}) BETWEEN 1 AND ${sql.raw(String(ACCEPTED_IDENTITY_MAX_CHARS))} AND ${table.acceptedName} !~ '[[:cntrl:]]')`
+      ),
+      check(
+        'document_acceptance_accepted_address_shape',
+        sql`${table.acceptedAddress} IS NULL OR (char_length(${table.acceptedAddress}) BETWEEN 1 AND ${sql.raw(String(ACCEPTED_IDENTITY_MAX_CHARS))} AND ${table.acceptedAddress} !~ '[[:cntrl:]]')`
+      ),
       pgPolicy('tenant_isolation', {
         as: 'permissive',
         for: 'all',
@@ -1331,6 +1344,38 @@ export const demoEndRequest = portal
         as: 'permissive',
         for: 'insert',
         to: portalProspect,
+        withCheck: sql`EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = ${table.demoId})`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * The owner's stop, on record: one row per demo the owner has asked to stop
+ * from the admin screen. Written by the owner's login alone; the stop worker in
+ * services/broker reads it, resets the demo's slot, retires its address and
+ * records KILLED. A row is never edited.
+ */
+export const demoStopRequest = portal
+  .table(
+    'demo_stop_request',
+    {
+      demoId: uuid('demo_id')
+        .primaryKey()
+        .references(() => demoRequest.demoId),
+      requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      pgPolicy('stop_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalOwner,
         withCheck: sql`EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = ${table.demoId})`,
       }),
       pgPolicy('provisioner_read', {

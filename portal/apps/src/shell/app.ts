@@ -34,6 +34,9 @@ export interface Signed {
   /** The address the sign-in service verified; present only for an application
    * that asked for one (the front door) and whose token carries it. */
   readonly address?: string;
+  /** The person's name as the sign-in service gave it; present only for an application whose
+   * verifier asks for it (the tenant portal) and whose token and answer carry one. */
+  readonly name?: string;
 }
 
 export interface ShellOptions<S> extends OidcClient {
@@ -123,6 +126,16 @@ export interface Shell extends Handler {
   readonly signedIn: (request: IncomingMessage) => Signed | undefined;
 }
 
+/** The identity a session carries, the same for a page, an action and `signedIn`. */
+function identityOf(session: SessionRecord<unknown>): Signed {
+  return {
+    subject: session.subject,
+    orgId: session.orgId,
+    ...(session.address === undefined ? {} : { address: session.address }),
+    ...(session.name === undefined ? {} : { name: session.name }),
+  };
+}
+
 function send(response: ServerResponse, status: number, type: string, body: string, extra = {}) {
   response.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, ...extra });
   response.end(body);
@@ -196,6 +209,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       subject: verdict.subject,
       orgId: verdict.orgId,
       ...(verdict.address === undefined ? {} : { address: verdict.address }),
+      ...(verdict.name === undefined ? {} : { name: verdict.name }),
     };
     let bound: S | null;
     try {
@@ -278,10 +292,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     try {
       body = await render(
         session.bound,
-        {
-          subject: session.subject,
-          orgId: session.orgId,
-        },
+        identityOf(session),
         new URL(request.url ?? '/', options.publicOrigin).searchParams
       );
     } catch (error) {
@@ -328,7 +339,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     if (form === null) return text(response, 413, 'TOO_LARGE');
     let location: string;
     try {
-      location = await run(session.bound, { subject: session.subject, orgId: session.orgId }, form);
+      location = await run(session.bound, identityOf(session), form);
     } catch (error) {
       report('action', error);
       return text(response, 400, 'REFUSED');
@@ -409,11 +420,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     signedIn: (request: IncomingMessage): Signed | undefined => {
       const session = sessions.get(parseCookies(request.headers.cookie).get(sessionName));
       if (!session) return undefined;
-      return {
-        subject: session.subject,
-        orgId: session.orgId,
-        ...(session.address === undefined ? {} : { address: session.address }),
-      };
+      return identityOf(session);
     },
   });
 }

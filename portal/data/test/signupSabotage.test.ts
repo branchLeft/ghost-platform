@@ -498,6 +498,18 @@ const RULES: Rule[] = [
     },
   },
   {
+    rule: 'an unpaid sign-up with an invoice reference recorded is kept past day 30',
+    edits: [[MONEY_HELD, "(b.payment_state <> 'unpaid')", 1]],
+    harm: async () => {
+      const referenced = await signedUp('referenced', '31 days');
+      await owner().setBillingReference(referenced.tenantId, 'INV-2026-0042');
+      await owner().expireSignups([]);
+      const gone = (await rows(referenced)).register === 0;
+      await discard(referenced);
+      return gone;
+    },
+  },
+  {
     rule: 'an approved sign-up is kept (counted held back when only its foreign key saves it)',
     edits: [
       [APPROVAL_LISTED, 'AND true', 1],
@@ -716,6 +728,17 @@ describe('expiry: what it does', () => {
     expect((await rows(paid)).register).toBe(1);
     expect((await owner().billingOf(paid.tenantId))?.paymentState).toBe('paid');
     await discard(paid);
+  });
+
+  it('keeps a sign-up past day 30 once its invoice reference is recorded, and frees it once the reference is cleared', async () => {
+    const referenced = await signedUp('referenced', '31 days');
+    await owner().setBillingReference(referenced.tenantId, 'INV-2026-0042');
+    expect(await owner().expireSignups([])).toEqual({ freed: 0, heldBack: 1 });
+    expect((await rows(referenced)).register).toBe(1);
+    expect((await owner().billingOf(referenced.tenantId))?.billingReference).toBe('INV-2026-0042');
+    await owner().setBillingReference(referenced.tenantId, null);
+    expect(await owner().expireSignups([])).toEqual({ freed: 1, heldBack: 0 });
+    expect((await rows(referenced)).register).toBe(0);
   });
 
   it('keeps an approved sign-up and a departed customer for good, and reports nothing held back', async () => {

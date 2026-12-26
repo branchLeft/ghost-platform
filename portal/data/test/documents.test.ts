@@ -263,6 +263,8 @@ describe('per-tenant acceptance', () => {
         kind: 'terms',
         version: 1,
         acceptedBy: 'SESSION_SUBJECT_A',
+        acceptedName: null,
+        acceptedAddress: null,
         acceptedAt: when,
         title: 'TERMS_TITLE',
         effectiveAt: T_EFFECTIVE,

@@ -71,6 +71,9 @@ def main() -> int:
         root = pathlib.Path(scratch)
         (root / "owner").write_text(SMOKE_OWNER_CREDENTIAL + "\n")
         (root / "tenant-key").write_text(SMOKE_TENANT_KEY + "\n")
+        # The controller refuses a credential file another user can read: owner-only, as the role writes them.
+        for name in ("owner", "tenant-key"):
+            (root / name).chmod(0o600)
         register = root / "demos.json"
         register.write_text(
             json.dumps(

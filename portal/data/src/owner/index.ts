@@ -59,7 +59,10 @@ import {
   tenantHistory,
   tenantRegister,
   approval,
+  demoStopRequest,
+  moveApproval,
 } from '../schema.js';
+import { RUNNING_STATES } from '../demoStates.js';
 import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
 import {
   InvalidProvisioningFactError,
@@ -869,6 +872,40 @@ export class OwnerDb {
   }
 
   /**
+   * The names the customer chose for each of these tenants, keyed by tenant id: the site name
+   * and the publication name, each null when not yet given. A tenant the register does not hold
+   * is absent from the map. It writes nothing.
+   */
+  async namesOf(
+    tenantIds: readonly string[]
+  ): Promise<ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>> {
+    const ids = tenantIds.flatMap((id) => {
+      try {
+        return [parseTenantId(id)];
+      } catch {
+        return [];
+      }
+    });
+    if (ids.length === 0) return new Map();
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({
+          tenantId: tenantRegister.tenantId,
+          siteName: tenantRegister.tenantName,
+          publicationName: tenantRegister.publicationName,
+        })
+        .from(tenantRegister)
+        .where(inArray(tenantRegister.tenantId, ids));
+      return new Map(
+        rows.map((row) => [
+          row.tenantId,
+          { siteName: row.siteName, publicationName: row.publicationName },
+        ])
+      );
+    });
+  }
+
+  /**
    * What stands between the owner's Approve and this tenant, for the console to show and to
    * check before it asks the provisioning API: payment, sign-in and a free place, each worded by
    * a fixed state, and the list of rules that would refuse the approval now. It is the same rules
@@ -1419,6 +1456,40 @@ export class OwnerDb {
   /** Every demo with its current state, term and hostname: the console's read. It writes nothing. */
   listDemos(): Promise<DemoSummary[]> {
     return this.run(listDemos);
+  }
+
+  /** The trials running now (latest row LIVE or EXTENDED), by demo id: the owner's stop list. A read, it writes nothing. */
+  async runningDemos(): Promise<DemoSummary[]> {
+    return this.run(async (tx) =>
+      (await listDemos(tx)).filter((demo) => RUNNING_STATES.includes(demo.state))
+    );
+  }
+
+  /**
+   * Records the owner's stop of one trial: one row per demo, so a second stop of the same trial
+   * changes nothing. It writes the stop request and nothing else; the stop worker acts on it.
+   */
+  async requestDemoStop(demoId: string): Promise<void> {
+    if (!UUID_PATTERN.test(demoId))
+      throw new TypeError('requestDemoStop: the demo id is not a UUID');
+    await this.run(async (tx) => {
+      await tx.insert(demoStopRequest).values({ demoId }).onConflictDoNothing();
+    });
+  }
+
+  /**
+   * The demos whose tenant has a move approval, live or ended. A trial that has one is never
+   * stopped, so the console shows it as not stoppable. A read: it reads the register's demo and
+   * the approval's tenant, both of which the owner role may read.
+   */
+  movedDemoIds(): Promise<Set<string>> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({ demoId: tenantRegister.demoId })
+        .from(tenantRegister)
+        .innerJoin(moveApproval, eq(moveApproval.tenantId, tenantRegister.tenantId));
+      return new Set(rows.flatMap((row) => (row.demoId === null ? [] : [row.demoId])));
+    });
   }
 
   /** How many demos are on the waiting list now: a read, it writes nothing. */

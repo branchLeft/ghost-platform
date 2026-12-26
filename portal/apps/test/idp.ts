@@ -30,6 +30,8 @@ export interface TokenSpec {
    * Zitadel's access tokens, never carries it. */
   readonly email?: string;
   readonly emailVerified?: boolean;
+  /** The name the service gives when asked with the token (the `profile` scope's `name` claim). */
+  readonly name?: string;
 }
 
 /** A token signed by the test issuer, shaped as Zitadel's access tokens are. */
@@ -53,6 +55,7 @@ export function mint(spec: TokenSpec): string {
     ...(spec.email === undefined
       ? {}
       : { email: spec.email, email_verified: spec.emailVerified === true }),
+    ...(spec.name === undefined ? {} : { name: spec.name }),
   });
   return token;
 }
