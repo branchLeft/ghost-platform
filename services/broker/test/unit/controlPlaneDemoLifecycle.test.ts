@@ -78,7 +78,12 @@ describe('one pass over the claimed demos', () => {
     const rig = lifecycleRig([]);
     await runLifecyclePass(rig.deps);
     expect(rig.heartbeats).toEqual([
-      { atSeconds: Math.floor(rig.deps.nowMs() / 1000), demosHandled: 0, freeSlots: 6, unhealthySlots: 0 },
+      {
+        atSeconds: Math.floor(rig.deps.nowMs() / 1000),
+        demosHandled: 0,
+        freeSlots: 6,
+        unhealthySlots: 0,
+      },
     ]);
   });
 
@@ -90,7 +95,10 @@ describe('one pass over the claimed demos', () => {
   });
 
   it('writes into the heartbeat how many candidate slots answer unhealthy at the end of the pass, held or not', async () => {
-    const rig = lifecycleRig([D1], { slots: [0, 1, 2, 3], sick: { '1': 'unhealthy', '3': 'unhealthy' } });
+    const rig = lifecycleRig([D1], {
+      slots: [0, 1, 2, 3],
+      sick: { '1': 'unhealthy', '3': 'unhealthy' },
+    });
     const report = await runLifecyclePass(rig.deps);
     expect(rig.heartbeats[0]?.unhealthySlots).toBe(2);
     expect(report).toMatchObject({ freeSlots: 3, unhealthySlots: 2 });
@@ -328,7 +336,12 @@ describe('the heartbeat file', () => {
   });
 
   it('renders the four gauges in the textfile format', () => {
-    const text = renderHeartbeat({ atSeconds: 1_765_000_000, demosHandled: 4, freeSlots: 2, unhealthySlots: 1 });
+    const text = renderHeartbeat({
+      atSeconds: 1_765_000_000,
+      demosHandled: 4,
+      freeSlots: 2,
+      unhealthySlots: 1,
+    });
     expect(text).toContain('branchleft_demo_lifecycle_unhealthy_slots 1\n');
     expect(text).toContain('branchleft_demo_lifecycle_last_pass_timestamp_seconds 1765000000\n');
     expect(text).toContain('branchleft_demo_lifecycle_demos_handled 4\n');
@@ -348,7 +361,12 @@ describe('the heartbeat file', () => {
   it('is mode 0644 whatever the process umask says', async () => {
     const before = process.umask(0o077);
     try {
-      await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0, unhealthySlots: 0 });
+      await writeHeartbeat(dir, {
+        atSeconds: 10,
+        demosHandled: 1,
+        freeSlots: 0,
+        unhealthySlots: 0,
+      });
     } finally {
       process.umask(before);
     }

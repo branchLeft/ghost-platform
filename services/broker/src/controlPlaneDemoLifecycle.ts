@@ -195,7 +195,17 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
     }
     const freeSlots = freeSlotCount(deps.slots, await store.boundSlots());
     const unhealthySlots = await countUnhealthySlots(deps.provision.broker, deps.slots);
-    return { skipped: false, swept, live, failed, left, errored, noFreeSlot, freeSlots, unhealthySlots };
+    return {
+      skipped: false,
+      swept,
+      live,
+      failed,
+      left,
+      errored,
+      noFreeSlot,
+      freeSlots,
+      unhealthySlots,
+    };
   });
 
   if (report === undefined) {

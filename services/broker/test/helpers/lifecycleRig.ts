@@ -20,7 +20,9 @@ export interface SlotRecordingBroker extends DemoBroker {
  */
 export type SickSlot = 'unhealthy' | 'error' | 'free' | 'unanswered' | 'throws';
 
-export function slotRecordingBroker(sick: Readonly<Record<string, SickSlot>> = {}): SlotRecordingBroker {
+export function slotRecordingBroker(
+  sick: Readonly<Record<string, SickSlot>> = {}
+): SlotRecordingBroker {
   const reconciled: string[] = [];
   return {
     reconciled,
