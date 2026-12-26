@@ -25,7 +25,7 @@ DEFAULT_LIST = REPO_ROOT / ".github" / "image-mirror" / "private-packages.json"
 
 REGISTRY = re.compile(r"\A([a-z0-9.-]+)/([a-z0-9._-]+(?:/[a-z0-9._-]+)*)\Z")
 PACKAGE = re.compile(r"\A[a-z0-9]+(?:-[a-z0-9]+)*\Z")
-# A package path under the owner, one or more package-name segments: priv/storage-gateway.
+# A package path under the owner, one or more package-name segments, for example priv/example.
 OWNER_PATH = re.compile(r"\A[a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)*\Z")
 # Only 401 says "exists, not public". 403 and 404 say "no such package".
 REFUSED_STATUS = 401
@@ -123,7 +123,7 @@ class PrivateList:
     control: str
     retired_private: list[str]
     # Private packages that sit directly under the owner, outside the mirror
-    # namespace (priv/storage-gateway). Probed like the mirror packages.
+    # namespace, for example priv/example. Probed like the mirror packages.
     owner_private: list[str]
 
 
