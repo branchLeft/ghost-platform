@@ -44,11 +44,20 @@ export interface PlanKind {
    * passed since this approval's first export was recorded (`departureHold`). A run that reaches a
    * step inside the hold stops, records why, and nothing is removed; a later run after the hold
    * passes resumes. The site stays live during the hold, so once it has passed, a fresh export is
-   * taken for this approval before the first removal; if that fails, nothing is removed. A
-   * departure's records count only for its own approval, so a revoked and re-approved departure
-   * never inherits an earlier export.
+   * taken before the next removal, and again whenever a removal began after the last one; if that
+   * fails, nothing is removed. Until a removal has completed, a departure's records count only for
+   * its own approval, so a revoked and re-approved departure never inherits an earlier export.
    */
   readonly exportStep?: StepId;
+}
+
+/** The last element of `records` that `match` accepts, or undefined. */
+function lastMatch<T>(records: readonly T[], match: (r: T) => boolean): T | undefined {
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const r = records[i];
+    if (r !== undefined && match(r)) return r;
+  }
+  return undefined;
 }
 
 /** Every recorded completion of one step, in time order. */
@@ -215,25 +224,47 @@ export async function executePlan(
   } catch (cause) {
     throw new StateStoreUnreadableError(cause);
   }
-  // A departure reads only its own approval's records: an earlier approval's export neither skips
-  // the export nor starts the hold.
-  const scoped =
-    kind.exportStep === undefined ? history : history.filter((r) => r.approvalId === approvalId);
-  const done = completedDigests(scoped);
-
   const plan = await kind.plan(approvalId, ports);
   tenantId = plan.tenantId;
   const ordered = orderSteps(plan.steps);
   const exportStep = plan.steps.find((s) => s.id === kind.exportStep);
   const exportKey = exportStep?.key;
-  const exportTimes = exportKey === undefined ? [] : completionsOf(scoped, exportKey);
-  // The hold counts from this approval's first export. A fresh export is one recorded at or after the
-  // hold's end; a resumed run reads it from the history, a fresh one sets it below.
+  // Until something of a departure has been removed, it reads only its own approval's records: an
+  // earlier approval's export neither skips the export nor starts the hold. Once a removal has
+  // completed, the site is no longer what that export saw, so the whole record is read: a
+  // re-approval resumes the removals already done, and its export is taken again before the rest.
+  const removed =
+    exportKey !== undefined && history.some((r) => r.event === 'complete' && r.key !== exportKey);
+  const readable =
+    kind.exportStep === undefined || removed
+      ? history
+      : history.filter((r) => r.approvalId === approvalId);
+  const done = completedDigests(readable);
+  const exportTimes = exportKey === undefined ? [] : completionsOf(readable, exportKey);
+  const lastExport =
+    exportKey === undefined
+      ? undefined
+      : lastMatch(readable, (r) => r.event === 'complete' && r.key === exportKey);
+  // The hold counts from the first export. A fresh export is the latest one, recorded at or after the
+  // hold's end. It stands until a removal begins after it and none has completed since: that removal
+  // may have failed and left the site live, so the export is taken again before the next removal. Once
+  // a removal has completed after the export, the export still holds what the first removal took, and
+  // a re-approval resumes without exporting a site that is already partly gone.
   const firstExportAt = exportTimes[0];
+  const lastExportAt = lastExport === undefined ? undefined : new Date(lastExport.at);
+  const sinceExport =
+    lastExport === undefined
+      ? []
+      : history.slice(history.indexOf(lastExport) + 1).filter((r) => r.key !== exportKey);
+  const removalBegunAfterExport =
+    sinceExport.some((r) => r.event === 'started') &&
+    !sinceExport.some((r) => r.event === 'complete');
   let exportTakenAt: Date | undefined = firstExportAt;
   let freshExportTaken =
     firstExportAt !== undefined &&
-    exportTimes.some((t) => t.getTime() >= departureHoldEnd(firstExportAt).getTime());
+    lastExportAt !== undefined &&
+    lastExportAt.getTime() >= departureHoldEnd(firstExportAt).getTime() &&
+    !removalBegunAfterExport;
 
   const ran: string[] = [];
   const notApplicable: string[] = [];
@@ -291,7 +322,7 @@ export async function executePlan(
       if (!freshExportTaken && exportTakenAt !== undefined && exportStep !== undefined) {
         const fresh = await runStep(
           exportStep,
-          `${approvalId}#fresh-after-${departureHoldEnd(exportTakenAt).toISOString()}`
+          `${approvalId}#fresh-${exportTimes.length}`
         );
         if (fresh !== 'complete') {
           return result({

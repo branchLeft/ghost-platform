@@ -427,3 +427,64 @@ describe('executeDeparture: the fresh export after the hold, one approval per ex
     expect(removals(world)).toContain(key('remove-app-host-slot'));
   });
 });
+
+describe('executeDeparture: a stale export and a re-approval after a partial removal', () => {
+  const EXPORT = key('take-final-export');
+  const WITHDRAW = key('withdraw-hostnames');
+  const SLOT = key('remove-app-host-slot');
+  const MEDIA = key('erase-media');
+  const REAPPROVED_ID = 'APPROVAL_B_PLACEHOLDER';
+  const callKeys = (world: World, from = 0): string[] =>
+    world.calls.slice(from).map((c) => c.request.key);
+
+  it('a fresh export whose withdrawal then failed is taken again before the next run removes anything', async () => {
+    const world = new World();
+    world.approval = DEPARTURE_APPROVAL;
+    world.nowAt = atDay(0);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    world.failAlways.add(WITHDRAW);
+    world.nowAt = atDay(30 * DAY_MS);
+    const failed = await executeDeparture(APPROVAL.approvalId, world.ports());
+    expect(failed.stoppedAt?.key).toBe(WITHDRAW);
+    const firstFresh = world.calls.find((c, i) => i > 0 && c.request.key === EXPORT);
+    expect(firstFresh).toBeDefined();
+
+    world.failAlways.delete(WITHDRAW);
+    const before = world.calls.length;
+    world.nowAt = atDay(300 * DAY_MS);
+    const resumed = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(resumed.status).toBe('complete');
+    const later = callKeys(world, before);
+    expect(later[0]).toBe(EXPORT);
+    expect(later.indexOf(EXPORT)).toBeLessThan(later.indexOf(WITHDRAW));
+    expect(world.calls[before]?.request.idempotencyKey).not.toBe(firstFresh?.request.idempotencyKey);
+  });
+
+  it('a re-approval after a partial removal resumes: nothing is removed twice, and the rest waits on a fresh export', async () => {
+    const world = new World();
+    world.approval = DEPARTURE_APPROVAL;
+    world.nowAt = atDay(0);
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    world.nowAt = atDay(30 * DAY_MS);
+    world.failAlways.add(MEDIA);
+    const partial = await executeDeparture(APPROVAL.approvalId, world.ports());
+    expect(partial.stoppedAt?.key).toBe(MEDIA);
+    expect(callKeys(world).filter((k) => k === SLOT)).toHaveLength(1);
+
+    world.failAlways.delete(MEDIA);
+    world.approval = { ...DEPARTURE_APPROVAL, approvalId: REAPPROVED_ID };
+    world.nowAt = atDay(31 * DAY_MS);
+    const before = world.calls.length;
+    const again = await executeDeparture(REAPPROVED_ID, world.ports());
+
+    expect(again.status).toBe('complete');
+    const later = callKeys(world, before);
+    expect(later.filter((k) => k === SLOT)).toHaveLength(0);
+    expect(later).not.toContain(EXPORT); // no export of the already-partly-removed site
+    expect(later).toContain(MEDIA);
+    expect(callKeys(world).filter((k) => k === SLOT)).toHaveLength(1);
+  });
+});
