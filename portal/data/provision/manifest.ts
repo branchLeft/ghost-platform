@@ -248,6 +248,8 @@ const DEMO_STOP = '0043_demo_stop_request';
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
 const DEMO_HOLD = '0040_demo_upgrade_hold';
+/** A hold is refused while the owner's stop is on record (0045 replaces the guard's body). */
+const DEMO_HOLD_STOP = '0045_hold_refuses_stop';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
@@ -1391,6 +1393,14 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=a34e2fd9463461bee5a4fb5c4dfc3267859f081e6f2dddb125317ce7c0f683d4 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: DEMO_HOLD_STOP,
+        fingerprint:
+          'src=236f24cfae958cd11789cfd66a2cc5356e73df107b4bf4034c8556dbd55bd934 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'portal.demo_upgrade_hold_frozen()': {
     since: DEMO_HOLD,
