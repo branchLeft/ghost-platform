@@ -79,6 +79,17 @@ describe('the owner credential file is read only when only its owner can read it
   });
 });
 
+describe('the tenant key file is read only when only its owner can read it', () => {
+  it('refuses a tenant key readable by others, and reports it as the key', () => {
+    writeFileSync(ownerFile, `${OWNER}\n`);
+    chmodSync(ownerFile, 0o600);
+    chmodSync(keyFile, 0o644);
+    const read = ownerAs();
+    expect(read.owner).not.toBe(OWNER);
+    expect(read.problems).toEqual(['tenant-key-unreadable']);
+  });
+});
+
 describe('the deployed shape passes the check', () => {
   // ansible/roles/control_plane writes both files root:1000 0440; the controller runs as uid 1000, gid 1000.
   it('accepts root:1000 mode 0440 for a controller running as 1000:1000', () => {
