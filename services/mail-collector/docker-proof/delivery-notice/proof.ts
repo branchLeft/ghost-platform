@@ -330,7 +330,7 @@ async function sendOne(
   targetId?: string
 ): Promise<string> {
   try {
-    await client.deliver(message, targetId, { demo: false });
+    await client.deliver(message, targetId);
     return 'ok';
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);

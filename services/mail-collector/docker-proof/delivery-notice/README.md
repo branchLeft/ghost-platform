@@ -8,8 +8,10 @@ sends a message through a mail server and asks for a delivery status notice
 
 - The collector's real `createDeliveryClient` (from `src/deliveryClient.ts`)
   sends, with the same DSN request and signed Message-ID that production uses.
-- The collector's real `parseDsn` and `toOutcome` (from `src/dsn.ts`) read the
-  notices back. Nothing is copied.
+- The collector's real `parseDsn` and `toOutcome` (from `src/dsn.ts`) are run
+  on each notice and printed. Nothing is copied. The proof asserts nothing about
+  their result: a green run shows that a notice came back, not that the
+  collector can read it.
 - Stalwart `v0.16.17`, pinned by digest, is the mail server. Its objects and
   calls follow the platform's provisioning scripts: bootstrap over the
   management API on port 8080, a sending domain, the collector's account and
