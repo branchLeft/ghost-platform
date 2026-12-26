@@ -46,15 +46,18 @@ describe('createRunningEngineReader', () => {
     }
   );
 
-  it.each(['.', '..'])('refuses the dot-segment id %j before the site is asked', async (tenantId) => {
-    const asked: string[] = [];
-    const reader = createRunningEngineReader(async (id) => {
-      asked.push(id);
-      return 'sqlite3';
-    });
-    await expect(reader.readDatabaseClient(tenantId)).rejects.toBeInstanceOf(RingAssignmentError);
-    expect(asked).toEqual([]);
-  });
+  it.each(['.', '..'])(
+    'refuses the dot-segment id %j before the site is asked',
+    async (tenantId) => {
+      const asked: string[] = [];
+      const reader = createRunningEngineReader(async (id) => {
+        asked.push(id);
+        return 'sqlite3';
+      });
+      await expect(reader.readDatabaseClient(tenantId)).rejects.toBeInstanceOf(RingAssignmentError);
+      expect(asked).toEqual([]);
+    }
+  );
 
   it('does not echo the tenant id or the site reply in its errors', async () => {
     const reader = createRunningEngineReader(async () => ({ secret: 'tok-123' }));
