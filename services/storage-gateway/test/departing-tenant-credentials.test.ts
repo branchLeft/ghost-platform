@@ -49,7 +49,7 @@ async function signedPut(keyId: string, folder: string) {
   return (await referenceSign(putSpec(folder), identity)).request;
 }
 
-describe('a departing tenant\'s gateway credentials', () => {
+describe("a departing tenant's gateway credentials", () => {
   let dir: string;
   let store: SqliteCredentialStore;
   let logged: RefusalLogEntry[];
@@ -92,7 +92,7 @@ describe('a departing tenant\'s gateway credentials', () => {
     expect((await admit(await signedPut(SECOND.keyId, SECOND.folder), deps())).ok).toBe(true);
   });
 
-  it('refuses the departing tenant\'s credential once its folder is disabled, and keeps the second tenant\'s working', async () => {
+  it("refuses the departing tenant's credential once its folder is disabled, and keeps the second tenant's working", async () => {
     const departingRequest = await signedPut(DEPARTING.keyId, DEPARTING.folder);
     const secondRequest = await signedPut(SECOND.keyId, SECOND.folder);
 
