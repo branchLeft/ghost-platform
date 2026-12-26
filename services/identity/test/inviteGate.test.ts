@@ -41,7 +41,10 @@ describe('the invite gate: who is invited', () => {
     const file = '/owner-list.txt';
     expect(subject.invitableAddresses({ FRONTDOOR_ACCOUNT_LIST_FILE: file }, read)).toEqual([]);
     expect(
-      subject.invitableAddresses({ FRONTDOOR_ACCOUNTS: '', FRONTDOOR_ACCOUNT_LIST_FILE: file }, read)
+      subject.invitableAddresses(
+        { FRONTDOOR_ACCOUNTS: '', FRONTDOOR_ACCOUNT_LIST_FILE: file },
+        read
+      )
     ).toEqual([]);
   });
 
