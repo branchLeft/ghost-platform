@@ -322,3 +322,46 @@ describe.runIf(sharpResolves())('the reader over a real unix socket, with the re
     expect(status).toBe(200);
   });
 });
+
+// A picture with real transparency is asked about as a reader draws it: the child must answer every hash the
+// adapter reads from it (the stored pixels, then its white and black drawings), not the first alone.
+describe.runIf(sharpResolves())('a transparent picture, through the real child', () => {
+  let pool: FingerprintPool | undefined;
+  let transparent = Buffer.alloc(0);
+  let expected: string[] = [];
+
+  beforeAll(async () => {
+    const sharp = createRequire(join(PKG, 'src', 'reader', 'x.ts'))('sharp') as (
+      input: Buffer,
+      options?: object
+    ) => { png(): { toBuffer(): Promise<Buffer> } };
+    // Left half opaque, right half fully transparent: real transparency, so the adapter adds two drawings.
+    const raw = Buffer.alloc(64 * 64 * 4);
+    for (let y = 0; y < 64; y += 1) {
+      for (let x = 0; x < 64; x += 1) {
+        const i = (y * 64 + x) * 4;
+        raw[i] = (x * 4) & 255;
+        raw[i + 1] = (y * 4) & 255;
+        raw[i + 2] = 128;
+        raw[i + 3] = x < 32 ? 255 : 0;
+      }
+    }
+    transparent = await sharp(raw, { raw: { width: 64, height: 64, channels: 4 } })
+      .png()
+      .toBuffer();
+    const pdq = createRequire(join(PKG, 'src', 'pictures', 'shared', 'index.ts'))('./pdq.cjs') as {
+      pdqHashOfImage(buffer: Buffer): Promise<{ hashes: string[] }>;
+    };
+    expected = (await pdq.pdqHashOfImage(transparent)).hashes;
+    pool = createFingerprintPool({ childEntry: child, childExecArgv: LOCK, timeoutMs: 20_000 });
+  }, 60_000);
+
+  afterAll(() => pool?.close());
+
+  it('gives a print for each hash the adapter reads, in its order', async () => {
+    expect(expected.length).toBeGreaterThan(1);
+    const answer = await pool?.fingerprint(transparent);
+    if (answer === undefined || !answer.ok) throw new Error('the child could not read the picture');
+    expect(answer.prints.map((p) => p.hash)).toEqual(expected);
+  });
+});
