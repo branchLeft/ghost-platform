@@ -4,8 +4,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { EXIT } from './cli.mjs';
+import { execFileSync } from 'node:child_process';
 
 const ROOT = path.join(import.meta.dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
@@ -15,7 +17,22 @@ const dockerfile = read('Dockerfile');
 const mirror = JSON.parse(read('.github', 'image-mirror', 'images.json'));
 const GHOST_REF = /ghost:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}/g;
 
-const matrix = JSON.parse(read('rollback-proof', 'matrix.json')).cases;
+// The cases the proof plan runs: the data file with its pinned fields derived from the Dockerfile,
+// and the derived newest pair (from git history) left out, as the cases above name only the fixed ones.
+const matrix = JSON.parse(
+  execFileSync(
+    'python3',
+    [
+      'scripts/ghost_pins.py',
+      'matrix',
+      '--dockerfile',
+      'Dockerfile',
+      '--matrix',
+      'rollback-proof/matrix.json',
+    ],
+    { cwd: ROOT, encoding: 'utf8' }
+  )
+).cases.filter((c) => !c.case.startsWith('derived-'));
 
 describe('the live matrix', () => {
   it('has the accepted case and the warned case, each with the exit code and outcome the CLI gives', () => {
@@ -27,6 +44,30 @@ describe('the live matrix', () => {
         ['warned-6.78-to-6.85', String(EXIT.warned), 'warned'],
       ]
     );
+  });
+
+  it('derives the pinned cases when the plan runs, so a stale file cannot fail the next pin', () => {
+    // The bump PR changes only the Dockerfile's FROM line, so the proof plan derives the pinned
+    // cases from the Dockerfile itself, from a copy of the file that still names the old pin.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'matrix-derive-'));
+    const stale = JSON.parse(read('rollback-proof', 'matrix.json'));
+    for (const c of stale.cases)
+      if (c.case === 'accepted')
+        c.old =
+          c.new = `ghost:6.85.0-alpine@sha256:${'da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb'}`;
+    const file = path.join(dir, 'matrix.json');
+    fs.writeFileSync(file, JSON.stringify(stale));
+    const pinned = dockerfile.match(
+      /^ARG GHOST_BASE=(ghost:\S+-alpine@sha256:[0-9a-f]{64})$/m
+    )?.[1];
+    const planned = JSON.parse(
+      execFileSync(
+        'python3',
+        ['scripts/ghost_pins.py', 'matrix', '--dockerfile', 'Dockerfile', '--matrix', file],
+        { cwd: ROOT, encoding: 'utf8' }
+      )
+    ).cases;
+    assert.equal(planned.find((m) => m.case === 'accepted')?.old, pinned);
   });
 
   it('runs the 6.78 to 6.85 pair with the new side on the image the Dockerfile pins', () => {
@@ -65,11 +106,37 @@ describe('the live matrix', () => {
     assert.notEqual(warned.old, warned.new);
   });
 
-  it('uses digests the image mirror list also records, so the pair is a known pair', () => {
-    const digests = new Set(mirror.images.map((i) => i.digest));
-    for (const ref of matrix.flatMap((m) => [m.old, m.new])) {
-      assert.ok(digests.has(ref.split('@')[1]), `${ref} is on the mirror list`);
+  it('uses digests the image mirror also copies, derived pins included, so every pair is a known pair', () => {
+    // The mirror's dry run names every digest it copies: the list's own and the
+    // Dockerfile's current and previous pins. The planned matrix adds the newest
+    // pair, so that pair's digests must be in that copy set too.
+    const mirrored = execFileSync(
+      'python3',
+      ['scripts/mirror-images.py', '--dry-run', '--dockerfile', 'Dockerfile'],
+      { cwd: ROOT, encoding: 'utf8' }
+    );
+    const planned = JSON.parse(
+      execFileSync(
+        'python3',
+        [
+          'scripts/ghost_pins.py',
+          'matrix',
+          '--dockerfile',
+          'Dockerfile',
+          '--matrix',
+          'rollback-proof/matrix.json',
+        ],
+        { cwd: ROOT, encoding: 'utf8' }
+      )
+    ).cases;
+    for (const ref of planned.flatMap((m) => [m.old, m.new])) {
+      assert.ok(mirrored.includes(ref.split('@')[1]), `${ref} is copied by the mirror`);
     }
+  });
+
+  it('checks out full history in the proof job, so the derived pair is read in CI', () => {
+    const proof = code.slice(code.indexOf('  proof:'), code.indexOf('  live:'));
+    assert.match(proof, /fetch-depth: 0/);
   });
 
   it('names no Ghost image outside the matrix', () => {
@@ -92,7 +159,10 @@ describe('the job steps', () => {
 
   it('checks the outcome the case states, not only the exit code', () => {
     assert.match(code, /OUTCOME: \$\{\{ matrix\.outcome \}\}/);
-    assert.match(code, /jq -e --arg outcome "\$OUTCOME" '\.outcome == \$outcome'/);
+    assert.match(
+      code,
+      /jq -e --arg outcome "\$OUTCOME" '\.outcome as \$o \| \(\$outcome \| split\("\|"\)\) \| index\(\$o\) != null'/
+    );
   });
 
   it('the command line puts the warning in the job summary and as a log annotation under Actions', () => {
@@ -122,7 +192,10 @@ describe('the job steps', () => {
   });
 
   it('reads its cases from the data file, and names no Ghost image of its own', () => {
-    assert.match(code, /jq -c '\{include: \.cases\}' rollback-proof\/matrix\.json/);
+    assert.match(
+      code,
+      /python3 scripts\/ghost_pins\.py matrix --dockerfile Dockerfile --matrix rollback-proof\/matrix\.json \| jq -c '\{include: \.cases\}'/
+    );
     assert.match(code, /matrix: \$\{\{ fromJSON\(needs\.plan\.outputs\.matrix\) \}\}/);
     assert.doesNotMatch(code, /ghost:\S*@sha256/);
     assert.doesNotMatch(code, /\b[0-9a-f]{64}\b/);
@@ -155,5 +228,12 @@ describe('what the workflow may do', () => {
       (code.match(/if: \$\{\{ github\.event_name != 'workflow_call' \}\}/g) ?? []).length,
       3
     );
+  });
+});
+
+describe('the mirror attestation subjects', () => {
+  it('include the derived Ghost pins the mirror copies, not only images.json', () => {
+    const mirror = read('.github', 'workflows', 'image-mirror.yml').replace(/^[ \t]*#.*$/gm, '');
+    assert.match(mirror, /ghost_pins\.py mirror-pins --dockerfile Dockerfile/);
   });
 });
