@@ -62,15 +62,19 @@ export function invitableAddresses(
 
 /**
  * For each address: if it has no login, make one in the prospect organisation,
- * give it the prospect role, and send the invitation. If it has one, check it and
- * add the role if it is missing; never invite twice. An address that is a login
+ * send the invitation, and give it the prospect role. If it has one, check it and
+ * add the role if it is missing. An invitation is sent once: the role grant is
+ * the last step, so a login with no grant is one whose invitation was never
+ * completed, and only that case (or `resendInvites`, a deliberate re-run) sends
+ * again while the person has not set a password. An address that is a login
  * anywhere else, or whose login is blocked or disagrees, is reported as drift and
  * left alone.
  */
 export async function ensureProspectLogins(
   client: InviteClient,
   scope: InviteScope,
-  addresses: readonly string[]
+  addresses: readonly string[],
+  resendInvites = false
 ): Promise<Action[]> {
   const actions: Action[] = [];
   if (addresses.length === 0) return actions;
@@ -92,17 +96,17 @@ export async function ensureProspectLogins(
       }
       const grant = await client.findUserGrant(scope.prospectOrgId, existing.id, scope.projectId);
       const notes: string[] = [];
+      // No grant means the earlier run stopped before its last step, so its invitation (sent
+      // before the grant) is owed. A grant present means it was sent: nothing again unless asked.
+      if (existing.state === UNSET_PASSWORD_STATE && (!grant || resendInvites)) {
+        await client.sendInvite(existing.id);
+        notes.push('invitation sent');
+      }
       if (!grant) {
         await client.createUserGrant(scope.prospectOrgId, existing.id, scope.projectId, projectGrant.id, [
           ROLE_PROSPECT,
         ]);
         notes.push('prospect role added');
-      }
-      // A run that failed after the login was made left it without an invitation; a later run
-      // sends it, and keeps sending until the person has set a password.
-      if (existing.state === UNSET_PASSWORD_STATE) {
-        await client.sendInvite(existing.id);
-        notes.push('invitation sent');
       }
       actions.push(
         notes.length === 0
@@ -122,10 +126,10 @@ export async function ensureProspectLogins(
       familyName: 'Visitor',
       email: address,
     });
+    await client.sendInvite(created.id);
     await client.createUserGrant(scope.prospectOrgId, created.id, scope.projectId, projectGrant.id, [
       ROLE_PROSPECT,
     ]);
-    await client.sendInvite(created.id);
     actions.push({ kind: 'user', name, status: 'created', detail: 'invitation sent' });
   }
   return actions;

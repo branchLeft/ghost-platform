@@ -114,7 +114,9 @@ async function main(argv: readonly string[]): Promise<number> {
       projectId: result.outputs.projectId,
       prospectOrgId: result.outputs.prospectOrgId,
     },
-    invitableAddresses(process.env, (path) => readFileSync(path, 'utf8'))
+    invitableAddresses(process.env, (path) => readFileSync(path, 'utf8')),
+    // A deliberate re-run: FRONTDOOR_RESEND_INVITES=1 sends again to logins with no password yet.
+    process.env['FRONTDOOR_RESEND_INVITES'] === '1'
   );
   for (const action of [...result.actions, ...invites]) {
     const detail = action.detail ? ` (${action.detail})` : '';
