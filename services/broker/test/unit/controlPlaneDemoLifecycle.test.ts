@@ -5,6 +5,7 @@ import { makeTempDir } from '../../src/atomicFile.js';
 import {
   DEFAULT_STALE_PROVISIONING_SECONDS,
   HEARTBEAT_FILE,
+  freeSlotCount,
   lowestFreeSlot,
   renderHeartbeat,
   runLifecyclePass,
@@ -36,6 +37,18 @@ describe('lowestFreeSlot', () => {
   });
 });
 
+describe('freeSlotCount', () => {
+  it.each([
+    [[0, 1, 2], [], 3],
+    [[0, 1, 2], [0, 2], 1],
+    [[0, 1], [5, 7], 2],
+    [[0, 1], [0, 1], 0],
+    [[], [], 0],
+  ])('candidates %j with %j bound leaves %j free', (candidates, bound, expected) => {
+    expect(freeSlotCount(candidates, bound)).toBe(expected);
+  });
+});
+
 describe('one pass over the claimed demos', () => {
   it('provisions each claimed demo, in order, on the lowest free slots, and writes the heartbeat', async () => {
     const rig = lifecycleRig([D1, D2, D3]);
@@ -48,6 +61,7 @@ describe('one pass over the claimed demos', () => {
       left: 0,
       errored: 0,
       noFreeSlot: false,
+      freeSlots: 3,
     });
     expect(rig.broker.reconciled).toEqual(['0', '1', '2']);
     expect([...rig.store.bindings]).toEqual([
@@ -63,15 +77,26 @@ describe('one pass over the claimed demos', () => {
     const rig = lifecycleRig([]);
     await runLifecyclePass(rig.deps);
     expect(rig.heartbeats).toEqual([
-      { atSeconds: Math.floor(rig.deps.nowMs() / 1000), demosHandled: 0 },
+      { atSeconds: Math.floor(rig.deps.nowMs() / 1000), demosHandled: 0, freeSlots: 6 },
     ]);
   });
 
-  it('with nothing claimed, reads no slots and still writes the heartbeat', async () => {
+  it('with nothing claimed, reads the bound slots once for the free count and still writes the heartbeat', async () => {
     const rig = lifecycleRig([]);
     await runLifecyclePass(rig.deps);
-    expect(rig.store.calls).toEqual(['exclusive', 'sweep', 'promote', 'claimed']);
+    expect(rig.store.calls).toEqual(['exclusive', 'sweep', 'promote', 'claimed', 'bound']);
     expect(rig.heartbeats).toHaveLength(1);
+  });
+
+  it('writes into the heartbeat how many candidate slots no demo holds at the end of the pass', async () => {
+    const full = lifecycleRig([D1, D2, D3], { slots: [0, 1] });
+    await runLifecyclePass(full.deps);
+    expect(full.heartbeats[0]?.freeSlots).toBe(0);
+
+    const partial = lifecycleRig([D1], { slots: [0, 1, 2, 3] });
+    partial.store.preBound = [2];
+    await runLifecyclePass(partial.deps);
+    expect(partial.heartbeats[0]?.freeSlots).toBe(2);
   });
 
   it.each([
@@ -97,7 +122,8 @@ describe('one pass over the claimed demos', () => {
     const rig = lifecycleRig([D1, D2, D3], { slots: [4, 5] });
     await runLifecyclePass(rig.deps);
     expect(rig.broker.reconciled).toEqual(['4', '5']);
-    expect(rig.store.calls.filter((call) => call === 'bound')).toHaveLength(3);
+    // One read before each of the three demos, then one more for the free-slot count at the end of the pass.
+    expect(rig.store.calls.filter((call) => call === 'bound')).toHaveLength(4);
   });
 
   it('chooses only from the candidate slots it was given', async () => {
@@ -264,26 +290,27 @@ describe('the heartbeat file', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('renders the two gauges in the textfile format', () => {
-    const text = renderHeartbeat({ atSeconds: 1_765_000_000, demosHandled: 4 });
+  it('renders the three gauges in the textfile format', () => {
+    const text = renderHeartbeat({ atSeconds: 1_765_000_000, demosHandled: 4, freeSlots: 2 });
     expect(text).toContain('branchleft_demo_lifecycle_last_pass_timestamp_seconds 1765000000\n');
     expect(text).toContain('branchleft_demo_lifecycle_demos_handled 4\n');
+    expect(text).toContain('branchleft_demo_lifecycle_free_slots 2\n');
     expect(text.endsWith('\n')).toBe(true);
   });
 
   it('writes the textfile, mode 0644, and leaves no temp file', async () => {
-    await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1 });
+    await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0 });
     expect(await readdir(dir)).toEqual([HEARTBEAT_FILE]);
     expect((await stat(join(dir, HEARTBEAT_FILE))).mode & 0o777).toBe(0o644);
     expect(await readFile(join(dir, HEARTBEAT_FILE), 'utf8')).toBe(
-      renderHeartbeat({ atSeconds: 10, demosHandled: 1 })
+      renderHeartbeat({ atSeconds: 10, demosHandled: 1, freeSlots: 0 })
     );
   });
 
   it('is mode 0644 whatever the process umask says', async () => {
     const before = process.umask(0o077);
     try {
-      await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1 });
+      await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0 });
     } finally {
       process.umask(before);
     }
@@ -291,23 +318,25 @@ describe('the heartbeat file', () => {
   });
 
   it('replaces the last one whole', async () => {
-    await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1 });
-    await writeHeartbeat(dir, { atSeconds: 20, demosHandled: 0 });
+    await writeHeartbeat(dir, { atSeconds: 10, demosHandled: 1, freeSlots: 0 });
+    await writeHeartbeat(dir, { atSeconds: 20, demosHandled: 0, freeSlots: 0 });
     expect(await readFile(join(dir, HEARTBEAT_FILE), 'utf8')).toBe(
-      renderHeartbeat({ atSeconds: 20, demosHandled: 0 })
+      renderHeartbeat({ atSeconds: 20, demosHandled: 0, freeSlots: 0 })
     );
     expect(await readdir(dir)).toEqual([HEARTBEAT_FILE]);
   });
 
   it('writes a temp name the exporter would not read, then renames it', async () => {
     await writeFile(join(dir, HEARTBEAT_FILE), 'old');
-    await writeHeartbeat(dir, { atSeconds: 30, demosHandled: 2 });
+    await writeHeartbeat(dir, { atSeconds: 30, demosHandled: 2, freeSlots: 0 });
     for (const name of await readdir(dir)) expect(name.endsWith('.prom')).toBe(true);
   });
 
   it('fails, leaving nothing behind, when the directory is not there', async () => {
     const missing = join(dir, 'absent');
-    await expect(writeHeartbeat(missing, { atSeconds: 1, demosHandled: 0 })).rejects.toThrow();
+    await expect(
+      writeHeartbeat(missing, { atSeconds: 1, demosHandled: 0, freeSlots: 0 })
+    ).rejects.toThrow();
     await mkdir(missing);
     expect(await readdir(missing)).toEqual([]);
   });

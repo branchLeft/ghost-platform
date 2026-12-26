@@ -55,6 +55,11 @@ export interface Heartbeat {
   readonly atSeconds: number;
   /** The demos the pass took to an outcome (LIVE or FAILED). */
   readonly demosHandled: number;
+  /**
+   * Candidate slots no demo holds when the pass ended. 0 means every candidate slot is held. It does not by
+   * itself mean a CLAIMED demo is waiting: that is `noFreeSlot`, set when a CLAIMED demo was left for the next pass.
+   */
+  readonly freeSlots: number;
 }
 
 export interface LifecycleDeps {
@@ -84,6 +89,8 @@ export interface CompletedPass {
   readonly errored: number;
   /** True when a CLAIMED demo was left for the next pass because every candidate slot was held. */
   readonly noFreeSlot: boolean;
+  /** Candidate slots no demo holds when the pass ended. */
+  readonly freeSlots: number;
 }
 
 /** `skipped: true`: another pass held the guard, so nothing was swept or provisioned and no heartbeat was written. */
@@ -101,6 +108,12 @@ export function lowestFreeSlot(
 ): number | undefined {
   const held = new Set(bound);
   return [...candidates].sort((a, b) => a - b).find((slot) => !held.has(slot));
+}
+
+/** How many candidate slots no demo holds. */
+export function freeSlotCount(candidates: readonly number[], bound: readonly number[]): number {
+  const held = new Set(bound);
+  return candidates.filter((slot) => !held.has(slot)).length;
 }
 
 /**
@@ -147,7 +160,8 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
         }
       }
     }
-    return { skipped: false, swept, live, failed, left, errored, noFreeSlot };
+    const freeSlots = freeSlotCount(deps.slots, await store.boundSlots());
+    return { skipped: false, swept, live, failed, left, errored, noFreeSlot, freeSlots };
   });
 
   if (report === undefined) {
@@ -160,6 +174,7 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
   await deps.writeHeartbeat({
     atSeconds: Math.floor(deps.nowMs() / 1000),
     demosHandled: report.live + report.failed,
+    freeSlots: report.freeSlots,
   });
   return report;
 }
@@ -173,6 +188,9 @@ export function renderHeartbeat(heartbeat: Heartbeat): string {
     '# HELP branchleft_demo_lifecycle_demos_handled Demos the last completed pass took to LIVE or FAILED.',
     '# TYPE branchleft_demo_lifecycle_demos_handled gauge',
     `branchleft_demo_lifecycle_demos_handled ${heartbeat.demosHandled}`,
+    '# HELP branchleft_demo_lifecycle_free_slots Candidate demo slots no demo holds when the last completed pass ended.',
+    '# TYPE branchleft_demo_lifecycle_free_slots gauge',
+    `branchleft_demo_lifecycle_free_slots ${heartbeat.freeSlots}`,
     '',
   ].join('\n');
 }
