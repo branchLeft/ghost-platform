@@ -24,7 +24,7 @@ function digestBytes(buffer) {
 // has no hash source behind it and its seeds name bytes by digest. It is never
 // what the production source is asked about.
 async function digestVerdictKey(buffer) {
-  return { hash: digestBytes(buffer), quality: null, reason: null };
+  return { hashes: [digestBytes(buffer)], quality: null, reason: null };
 }
 
 // Bounds on what is decoded. Nothing here is a verdict: bytes over a bound
@@ -49,7 +49,15 @@ const REASON = Object.freeze({
   NOT_AN_IMAGE: 'not-an-image',
   TOO_SMALL: 'too-small',
   DECODER_UNAVAILABLE: 'decoder-unavailable',
+  // A file that holds more than one picture, or a decoder that throws on it:
+  // the safety check cannot judge the file whole, so it is refused, not held.
+  MANY_PICTURES: 'many-pictures',
+  UNREADABLE: 'unreadable',
 });
+
+// The reasons for which the check cannot judge a file whole. They are refused
+// (415) on a media upload, and are never treated as clean or as a match.
+const CANNOT_JUDGE_REASONS = Object.freeze(new Set([REASON.MANY_PICTURES, REASON.UNREADABLE]));
 
 let sharpModule;
 let sharpLoadError = null;
@@ -75,13 +83,118 @@ function decoderLoadError() {
   return sharpLoadError;
 }
 
-function none(reason) {
-  return { hash: null, quality: null, reason };
+// Structural reads of the container, bounded by the buffer's own length. They
+// answer only whether the file holds more than one picture; nothing here is a
+// verdict on the pixels.
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+// A PNG with an animation control chunk (acTL) before its first image data
+// chunk (IDAT) is an animation. Chunks are walked by their lengths, never past
+// the end of the buffer; a length that runs past the end stops the walk.
+function pngIsAnimated(buffer) {
+  if (buffer.length < 8 || !buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return false;
+  let pos = 8;
+  while (pos + 8 <= buffer.length) {
+    const length = buffer.readUInt32BE(pos);
+    const type = buffer.toString('latin1', pos + 4, pos + 8);
+    if (type === 'acTL') return true;
+    if (type === 'IDAT') return false;
+    const next = pos + 12 + length;
+    if (next > buffer.length) return false;
+    pos = next;
+  }
+  return false;
 }
 
-// Resolves to {hash, quality, reason}: `hash` is the canonical base64 of the
-// 32 PDQ bytes, or null with a `reason` when these bytes have no hash. Never
-// rejects.
+// The top-level boxes of an ISO base media file (AVIF, HEIF), by their sizes,
+// bounded by the buffer. Returns the box types in order.
+function topLevelBoxTypes(buffer) {
+  const types = [];
+  let pos = 0;
+  while (pos + 8 <= buffer.length) {
+    let size = buffer.readUInt32BE(pos);
+    const type = buffer.toString('latin1', pos + 4, pos + 8);
+    types.push(type);
+    if (size === 1) {
+      if (pos + 16 > buffer.length) break;
+      size = Number(buffer.readBigUInt64BE(pos + 8));
+    } else if (size === 0) {
+      break;
+    }
+    if (size < 8 || pos + size > buffer.length) break;
+    pos += size;
+  }
+  return types;
+}
+
+// An AVIF or HEIF file is one still picture, or an image sequence (a movie of
+// pictures). libavif writes `avis` (major) and `msf1` (compatible) only for a
+// sequence; a still carries neither. libheif reads `msf1` as a sequence brand
+// that needs a `moov` box. So: `avis` refuses, and a `moov` box refuses. `msf1`
+// alone, with no `moov`, does not.
+function isAvifOrHeifSequence(buffer) {
+  if (buffer.length < 16 || buffer.toString('latin1', 4, 8) !== 'ftyp') return false;
+  const boxSize = buffer.readUInt32BE(0);
+  const end = Math.min(buffer.length, boxSize >= 8 ? boxSize : buffer.length);
+  const brands = [buffer.toString('latin1', 8, 12)];
+  for (let pos = 16; pos + 4 <= end; pos += 4) {
+    brands.push(buffer.toString('latin1', pos, pos + 4));
+  }
+  if (brands.includes('avis')) return true;
+  return topLevelBoxTypes(buffer).includes('moov');
+}
+
+function none(reason) {
+  return { hashes: [], quality: null, reason };
+}
+
+// The two ways a picture with transparency is drawn for a reader: onto white
+// and onto black. Its stored pixels are hashed too; the three are asked about.
+const DRAWN_ON = Object.freeze([
+  Object.freeze({ r: 255, g: 255, b: 255 }),
+  Object.freeze({ r: 0, g: 0, b: 0 }),
+]);
+
+// The PDQ result of the picture as it is: the stored pixels when `background`
+// is null, or the picture drawn onto `background` at full size first.
+async function pdqOfPixels(sharp, buffer, inputOptions, meta, background) {
+  const grey = meta.space === 'b-w' || meta.space === 'grey16';
+  let pipeline = sharp(buffer, inputOptions);
+  if (background) {
+    pipeline = pipeline.flatten({ background });
+  }
+  if (meta.width > REFERENCE_SIDE || meta.height > REFERENCE_SIDE) {
+    pipeline = pipeline.resize(REFERENCE_SIDE, REFERENCE_SIDE, {
+      fit: 'fill',
+      kernel: 'lanczos3',
+      fastShrinkOnLoad: false,
+    });
+  }
+  if (!background) {
+    // Transparency is dropped, as the reference's own decoder does: the hash
+    // of the stored pixels.
+    pipeline = pipeline.removeAlpha();
+  }
+  pipeline = pipeline.toColourspace(grey ? 'b-w' : 'srgb');
+  const { data, info } = await pipeline
+    .raw({ depth: 'uchar' })
+    .toBuffer({ resolveWithObject: true });
+  return pdqFromPixels(data, info.width, info.height, info.channels);
+}
+
+// Real transparency is a picture with an alpha channel that is not fully
+// opaque. A picture with no alpha channel, or only opaque alpha, is one picture.
+async function hasRealTransparency(sharp, buffer, inputOptions, meta) {
+  if (!meta.hasAlpha) return false;
+  const stats = await sharp(buffer, inputOptions).stats();
+  return stats.isOpaque !== true;
+}
+
+// Resolves to {hashes, quality, reason}: `hashes` is a list of canonical base64
+// of 32 PDQ bytes, with no repeats, or an empty list with a `reason` when these
+// bytes have no hash. The first is always the stored pixels. A picture with
+// real transparency adds its white and its black drawing, so a hash source
+// asked about all of them sees what a reader sees. Never rejects.
 async function pdqHashOfImage(buffer, options = {}) {
   const maxBytes = options.maxBytes ?? MAX_IMAGE_BYTES;
   const maxPixels = options.maxPixels ?? MAX_IMAGE_PIXELS;
@@ -101,6 +214,9 @@ async function pdqHashOfImage(buffer, options = {}) {
     // Header only, so the pixel bound is applied here by hand and a picture
     // over it is told apart from bytes that are not a picture.
     const meta = await sharp(buffer, { ...inputOptions, limitInputPixels: false }).metadata();
+    if (meta.pages > 1 || pngIsAnimated(buffer) || isAvifOrHeifSequence(buffer)) {
+      return none(REASON.MANY_PICTURES);
+    }
     if (!RASTER_FORMATS.has(meta.format)) {
       return none(REASON.NOT_AN_IMAGE);
     }
@@ -114,29 +230,25 @@ async function pdqHashOfImage(buffer, options = {}) {
       return none(REASON.TOO_SMALL);
     }
 
-    // No orientation is applied and transparency is dropped, as the
-    // reference's own decoder does: the hash is of the stored pixels.
-    let pipeline = sharp(buffer, inputOptions);
-    if (meta.width > REFERENCE_SIDE || meta.height > REFERENCE_SIDE) {
-      pipeline = pipeline.resize(REFERENCE_SIDE, REFERENCE_SIDE, {
-        fit: 'fill',
-        kernel: 'lanczos3',
-        fastShrinkOnLoad: false,
-      });
-    }
-    const grey = meta.space === 'b-w' || meta.space === 'grey16';
-    pipeline = pipeline.removeAlpha().toColourspace(grey ? 'b-w' : 'srgb');
-    const { data, info } = await pipeline
-      .raw({ depth: 'uchar' })
-      .toBuffer({ resolveWithObject: true });
-
-    const result = pdqFromPixels(data, info.width, info.height, info.channels);
-    if (!result) {
+    // No orientation is applied. The stored pixels come first, as they always
+    // have; real transparency adds the picture as a reader draws it.
+    const stored = await pdqOfPixels(sharp, buffer, inputOptions, meta, null);
+    if (!stored) {
       return none(REASON.TOO_SMALL);
     }
-    return { hash: toBase64(result.hash), quality: result.quality, reason: null };
+    const hashes = [toBase64(stored.hash)];
+    if (await hasRealTransparency(sharp, buffer, inputOptions, meta)) {
+      for (const background of DRAWN_ON) {
+        const drawn = await pdqOfPixels(sharp, buffer, inputOptions, meta, background);
+        if (!drawn) {
+          return none(REASON.TOO_SMALL);
+        }
+        hashes.push(toBase64(drawn.hash));
+      }
+    }
+    return { hashes: [...new Set(hashes)], quality: stored.quality, reason: null };
   } catch {
-    return none(REASON.NOT_AN_IMAGE);
+    return none(REASON.UNREADABLE);
   }
 }
 
@@ -145,6 +257,7 @@ module.exports = {
   digestVerdictKey,
   pdqHashOfImage,
   decoderLoadError,
+  CANNOT_JUDGE_REASONS,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_PIXELS,
   REFERENCE_SIDE,

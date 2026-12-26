@@ -7,6 +7,7 @@ const {
   MEDIA_KIND,
   classifyMediaKind,
   detectVideoAudioFamily,
+  namesPictureBrand,
 } = require('../../src/media-kind.js');
 
 const VIDEO_OR_AUDIO_FIXTURES = [
@@ -242,5 +243,12 @@ describe('classifyMediaKind', () => {
       bytes.movieBox('vide'),
     ]);
     expect(classifyMediaKind(hidden)).toBe(MEDIA_KIND.VIDEO_OR_AUDIO);
+  });
+});
+
+describe('namesPictureBrand on input that is not bytes', () => {
+  it('names no picture brand for a string or an array, even one that spells a picture ftyp', () => {
+    expect(namesPictureBrand('ftypavif')).toBe(false);
+    expect(namesPictureBrand([0, 0, 0, 16, 102, 116, 121, 112])).toBe(false);
   });
 });

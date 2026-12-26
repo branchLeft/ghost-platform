@@ -37,6 +37,15 @@ that takes only images. Nothing was hashed or checked. Its message and context
 are the placeholders `NOT_IMAGE_REFUSED_MESSAGE` and
 `NOT_IMAGE_REFUSED_CONTEXT`; the owner supplies the real wording.
 
+## Cannot-judge refusal
+
+`buildCannotJudgeRefusedError` is a typed `UnsupportedMediaTypeError` (415) for
+a picture file the check cannot judge whole (`pdq.md`, `media-kind.md`). No
+verdict was asked for and nothing was sealed, held or stored. It carries the
+same message and context as the not-an-image refusal above.
+`buildResizeDeclinedError` is the answer to Ghost's size middleware for the same
+file: a `NoContentError`, which sends the reader to the original.
+
 ## Upload-name table errors
 
 `buildNamesFullError` and `buildNameLapsedError` are typed `MaintenanceError`

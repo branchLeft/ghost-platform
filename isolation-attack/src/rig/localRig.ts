@@ -73,7 +73,7 @@ function ghostArgs(
   edgeOrigin: string,
   image: string
 ): string[] {
-  // The files store takes the planted script, HTML and SVG, which only the
+  // The files store takes the planted script, HTML and XHTML, which only the
   // professional tier stores (image-kind.md). This rig proves the edge refuses
   // a stored uploaded file, so the files store must store them.
   const storage = (feature: string, wraps: string): string[] => [
