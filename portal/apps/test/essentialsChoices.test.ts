@@ -38,4 +38,18 @@ describe('the Essentials choices', () => {
       expect(html).toContain(`name="mail" value="${value}"`);
     }
   });
+
+  it('the visible words beside the choices are placeholders, not the enum values', () => {
+    const html = renderEssentialsForm(currentConsentWording());
+    for (const label of [
+      'PERIOD_MONTHLY_LABEL',
+      'PERIOD_YEARLY_LABEL',
+      'MAIL_OURS_LABEL',
+      'MAIL_SWEEGO_LABEL',
+      'MAIL_MAILGUN_LABEL',
+    ]) {
+      expect(html).toContain(`> ${label}</label>`);
+    }
+    expect(html).not.toMatch(/> (monthly|yearly|ours|sweego|mailgun)<\/label>/);
+  });
 });
