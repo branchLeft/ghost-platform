@@ -114,10 +114,10 @@ lane return paths, `COLLECTOR_OUTCOMES_DSN_DIR` and
    (`outcomeId.ts`, under the reserved `.invalid` TLD),
    an envelope sender of the return path for the message's checked domain (the
    lane return path when those are set), and a DSN request for success, failure
-   and delay. A message whose checked domain has no row gets none of these: it is
-   submitted as it would be with the outcome path off, because a notice would go to
-   the sender's own address and fill a reader's inbox with reports. Nothing about an in-flight message is held in memory, so a restart
-   loses nothing;
+   and delay. A message whose checked domain has no row keeps the From address as
+   its envelope sender and gets no notice request and no signed Message-ID: a notice
+   would go to the sender's own address and fill a reader's inbox with reports.
+   Nothing about an in-flight message is held in memory, so a restart loses nothing;
 2. acks as before. At this point the spool holds the message as `sent`
    (accepted), and no `delivered` event exists;
 3. reads delivery status notifications from the directory (`dsnMailbox.ts`),
@@ -134,7 +134,7 @@ the header From check accepted, never a value read again from the message:
 | --- | --- |
 | a trial domain, for example `trials.example` | `outcomes@trials.example` |
 | the sites domain, for example `sites.example` (any site under it) | `outcomes@sites.example` |
-| any other domain | none: no notice is requested and no Message-ID is signed |
+| any other domain | the From address stays the envelope sender; no notice is requested and no Message-ID is signed |
 
 A notification is acted on only if the original Message-ID it quotes carries a MAC
 that verifies, with `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY`, for one of the recipients the
