@@ -1,5 +1,6 @@
 import * as accountPage from './accountPage.js';
 import * as accountRoute from './accountRoute.js';
+import * as demoLogoCopy from './demoLogoCopy.js';
 import * as demoRequestPage from './demoRequestPage.js';
 import * as demoRequestRoute from './demoRequestRoute.js';
 import * as endRoute from './endRoute.js';
@@ -28,6 +29,19 @@ export const ROUTE_COPY: Readonly<Record<FormPath, readonly object[]>> = {
   '/signup': [signupRoute],
   '/account': [accountPage, accountRoute],
 };
+
+/**
+ * The copy a GET of each route can show. `/` shows its form only: its result page is reached by
+ * a POST, which the gate closes on `ROUTE_COPY` alone, so a sent request never ends on a refused
+ * page. `/request` is refused while its result page is unfilled, on GET as well.
+ */
+export const GET_COPY: Readonly<Record<FormPath, readonly object[]>> = {
+  ...ROUTE_COPY,
+  '/': [demoRequestPage],
+};
+
+/** Copy a route shows only when logos are on. Counted only where a logo can be asked for. */
+export const LOGO_COPY: readonly object[] = [demoLogoCopy];
 
 /** Unfilled slot names across the copy of the given modules, sorted and unique. Names only. */
 export function unfilledInCopy(modules: readonly object[]): string[] {

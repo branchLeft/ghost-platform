@@ -46,6 +46,7 @@ describe('the front door configuration', () => {
       trustedProxies: expect.any(Object),
       audience: 'listed',
       accountsEveryone: false,
+      allowPlaceholderCopy: false,
       port: 8082,
     });
   });

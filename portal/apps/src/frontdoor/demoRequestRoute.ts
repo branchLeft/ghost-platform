@@ -55,7 +55,8 @@ export interface DemoRequestDeps {
   readonly logo: LogoCheckOptions;
 }
 
-const REQUEST_RECEIVED = "<h1>Thank you. We're on it.</h1><p>DEMO_REQUEST_RECEIVED_BODY</p>";
+/** The page after a request is sent. Exported so the gate can count its unfilled words. */
+export const REQUEST_RECEIVED = "<h1>Thank you. We're on it.</h1><p>DEMO_REQUEST_RECEIVED_BODY</p>";
 const REQUEST_EXISTS =
   '<h1>You already have a trial.</h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';
 const ERASURE_OWED =

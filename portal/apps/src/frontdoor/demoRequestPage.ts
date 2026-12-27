@@ -1,5 +1,6 @@
 import { OTHER, type CuratedChoice } from 'ghost-platform-portal-data/prospect';
 import { escapeHtml } from '../shell/html.js';
+import { DEMO_LOGO_COPY } from './demoLogoCopy.js';
 
 /**
  * The demo request form at the front door: structure, parsing and the
@@ -22,12 +23,6 @@ export const DEMO_CONSENT_WORDING =
 /** The sign-in limitation explainer the form shows and the record keeps, exactly. */
 export const DEMO_EXPLAINER_WORDING =
   'Only you can log in to your trial site. It sends email to your address and no other, so nobody else can sign up or log in. The site sits behind a passphrase, and anyone you give that to can still read it.';
-
-/** Page words the form renders that are placeholders for the owner's copy. The gate scans this object. */
-export const DEMO_COPY = {
-  logoRefused: 'LOGO_REFUSED',
-  logoChosen: 'LOGO_CHOSEN',
-} as const;
 
 /** A logo is one image of at most this many bytes, decoded. */
 export const MAX_LOGO_BYTES = 1024 * 1024;
@@ -335,7 +330,7 @@ function refusalOf(name: CarriedField, value = ''): string {
     case 'accentColour':
       return 'Write the colour as # and six letters or numbers, like #3255a4.';
     case 'logo':
-      return DEMO_COPY.logoRefused;
+      return DEMO_LOGO_COPY.logoRefused;
   }
 }
 
@@ -419,7 +414,7 @@ function summary(text: DemoRequestText, choices: DemoRequestChoices): string {
     newToGhost: YES_OR_NO,
     theme: choices.themes,
     font: choices.fonts,
-    logo: [{ slug: text.logo ?? '', label: DEMO_COPY.logoChosen }],
+    logo: [{ slug: text.logo ?? '', label: DEMO_LOGO_COPY.logoChosen }],
   };
   const rows = CARRIED.flatMap((name) => {
     const value = text[name];

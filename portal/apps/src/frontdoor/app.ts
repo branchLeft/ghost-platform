@@ -11,7 +11,14 @@ import { handleSignup, type SignupPorts } from './signupRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 import type { RequestLimits } from './requestLimit.js';
 import { unfilledSlots } from './placeholderGuard.js';
-import { FORM_PATHS, ROUTE_COPY, unfilledInCopy, type FormPath } from './copyRegistry.js';
+import {
+  FORM_PATHS,
+  GET_COPY,
+  LOGO_COPY,
+  ROUTE_COPY,
+  unfilledInCopy,
+  type FormPath,
+} from './copyRegistry.js';
 
 /**
  * The front door's HTTP surface: six paths, one origin check on every post,
@@ -110,11 +117,20 @@ export function createFrontDoor(options: FrontDoorOptions) {
     options.onError(JSON.stringify({ event: 'frontdoor.copy_withheld', slots }));
   };
 
-  // A form is closed when any copy module it can render from holds an unfilled slot. Decided
-  // once, at start, from the copy itself: no handler runs to find out.
-  const closedPaths = new Set<string>(
-    FORM_PATHS.filter((path) => unfilledInCopy(ROUTE_COPY[path]).length > 0)
-  );
+  // A form is closed on a method when the copy that method can show holds an unfilled slot. The
+  // logo words count only when logos are on. Decided once, at start, from the copy itself: no
+  // handler runs to find out. Map: path to its unfilled slot names.
+  const closedOn = (copy: Readonly<Record<FormPath, readonly object[]>>): Map<string, string[]> => {
+    const closed = new Map<string, string[]>();
+    for (const path of FORM_PATHS) {
+      const modules = options.choices.logos ? [...copy[path], ...LOGO_COPY] : copy[path];
+      const slots = unfilledInCopy(modules);
+      if (slots.length > 0) closed.set(path, slots);
+    }
+    return closed;
+  };
+  const closedForGet = closedOn(GET_COPY);
+  const closedForPost = closedOn(ROUTE_COPY);
 
   return async function frontDoor(
     request: IncomingMessage,
@@ -164,8 +180,11 @@ export function createFrontDoor(options: FrontDoorOptions) {
 
     // A closed form is refused before its body is read and before any handler acts. The session
     // was read above, so a signed-out caller on a closed form still gets 401.
-    if (closedPaths.has(path) && options.allowPlaceholderCopy !== true) {
-      withheld(unfilledInCopy(ROUTE_COPY[path as FormPath]));
+    const closedSlots = (method === 'GET' || method === 'HEAD' ? closedForGet : closedForPost).get(
+      path
+    );
+    if (closedSlots !== undefined && options.allowPlaceholderCopy !== true) {
+      withheld(closedSlots);
       return session === undefined && !isAccount
         ? send(response, 401, 'UNAUTHORIZED')
         : send(response, 404, 'NOT_FOUND');
