@@ -29,6 +29,7 @@ import {
   NOW,
   OWNER_ORG,
   PROJECT_ID,
+  PROSPECT_ORG,
 } from './idp.js';
 
 let fixture: Fixture;
@@ -319,6 +320,21 @@ describe('the owner console', () => {
     for (const client of [CLIENT_PORTAL, CLIENT_CONSOLE]) {
       const browser = new Browser(app.origin);
       const token = mint({ org: ORG_A, client, role: 'tenant-admin' });
+      expect((await browser.finish(issuer.issue(token))).status).toBe(403);
+      expect((await browser.request('/')).status).toBe(302);
+    }
+  });
+
+  it('refuses a customer by the login they signed up with, in either client', async () => {
+    for (const client of [CLIENT_PORTAL, CLIENT_CONSOLE]) {
+      const browser = new Browser(app.origin);
+      const token = mint({
+        org: PROSPECT_ORG,
+        client,
+        role: 'prospect',
+        email: 'customer@example.invalid',
+        emailVerified: true,
+      });
       expect((await browser.finish(issuer.issue(token))).status).toBe(403);
       expect((await browser.request('/')).status).toBe(302);
     }
