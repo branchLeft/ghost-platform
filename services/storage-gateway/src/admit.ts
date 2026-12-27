@@ -59,8 +59,8 @@ export interface AdmitDependencies {
    */
   readonly limits?: TenantLimits;
   /**
-   * True only with the picture check on. Off, admission judges no kind of
-   * file and no content encoding, exactly as before the picture check existed.
+   * True only with the picture check on. Off, admission refuses SVG and icon
+   * names and types but judges no content encoding.
    */
   readonly kindGate?: boolean;
 }
@@ -160,10 +160,11 @@ export async function admit(
     return refuse(denied.code, { keyId, folder, operation: routed.route.operation });
   }
 
-  // With the picture check on, an SVG or icon upload is refused by its name or
-  // declared type, and a content-encoded upload by its header, before any body is read.
-  if (deps.kindGate === true && routed.route.operation === 'PutObject') {
-    if (declaresContentEncoding(request.headers)) {
+  // An SVG or icon upload is refused on every plan by its name or declared type,
+  // before any body is read. With the picture check on, a content-encoded upload
+  // is refused by its header too.
+  if (routed.route.operation === 'PutObject') {
+    if (deps.kindGate === true && declaresContentEncoding(request.headers)) {
       return refuse('file-kind-refused', {
         keyId,
         folder,

@@ -57,16 +57,23 @@ describe('admit refuses an svg or icon upload at admission, before any body is r
   });
 });
 
-describe('admit with the picture check off is what main does: no kind refusal at all', () => {
-  it('admits an svg by name', async () => {
+describe('admit with the picture check off still refuses an svg or icon by name and type', () => {
+  it('refuses an svg by name', async () => {
     const { result, logged } = await run(put('logo.svg'), false);
-    expect(result.ok).toBe(true);
-    expect(logged).toHaveLength(0);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.refusal.code).toBe('file-kind-refused');
+    expect(logged[0]?.reason).toBe('name');
   });
 
-  it('admits an icon favicon by name and by type', async () => {
-    expect((await run(put('favicon.ico'), false)).result.ok).toBe(true);
-    expect((await run(put('x.bin', { 'content-type': ['image/x-icon'] }), false)).result.ok).toBe(
+  it('refuses an icon favicon by name and by type', async () => {
+    expect((await run(put('favicon.ico'), false)).result.ok).toBe(false);
+    const byType = await run(put('x.bin', { 'content-type': ['image/x-icon'] }), false);
+    expect(byType.result.ok).toBe(false);
+    expect(byType.logged[0]?.reason).toBe('type');
+  });
+
+  it('admits a PNG name with a PNG type', async () => {
+    expect((await run(put('photo.png', { 'content-type': ['image/png'] }), false)).result.ok).toBe(
       true
     );
   });

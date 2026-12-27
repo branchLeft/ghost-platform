@@ -347,9 +347,11 @@ export function createGatewayHandler(
         const received = await receiveBody(guardedBody(req), {
           ceilingBytes: capBytes,
           spoolDir: deps.spoolDir,
-          ...(deps.pictureCheck === true
-            ? { kind: { name: route.key, contentType: contentTypeOf(request.headers) } }
-            : {}),
+          kind: {
+            name: route.key,
+            contentType: contentTypeOf(request.headers),
+            svgOnly: deps.pictureCheck !== true,
+          },
           ...(deps.spoolThresholdBytes === undefined
             ? {}
             : { thresholdBytes: deps.spoolThresholdBytes }),
