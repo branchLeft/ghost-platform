@@ -6,6 +6,8 @@ import { createDrainClient } from '../../src/drainClient.js';
 import { createDroppedOutcomes, type DroppedOutcomes } from '../../src/droppedOutcomes.js';
 import { createLogger } from '../../src/log.js';
 
+type RequestInit = NonNullable<Parameters<typeof fetch>[1]>;
+
 // A stop must not wait on a dropped-mail report: the report stays on disk and
 // is sent after the next start. Red first, then green.
 
