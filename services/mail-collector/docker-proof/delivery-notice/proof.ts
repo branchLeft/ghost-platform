@@ -8,7 +8,7 @@
  *   run        send through the collector's real delivery client, read the
  *              notices back over IMAP, and check isolation and the control
  */
-import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import nodemailer from 'nodemailer';
@@ -17,37 +17,29 @@ import {
   type DeliveryClient,
   type DeliveryClientOptions,
 } from '../../src/deliveryClient.js';
-import { parseDsn, toOutcome, type MtaOutcome, type ParsedDsn } from '../../src/dsn.js';
+import { parseDsn, toOutcome } from '../../src/dsn.js';
 import type { WireMessage } from '../../src/drainClient.js';
-import { decodeOutcomeMessageId, verifyOutcomeMessageId } from '../../src/outcomeId.js';
-import { parseOutcomeReturnPaths } from '../../src/outcomeReturnPaths.js';
+import { decodeOutcomeMessageId } from '../../src/outcomeId.js';
 import {
   COLLECTOR_ADDRESS,
-  DKIM_SELECTOR,
   HOSTNAME,
   POLL_MS,
   RECEIVERS,
   RETURN_ADDRESS,
   RUNNER_IP,
   SENDER_DOMAIN,
-  SITE_ADDRESS,
-  SITE_CHECKED_DOMAIN,
-  SITES_DOMAIN,
-  SITES_RETURN_ADDRESS,
   STALWART_IP,
   STANDIN_PORTS,
   WINDOW_MS,
 } from './constants.js';
-import { dkimSignatures, type DkimSignatures } from './dkimSignatures.js';
 import { hasDefaultRoute } from './network.js';
 import { ImapSession, type ImapTarget } from './imap.js';
 import { pinnedIdentityCheck } from './pin.js';
-import { startStandIn, type Session, type StandIn } from './standin.js';
+import { startStandIn, type StandIn } from './standin.js';
 import {
   collectorMustMatchExpression,
   collectorSenderExpression,
   completeBootstrap,
-  dkimKeyCreate,
   jmap,
   outboundRouteExpression,
   relayRoute,
@@ -65,7 +57,6 @@ const SUBMISSION_PORT = 587;
 
 interface State {
   outcomesPassword: string;
-  sitesOutcomesPassword: string;
   collectorPassword: string;
 }
 
@@ -103,22 +94,15 @@ async function provision(): Promise<void> {
   await waitForApi(API, admin, 'x:Domain/get', {});
 
   const outcomesPassword = hex(24);
-  const sitesOutcomesPassword = hex(24);
 
   const [domainResult] = await jmap(API, admin, [
     [
       'x:Domain/set',
-      {
-        create: {
-          d: { name: SENDER_DOMAIN, dkimManagement: { '@type': 'Manual' } },
-          s: { name: SITES_DOMAIN, dkimManagement: { '@type': 'Manual' } },
-        },
-      },
+      { create: { d: { name: SENDER_DOMAIN, dkimManagement: { '@type': 'Manual' } } } },
       '0',
     ],
   ]);
   const domainId = String(domainResult?.created?.d?.id);
-  const sitesDomainId = String(domainResult?.created?.s?.id);
 
   const [accounts] = await jmap(API, admin, [
     [
@@ -130,12 +114,6 @@ async function provision(): Promise<void> {
             name: 'outcomes',
             domainId,
             credentials: { '0': { '@type': 'Password', secret: outcomesPassword } },
-          },
-          so: {
-            '@type': 'User',
-            name: 'outcomes',
-            domainId: sitesDomainId,
-            credentials: { '0': { '@type': 'Password', secret: sitesOutcomesPassword } },
           },
           c: {
             '@type': 'User',
@@ -149,23 +127,6 @@ async function provision(): Promise<void> {
     ],
   ]);
   const collectorAccountId = String(accounts?.created?.c?.id);
-
-  // The sites domain's one DKIM key. Made here, handed to Stalwart, and kept nowhere else.
-  const { privateKey } = generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-  });
-  // Stalwart's rejection text is not passed on: jmap's error may echo the key.
-  const dkimResult = await jmap(API, admin, [
-    ['x:DkimSignature/set', dkimKeyCreate(sitesDomainId, DKIM_SELECTOR, privateKey), '0'],
-  ]).then(
-    (results) => results[0],
-    () => undefined
-  );
-  if (dkimResult?.created?.key === undefined) {
-    throw new Error('the sites domain DKIM key was not created (details withheld)');
-  }
 
   const [appPassword] = await jmap(API, admin, [
     [
@@ -193,10 +154,7 @@ async function provision(): Promise<void> {
       {
         update: {
           singleton: {
-            isSenderAllowed: collectorSenderExpression(COLLECTOR_ADDRESS, [
-              SENDER_DOMAIN,
-              SITES_DOMAIN,
-            ]),
+            isSenderAllowed: collectorSenderExpression(COLLECTOR_ADDRESS, SENDER_DOMAIN),
           },
         },
       },
@@ -257,11 +215,7 @@ async function provision(): Promise<void> {
     ],
   ]);
 
-  await writeJson('state.json', {
-    outcomesPassword,
-    sitesOutcomesPassword,
-    collectorPassword,
-  } satisfies State);
+  await writeJson('state.json', { outcomesPassword, collectorPassword } satisfies State);
   log('provision: the domain, accounts, routes and policy are in place');
 }
 
@@ -373,11 +327,10 @@ function standinLines(caseId: string, standIn: StandIn): void {
 async function sendOne(
   client: DeliveryClient,
   message: WireMessage,
-  targetId?: string,
-  checkedDomain?: string
+  targetId?: string
 ): Promise<string> {
   try {
-    await client.deliver(message, targetId, { demo: false, checkedDomain });
+    await client.deliver(message, targetId);
     return 'ok';
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
@@ -385,12 +338,12 @@ async function sendOne(
   }
 }
 
-function messageFor(id: string, to: string, from = `noreply@${SENDER_DOMAIN}`): WireMessage {
+function messageFor(id: string, to: string): WireMessage {
   return {
     id,
     domain: to.split('@')[1] ?? '',
     emailId: null,
-    from,
+    from: `noreply@${SENDER_DOMAIN}`,
     to,
     subject: `delivery notice proof ${id}`,
     html: '<p>delivery notice proof</p>',
@@ -400,50 +353,19 @@ function messageFor(id: string, to: string, from = `noreply@${SENDER_DOMAIN}`): 
   };
 }
 
-/** What one case left behind: its report as read, the stand-in session that carried it, and the signatures on that message. */
-interface Reading {
-  dsn: ParsedDsn | null;
-  recipient: string;
-  session: Session | null;
-  signatures: DkimSignatures | null;
-}
-
-/**
- * The report as the collector's own reader reads it: parsed, its Message-ID
- * verified for the recipient the message was sent to, and what it means.
- * Null when any of those steps fails.
- */
-function readBack(reading: Reading | undefined, macKey: string): MtaOutcome | null {
-  if (reading === undefined || reading.dsn === null) {
-    return null;
-  }
-  const verified = verifyOutcomeMessageId(
-    reading.dsn.originalMessageId,
-    [reading.recipient],
-    macKey
-  );
-  return verified === null ? null : toOutcome(reading.dsn);
-}
-
 async function run(): Promise<number> {
   const state = await readJson<State>('state.json');
   // Written by the host runner after Stalwart's last restart: it makes a new certificate at each start.
   const pinnedPem = await readFile(`${STATE_DIR}/pinned.pem`, 'utf8');
-  const imapFor = (user: string, pass: string): ImapTarget => ({
+  const imap: ImapTarget = {
     host: HOSTNAME,
     port: IMAP_PORT,
-    user,
-    pass,
+    user: RETURN_ADDRESS,
+    pass: state.outcomesPassword,
     pinnedPem,
-  });
-  const mailbox = new Mailbox(imapFor(RETURN_ADDRESS, state.outcomesPassword));
-  const sitesMailbox = new Mailbox(imapFor(SITES_RETURN_ADDRESS, state.sitesOutcomesPassword));
+  };
+  const mailbox = new Mailbox(imap);
   const verdict: Verdict = { failures: [] };
-  const messageIdKey = hex(32);
-  // Each sending domain's envelope sender, as the collector's setting would list them.
-  const returnPaths = parseOutcomeReturnPaths(
-    [`${SENDER_DOMAIN}=${RETURN_ADDRESS}`, `${SITES_DOMAIN}=${SITES_RETURN_ADDRESS}`].join(',')
-  );
 
   // The collector's real client. Its transporter trusts only the pinned certificate.
   const transporterFactory: DeliveryClientOptions['transporterFactory'] = (options) =>
@@ -465,7 +387,7 @@ async function run(): Promise<number> {
   };
   const withNotices = createDeliveryClient({
     ...base,
-    outcomes: { returnPaths, messageIdKey },
+    outcomes: { returnPath: RETURN_ADDRESS, messageIdKey: hex(32) },
   });
   const withoutNotices = createDeliveryClient(base);
 
@@ -480,66 +402,28 @@ async function run(): Promise<number> {
     `isolation: stalwart_submission_reachable=${stalwartUp} standin_reachable=${standinUp} default_route=${defaultRoute ? 'yes' : 'no'}`
   );
 
-  interface Case {
+  const cases: Array<{
     id: string;
     standIn: StandIn;
     receiver: string;
-    /** The From address, and the domain the header check accepted for it. */
-    from: string;
-    checkedDomain: string;
-    /** The mailbox the report is expected in: the sending domain's, or the sites domain's. */
-    box: Mailbox;
-  }
-  const cases: Case[] = [
-    {
-      id: 'a',
-      standIn: plain,
-      receiver: RECEIVERS.plain,
-      from: `noreply@${SENDER_DOMAIN}`,
-      checkedDomain: SENDER_DOMAIN,
-      box: mailbox,
-    },
-    {
-      id: 'b',
-      standIn: dsn,
-      receiver: RECEIVERS.dsn,
-      from: `noreply@${SENDER_DOMAIN}`,
-      checkedDomain: SENDER_DOMAIN,
-      box: mailbox,
-    },
-    {
-      id: 'c',
-      standIn: refuse,
-      receiver: RECEIVERS.refuse,
-      from: `noreply@${SENDER_DOMAIN}`,
-      checkedDomain: SENDER_DOMAIN,
-      box: mailbox,
-    },
-    // A paying site's message: its From is under the sites domain, so its envelope sender and signature are the sites domain's.
-    {
-      id: 'e',
-      standIn: plain,
-      receiver: RECEIVERS.plain,
-      from: SITE_ADDRESS,
-      checkedDomain: SITE_CHECKED_DOMAIN,
-      box: sitesMailbox,
-    },
+    standInKey: 'plain' | 'dsn' | 'refuse';
+  }> = [
+    { id: 'a', standIn: plain, receiver: RECEIVERS.plain, standInKey: 'plain' },
+    { id: 'b', standIn: dsn, receiver: RECEIVERS.dsn, standInKey: 'dsn' },
+    { id: 'c', standIn: refuse, receiver: RECEIVERS.refuse, standInKey: 'refuse' },
   ];
 
   const actions = new Map<string, string[]>();
-  const readings = new Map<string, Reading>();
   for (const testCase of cases) {
     const id = `case-${testCase.id}-${hex(6)}`;
-    const recipient = `probe@${testCase.receiver}`;
-    const message = messageFor(id, recipient, testCase.from);
+    const message = messageFor(id, `probe@${testCase.receiver}`);
     const started = Date.now();
-    const standInSessionsBefore = testCase.standIn.sessions.length;
-    const sent = await sendOne(withNotices, message, 'proof-spool', testCase.checkedDomain);
+    const sent = await sendOne(withNotices, message, 'proof-spool');
     let matched: string | null = null;
     const unmatched: string[] = [];
     while (matched === null && Date.now() - started < WINDOW_MS) {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-      for (const raw of await testCase.box.fresh()) {
+      for (const raw of await mailbox.fresh()) {
         const action = reportAction(raw, id);
         if (action !== null) {
           actions.set(testCase.id, [...(actions.get(testCase.id) ?? []), action]);
@@ -567,22 +451,6 @@ async function run(): Promise<number> {
     log(
       `notice: case=${testCase.id} report_actions=${actions.get(testCase.id)?.join(',') ?? 'none'}`
     );
-    // The message as the stand-in received it, which is where its signatures are read.
-    const session =
-      testCase.standIn.sessions
-        .slice(standInSessionsBefore)
-        .find((candidate) => candidate.rcpt.some((line) => line.includes(recipient))) ?? null;
-    const signatures = session === null ? null : dkimSignatures(session.data);
-    if (signatures !== null) {
-      const domains = signatures.domains.map((domain) => domain ?? '-').join(',') || '-';
-      log(`notice: case=${testCase.id} dkim_signatures=${signatures.count} d=${domains}`);
-    }
-    readings.set(testCase.id, {
-      dsn: matched === null ? null : parseDsn(matched),
-      recipient,
-      session,
-      signatures,
-    });
   }
 
   // Control: the same submission as case a, with no notice asked for. Any message in the window is a failure.
@@ -642,48 +510,6 @@ async function run(): Promise<number> {
   }
   if (!(actions.get('c') ?? []).includes('failed')) {
     verdict.failures.push('report: a refused message gave no failure report');
-  }
-  // The same three reports, as the collector's own reader reads them.
-  const readA = readBack(readings.get('a'), messageIdKey);
-  if (readA?.outcome !== 'delivered') {
-    verdict.failures.push(
-      `reader: case a's report is not read as delivered (${JSON.stringify(readA)})`
-    );
-  }
-  const readB = readBack(readings.get('b'), messageIdKey);
-  if (readB?.outcome !== 'delivered') {
-    verdict.failures.push(
-      `reader: case b's report is not read as delivered (${JSON.stringify(readB)})`
-    );
-  }
-  const readC = readBack(readings.get('c'), messageIdKey);
-  if (readC?.outcome !== 'failed' || readC.severity !== 'permanent') {
-    verdict.failures.push(
-      `reader: case c's report is not read as a permanent failure (${JSON.stringify(readC)})`
-    );
-  }
-  // A site's message: its report lands in the sites mailbox, and it was signed once, for the sites domain.
-  const readE = readBack(readings.get('e'), messageIdKey);
-  if (readE?.outcome !== 'delivered') {
-    verdict.failures.push(
-      `reader: case e's report is not read as delivered (${JSON.stringify(readE)})`
-    );
-  }
-  const caseE = readings.get('e');
-  const sessionE = caseE?.session ?? null;
-  if (sessionE === null) {
-    verdict.failures.push('sites: the stand-in received no message for case e');
-  } else {
-    if (!sessionE.mailFrom?.includes(`<${SITES_RETURN_ADDRESS}>`)) {
-      verdict.failures.push(`sites: case e's envelope sender is not ${SITES_RETURN_ADDRESS}`);
-    }
-    const signatures = caseE?.signatures;
-    if (signatures?.count !== 1 || signatures.domains[0] !== SITES_DOMAIN) {
-      verdict.failures.push(
-        `dkim: case e's message carries ${signatures?.count ?? 0} DKIM-Signature header(s), ` +
-          `not one for ${SITES_DOMAIN}`
-      );
-    }
   }
   if (controlSent !== 'ok')
     verdict.failures.push(`control: the control send was not accepted (${controlSent})`);

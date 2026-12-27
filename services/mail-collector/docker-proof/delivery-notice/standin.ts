@@ -15,8 +15,6 @@ export type Behaviour = 'plain' | 'dsn' | 'refuse';
 export interface Session {
   mailFrom: string | null;
   rcpt: string[];
-  /** The message as it was received, headers first. Read by the proof; never printed whole. */
-  data: string;
   dataBytes: number;
 }
 
@@ -42,7 +40,7 @@ export function startStandIn(behaviour: Behaviour, port: number): Promise<StandI
 }
 
 function serve(socket: Socket, behaviour: Behaviour, sessions: Session[]): void {
-  const session: Session = { mailFrom: null, rcpt: [], data: '', dataBytes: 0 };
+  const session: Session = { mailFrom: null, rcpt: [], dataBytes: 0 };
   sessions.push(session);
   let pending = '';
   let inData = false;
@@ -115,9 +113,7 @@ function serve(socket: Socket, behaviour: Behaviour, sessions: Session[]): void 
         if (at === -1) {
           return;
         }
-        // Drops the artificial CRLF that the probe added in front.
-        session.data = probe.slice(2, at);
-        session.dataBytes = Buffer.byteLength(session.data);
+        session.dataBytes = Buffer.byteLength(probe.slice(0, at));
         pending = probe.slice(at + 5);
         inData = false;
         accepted = 0;

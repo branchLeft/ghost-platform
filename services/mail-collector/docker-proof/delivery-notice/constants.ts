@@ -22,17 +22,6 @@ export const SENDER_DOMAIN = 'send.proof.test';
 export const RETURN_ADDRESS = `outcomes@${SENDER_DOMAIN}`;
 export const COLLECTOR_ADDRESS = `collector@${SENDER_DOMAIN}`;
 
-/** A sites domain, the shared one a paying site's mail is sent from. Its own envelope sender and key. */
-export const SITES_DOMAIN = 'sites.proof.test';
-/** The envelope sender of a site's submissions, and the mailbox its notices land in. */
-export const SITES_RETURN_ADDRESS = `outcomes@${SITES_DOMAIN}`;
-/** A site's own host, below the sites domain. It is never created as a domain: only its parent is. */
-export const SITE_CHECKED_DOMAIN = `herald.${SITES_DOMAIN}`;
-/** The From address of a site's message. */
-export const SITE_ADDRESS = `noreply@${SITE_CHECKED_DOMAIN}`;
-/** The DKIM selector of the sites domain's one key. */
-export const DKIM_SELECTOR = 'proof';
-
 /** One stand-in receiver per behaviour, each on its own recipient domain and port. */
 export const RECEIVERS = {
   plain: 'plain.receiver.test',

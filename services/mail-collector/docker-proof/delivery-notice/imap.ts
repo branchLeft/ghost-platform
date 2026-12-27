@@ -62,9 +62,9 @@ export class ImapSession {
     await this.command(`LOGIN "${user}" "${pass}"`, 'LOGIN');
   }
 
+  /** Opens INBOX read-only: the proof only lists and peeks, and never changes the mailbox. */
   async selectInbox(): Promise<void> {
-    // standards-allow-next-line DB-1 an IMAP command, not SQL
-    await this.command('SELECT INBOX', 'SELECT');
+    await this.command('EXAMINE INBOX', 'EXAMINE');
   }
 
   async uids(): Promise<number[]> {
