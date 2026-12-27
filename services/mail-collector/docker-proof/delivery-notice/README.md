@@ -15,7 +15,10 @@ sends a message through a mail server and asks for a delivery status notice
   management API on port 8080, a sending domain, the collector's account and
   app password, and the same submission policy.
 - Three stand-in receivers, written on `node:net`, play the next hop.
-- A minimal IMAP reader over TLS on port 993 reads the return-path mailbox.
+- A minimal IMAP reader over TLS on port 993 reads the return-path mailboxes.
+- The collector's real `parseOutcomeReturnPaths` and `verifyOutcomeMessageId`
+  (from `src/outcomeReturnPaths.ts` and `src/outcomeId.ts`) pick each
+  message's envelope sender and check each report's Message-ID.
 
 ## Cases
 
@@ -28,9 +31,21 @@ Each case prints one `notice:` line before any assertion is made.
 - `c`: the receiver refuses every recipient with `550 5.1.1`.
 - `d`: the control. The same submission as `a`, with no notice requested. The
   run waits the full window and counts any message that arrives.
+- `e`: a site's address. The message is from `noreply@herald.sites.proof.test`,
+  a host below the sites domain `sites.proof.test`, which is a domain of its
+  own on the server with its own DKIM key and its own `outcomes` mailbox. The
+  message goes to the same stand-in as `a`. Its report must come back to the
+  sites mailbox, not the sending domain's.
 
 Each notice line gives the action, status, Reporting-MTA, From, the time from
 send to notice, and what `toOutcome` returned.
+
+Case `e` proves that a site's message leaves the mail server with one
+signature, made by the shared sites domain, and that its envelope sender is
+`outcomes@sites.proof.test`. The signature is counted on the message as the
+stand-in received it, not on the report. A pure function,
+`dkimSignatures.ts`, does the count; a unit test checks that it answers two
+when the header is repeated and none when it is removed.
 
 ## What it asserts
 
@@ -40,9 +55,16 @@ The isolation, the control and the three reports:
 - The runner's route table (`/proc/net/route`) has no default route.
 - The control send is accepted, and no message arrives in the control window.
 - Case `a` gives a report whose action is `delivered` or `relayed`. The action
-  is read from the report's own text, not by the collector's reader.
+  is also read from the report's own text, as a cross-check.
 - In case `b` the NOTIFY parameter the stand-in was sent includes `SUCCESS`.
 - Case `c` gives a report whose action is `failed`.
+- The collector's own reader, `parseDsn`, reads the reports of `a`, `b`, `c`
+  and `e`. Each report's Message-ID verifies for the recipient the message
+  was sent to. `toOutcome` reads `a`, `b` and `e` as `delivered`, and `c` as a
+  permanent failure.
+- Case `e`: the envelope sender is `outcomes@sites.proof.test`; the message the
+  stand-in received has exactly one `DKIM-Signature` header, whose `d=` is
+  `sites.proof.test`; and its report is read as delivered.
 
 The "no default route" answer is checked against a positive control. Before the
 internal network exists, the same pinned image runs on Docker's default bridge
@@ -67,8 +89,8 @@ server sends those unasked, and success reports never do. So the proof sets
   Stalwart does when the next hop accepts and says nothing. It does not show
   what a real receiver sends.
 - Production mail is not involved. The made-up domains are `send.proof.test`,
-  `plain.receiver.test`, `dsn.receiver.test`, `refuse.receiver.test` and
-  `mx1.proof.test`.
+  `sites.proof.test`, `herald.sites.proof.test`, `plain.receiver.test`,
+  `dsn.receiver.test`, `refuse.receiver.test` and `mx1.proof.test`.
 - Only the Stalwart version pinned in `run.ts` is covered.
 
 ## How the proof reaches the stand-ins
@@ -119,6 +141,7 @@ credential removed.
 - `proof.ts`: runner side. `bootstrap`, `provision` and `run` phases.
 - `stalwart.ts`: management API calls and the policy shapes.
 - `standin.ts`: stand-in receivers.
+- `dkimSignatures.ts`: counts the `DKIM-Signature` headers of a message.
 - `imap.ts`: minimal IMAP reader.
 - `pin.ts`: certificate pinning.
 - `network.ts`: the default-route check, shared by the proof and the control.

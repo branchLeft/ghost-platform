@@ -77,12 +77,31 @@ export async function completeBootstrap(url: string, bootstrapPassword: string):
 export const DEFAULT_IS_SENDER_ALLOWED =
   "!is_empty(authenticated_as) || !key_exists('spam-block', sender_domain)";
 
-export function collectorSenderExpression(address: string, domain: string): Args {
+/** The collector's account may send only as one of `domains`: its envelope sender's domain must be one of them. */
+export function collectorSenderExpression(address: string, domains: readonly string[]): Args {
+  const then = domains.map((domain) => `sender_domain == '${domain}'`).join(' || ');
   return {
     match: {
-      '0': { if: `authenticated_as == '${address}'`, then: `sender_domain == '${domain}'` },
+      '0': { if: `authenticated_as == '${address}'`, then },
     },
     else: DEFAULT_IS_SENDER_ALLOWED,
+  };
+}
+
+/**
+ * One signing key for a domain set to manual DKIM management. The key is a
+ * PKCS#8 PEM, given to Stalwart and never written anywhere else.
+ */
+export function dkimKeyCreate(domainId: string, selector: string, pkcs8Pem: string): Args {
+  return {
+    create: {
+      key: {
+        '@type': 'Dkim1RsaSha256',
+        domainId,
+        selector,
+        privateKey: { '@type': 'Text', secret: pkcs8Pem },
+      },
+    },
   };
 }
 
