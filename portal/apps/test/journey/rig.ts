@@ -442,6 +442,8 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         PORTAL_PROVISIONING_TENANT_KEY_FILE: tenantKeyFile,
         // The rig is a ring under inspection: every placeholder the screens hold may be read.
         ...(options.allowPlaceholderCopy === false ? {} : { PORTAL_ALLOW_PLACEHOLDER_COPY: '1' }),
+        // The walks cover moderation pages; the switch is off by default in the config.
+        PORTAL_MODERATION_ON: '1',
         PORTAL_SUPPORT_SMTP_HOST: LOOPBACK,
         PORTAL_SUPPORT_SMTP_PORT: String(mail.port),
         PORTAL_SUPPORT_SMTP_SECURITY: 'STARTTLS',
