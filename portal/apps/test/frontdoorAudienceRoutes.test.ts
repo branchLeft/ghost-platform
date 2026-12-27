@@ -32,6 +32,9 @@ async function serve(options: {
   const frontDoor = createFrontDoor({
     publicOrigin: PUBLIC_ORIGIN,
     session: options.session,
+    // This file asserts routing by audience, not copy: the copy gate is open here, so `/request`
+    // (closed while its result page is unfilled) is reached the way every other route is.
+    allowPlaceholderCopy: true,
     demo: {
       submit: () => Promise.resolve({ demoId: 'unused' }),
       // The listed account has a request on file, so /provision answers with it, not with "none".

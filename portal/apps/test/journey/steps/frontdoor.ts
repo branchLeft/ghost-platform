@@ -99,7 +99,7 @@ export const frontDoorSubmitted: JourneyStep = {
     await press(page, words['form-send.3']);
     await page.waitForURL(`${frontdoorOrigin}/request`);
   },
-  expect: [words['sent-thanks.1'], 'DEMO_REQUEST_RECEIVED_BODY'],
+  expect: [words['sent-thanks.1'], pages['trial-received.1']],
   verify: async (context) => {
     const rows = await recordsFor(context, FRONTDOOR_PUBLICATION);
     if (rows.length !== 1) return [`expected one demo request record, found ${rows.length}`];

@@ -205,6 +205,19 @@ describe('the front door pages say what the owner approved', () => {
     expect(seen(body)).toBe(said('trial-owed.1', 'trial-owed.2'));
   });
 
+  it('the page after a trial is sent', async () => {
+    const { status, body } = await handleDemoRequest(
+      { method: 'POST', ...WHO, fields: TRIAL_FIELDS },
+      {
+        ports: { submit: () => Promise.resolve({ demoId: 'demo-words' }) },
+        choices: TRIAL_CHOICES,
+        logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+      }
+    );
+    expect(status).toBe(200);
+    expect(seen(body)).toBe(`Thank you. We're on it. ${said('trial-received.1')}`);
+  });
+
   it('the page for a full register, with each place to follow behind its logo', async () => {
     const page = await signUp('POST', new SignupCapacityError());
     expect(seen(page)).toBe(said('paid-busy.1', 'paid-busy.2').replace(' <links>', ''));

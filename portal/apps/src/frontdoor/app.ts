@@ -10,6 +10,8 @@ import { refusalPage } from './refusalPage.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 import type { RequestLimits } from './requestLimit.js';
+import { unfilledSlots } from './placeholderGuard.js';
+import { FORM_PATHS, LOGO_COPY, LOGO_ROUTES, ROUTE_COPY, unfilledInCopy } from './copyRegistry.js';
 
 /**
  * The front door's HTTP surface: six paths, one origin check on every post,
@@ -40,6 +42,11 @@ export interface FrontDoorOptions {
   readonly wait?: AccountDeps['wait'] | undefined;
   readonly choices: DemoRequestChoices;
   readonly logo: LogoCheckOptions;
+  /**
+   * Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`, for a ring under inspection. Otherwise a page
+   * with an unfilled placeholder is never sent: it is refused, and the slot names are logged once.
+   */
+  readonly allowPlaceholderCopy?: boolean;
   /** Receives one line per swallowed error: the step and the error's name only. */
   readonly onError?: (line: string) => void;
 }
@@ -95,6 +102,26 @@ export function createFrontDoor(options: FrontDoorOptions) {
     }
   };
 
+  // The slot names are logged once per process, and only the names.
+  let loggedWithheld = false;
+  const withheld = (slots: readonly string[]): void => {
+    if (loggedWithheld || options.onError === undefined) return;
+    loggedWithheld = true;
+    options.onError(JSON.stringify({ event: 'frontdoor.copy_withheld', slots }));
+  };
+
+  // A form is closed when the copy it can show holds an unfilled slot, on GET and POST alike: a
+  // route whose result page is unfilled is refused before its form is served. The logo words count
+  // only on the request form, and only when logos are on. Decided once, at start, from the copy
+  // itself. Map: path to its unfilled slot names.
+  const closed = new Map<string, string[]>();
+  for (const path of FORM_PATHS) {
+    const logoWords = options.choices.logos && LOGO_ROUTES.includes(path);
+    const modules = logoWords ? [...ROUTE_COPY[path], ...LOGO_COPY] : ROUTE_COPY[path];
+    const slots = unfilledInCopy(modules);
+    if (slots.length > 0) closed.set(path, slots);
+  }
+
   return async function frontDoor(
     request: IncomingMessage,
     response: ServerResponse
@@ -139,6 +166,16 @@ export function createFrontDoor(options: FrontDoorOptions) {
     } catch (error) {
       report('session', error);
       return refuse(response, 503, 'UNAVAILABLE');
+    }
+
+    // A closed form is refused before its body is read and before any handler acts. The session
+    // was read above, so a signed-out caller on a closed form still gets 401.
+    const closedSlots = closed.get(path);
+    if (closedSlots !== undefined && options.allowPlaceholderCopy !== true) {
+      withheld(closedSlots);
+      return session === undefined && !isAccount
+        ? send(response, 401, 'UNAUTHORIZED')
+        : send(response, 404, 'NOT_FOUND');
     }
 
     try {
@@ -195,9 +232,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
         response.setHeader('retry-after', String(result.retryAfterSeconds));
         return refuse(response, result.status, 'TOO_MANY_TODAY');
       }
-      return send(
-        response,
-        result.status,
+      const page =
         result.body === ''
           ? ''
           : renderPage({
@@ -205,8 +240,16 @@ export function createFrontDoor(options: FrontDoorOptions) {
               nav: [],
               signOutLabel: 'Log out',
               body: result.body,
-            })
-      );
+            });
+      const slots = unfilledSlots(page);
+      if (slots.length > 0 && options.allowPlaceholderCopy !== true) {
+        withheld(slots);
+        // A signed-out caller keeps its 401; every other refusal is a 404, never a 5xx.
+        return result.status === 401
+          ? send(response, 401, 'UNAUTHORIZED')
+          : send(response, 404, 'NOT_FOUND');
+      }
+      return send(response, result.status, page);
     } catch (error) {
       report('route', error);
       return refuse(response, 500, 'FAILED');
