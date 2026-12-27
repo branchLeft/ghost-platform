@@ -13,7 +13,7 @@ import { renderHealth } from '../shell/healthHtml.js';
 import { CONFIRM_PATH, renderErasure, renderErasureConfirm } from '../shell/erasureHtml.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
-import { createShell } from '../shell/app.js';
+import { createShell, type Signed } from '../shell/app.js';
 import { createAdmission } from './admission.js';
 import { explainerLinks, guideBody, payingOnlyBody, renderFaqPage } from './explainerPages.js';
 import { createDemoRoutes } from './demoScreen.js';
@@ -69,6 +69,12 @@ export interface TenantPortalOptions {
    * item screen is not served and the queue lists the held items without links.
    */
   readonly moderationContent?: ContentSource;
+  /**
+   * Whether the moderation settings, queue, held item and save are served. Absent, they
+   * are served as today; the portal's config sets it from `PORTAL_MODERATION_ON`, off by
+   * default, where /moderation is the coming-soon page and the others are not found.
+   */
+  readonly moderationOn?: boolean;
 }
 
 /**
@@ -125,13 +131,14 @@ export function createTenantPortal(options: TenantPortalOptions) {
     recorder
   );
   const content = options.moderationContent;
+  const moderationOn = options.moderationOn !== false;
   const moderationItemPages: Readonly<
     Record<
       string,
       (scope: TenantScope, identity: unknown, query: URLSearchParams) => Promise<string>
     >
   > =
-    content === undefined
+    content === undefined || !moderationOn
       ? {}
       : {
           [ITEM_PATH]: async (scope: TenantScope, _identity: unknown, query: URLSearchParams) =>
@@ -212,21 +219,32 @@ export function createTenantPortal(options: TenantPortalOptions) {
         payingOnlyBody(
           scope,
           (bound) => options.db.ownKind(bound),
-          () => renderFaqPage(options.support !== undefined)
+          () => renderFaqPage(options.support !== undefined, moderationOn)
         ),
       ...site.pages,
       ...demo.pages,
       ...promotion.pages,
       '/moderation': async (scope) =>
-        (await moderationBody(
-          scope,
-          (bound) => options.db.ownKind(bound),
-          (bound) => options.db.moderationSettings(bound)
-        )) +
-        `<p><a href="${QUEUE_PATH}">MODERATION_QUEUE_LINK</a></p>` +
-        support.linkFrom('MODERATION'),
-      [QUEUE_PATH]: async (scope) =>
-        queueBody(scope, (bound) => options.db.ownKind(bound), options.db, content !== undefined),
+        moderationOn
+          ? (await moderationBody(
+              scope,
+              (bound) => options.db.ownKind(bound),
+              (bound) => options.db.moderationSettings(bound)
+            )) +
+            `<p><a href="${QUEUE_PATH}">MODERATION_QUEUE_LINK</a></p>` +
+            support.linkFrom('MODERATION')
+          : '<h1>COMING_SOON_LABEL</h1><h2>COMMENT_CHECKS_HEADING</h2><p>COMMENT_CHECKS_BODY</p>',
+      ...(moderationOn
+        ? {
+            [QUEUE_PATH]: async (scope: TenantScope) =>
+              queueBody(
+                scope,
+                (bound) => options.db.ownKind(bound),
+                options.db,
+                content !== undefined
+              ),
+          }
+        : {}),
       ...moderationItemPages,
       '/federation': async (scope) => federationBody(scope, options.db),
       '/site-access': async (scope) => {
@@ -260,17 +278,25 @@ export function createTenantPortal(options: TenantPortalOptions) {
     actions: {
       ...support.actions,
       ...promotion.actions,
-      '/moderation/save': async (scope, identity, form) => {
-        await saveModeration({
-          scope,
-          kindOf: (bound) => options.db.ownKind(bound),
-          store: options.db,
-          updatedBy: identity.subject,
-          form,
-          now: now(),
-        });
-        return '/moderation';
-      },
+      ...(moderationOn
+        ? {
+            '/moderation/save': async (
+              scope: TenantScope,
+              identity: Signed,
+              form: URLSearchParams
+            ) => {
+              await saveModeration({
+                scope,
+                kindOf: (bound) => options.db.ownKind(bound),
+                store: options.db,
+                updatedBy: identity.subject,
+                form,
+                now: now(),
+              });
+              return '/moderation';
+            },
+          }
+        : {}),
       // The switch the page posts. The tenant is the session's; the store reads
       // the tenant's own kind in the same transaction and refuses a demo slot.
       '/federation/save': async (scope, identity, form) => {

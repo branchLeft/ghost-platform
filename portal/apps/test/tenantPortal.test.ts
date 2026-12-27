@@ -32,7 +32,7 @@ let now = NOW;
 
 let ownerDb: OwnerDb;
 
-const portalOn = (origin: string, db: TenantDb) =>
+const portalOn = (origin: string, db: TenantDb, moderationOn = true) =>
   createTenantPortal({
     issuer: ISSUER,
     clientId: CLIENT_PORTAL,
@@ -44,6 +44,7 @@ const portalOn = (origin: string, db: TenantDb) =>
     fetch: issuer.fetch,
     fetchKeys: async () => jwks,
     sessionSeconds: 600,
+    moderationOn,
   });
 
 /** What only tenant B's reading can put on a page: its version, its check and its dated mismatch. */
@@ -541,4 +542,56 @@ describe('the explainer and the FAQ, through the route', () => {
       }
     }
   );
+});
+
+describe('the moderation pages while moderation is off', () => {
+  it('answers /moderation with the coming-soon page and no settings', async () => {
+    const server = await serve((origin) => portalOn(origin, new TenantDb(fixture.tenant), false));
+    try {
+      const browser = new Browser(server.origin);
+      await signIn(browser, tenantToken(ORG_A));
+      const page = await browser.request('/moderation');
+      expect(page.status).toBe(200);
+      const main = page.body.slice(page.body.indexOf('<main>'));
+      expect(main).toContain('COMING_SOON_LABEL');
+      expect(main).toContain('COMMENT_CHECKS_HEADING');
+      expect(main).toContain('COMMENT_CHECKS_BODY');
+      expect(main).not.toContain('<form');
+      expect(main).not.toContain('<input');
+      expect(main).not.toContain('/moderation/queue');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('answers the queue, the held item and the save address as not found', async () => {
+    const server = await serve((origin) => portalOn(origin, new TenantDb(fixture.tenant), false));
+    try {
+      const browser = new Browser(server.origin);
+      await signIn(browser, tenantToken(ORG_A));
+      expect((await browser.request('/moderation/queue')).status).toBe(404);
+      expect((await browser.request('/moderation/item?id=1')).status).toBe(404);
+      const save = await browser.request('/moderation/save', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'comment.spam.enabled=on',
+      });
+      expect(save.status).toBe(404);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('serves the settings, queue and save address again when it is switched on', async () => {
+    const server = await serve((origin) => portalOn(origin, new TenantDb(fixture.tenant), true));
+    try {
+      const browser = new Browser(server.origin);
+      await signIn(browser, tenantToken(ORG_A));
+      const page = await browser.request('/moderation');
+      expect(page.body).toContain('action="/moderation/save"');
+      expect((await browser.request('/moderation/queue')).status).toBe(200);
+    } finally {
+      await server.close();
+    }
+  });
 });
