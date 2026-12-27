@@ -43,6 +43,7 @@ import {
   jmap,
   outboundRouteExpression,
   relayRoute,
+  DSN_ON_SUBMISSION,
   STDOUT_TRACER,
   SUBMISSION_LISTENER,
   waitForApi,
@@ -171,6 +172,9 @@ async function provision(): Promise<void> {
   // A fresh Stalwart opens no STARTTLS submission port; the collector submits there.
   await jmap(API, admin, [
     ['x:NetworkListener/set', { create: { submission: SUBMISSION_LISTENER } }, '0'],
+  ]);
+  await jmap(API, admin, [
+    ['x:MtaExtensions/set', { update: { singleton: { dsn: DSN_ON_SUBMISSION } } }, '0'],
   ]);
 
   const [tracers] = await jmap(API, admin, [['x:Tracer/get', {}, '0']]);
@@ -301,6 +305,13 @@ function ourNotice(raw: string, messageId: string): boolean {
   return parsed !== null && decodeOutcomeMessageId(parsed.originalMessageId)?.id === messageId;
 }
 
+/** The report's Action value, read from the text itself so that it does not rest on the collector's reader. */
+function reportAction(raw: string, messageId: string): string | null {
+  // A quoted-printable part may break the Message-ID over two lines.
+  const joined = raw.replace(/=\r?\n/g, '');
+  return joined.includes(messageId) ? headerValue(joined, 'Action') : null;
+}
+
 function standinLines(caseId: string, standIn: StandIn): void {
   for (const session of standIn.sessions) {
     log(
@@ -402,6 +413,7 @@ async function run(): Promise<number> {
     { id: 'c', standIn: refuse, receiver: RECEIVERS.refuse, standInKey: 'refuse' },
   ];
 
+  const actions = new Map<string, string[]>();
   for (const testCase of cases) {
     const id = `case-${testCase.id}-${hex(6)}`;
     const message = messageFor(id, `probe@${testCase.receiver}`);
@@ -412,6 +424,10 @@ async function run(): Promise<number> {
     while (matched === null && Date.now() - started < WINDOW_MS) {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       for (const raw of await mailbox.fresh()) {
+        const action = reportAction(raw, id);
+        if (action !== null) {
+          actions.set(testCase.id, [...(actions.get(testCase.id) ?? []), action]);
+        }
         if (ourNotice(raw, id)) {
           matched = raw;
         } else {
@@ -432,6 +448,9 @@ async function run(): Promise<number> {
       rawLines(`${testCase.id}-extra`, raw);
     }
     standinLines(testCase.id, testCase.standIn);
+    log(
+      `notice: case=${testCase.id} report_actions=${actions.get(testCase.id)?.join(',') ?? 'none'}`
+    );
   }
 
   // Control: the same submission as case a, with no notice asked for. Any message in the window is a failure.
@@ -476,6 +495,22 @@ async function run(): Promise<number> {
   if (!refuse.sessions.some((session) => session.rcpt.length > 0)) {
     verdict.failures.push('delivery: the refusing stand-in was never offered a recipient');
   }
+  // Accepted at a next hop without DSN: the success report is this server's own to write.
+  if (!(actions.get('a') ?? []).some((action) => action === 'delivered' || action === 'relayed')) {
+    verdict.failures.push(
+      'report: a message handed over to a receiver without DSN gave no success report'
+    );
+  }
+  if (
+    !dsn.sessions.some((session) => session.rcpt.some((line) => /NOTIFY=\S*SUCCESS/.test(line)))
+  ) {
+    verdict.failures.push(
+      'report: the request for a success report did not reach the receiver that offers DSN'
+    );
+  }
+  if (!(actions.get('c') ?? []).includes('failed')) {
+    verdict.failures.push('report: a refused message gave no failure report');
+  }
   if (controlSent !== 'ok')
     verdict.failures.push(`control: the control send was not accepted (${controlSent})`);
   if (controlArrivals.length !== 0) {
@@ -485,7 +520,7 @@ async function run(): Promise<number> {
   }
 
   if (verdict.failures.length === 0) {
-    log('proof: PASS (isolation and control)');
+    log('proof: PASS (isolation, control and the three reports)');
     return 0;
   }
   for (const failure of verdict.failures) {
