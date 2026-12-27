@@ -464,6 +464,18 @@ async function run(): Promise<number> {
   if (!stalwartUp) verdict.failures.push('control: the Stalwart submission port did not answer');
   if (!standinUp) verdict.failures.push('control: the stand-in did not answer');
   if (defaultRoute) verdict.failures.push('isolation: the runner has a default route');
+  // "No notice" means something only when the message was handed over, or refused, at the stand-in.
+  for (const [name, standIn] of [
+    ['plain', plain],
+    ['dsn', dsn],
+  ] as const) {
+    if (!standIn.sessions.some((session) => session.dataBytes > 0)) {
+      verdict.failures.push(`delivery: the ${name} stand-in received no message`);
+    }
+  }
+  if (!refuse.sessions.some((session) => session.rcpt.length > 0)) {
+    verdict.failures.push('delivery: the refusing stand-in was never offered a recipient');
+  }
   if (controlSent !== 'ok')
     verdict.failures.push(`control: the control send was not accepted (${controlSent})`);
   if (controlArrivals.length !== 0) {
