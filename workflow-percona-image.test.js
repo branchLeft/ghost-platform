@@ -167,8 +167,11 @@ export function exemptionProblems(document, image = IMAGE) {
   for (const e of entries) {
     const label = `${e.vulnerability} in ${e.package}`;
     const keys = Object.keys(e).sort().join(',');
-    if (keys !== 'expires,granted,image,package,reason,vulnerability') {
+    if (keys !== 'digest,expires,granted,image,package,reason,vulnerability') {
       found.push(`${label}: keys are ${keys}`);
+    }
+    if (!/^sha256:[0-9a-f]{64}$/.test(e.digest ?? '')) {
+      found.push(`${label}: digest is not sha256 with 64 lowercase hex digits`);
     }
     if (seen.has(label)) found.push(`${label}: listed twice`);
     seen.add(label);
@@ -379,6 +382,9 @@ test('the exemption checker reports each way an entry can be too loose', () => {
     [mutate((e, all) => all.push(structuredClone(e))), 'listed twice'],
     [mutate((e) => (e.vulnerability = 'high')), 'not an advisory id'],
     [mutate((e) => (e.severity = 'high')), 'keys are'],
+    [mutate((e) => delete e.digest), 'keys are'],
+    [mutate((e) => (e.digest = 'latest')), 'digest is not sha256'],
+    [mutate((e) => (e.digest = 'sha256:' + 'a'.repeat(63))), 'digest is not sha256'],
     [{ exemptions: exemptions.exemptions.filter((e) => e.image !== IMAGE) }, 'no exemption names'],
   ];
   for (const [document, expected] of cases) {
