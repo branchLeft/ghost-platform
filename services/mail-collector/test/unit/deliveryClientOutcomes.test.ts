@@ -69,7 +69,6 @@ describe('deliveryClient outcomes (opt-in)', () => {
 
   it('on, for a checked domain that matches: names the message, generation and spool, and returns notifications to that row', async () => {
     await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
-      demo: false,
       checkedDomain: 'tenant-a.example',
     });
     const [received] = await sink.waitForCount(1);
@@ -85,7 +84,6 @@ describe('deliveryClient outcomes (opt-in)', () => {
 
   it('on, a matching subdomain of a listed domain: the listed row serves it', async () => {
     await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
-      demo: false,
       checkedDomain: 'site-b.sites.example',
     });
     const [received] = await sink.waitForCount(1);
@@ -95,7 +93,6 @@ describe('deliveryClient outcomes (opt-in)', () => {
 
   it('on, signs the Message-ID for the recipient it goes to, so only that bounce verifies', async () => {
     await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
-      demo: false,
       checkedDomain: 'tenant-a.example',
     });
     const [received] = await sink.waitForCount(1);
@@ -113,7 +110,6 @@ describe('deliveryClient outcomes (opt-in)', () => {
 
   it('on, a checked domain with no listed row: submits exactly as with outcomes off', async () => {
     await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
-      demo: false,
       checkedDomain: 'other.example',
     });
     const [received] = await sink.waitForCount(1);
@@ -125,7 +121,6 @@ describe('deliveryClient outcomes (opt-in)', () => {
 
   it('on, a look-alike of a listed domain: no match, so nothing of ours is sent', async () => {
     await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
-      demo: false,
       checkedDomain: 'evilsites.example',
     });
     const [received] = await sink.waitForCount(1);
@@ -144,7 +139,6 @@ describe('deliveryClient outcomes (opt-in)', () => {
 
   it('on, but no spool named: submits as before rather than minting an unroutable id', async () => {
     await client({ returnPaths: PATHS }).deliver(MESSAGE, undefined, {
-      demo: false,
       checkedDomain: 'tenant-a.example',
     });
     const [received] = await sink.waitForCount(1);

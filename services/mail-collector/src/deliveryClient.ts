@@ -42,7 +42,11 @@ export interface DeliveryClient {
    * accepted; the outcome row is chosen by it, and never by reading the From
    * line here. The lane follows the kind of mail only (see mx1Lane.ts).
    */
-  deliver(message: WireMessage, targetId?: string, context?: { checkedDomain?: string }): Promise<void>;
+  deliver(
+    message: WireMessage,
+    targetId?: string,
+    context?: { checkedDomain?: string }
+  ): Promise<void>;
   close(): void;
 }
 

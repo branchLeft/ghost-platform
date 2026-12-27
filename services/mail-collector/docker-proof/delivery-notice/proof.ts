@@ -387,7 +387,7 @@ async function run(): Promise<number> {
   };
   const withNotices = createDeliveryClient({
     ...base,
-    outcomes: { returnPath: RETURN_ADDRESS, messageIdKey: hex(32) },
+    outcomes: { returnPaths: new Map([[SENDER_DOMAIN, RETURN_ADDRESS]]), messageIdKey: hex(32) },
   });
   const withoutNotices = createDeliveryClient(base);
 
