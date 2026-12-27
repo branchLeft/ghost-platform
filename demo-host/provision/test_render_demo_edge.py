@@ -217,6 +217,18 @@ class WriteGeneratedFileTests(unittest.TestCase):
             leftovers = [p for p in pathlib.Path(tmp).iterdir() if p != target]
             self.assertEqual(leftovers, [])
 
+    def test_default_mode_is_owner_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp) / "demo-edge.caddy"
+            rde.write_generated_file(str(target), rde.render())
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_an_explicit_mode_is_applied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp) / "demo-edge.caddy"
+            rde.write_generated_file(str(target), rde.render(), mode=0o644)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
 
 class MainTests(unittest.TestCase):
     def test_main_writes_to_stdout_by_default(self):
