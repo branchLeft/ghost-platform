@@ -71,7 +71,10 @@ const UNCAPPED_ROOT = join(HERE, '../../../../demo-host/provision/slot-files.unc
 const UNCAPPED_DIR = 'demo-1';
 
 /** The two artefacts this test pins, rendered for one directory name. */
-async function renderFor(dir: string, estate: DemoEstate = ESTATE): Promise<Record<string, string>> {
+async function renderFor(
+  dir: string,
+  estate: DemoEstate = ESTATE
+): Promise<Record<string, string>> {
   const descriptor =
     dir === SLOT0_DIR
       ? renderSlot0Descriptor({
