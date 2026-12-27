@@ -11,14 +11,7 @@ import { handleSignup, type SignupPorts } from './signupRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 import type { RequestLimits } from './requestLimit.js';
 import { unfilledSlots } from './placeholderGuard.js';
-import {
-  FORM_PATHS,
-  GET_COPY,
-  LOGO_COPY,
-  ROUTE_COPY,
-  unfilledInCopy,
-  type FormPath,
-} from './copyRegistry.js';
+import { FORM_PATHS, LOGO_COPY, LOGO_ROUTES, ROUTE_COPY, unfilledInCopy } from './copyRegistry.js';
 
 /**
  * The front door's HTTP surface: six paths, one origin check on every post,
@@ -117,20 +110,17 @@ export function createFrontDoor(options: FrontDoorOptions) {
     options.onError(JSON.stringify({ event: 'frontdoor.copy_withheld', slots }));
   };
 
-  // A form is closed on a method when the copy that method can show holds an unfilled slot. The
-  // logo words count only when logos are on. Decided once, at start, from the copy itself: no
-  // handler runs to find out. Map: path to its unfilled slot names.
-  const closedOn = (copy: Readonly<Record<FormPath, readonly object[]>>): Map<string, string[]> => {
-    const closed = new Map<string, string[]>();
-    for (const path of FORM_PATHS) {
-      const modules = options.choices.logos ? [...copy[path], ...LOGO_COPY] : copy[path];
-      const slots = unfilledInCopy(modules);
-      if (slots.length > 0) closed.set(path, slots);
-    }
-    return closed;
-  };
-  const closedForGet = closedOn(GET_COPY);
-  const closedForPost = closedOn(ROUTE_COPY);
+  // A form is closed when the copy it can show holds an unfilled slot, on GET and POST alike: a
+  // route whose result page is unfilled is refused before its form is served. The logo words count
+  // only on the request form, and only when logos are on. Decided once, at start, from the copy
+  // itself. Map: path to its unfilled slot names.
+  const closed = new Map<string, string[]>();
+  for (const path of FORM_PATHS) {
+    const logoWords = options.choices.logos && LOGO_ROUTES.includes(path);
+    const modules = logoWords ? [...ROUTE_COPY[path], ...LOGO_COPY] : ROUTE_COPY[path];
+    const slots = unfilledInCopy(modules);
+    if (slots.length > 0) closed.set(path, slots);
+  }
 
   return async function frontDoor(
     request: IncomingMessage,
@@ -180,9 +170,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
 
     // A closed form is refused before its body is read and before any handler acts. The session
     // was read above, so a signed-out caller on a closed form still gets 401.
-    const closedSlots = (method === 'GET' || method === 'HEAD' ? closedForGet : closedForPost).get(
-      path
-    );
+    const closedSlots = closed.get(path);
     if (closedSlots !== undefined && options.allowPlaceholderCopy !== true) {
       withheld(closedSlots);
       return session === undefined && !isAccount

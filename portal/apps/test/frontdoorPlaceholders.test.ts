@@ -10,7 +10,6 @@ import { parseAllowPlaceholderCopy } from '../src/frontdoor/config.js';
 import { unfilledSlots } from '../src/frontdoor/placeholderGuard.js';
 import {
   FORM_PATHS,
-  GET_COPY,
   LOGO_COPY,
   ROUTE_COPY,
   unfilledInCopy,
@@ -145,23 +144,26 @@ describe('the placeholder gate', () => {
     }
   });
 
-  it('serves the request form on /, and refuses /request while its result page is unfilled', () => {
-    // `/` shows its form on GET, and logo words only with logos on. `/request` is closed on GET
-    // too: its page after a request is unfilled. A signed-out caller on a closed form keeps 401.
-    expect(find(refused, '/', true).status).toBe(200);
-    // Signed out, `/` answers the handler's own 401 sign-in page, as it did before the gate.
+  it('refuses / and /request while the trial request result page is unfilled', () => {
+    // The trial request form is `/` and `/request`: each shows the page after a request, which is
+    // unfilled, so each is closed on GET and on POST. A signed-out caller keeps the 401.
+    expect(find(refused, '/', true).status).toBe(404);
     expect(find(refused, '/', false).status).toBe(401);
     expect(find(refused, '/request', true).status).toBe(404);
     expect(find(refused, '/request', false).status).toBe(401);
+    expect(find(shown, '/', true).status).toBe(200);
     expect(find(shown, '/request', true).status).toBe(200);
   });
 
-  it('serves every other page as it is served with the variable set', () => {
-    for (const path of ['/provision', '/end', '/signup', '/account']) {
+  it('serves /end, /signup and /account, and refuses /provision, as their copy is', () => {
+    // /provision is closed by its own unfilled panel and status words; the others have none.
+    expect(find(refused, '/provision', true).status).toBe(404);
+    for (const path of ['/end', '/signup', '/account']) {
       for (const signedIn of [true, false]) {
         expect(find(refused, path, signedIn).status, path).toBe(find(shown, path, signedIn).status);
       }
     }
+    expect(find(refused, '/signup', true).status).toBe(200);
   });
 
   it('serves the same pages when the variable is 1', () => {
@@ -206,19 +208,23 @@ describe('the placeholder gate', () => {
 });
 
 describe('the placeholder gate with logos on', () => {
-  it('refuses / as well, since its logo words are then unfilled', async () => {
+  it('refuses the request form as well, and leaves /signup served', async () => {
     const pages = await walk(false, [], true);
     expect(find(pages, '/', true).status).toBe(404);
-    expect(find(pages, '/', false).status).toBe(401);
     expect(find(pages, '/request', true).status).toBe(404);
+    expect(find(pages, '/signup', true).status).toBe(200);
+    expect(find(pages, '/signup', false).status).not.toBe(404);
   });
 });
 
 describe('the copy registry closes forms before any body is read', () => {
-  it('counts the logo words only in the logo copy, and the received page only on submit', () => {
+  it('names the slots each form route is closed by, and leaves /signup with none', () => {
     expect(unfilledInCopy(LOGO_COPY)).toEqual(['LOGO_CHOSEN', 'LOGO_REFUSED']);
-    expect(unfilledInCopy(GET_COPY['/'])).toEqual([]);
     expect(unfilledInCopy(ROUTE_COPY['/'])).toEqual(['DEMO_REQUEST_RECEIVED_BODY']);
+    expect(unfilledInCopy(ROUTE_COPY['/request'])).toEqual(['DEMO_REQUEST_RECEIVED_BODY']);
+    expect(unfilledInCopy(ROUTE_COPY['/signup'])).toEqual([]);
+    expect(unfilledInCopy(ROUTE_COPY['/end'])).toEqual([]);
+    expect(unfilledInCopy(ROUTE_COPY['/account'])).toEqual([]);
   });
 
   it('has one copy entry per form path, and no entry without a path', () => {
@@ -448,6 +454,54 @@ describe('handleSignup answers each state with its own copy', () => {
     const put = await handleSignup({ ...request, method: 'PUT' }, { ports, limit: LIMIT });
     expect(put.status).toBe(405);
     expect(calls).toBe(0);
+  });
+});
+
+describe('the gate on every form path, signed in', () => {
+  // The gate's own answer is the bare word NOT_FOUND (or UNAUTHORIZED when signed out).
+  const gated = (served: Served): boolean => served.body === 'NOT_FOUND';
+
+  it('refuses a GET and a POST of a path alike, so no form is served whose submit is refused', async () => {
+    const probes = FORM_PATHS.flatMap((path): Probe[] => [
+      { path, method: 'GET', signedIn: true },
+      { path, method: 'POST', signedIn: true, body: '' },
+    ]);
+    const served = await serve(probes, false);
+    for (const path of FORM_PATHS) {
+      const get = served.find((x) => x.probe.path === path && x.probe.method === 'GET');
+      const post = served.find((x) => x.probe.path === path && x.probe.method === 'POST');
+      expect(get && post, path).toBeTruthy();
+      expect(gated(post!), path).toBe(gated(get!));
+    }
+  });
+
+  it('serves GET and POST /signup, and the gate never refuses them', async () => {
+    const served = await serve(
+      [
+        { path: '/signup', method: 'GET', signedIn: true },
+        { path: '/signup', method: 'POST', signedIn: true, body: SIGNUP_VALID },
+      ],
+      false
+    );
+    for (const page of served) {
+      expect(gated(page), page.probe.method).toBe(false);
+      expect(page.status, page.probe.method).toBe(200);
+    }
+    expect(served[1]?.calls).toEqual(['signUp']);
+  });
+
+  it('closes / and /request on GET and POST with default settings', async () => {
+    const served = await serve(
+      [
+        { path: '/', method: 'GET', signedIn: true },
+        { path: '/', method: 'POST', signedIn: true, body: DEMO_INVALID },
+        { path: '/request', method: 'GET', signedIn: true },
+        { path: '/request', method: 'POST', signedIn: true, body: DEMO_INVALID },
+      ],
+      false
+    );
+    for (const page of served)
+      expect(gated(page), `${page.probe.method} ${page.probe.path}`).toBe(true);
   });
 });
 

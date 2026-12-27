@@ -30,18 +30,10 @@ export const ROUTE_COPY: Readonly<Record<FormPath, readonly object[]>> = {
   '/account': [accountPage, accountRoute],
 };
 
-/**
- * The copy a GET of each route can show. `/` shows its form only: its result page is reached by
- * a POST, which the gate closes on `ROUTE_COPY` alone, so a sent request never ends on a refused
- * page. `/request` is refused while its result page is unfilled, on GET as well.
- */
-export const GET_COPY: Readonly<Record<FormPath, readonly object[]>> = {
-  ...ROUTE_COPY,
-  '/': [demoRequestPage],
-};
-
-/** Copy a route shows only when logos are on. Counted only where a logo can be asked for. */
+/** Copy the trial request form shows only when logos are on. */
 export const LOGO_COPY: readonly object[] = [demoLogoCopy];
+/** The routes that render the request form, and so can show the logo words. */
+export const LOGO_ROUTES: readonly FormPath[] = ['/', '/request'];
 
 /** Unfilled slot names across the copy of the given modules, sorted and unique. Names only. */
 export function unfilledInCopy(modules: readonly object[]): string[] {
