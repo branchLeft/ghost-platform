@@ -163,11 +163,12 @@ describe('renderMailSpoolStack()', () => {
     expect(yaml).toContain(`image: '${SPOOL_IMAGE}'`);
   });
 
-  it('carries no secret: the drain token is a required reference into the operator-written file', () => {
+  it('carries no secret: the drain token is a required reference to its hash in the operator-written file', () => {
     const yaml = renderMailSpoolStack(demoHostArgs());
     expect(yaml).toContain(
-      "SHIM_DRAIN_TOKEN: '${SHIM_DRAIN_TOKEN:?set SHIM_DRAIN_TOKEN in /etc/branchleft/mail-spool.env}'"
+      "SHIM_DRAIN_TOKEN_SHA256: '${SHIM_DRAIN_TOKEN_SHA256:?set SHIM_DRAIN_TOKEN_SHA256 in /etc/branchleft/mail-spool.env}'"
     );
+    expect(yaml).not.toMatch(/^ {6}SHIM_DRAIN_TOKEN:/m);
     const environment = spoolService(mailSpoolDocument(demoHostArgs())).environment as Rec;
     expect(Object.keys(environment).sort()).toEqual(
       [
@@ -175,7 +176,7 @@ describe('renderMailSpoolStack()', () => {
         'SHIM_DB_PATH',
         'SHIM_DRAIN_HOST',
         'SHIM_DRAIN_PORT',
-        'SHIM_DRAIN_TOKEN',
+        'SHIM_DRAIN_TOKEN_SHA256',
         'SMTP_LISTEN_PORT',
       ].sort()
     );
@@ -587,11 +588,35 @@ describe('assertSpoolPosture() -- every refusal is red on its sabotage and green
       /must not set `network_mode`/,
     ],
     [
-      'a literal drain token',
+      'a literal drain token hash',
       (d) => {
-        (spoolService(d).environment as Rec).SHIM_DRAIN_TOKEN = 'hunter2';
+        (spoolService(d).environment as Rec).SHIM_DRAIN_TOKEN_SHA256 = 'hunter2';
       },
       /reference, never a value/,
+    ],
+    [
+      'the plain drain token beside the hash on the demo host',
+      (d) => {
+        (spoolService(d).environment as Rec).SHIM_DRAIN_TOKEN =
+          '${SHIM_DRAIN_TOKEN:?set SHIM_DRAIN_TOKEN}';
+      },
+      /must not carry SHIM_DRAIN_TOKEN:/,
+    ],
+    [
+      'the plain drain token instead of the hash on the demo host',
+      (d) => {
+        const environment = spoolService(d).environment as Rec;
+        delete environment.SHIM_DRAIN_TOKEN_SHA256;
+        environment.SHIM_DRAIN_TOKEN = '${SHIM_DRAIN_TOKEN:?set SHIM_DRAIN_TOKEN}';
+      },
+      /must carry SHIM_DRAIN_TOKEN_SHA256 as/,
+    ],
+    [
+      'no drain token on the demo host',
+      (d) => {
+        delete (spoolService(d).environment as Rec).SHIM_DRAIN_TOKEN_SHA256;
+      },
+      /must carry SHIM_DRAIN_TOKEN_SHA256 as/,
     ],
     [
       'an ephemeral queue',
