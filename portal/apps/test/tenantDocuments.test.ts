@@ -117,7 +117,7 @@ describe('the documents page', () => {
 
   it('points the landing page at documents awaiting acceptance', async () => {
     const page = await (await signedIn(ORG_A, 'user-a')).request('/');
-    expect(page.body).toContain('DOCUMENTS_AWAIT_ACCEPTANCE');
+    expect(page.body).toContain('There are documents for you to read and accept');
   });
 });
 
@@ -161,7 +161,9 @@ describe('accepting a document', () => {
     expect(pageA.body).toContain('ACCEPTED_BY_NAME_NOT_RECORDED');
     expect(pageA.body).toContain('ACCEPTED_BY_ADDRESS_NOT_RECORDED');
     expect(pageA.body).not.toContain('ACCEPT_THIS_VERSION');
-    expect((await a.request('/')).body).not.toContain('DOCUMENTS_AWAIT_ACCEPTANCE');
+    expect((await a.request('/')).body).not.toContain(
+      'There are documents for you to read and accept'
+    );
 
     const pageB = await (await signedIn(ORG_B, 'user-b')).request('/documents');
     expect(pageB.body).toContain('ACCEPT_THIS_VERSION');
@@ -180,12 +182,14 @@ describe('a new version', () => {
       effectiveAt: at(START + 10 * DAY),
     });
     // Published, not in force: A is not asked yet.
-    expect((await a.request('/')).body).not.toContain('DOCUMENTS_AWAIT_ACCEPTANCE');
+    expect((await a.request('/')).body).not.toContain(
+      'There are documents for you to read and accept'
+    );
     expect((await a.request('/documents')).body).not.toContain('TERMS_TITLE_V2');
 
     now = START + 11 * DAY;
     const landing = await a.request('/');
-    expect(landing.body).toContain('DOCUMENTS_AWAIT_ACCEPTANCE');
+    expect(landing.body).toContain('There are documents for you to read and accept');
     const page = await a.request('/documents');
     expect(page.body).toContain('TERMS_TITLE_V2');
     expect(page.body).toContain('ACCEPT_THIS_VERSION');

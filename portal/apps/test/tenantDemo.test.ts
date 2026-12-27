@@ -131,7 +131,7 @@ describe('See my demo', () => {
 
   it('puts a navigation entry for it beside the others, on every page', async () => {
     const landing = await (await signedIn(app, ORG_A)).request('/');
-    expect(landing.body).toContain('<a href="/demo">NAV_DEMO</a>');
+    expect(landing.body).toContain('<a href="/demo">Your trial</a>');
   });
 
   it('sends a visitor with no session to sign in', async () => {
@@ -321,7 +321,7 @@ describe('See my demo without a provisioning API', () => {
       expect(page.status).toBe(404);
       expect(page.body).toBe('NOT_FOUND');
       const landing = await browser.request('/');
-      expect(landing.body).not.toContain('NAV_DEMO');
+      expect(landing.body).not.toContain('>Your trial</a>');
       expect(landing.body).not.toContain('/demo');
     });
   });

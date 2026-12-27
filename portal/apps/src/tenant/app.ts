@@ -145,20 +145,20 @@ export function createTenantPortal(options: TenantPortalOptions) {
         };
   const navTail = [...demo.nav, ...site.nav, ...support.nav, ...promotion.nav];
   const realNav: readonly NavItem[] = [
-    { label: 'NAV_HOME', href: '/' },
-    { label: 'NAV_DOCUMENTS', href: '/documents' },
-    { label: 'NAV_MODERATION', href: '/moderation' },
-    { label: 'NAV_FEDERATION', href: '/federation' },
-    { label: 'NAV_SITE_ACCESS', href: '/site-access' },
-    { label: 'NAV_ERASURE', href: '/erasure' },
+    { label: 'Home', href: '/' },
+    { label: 'Documents', href: '/documents' },
+    { label: 'Moderation', href: '/moderation' },
+    { label: 'Fediverse', href: '/federation' },
+    { label: 'Support access', href: '/site-access' },
+    { label: 'Erase your site', href: '/erasure' },
     ...navTail,
   ];
   const trialNav: readonly NavItem[] = [
-    { label: 'NAV_HOME', href: '/' },
-    { label: 'NAV_DOCUMENTS', href: '/documents' },
-    { label: 'NAV_GUIDE', href: '/explainer' },
-    { label: 'NAV_SITE_ACCESS', href: '/site-access' },
-    { label: 'NAV_ERASURE', href: '/erasure' },
+    { label: 'Home', href: '/' },
+    { label: 'Documents', href: '/documents' },
+    { label: 'Trial guide', href: '/explainer' },
+    { label: 'Support access', href: '/site-access' },
+    { label: 'Erase your site', href: '/erasure' },
     ...navTail,
   ];
   return createShell<TenantScope>({
@@ -170,7 +170,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     cookiePrefix: 'portal',
     verifier,
     secureCookies: options.secureCookies,
-    title: 'TENANT_PORTAL',
+    title: 'PublicPress',
     nav: realNav,
     // A trial is offered only what a trial has: no comment checks, held comments
     // or social web, and its own guide in place of the explainer. A kind that
@@ -182,7 +182,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
         return trialNav;
       }
     },
-    signOutLabel: 'SIGN_OUT',
+    signOutLabel: 'Log out',
     clock: options.clock,
     fetch: options.fetch,
     sessionSeconds: options.sessionSeconds,
@@ -197,13 +197,15 @@ export function createTenantPortal(options: TenantPortalOptions) {
     extraScopes: ['email', 'profile'],
     landing: async (scope) => {
       const own = await options.db.ownRegistration(scope);
-      const id = own ? escapeHtml(own.tenantId) : 'NO_TENANT';
+      const id = own ? escapeHtml(own.tenantId) : 'none yet';
       const health = await options.db.ownHealth(scope);
       const pending = await options.db.pendingAcceptances(scope, now());
       const notice =
-        pending.length === 0 ? '' : '<p><a href="/documents">DOCUMENTS_AWAIT_ACCEPTANCE</a></p>';
+        pending.length === 0
+          ? ''
+          : '<p><a href="/documents">There are documents for you to read and accept</a></p>';
       const explainer = explainerLinks(await options.db.ownKind(scope));
-      return `<h1>LANDING_PLACEHOLDER</h1><p>YOUR_TENANT_ID <code>${id}</code></p>${notice}${explainer}${renderHealth(health)}${support.linkFrom('HOME')}`;
+      return `<h1>Home.</h1><p>Your site's reference: <code>${id}</code></p>${notice}${explainer}${renderHealth(health)}${support.linkFrom('HOME')}`;
     },
     pages: {
       ...support.pages,

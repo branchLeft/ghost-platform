@@ -102,7 +102,7 @@ describe('the support-access page', () => {
 
   it('is in the navigation', async () => {
     const page = await (await signedIn(ORG_A)).request('/');
-    expect(page.body).toContain('NAV_SITE_ACCESS');
+    expect(page.body).toContain('>Support access</a>');
     expect(page.body).toContain('href="/site-access"');
   });
 
