@@ -47,6 +47,15 @@
       "licenceSource": "https://github.com/TryGhost/Ghost/blob/main/LICENSE"
     },
     {
+      "name": "ghost",
+      "source": "docker.io/library/ghost",
+      "digest": "sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8",
+      "upstreamTags": ["6.85.1-alpine"],
+      "licence": "MIT",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/TryGhost/Ghost/blob/main/LICENSE"
+    },
+    {
       "name": "caddy",
       "source": "docker.io/library/caddy",
       "digest": "sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b",
