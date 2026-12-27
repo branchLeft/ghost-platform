@@ -121,7 +121,11 @@ lane return paths, `COLLECTOR_OUTCOMES_DSN_DIR` and
 2. acks as before. At this point the spool holds the message as `sent`
    (accepted), and no `delivered` event exists;
 3. reads delivery status notifications from the directory (`dsnMailbox.ts`),
-   parses the RFC 3464 report (`dsn.ts`) and reports the outcome to the spool the
+   reads the RFC 3464 report as MIME (`dsn.ts`, with the shared `mimeParts.ts`): each
+   part is decoded by its Content-Transfer-Encoding (7bit, 8bit, binary,
+   quoted-printable or base64; any other encoding makes the report unreadable), and
+   the original Message-ID is taken from the decoded original's top headers only. It
+   reports the outcome to the spool the
    Message-ID names, over the same authenticated connection
    (`POST /drain/outcomes`, `outcomeRunner.ts`).
 

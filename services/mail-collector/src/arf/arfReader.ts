@@ -7,6 +7,15 @@
  * See ./README.md for the fail-closed rules and what is still unproven.
  */
 import { decodeOutcomeMessageId } from '../outcomeId.js';
+import {
+  BOUNDARY,
+  type Headers,
+  parseContentType,
+  parseHeaders,
+  splitBlock,
+  splitMultipart,
+  values,
+} from '../mimeParts.js';
 
 export interface ArfSource {
   /** Short lower-case name carried into the record, e.g. the provider's programme. */
@@ -64,138 +73,11 @@ export const ARF_LIMITS = {
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const ADDRESS =
   /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
-const BOUNDARY = /^[0-9A-Za-z'()+_,\-./:=? ]{1,70}$/;
 const REPORT_TYPE = /report-type\s*=\s*"?feedback-report/i;
 const GATE_BYTES = 16 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type Headers = Array<[string, string]>;
-
 const fail = (reason: ArfRejection): ArfResult => ({ ok: false, reason });
-
-/** Header lines to name/value pairs, or null on anything the grammar does not allow. */
-function parseHeaders(raw: string): Headers | null {
-  const out: Headers = [];
-  // The newline before a delimiter belongs to the delimiter, not to the block.
-  const block = raw.replace(/\n+$/, '');
-  if (block === '') {
-    return out;
-  }
-  for (const line of block.split('\n')) {
-    if (/^[ \t]/.test(line)) {
-      const last = out[out.length - 1];
-      if (!last) {
-        return null;
-      }
-      last[1] = `${last[1]} ${line.trim()}`;
-      continue;
-    }
-    const match = /^([!-9;-~]+):[ \t]*(.*)$/.exec(line);
-    if (!match) {
-      return null;
-    }
-    out.push([match[1]!.toLowerCase(), match[2]!.trim()]);
-    if (out.length > ARF_LIMITS.maxHeaders) {
-      return null;
-    }
-  }
-  return out;
-}
-
-function splitBlock(text: string): { head: string; body: string } {
-  if (text.startsWith('\n')) {
-    return { head: '', body: text.slice(1) };
-  }
-  const at = text.indexOf('\n\n');
-  return at < 0 ? { head: text, body: '' } : { head: text.slice(0, at), body: text.slice(at + 2) };
-}
-
-const values = (headers: Headers, name: string): string[] =>
-  headers.filter(([n]) => n === name).map(([, v]) => v);
-
-interface ContentType {
-  type: string;
-  params: Map<string, string>;
-}
-
-function parseContentType(value: string): ContentType | null {
-  const pieces: string[] = [];
-  let current = '';
-  let quoted = false;
-  for (let i = 0; i < value.length; i += 1) {
-    const c = value[i]!;
-    if (quoted && c === '\\') {
-      current += value[i + 1] ?? '';
-      i += 1;
-    } else if (c === '"') {
-      quoted = !quoted;
-      current += c;
-    } else if (c === ';' && !quoted) {
-      pieces.push(current);
-      current = '';
-    } else {
-      current += c;
-    }
-  }
-  if (quoted) {
-    return null;
-  }
-  pieces.push(current);
-  const type = pieces[0]!.trim().toLowerCase();
-  if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(type)) {
-    return null;
-  }
-  const params = new Map<string, string>();
-  for (const piece of pieces.slice(1)) {
-    const eq = piece.indexOf('=');
-    if (eq < 0) {
-      if (piece.trim() === '') {
-        continue;
-      }
-      return null;
-    }
-    const key = piece.slice(0, eq).trim().toLowerCase();
-    let val = piece.slice(eq + 1).trim();
-    if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
-      val = val.slice(1, -1);
-    }
-    if (params.has(key)) {
-      return null;
-    }
-    params.set(key, val);
-  }
-  return { type, params };
-}
-
-/** Parts of a multipart body. Null if the closing delimiter is missing or there are too many parts. */
-function splitMultipart(body: string, boundary: string): string[] | null {
-  const open = `--${boundary}`;
-  const close = `--${boundary}--`;
-  const parts: string[][] = [];
-  let current: string[] | null = null;
-  for (const line of body.split('\n')) {
-    const trimmed = line.trimEnd();
-    if (trimmed === close) {
-      if (current === null) {
-        return null;
-      }
-      parts.push(current);
-      return parts.map((p) => p.join('\n'));
-    }
-    if (trimmed === open) {
-      if (current) {
-        parts.push(current);
-      }
-      if (parts.length >= ARF_LIMITS.maxParts) {
-        return null;
-      }
-      current = [];
-    } else if (current) {
-      current.push(line);
-    }
-  }
-  return null;
-}
 
 interface Part {
   type: string;
@@ -205,7 +87,7 @@ interface Part {
 
 function readPart(text: string): Part | null {
   const { head, body } = splitBlock(text);
-  const headers = parseHeaders(head);
+  const headers = parseHeaders(head, ARF_LIMITS.maxHeaders);
   if (!headers) {
     return null;
   }
@@ -410,7 +292,7 @@ export function createArfReader(options: ArfReaderOptions): ArfReader {
     const text = raw.replace(/\r\n/g, '\n');
 
     const { head, body } = splitBlock(text);
-    const top = parseHeaders(head);
+    const top = parseHeaders(head, ARF_LIMITS.maxHeaders);
     if (!top) {
       return fail('malformed');
     }
@@ -435,7 +317,7 @@ export function createArfReader(options: ArfReaderOptions): ArfReader {
     if (boundary === undefined || !BOUNDARY.test(boundary) || boundary.endsWith(' ')) {
       return fail('malformed');
     }
-    const rawParts = splitMultipart(body, boundary);
+    const rawParts = splitMultipart(body, boundary, ARF_LIMITS.maxParts);
     if (!rawParts) {
       return fail('malformed');
     }
@@ -469,7 +351,7 @@ export function createArfReader(options: ArfReaderOptions): ArfReader {
     if (group.body.trim() !== '') {
       return fail('malformed');
     }
-    const fields = parseHeaders(group.head.replace(/^\n+/, ''));
+    const fields = parseHeaders(group.head.replace(/^\n+/, ''), ARF_LIMITS.maxHeaders);
     if (!fields) {
       return fail('malformed');
     }
@@ -491,7 +373,7 @@ export function createArfReader(options: ArfReaderOptions): ArfReader {
 
     // The quoted original: only its header block is read, never its body.
     const quoted = splitBlock(originals[0]!.body);
-    const originalHeaders = parseHeaders(quoted.head.replace(/^\n+/, ''));
+    const originalHeaders = parseHeaders(quoted.head.replace(/^\n+/, ''), ARF_LIMITS.maxHeaders);
     if (!originalHeaders) {
       return fail('malformed');
     }
