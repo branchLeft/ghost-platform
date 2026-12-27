@@ -15,6 +15,17 @@ on:
       - 'services/mail-collector/src/mx1Lane.ts'
       - 'services/mail-collector/src/sendingTarget.ts'
       - '.github/workflows/mail-delivery-notice-proof.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'services/mail-collector/docker-proof/delivery-notice/**'
+      - 'services/mail-collector/src/deliveryClient.ts'
+      - 'services/mail-collector/src/dsn.ts'
+      - 'services/mail-collector/src/outcomeId.ts'
+      # Runtime imports of the delivery client, so a change there reaches the proof.
+      - 'services/mail-collector/src/mx1Lane.ts'
+      - 'services/mail-collector/src/sendingTarget.ts'
+      - '.github/workflows/mail-delivery-notice-proof.yml'
   workflow_dispatch:
 
 concurrency:
