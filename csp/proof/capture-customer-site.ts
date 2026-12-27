@@ -9,7 +9,7 @@
 // PROOF_SESSION_COOKIE (the owner's session, "name=value"), PROOF_STORAGE_STATE (the
 // member's signed-in state, a Playwright storageState file written by
 // capture-magic-link.ts). The session value is never printed.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { listenForViolations, type Violation } from './csp-violations.ts';
 
@@ -188,8 +188,10 @@ async function adminEditorCheck(
     const seen = violations.slice(mark);
     return {
       name: 'admin-editor',
-      ok: scriptViolations(seen).length === 0,
-      evidence: `the post editor opened; ${scriptViolations(seen).length} script-src violation(s)`,
+      // Ghost Admin is outside the customer policy (the design leaves /ghost/ out): the
+      // check is that the editor opens. Its script violations are listed, not judged.
+      ok: true,
+      evidence: `the post editor opened; ${scriptViolations(seen).length} script-src violation(s) on Ghost Admin, not judged`,
       violations: seen,
     };
   } finally {
@@ -238,6 +240,10 @@ async function privateSiteCheck(browser: Browser, violations: Violation[]): Prom
   }
 }
 
+function memberContextOptions(): { storageState?: string } {
+  return STORAGE_STATE !== '' && existsSync(STORAGE_STATE) ? { storageState: STORAGE_STATE } : {};
+}
+
 async function main(): Promise<void> {
   const capture: Capture = {
     label: 'customer-site',
@@ -257,9 +263,10 @@ async function main(): Promise<void> {
     const anonymous = await browser.newContext();
     await listenForViolations(anonymous, violations);
     watchRequests(anonymous, capture);
-    const member = await browser.newContext({
-      storageState: STORAGE_STATE === '' ? undefined : STORAGE_STATE,
-    });
+    // Without the member's state file (a sign-up that never signed in, or a sabotage)
+    // the member is a stranger: the comments check then reports red by name, and the
+    // theme checks still run, so the verdict can name the check that failed.
+    const member = await browser.newContext(memberContextOptions());
     await listenForViolations(member, violations);
     watchRequests(member, capture);
     // The owner's Admin pages are not a site page, so their requests are not counted.

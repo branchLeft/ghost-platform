@@ -487,6 +487,24 @@ class GateTests:
         harness = self.harness(answers=[self.sign_up_red])
         self.assertEqual(harness.go("--policy=customer", "--sabotage=no-self-script", "ghost:1"), 0)
 
+    def verdict_argv(self, harness: object) -> tuple[str, ...]:
+        calls = [c for c in harness.calls if c.argv[1:2] and c.argv[1].endswith("customer_site_verdict.py")]
+        self.assertEqual(len(calls), 1)
+        return tuple(calls[0].argv)
+
+    def test_each_customer_sabotage_names_the_check_that_must_go_red(self) -> None:
+        harness = self.harness()
+        self.assertEqual(harness.go("--policy=customer", "--sabotage=no-theme-hash", "ghost:1"), 0)
+        self.assertIn("--expect-red=theme:edition", self.verdict_argv(harness))
+        harness = self.harness()
+        self.assertEqual(harness.go("--policy=customer", "--sabotage=no-self-script", "ghost:1"), 0)
+        self.assertIn("--expect-red=theme:*", self.verdict_argv(harness))
+
+    def test_the_unsabotaged_customer_run_names_no_check(self) -> None:
+        harness = self.harness()
+        self.assertEqual(harness.go("--policy=customer", "ghost:1"), 0)
+        self.assertFalse(any(a.startswith("--expect-red") for a in self.verdict_argv(harness)))
+
     def sign_up_red(self, command: object) -> object:
         if command.argv[1:2] and command.argv[1].endswith("magic_link_verdict.py"):
             return self.gate.Result(1)

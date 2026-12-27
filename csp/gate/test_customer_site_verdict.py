@@ -144,6 +144,27 @@ class Judgement(unittest.TestCase):
         self.assertEqual(self.failures(run), [])
         self.assertEqual(len(verdict.notes(run)), 1)
 
+    def test_a_script_violation_in_the_admin_editor_is_a_note_not_a_failure(self) -> None:
+        # Ghost Admin sits outside the customer policy (the design leaves /ghost/ out),
+        # so its eval is reported, not judged. Opening the editor is what is judged.
+        eval_blocked = {
+            "directive": "script-src",
+            "blockedURI": "eval",
+            "disposition": "enforce",
+            "documentURI": "http://localhost:4331/ghost/",
+            "frame": "http://localhost:4331/ghost/#/editor/post",
+        }
+        run = capture(
+            check("admin-editor", violations=[eval_blocked]),
+            *(check(n) for n in EXPECTED if n != "admin-editor"),
+        )
+        self.assertEqual(self.failures(run), [])
+        self.assertEqual(len(verdict.notes(run)), 1)
+
+    def test_an_admin_editor_that_did_not_open_is_still_red(self) -> None:
+        run = capture(*(check(n, ok=(n != "admin-editor")) for n in EXPECTED))
+        self.assertTrue(any("check admin-editor failed" in f for f in self.failures(run)))
+
     def test_a_run_that_stopped_is_red(self) -> None:
         failures = self.failures(holding() | {"error": "Target closed"})
         self.assertTrue(any("the browser run stopped" in f for f in failures))
@@ -182,6 +203,47 @@ class Command(unittest.TestCase):
             code, out = self.run_main(json.dumps(run), write_manifest(Path(directory), THEMES))
         self.assertEqual(code, 1)
         self.assertIn("CUSTOMER SITE GATE RED", out)
+
+    def run_with(self, text: str, manifest: Path, extra: list[str]) -> tuple[int, str]:
+        original = verdict.MANIFEST_PATH
+        verdict.MANIFEST_PATH = manifest
+        self.addCleanup(setattr, verdict, "MANIFEST_PATH", original)
+        stdin, stdout = sys.stdin, io.StringIO()
+        sys.stdin = io.StringIO(text)
+        try:
+            with redirect_stdout(stdout):
+                code = verdict.main(["http://localhost:4331", *extra])
+        finally:
+            sys.stdin = stdin
+        return code, stdout.getvalue()
+
+    def test_a_sabotage_red_on_the_named_check_exits_one(self) -> None:
+        run = capture(check("theme:casper", violations=[{"directive": "script-src", "blockedURI": "http://localhost:4331/a.js", "frame": "http://localhost:4331/"}]), *(check(n) for n in EXPECTED if n != "theme:casper"))
+        with tempfile.TemporaryDirectory() as directory:
+            code, _ = self.run_with(json.dumps(run), write_manifest(Path(directory), THEMES), ["--expect-red=theme:casper"])
+        self.assertEqual(code, 1)
+
+    def test_a_sabotage_red_on_another_check_exits_three_not_one(self) -> None:
+        run = capture(*(check(n, ok=(n != "comments")) for n in EXPECTED))
+        with tempfile.TemporaryDirectory() as directory:
+            code, out = self.run_with(json.dumps(run), write_manifest(Path(directory), THEMES), ["--expect-red=theme:casper"])
+        self.assertEqual(code, 3)
+        self.assertIn("NOT THE NAMED CHECK", out)
+
+    def test_a_sabotage_that_stays_green_exits_three(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            code, _ = self.run_with(json.dumps(holding()), write_manifest(Path(directory), THEMES), ["--expect-red=theme:*"])
+        self.assertEqual(code, 3)
+
+    def test_a_wildcard_pattern_matches_any_theme_check(self) -> None:
+        run = capture(check("theme:source", violations=[{"directive": "script-src", "blockedURI": "self", "frame": "http://localhost:4331/"}]), *(check(n) for n in EXPECTED if n != "theme:source"))
+        with tempfile.TemporaryDirectory() as directory:
+            code, _ = self.run_with(json.dumps(run), write_manifest(Path(directory), THEMES), ["--expect-red=theme:*"])
+        self.assertEqual(code, 1)
+
+    def test_an_unknown_argument_exits_two(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verdict.main(["http://localhost:4331", "--bogus"]), 2)
 
     def test_a_capture_that_is_not_json_or_not_an_object_exits_two(self) -> None:
         for text in ("{", "[]"):

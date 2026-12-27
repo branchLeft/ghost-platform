@@ -67,7 +67,8 @@ POLICY_RENDERED = "rendered"
 POLICY_CUSTOMER = "customer"
 POLICIES = (POLICY_RENDERED, POLICY_CUSTOMER)
 CUSTOMER_POLICY_FILE = "csp/customer-policy/customer-policy.json"
-SABOTAGED_THEME_SCRIPT = "edition/default.hbs"
+SABOTAGED_THEME_NAME = "edition"
+SABOTAGED_THEME_SCRIPT = f"{SABOTAGED_THEME_NAME}/default.hbs"
 CUSTOMER_SITE_CAPTURE = "proof/capture-customer-site.ts"
 CUSTOMER_SITE_VERDICT = "csp/gate/customer_site_verdict.py"
 MEMBER_STATE_FILE = "member-state.json"
@@ -279,6 +280,20 @@ def parse_assignments(text: str) -> dict[str, str]:
 def env_flags(settings: Sequence[str]) -> list[str]:
     """`-e KEY=value` for each setting."""
     return [part for setting in settings for part in ("-e", setting)]
+
+
+# The check a customer-mode sabotage must turn red, as customer_site_verdict.py reads
+# --expect-red. A sabotage that goes red from anything else (a sign-up, a crash) is not
+# a site check that can fail, so the verdict exits 3 and the gate is red.
+SABOTAGE_EXPECTED_RED = {
+    SABOTAGE_NO_THEME_HASH: f"theme:{SABOTAGED_THEME_NAME}",
+    SABOTAGE_NO_SELF_SCRIPT: "theme:*",
+}
+
+
+def expected_red(mode: str) -> str | None:
+    """The --expect-red pattern for a sabotage, or None when it names no check."""
+    return SABOTAGE_EXPECTED_RED.get(mode)
 
 
 def sabotage_policy(policy: str, mode: str, theme_hash: str | None = None) -> str:
@@ -603,8 +618,10 @@ class Gate:
         return self.deps.run(verdict).returncode
 
     def judge_customer(self, site_json: str) -> int:
+        pattern = expected_red(self.options.sabotage)
+        extra = (f"--expect-red={pattern}",) if pattern is not None else ()
         verdict = Command(
-            (sys.executable, CUSTOMER_SITE_VERDICT, self.origin),
+            (sys.executable, CUSTOMER_SITE_VERDICT, self.origin, *extra),
             stdin=site_json,
             stdout="inherit",
         )
