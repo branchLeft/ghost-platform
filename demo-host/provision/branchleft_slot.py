@@ -225,8 +225,8 @@ _OCCUPANCY_RECORD_READ_BYTES = 64
 # `start` refuses a slot whose compose file names another one, so a drift is a
 # refusal and never a silent 401 on every send.
 DEMO_MAIL_DOMAIN = "trypublicpress.co.uk"
-# The compose file's own environment file, which holds the spool's drain token
-# as its SHA-256, so `docker compose` can read the file at all. Never the slot's key.
+# The compose file's own environment file, which holds the spool's drain token,
+# so `docker compose` can read the file at all. Never the slot's key.
 SPOOL_ENV_PATH = "/etc/branchleft/mail-spool.env"
 SPOOL_SERVICE = "mail-spool"
 # The key the slot's Ghost reads, in the slot's own colour env file.
