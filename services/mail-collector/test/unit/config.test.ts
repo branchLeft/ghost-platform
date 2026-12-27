@@ -70,12 +70,12 @@ describe('loadConfig', () => {
       expect(
         loadConfig({
           ...BASE_ENV,
-          COLLECTOR_OUTCOMES_RETURN_PATH: 'outcomes@collector.example',
+          COLLECTOR_OUTCOMES_RETURN_PATHS: 'tenant-a.example=outcomes@tenant-a.example',
           COLLECTOR_OUTCOMES_DSN_DIR: '/var/dsn',
           COLLECTOR_OUTCOMES_MESSAGE_ID_KEY: KEY,
         }).outcomes
       ).toEqual({
-        returnPath: 'outcomes@collector.example',
+        returnPaths: new Map([['tenant-a.example', 'outcomes@tenant-a.example']]),
         dsnDir: '/var/dsn',
         messageIdKey: KEY,
         pollMs: 30000,
@@ -83,7 +83,7 @@ describe('loadConfig', () => {
     });
 
     it.each([
-      ['COLLECTOR_OUTCOMES_RETURN_PATH', 'outcomes@collector.example'],
+      ['COLLECTOR_OUTCOMES_RETURN_PATHS', 'tenant-a.example=outcomes@tenant-a.example'],
       ['COLLECTOR_OUTCOMES_DSN_DIR', '/var/dsn'],
       ['COLLECTOR_OUTCOMES_MESSAGE_ID_KEY', KEY],
     ])('refuses %s without its partners', (name, value) => {
@@ -94,10 +94,45 @@ describe('loadConfig', () => {
       expect(() =>
         loadConfig({
           ...BASE_ENV,
-          COLLECTOR_OUTCOMES_RETURN_PATH: 'outcomes@collector.example',
+          COLLECTOR_OUTCOMES_RETURN_PATHS: 'tenant-a.example=outcomes@tenant-a.example',
           COLLECTOR_OUTCOMES_DSN_DIR: '/var/dsn',
         })
       ).toThrow(/COLLECTOR_OUTCOMES_MESSAGE_ID_KEY/);
+    });
+
+    it('refuses the old single return path, which was replaced by the list', () => {
+      expect(() =>
+        loadConfig({
+          ...BASE_ENV,
+          COLLECTOR_OUTCOMES_RETURN_PATH: 'outcomes@tenant-a.example',
+          COLLECTOR_OUTCOMES_DSN_DIR: '/var/dsn',
+          COLLECTOR_OUTCOMES_MESSAGE_ID_KEY: KEY,
+        })
+      ).toThrow(/COLLECTOR_OUTCOMES_RETURN_PATH was replaced by COLLECTOR_OUTCOMES_RETURN_PATHS/);
+    });
+
+    it.each([
+      ['a malformed pair', 'trials.example', /malformed/],
+      [
+        'a domain that is not a hostname',
+        'bad_domain!.example=o@bad.example',
+        /bad_domain!\.example/,
+      ],
+      [
+        'a domain listed twice',
+        'trials.example=o@trials.example,trials.example=p@trials.example',
+        /trials\.example/,
+      ],
+      ['an address in another domain', 'trials.example=o@other.example', /trials\.example/],
+    ])('refuses %s at start-up, naming the setting', (_label, value, pattern) => {
+      expect(() =>
+        loadConfig({
+          ...BASE_ENV,
+          COLLECTOR_OUTCOMES_RETURN_PATHS: value,
+          COLLECTOR_OUTCOMES_DSN_DIR: '/var/dsn',
+          COLLECTOR_OUTCOMES_MESSAGE_ID_KEY: KEY,
+        })
+      ).toThrow(new RegExp(`COLLECTOR_OUTCOMES_RETURN_PATHS.*${pattern.source}|${pattern.source}`));
     });
 
     it('refuses a key that is too short, without putting it in the error', () => {
@@ -106,7 +141,7 @@ describe('loadConfig', () => {
       try {
         loadConfig({
           ...BASE_ENV,
-          COLLECTOR_OUTCOMES_RETURN_PATH: 'outcomes@collector.example',
+          COLLECTOR_OUTCOMES_RETURN_PATHS: 'tenant-a.example=outcomes@tenant-a.example',
           COLLECTOR_OUTCOMES_DSN_DIR: '/var/dsn',
           COLLECTOR_OUTCOMES_MESSAGE_ID_KEY: short,
         });
@@ -121,7 +156,7 @@ describe('loadConfig', () => {
       for (const extra of [
         {},
         {
-          COLLECTOR_OUTCOMES_RETURN_PATH: 'login-bounces@collector.example',
+          COLLECTOR_OUTCOMES_RETURN_PATHS: 'tenant-a.example=login-bounces@tenant-a.example',
           COLLECTOR_OUTCOMES_DSN_DIR: '/var/dsn',
           COLLECTOR_OUTCOMES_MESSAGE_ID_KEY: KEY,
         },
@@ -205,18 +240,18 @@ describe('loadConfig', () => {
         loadConfig({
           ...BASE_ENV,
           ...LANES,
-          COLLECTOR_OUTCOMES_RETURN_PATH: 'outcomes@collector.example',
+          COLLECTOR_OUTCOMES_RETURN_PATHS: 'tenant-a.example=outcomes@tenant-a.example',
           COLLECTOR_OUTCOMES_DSN_DIR: '/var/dsn',
           COLLECTOR_OUTCOMES_MESSAGE_ID_KEY: KEY,
         })
-      ).toThrow(/COLLECTOR_OUTCOMES_RETURN_PATH.*COLLECTOR_MX1_TX_RETURN_PATH/);
+      ).toThrow(/COLLECTOR_OUTCOMES_RETURN_PATHS.*COLLECTOR_MX1_TX_RETURN_PATH/);
       expect(() =>
         loadConfig({
           ...BASE_ENV,
           ...LANES,
-          COLLECTOR_OUTCOMES_RETURN_PATH: 'outcomes@collector.example',
+          COLLECTOR_OUTCOMES_RETURN_PATHS: 'tenant-a.example=outcomes@tenant-a.example',
         })
-      ).toThrow(/COLLECTOR_OUTCOMES_RETURN_PATH.*COLLECTOR_MX1_TX_RETURN_PATH/);
+      ).toThrow(/COLLECTOR_OUTCOMES_RETURN_PATHS.*COLLECTOR_MX1_TX_RETURN_PATH/);
     });
   });
 

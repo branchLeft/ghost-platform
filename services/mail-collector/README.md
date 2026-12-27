@@ -51,14 +51,15 @@ authenticated SMTP submission, and acks it back. See
 | `COLLECTOR_PIN_TTL_MS` | no (default `3024000000`, 35 days) | How long a pin is remembered, counted from the attempt that made it. It must outlast the longest hold at the Sweego account cap (31 days, the longest UTC month, `MAX_CAP_HOLD_MS` in `sweegoUsage.ts`), so the default adds four days. A value below 31 days (`2678400000`) is refused at start-up. The shim re-offers an unacked row every `SHIM_DRAIN_LEASE_SECONDS` (30 s; `services/mailgun-shim/src/config.ts`) with no attempt cap and no maximum age, and the drain contract sets none, so this TTL is the only time bound on a held pinned message. |
 | `COLLECTOR_HEARTBEAT_URL` | yes | The estate's dead-man's-switch URL (Healthchecks.io, or the local instance standing in for it in proof). Pinged only once **every** descriptor-named host has completed a successful cycle since the last ping — never on a timer of this process's own, which would keep firing while one host is wedged. An empty poll (zero mail) counts as a success; a drain failure or a wedged host against any one target withholds that target's report and silences the whole switch until it recovers. With zero live targets, the switch withholds every ping by the same rule — deliberately: "zero hosts pages me". Suppressed while `COLLECTOR_HEARTBEAT_FAILURE_THRESHOLD` consecutive deliveries have failed. |
 | `COLLECTOR_HEARTBEAT_FAILURE_THRESHOLD` | no (default `5`) | Consecutive delivery (SMTP submission) failures that suppress the heartbeat ping — a collector whose loop keeps turning over but cannot submit anything must go silent too. Resets on the next successful delivery. |
-| `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY` | yes, when the outcome path is on | A secret of at least 32 characters (for example 64 hex characters from `openssl rand -hex 32`). Each outgoing Message-ID is signed with it (HMAC-SHA-256, bound to the message, generation, spool and recipient), and a notification is acted on only if the Message-ID it quotes verifies for the recipient it names. Must be set together with `COLLECTOR_OUTCOMES_RETURN_PATH` and `COLLECTOR_OUTCOMES_DSN_DIR` (with the lane return paths set, with `COLLECTOR_OUTCOMES_DSN_DIR` alone, as the return path is not set then), or startup fails. Never logged. **Nothing provisions it yet:** a deploy step must add it to the collector's secret environment before the outcome path is switched on, and rotating it makes bounces for messages sent under the old key unreadable. |
-| `COLLECTOR_OUTCOMES_RETURN_PATH` | no (off) | Opt-in outcome path, without lane return paths. The envelope sender (return path) mx1 sends delivery status notifications to. Must be set together with `COLLECTOR_OUTCOMES_DSN_DIR` and `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY`, or startup fails. Refused beside the two `COLLECTOR_MX1_*_RETURN_PATH` settings: with those set they are the envelope sender, and two settings may not name the same thing. With the outcome variables unset, submissions and the drain loop are exactly as before. |
+| `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY` | yes, when the outcome path is on | A secret of at least 32 characters (for example 64 hex characters from `openssl rand -hex 32`). Each outgoing Message-ID is signed with it (HMAC-SHA-256, bound to the message, generation, spool and recipient), and a notification is acted on only if the Message-ID it quotes verifies for the recipient it names. Must be set together with `COLLECTOR_OUTCOMES_RETURN_PATHS` and `COLLECTOR_OUTCOMES_DSN_DIR` (with the lane return paths set, with `COLLECTOR_OUTCOMES_DSN_DIR` alone, as the return paths are not set then), or startup fails. Never logged. **Nothing provisions it yet:** a deploy step must add it to the collector's secret environment before the outcome path is switched on, and rotating it makes bounces for messages sent under the old key unreadable. |
+| `COLLECTOR_OUTCOMES_RETURN_PATHS` | no (off) | Opt-in outcome path, without lane return paths. A comma-separated list of `domain=address` pairs: the envelope sender (return path) mx1 sends delivery status notifications to, for each checked domain. See Outcomes carried back. Must be set together with `COLLECTOR_OUTCOMES_DSN_DIR` and `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY`, or startup fails; a malformed pair, a domain listed twice, or an address not exactly one mailbox in its own domain also fails, naming the domain. Refused beside the two `COLLECTOR_MX1_*_RETURN_PATH` settings: with those set they are the envelope sender, and two settings may not name the same thing. With the outcome variables unset, submissions and the drain loop are exactly as before. |
+| `COLLECTOR_OUTCOMES_RETURN_PATH` | removed | Replaced by `COLLECTOR_OUTCOMES_RETURN_PATHS`. Setting it is refused at start-up, so a stale value cannot go on routing mail silently. |
 | `COLLECTOR_OUTCOMES_BULK_RETURN_PATH` | removed | Replaced by the lane return paths below. Setting it is refused at start-up, so a stale value cannot go on routing bulk mail silently. |
 | `COLLECTOR_MX1_TX_RETURN_PATH` | no (off) | Envelope sender of non-demo sign-in mail submitted to mx1 (the transactional lane). A plain address on a different domain from `COLLECTOR_MX1_NL_RETURN_PATH`. Set together with it, or neither. See Lane return paths. |
 | `COLLECTOR_MX1_NL_RETURN_PATH` | no (off) | Envelope sender of every newsletter and every demo message submitted to mx1 (the newsletter lane). A plain address on a different domain from `COLLECTOR_MX1_TX_RETURN_PATH`. Set together with it, or neither. The mailboxes, DNS and the credential's sender scope for both domains are set up on the mail host before these are set. |
 | `COLLECTOR_IP2_STATE_PATH` | no (off) | The operator-written state file of the second sending IP's newsletter lane: `{ "stage": 1, "held": false, "destinationHolds": [] }`. Set, every mx1 message on the newsletter lane takes a place under the day's caps first. Needs both lane return paths, and `COLLECTOR_IP2_COUNTER_PATH`: start-up refuses without them. Unset, nothing is capped here. See the IP2 newsletter lane section. |
 | `COLLECTOR_IP2_COUNTER_PATH` | with the state path | File, on a volume that outlives the container and is writable by the `node` user, the day's count is kept in, a different file from the state file. Set without the state path it fails start-up. |
-| `COLLECTOR_OUTCOMES_DSN_DIR` | no (off) | Directory the notifications arrive in, one `.eml` file each. Handled files move to `processed/` beside them, never deleted. With the lane return paths set it and `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY` turn the outcome path on; otherwise it needs `COLLECTOR_OUTCOMES_RETURN_PATH` and the key. |
+| `COLLECTOR_OUTCOMES_DSN_DIR` | no (off) | Directory the notifications arrive in, one `.eml` file each. Handled files move to `processed/` beside them, never deleted. With the lane return paths set it and `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY` turn the outcome path on; otherwise it needs `COLLECTOR_OUTCOMES_RETURN_PATHS` and the key. |
 | `COLLECTOR_OUTCOMES_POLL_MS` | no (default `30000`) | How often the directory is read. |
 | `COLLECTOR_COMPLAINTS_URL` | no (off) | The Sweego complaint receiver's private drain address, e.g. `http://RECEIVER_PRIVATE_ADDRESS:PORT` (`WEBHOOK_DRAIN_HOST`/`PORT` there). We dial it; it never dials us. `http` or `https`, no credentials. Set together with `COLLECTOR_COMPLAINTS_TOKEN_FILE` and `COLLECTOR_SENT_JOURNAL_PATH`, and only with `COLLECTOR_SWEEGO_SMTP_HOST`, or start-up fails. See the Sweego complaints section. |
 | `COLLECTOR_COMPLAINTS_TOKEN_FILE` | with the URL | Path of the file holding the receiver's drain bearer token (`WEBHOOK_DRAIN_TOKEN_FILE` there), and nothing else but an optional trailing newline. Read for each call, so a rotation needs no restart. The value is never an environment variable: `COLLECTOR_COMPLAINTS_TOKEN` is refused. **The drain port speaks plain HTTP: the firewall rule limiting it to this host must be in place before the token is placed here.** |
@@ -103,7 +104,7 @@ changes.
 ## Outcomes carried back to the spool
 
 "Delivered" has to mean the receiving MTA delivered it, not that mx1 accepted
-the submission. With `COLLECTOR_OUTCOMES_RETURN_PATH`,
+the submission. With `COLLECTOR_OUTCOMES_RETURN_PATHS`,
 `COLLECTOR_OUTCOMES_DSN_DIR` and `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY` set, or the
 lane return paths, `COLLECTOR_OUTCOMES_DSN_DIR` and
 `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY` (off otherwise), the collector:
@@ -111,8 +112,11 @@ lane return paths, `COLLECTOR_OUTCOMES_DSN_DIR` and
 1. submits each message with a Message-ID that encodes the message id, its claim
    generation and its spool, plus a MAC over those and the recipient
    (`outcomeId.ts`, under the reserved `.invalid` TLD),
-   an envelope sender of the return path (the lane return path when those are
-   set), and a DSN request for success, failure and delay. Nothing about an in-flight message is held in memory, so a restart
+   an envelope sender of the return path for the message's checked domain (the
+   lane return path when those are set), and a DSN request for success, failure
+   and delay. A message whose checked domain has no row gets none of these: it is
+   submitted as it would be with the outcome path off, because a notice would go to
+   the sender's own address and fill a reader's inbox with reports. Nothing about an in-flight message is held in memory, so a restart
    loses nothing;
 2. acks as before. At this point the spool holds the message as `sent`
    (accepted), and no `delivered` event exists;
@@ -120,6 +124,17 @@ lane return paths, `COLLECTOR_OUTCOMES_DSN_DIR` and
    parses the RFC 3464 report (`dsn.ts`) and reports the outcome to the spool the
    Message-ID names, over the same authenticated connection
    (`POST /drain/outcomes`, `outcomeRunner.ts`).
+
+`COLLECTOR_OUTCOMES_RETURN_PATHS` lists one row per domain. A row serves its own
+domain and any real subdomain of it, and the longest matching row wins; a look-alike
+(`evilsites.example` against `sites.example`) matches nothing. The domain is the one
+the header From check accepted, never a value read again from the message:
+
+| Checked domain | Envelope sender (row) |
+| --- | --- |
+| a trial domain, for example `trials.example` | `outcomes@trials.example` |
+| the sites domain, for example `sites.example` (any site under it) | `outcomes@sites.example` |
+| any other domain | none: no notice is requested and no Message-ID is signed |
 
 A notification is acted on only if the original Message-ID it quotes carries a MAC
 that verifies, with `COLLECTOR_OUTCOMES_MESSAGE_ID_KEY`, for one of the recipients the

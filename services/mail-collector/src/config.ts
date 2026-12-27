@@ -13,6 +13,7 @@ import {
   type Mx1LaneReturnPaths,
 } from './mx1Lane.js';
 import { MIN_MAC_KEY_LENGTH } from './outcomeId.js';
+import { OUTCOMES_RETURN_PATHS_ENV, parseOutcomeReturnPaths } from './outcomeReturnPaths.js';
 import type { MailClass } from './sendingTarget.js';
 import { DEFAULT_PIN_TTL_MS, MAX_CAP_HOLD_MS } from './sweegoUsage.js';
 
@@ -199,9 +200,9 @@ export interface CollectorConfig {
    */
   ip2?: Ip2Paths;
   /**
-   * Opt-in outcome path; absent unless COLLECTOR_OUTCOMES_RETURN_PATH,
+   * Opt-in outcome path; absent unless COLLECTOR_OUTCOMES_RETURN_PATHS,
    * COLLECTOR_OUTCOMES_DSN_DIR and COLLECTOR_OUTCOMES_MESSAGE_ID_KEY are all
-   * set (a partial set throws). With `mx1Lanes` set, the return path is not
+   * set (a partial set throws). With `mx1Lanes` set, the return paths are not
    * set (the lane return paths are the envelope sender), so the notification
    * directory and the Message-ID key together turn it on.
    * Absent, submissions and the drain loop are exactly as before.
@@ -214,11 +215,11 @@ export interface CollectorConfig {
   complaints?: ComplaintsConfig;
   outcomes?: {
     /**
-     * The one envelope sender mx1 returns delivery status notifications to,
-     * for every message. Absent exactly when `mx1Lanes` is set: the lane
-     * return paths are then the envelope senders.
+     * The envelope sender mx1 returns delivery status notifications to, by
+     * checked domain (see outcomeReturnPaths.ts). Read-only. Absent exactly
+     * when `mx1Lanes` is set: the lane return paths are then the envelope senders.
      */
-    returnPath?: string;
+    returnPaths?: ReadonlyMap<string, string>;
     /** Directory the notifications arrive in, one .eml file each. */
     dsnDir: string;
     /** Signs each outgoing Message-ID (HMAC); a bounce is read only if its quoted id verifies. A secret: never logged. */
@@ -340,20 +341,25 @@ function outcomesEnv(
   env: CollectorEnv,
   mx1Lanes: Mx1LaneReturnPaths | undefined
 ): CollectorConfig['outcomes'] {
-  const returnPath = env.COLLECTOR_OUTCOMES_RETURN_PATH;
-  const dsnDir = env.COLLECTOR_OUTCOMES_DSN_DIR;
-  const messageIdKey = env.COLLECTOR_OUTCOMES_MESSAGE_ID_KEY;
   if (env.COLLECTOR_OUTCOMES_BULK_RETURN_PATH) {
     throw new Error(
       `COLLECTOR_OUTCOMES_BULK_RETURN_PATH was replaced by ${MX1_NL_RETURN_PATH_ENV} and ${MX1_TX_RETURN_PATH_ENV}: unset it`
     );
   }
+  if (env.COLLECTOR_OUTCOMES_RETURN_PATH) {
+    throw new Error(
+      `COLLECTOR_OUTCOMES_RETURN_PATH was replaced by ${OUTCOMES_RETURN_PATHS_ENV}: unset it`
+    );
+  }
+  const returnPaths = parseOutcomeReturnPaths(env[OUTCOMES_RETURN_PATHS_ENV]);
+  const dsnDir = env.COLLECTOR_OUTCOMES_DSN_DIR;
+  const messageIdKey = env.COLLECTOR_OUTCOMES_MESSAGE_ID_KEY;
   if (mx1Lanes) {
     // Two settings must not name the same thing: with the lane paths set they
     // are the envelope sender of every submission.
-    if (returnPath) {
+    if (returnPaths) {
       throw new Error(
-        `COLLECTOR_OUTCOMES_RETURN_PATH cannot be set with ${MX1_TX_RETURN_PATH_ENV} and ${MX1_NL_RETURN_PATH_ENV}: the lane return paths are the envelope sender`
+        `${OUTCOMES_RETURN_PATHS_ENV} cannot be set with ${MX1_TX_RETURN_PATH_ENV} and ${MX1_NL_RETURN_PATH_ENV}: the lane return paths are the envelope sender`
       );
     }
     if (!dsnDir && !messageIdKey) {
@@ -371,17 +377,17 @@ function outcomesEnv(
       pollMs: positiveIntEnv(env, 'COLLECTOR_OUTCOMES_POLL_MS', DEFAULT_OUTCOMES_POLL_MS),
     };
   }
-  if (!returnPath && !dsnDir && !messageIdKey) {
+  if (!returnPaths && !dsnDir && !messageIdKey) {
     return undefined;
   }
-  if (!returnPath || !dsnDir || !messageIdKey) {
+  if (!returnPaths || !dsnDir || !messageIdKey) {
     throw new Error(
-      'COLLECTOR_OUTCOMES_RETURN_PATH, COLLECTOR_OUTCOMES_DSN_DIR and COLLECTOR_OUTCOMES_MESSAGE_ID_KEY must be set together'
+      'COLLECTOR_OUTCOMES_RETURN_PATHS, COLLECTOR_OUTCOMES_DSN_DIR and COLLECTOR_OUTCOMES_MESSAGE_ID_KEY must be set together'
     );
   }
   requireMessageIdKeyLength(messageIdKey);
   return {
-    returnPath,
+    returnPaths,
     dsnDir,
     messageIdKey,
     pollMs: positiveIntEnv(env, 'COLLECTOR_OUTCOMES_POLL_MS', DEFAULT_OUTCOMES_POLL_MS),

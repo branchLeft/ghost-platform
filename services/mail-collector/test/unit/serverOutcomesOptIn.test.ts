@@ -121,14 +121,14 @@ describe('dist/server.js — outcomes are opt-in from the environment', () => {
     expect(decodeOutcomeMessageId(received.parsed.messageId ?? '')).toBeNull();
   });
 
-  it('with both set it requests success, failure and delay notices to the return path, naming the message and spool', async () => {
+  it('with both set, for a domain the paths list, it requests success, failure and delay notices to the return path, naming the message and spool', async () => {
     const received = await submitOneMessage({
-      COLLECTOR_OUTCOMES_RETURN_PATH: 'outcomes@collector.example',
+      COLLECTOR_OUTCOMES_RETURN_PATHS: 'tenant-a.example=outcomes@tenant-a.example',
       COLLECTOR_OUTCOMES_DSN_DIR: dir,
       COLLECTOR_OUTCOMES_MESSAGE_ID_KEY: KEY,
     });
     expect(received.dsnNotify).toEqual(expect.arrayContaining(['SUCCESS', 'FAILURE', 'DELAY']));
-    expect(received.envelopeFrom).toBe('outcomes@collector.example');
+    expect(received.envelopeFrom).toBe('outcomes@tenant-a.example');
     expect(decodeOutcomeMessageId(received.parsed.messageId ?? '')).toMatchObject({
       targetId: 'tenant-a',
       id: '4cfbf575-9efc-4508-bc4f-e0f9314e4844',
