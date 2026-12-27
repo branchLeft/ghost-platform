@@ -245,7 +245,7 @@ describe('the Essentials request screen', () => {
 
   it('carries no line while the copy is unfilled, and still the form', async () => {
     const page = await (await essentials.signedIn(refusing.origin, ORG_B)).request('/essentials');
-    expect(page.body).toContain('REQUEST_ESSENTIALS');
+    expect(page.body).toContain('Keep my site');
     expect(page.body).not.toContain('third-party-off');
     expect(page.body).not.toContain('THIRD_PARTY_OFF');
   });

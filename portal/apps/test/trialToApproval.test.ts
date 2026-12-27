@@ -213,7 +213,7 @@ describe('a customer who signed up from a trial', () => {
       );
       const customer = await signedInAsCustomer(portal.origin, subject);
       expect(await owner.approvalsOf(tenantId)).toEqual([]);
-      expect((await customer.request('/essentials')).body).toContain('REQUEST_ESSENTIALS');
+      expect((await customer.request('/essentials')).body).toContain('Keep my site');
       // Before approval there is no site to show, only the way to ask for one.
       const before = (await customer.request('/site')).body;
       expect(before).toContain('SITE_NOT_PROMOTED');
