@@ -110,11 +110,11 @@ describe('the drain client keeps its own timeout when a stop signal is passed', 
         .reportOutcomes(
           { id: 'tenant-a', baseUrl: 'http://127.0.0.1:1', route: 'sweego' as const },
           [{ id: 'm-1', drainCount: 1, outcome: 'failed', severity: 'permanent', message: 'x' }],
-          stop.signal,
+          stop.signal
         )
         .then(
           () => 'resolved' as const,
-          () => 'rejected' as const,
+          () => 'rejected' as const
         ),
       new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 1000)),
     ]);
