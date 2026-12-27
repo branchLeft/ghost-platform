@@ -87,6 +87,7 @@ const LEDGER_STEPS: readonly LedgerStep[] = [
   'undrain',
   'demo-gone',
   'publish-attempt',
+  'mail-release-sent',
 ];
 
 const zEvent = z.strictObject({
