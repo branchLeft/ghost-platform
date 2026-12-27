@@ -10,7 +10,7 @@ export const professionalForm: JourneyStep = {
     await pages.tenant.waitForURL(/\/professional$/);
   },
   expect: ['PROFESSIONAL_ENQUIRY_TITLE', 'CONTACT_ADDRESS', 'ENQUIRY_MESSAGE', 'SEND_ENQUIRY'],
-  forbid: ['NOT_FOR_THIS_TENANT'],
+  forbid: ['This page is for trial sites.'],
 };
 
 /** The confirmation. Nothing is recorded in the provisioning API: the one email is the enquiry. */

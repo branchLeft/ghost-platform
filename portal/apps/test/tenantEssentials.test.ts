@@ -90,12 +90,14 @@ describe('Ask for Essentials: the page', () => {
     const browser = await signedIn(app.origin, ORG_B);
     const page = await browser.request('/essentials');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('ESSENTIALS_TITLE');
+    expect(page.body).toContain('Move to Essentials');
     expect(page.body).toContain('NAV_ESSENTIALS');
     expect(page.body).toContain('action="/essentials/request"');
-    expect(page.body).toContain('REQUEST_ESSENTIALS');
-    expect(page.body).toContain('UPGRADE_CONSENT_SENTENCE');
-    expect(page.body).toContain('UPGRADE_CONSENT_LINE');
+    expect(page.body).toContain('Keep my site');
+    expect(page.body).toContain('Move my trial site to the Essentials plan.');
+    expect(page.body).toContain(
+      'We look at every request ourselves, then email you an invoice to pay by bank transfer.'
+    );
     expect(page.body.match(/<(input|textarea|select)\b[^>]*>/g)).toEqual([
       '<input type="checkbox" name="consent" value="yes">',
       '<input type="radio" name="period" value="monthly" required>',
@@ -114,23 +116,19 @@ describe('Ask for Essentials: the page', () => {
     const browser = await signedIn(app.origin, org);
     const page = await browser.request('/essentials');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('NOT_FOR_THIS_TENANT');
+    expect(page.body).toContain('This page is for trial sites.');
     expect(page.body).not.toContain('<form method="post" action="/essentials/request"');
   });
 
   it.each([
-    ['/essentials/sent', 'ESSENTIALS_REQUEST_PENDING'],
-    ['/essentials/open-request', 'ANOTHER_REQUEST_ALREADY_OPEN'],
-    ['/essentials/unavailable', 'ESSENTIALS_NOT_AVAILABLE_NOW'],
-  ])('renders %s as an ALL_CAPS placeholder', async (path, heading) => {
+    ['/essentials/sent', 'Your request.'],
+    ['/essentials/open-request', 'You already have a request open.'],
+    ['/essentials/unavailable', "Essentials isn't available for this site right now."],
+  ])('renders %s with its approved words', async (path, heading) => {
     const browser = await signedIn(app.origin, ORG_B);
     const page = await browser.request(path);
     expect(page.status).toBe(200);
-    const words = [...page.body.matchAll(/>([^<]*)</g)].flatMap((match) =>
-      (match[1] ?? '').split(/\s+/).filter((word) => word !== '')
-    );
-    expect(words).toContain(heading);
-    for (const word of words) expect(word, path).toMatch(/^[A-Z0-9_]+$/);
+    expect(page.body).toContain(`<h1>${heading}</h1>`);
   });
 
   it('sends a request with no session to sign in', async () => {
@@ -150,7 +148,7 @@ describe('Ask for Essentials: the request', () => {
     expect(rest).toHaveLength(0);
     expect(only).toMatchObject({ tenant_id: TENANT_B, tier: 'essentials', state: 'pending' });
     const page = await browser.request('/essentials/sent');
-    expect(page.body).toContain('ESSENTIALS_REQUEST_PENDING');
+    expect(page.body).toContain('Your request.');
     expect(errorLines).toEqual([]);
     expect(api.errors).toEqual([]);
   });
@@ -254,7 +252,7 @@ describe('Ask for Essentials: the consent', () => {
     });
     expect(reply.location).toBe('/essentials/sent');
     const [only] = requests();
-    expect(only?.consent).toMatchObject({ wording_version: 'essentials-upgrade-bdfc4915b32d' });
+    expect(only?.consent).toMatchObject({ wording_version: 'essentials-upgrade-f9cc5815d5e4' });
     expect(only?.consent?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-/);
     expect(only?.consent?.id).not.toBe(forged);
     expect(only?.consent?.recorded_at).not.toBe('1999-01-01T00:00:00.000Z');
@@ -272,7 +270,7 @@ describe('Ask for Essentials: asking again while pending', () => {
     expect(reply.location).toBe('/essentials/sent');
     expect(requests()).toHaveLength(1);
     expect(requests()[0]?.consent).toMatchObject({
-      wording_version: 'essentials-upgrade-bdfc4915b32d',
+      wording_version: 'essentials-upgrade-f9cc5815d5e4',
     });
   });
 });

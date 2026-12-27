@@ -172,7 +172,7 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     expect(step.stepId).toBe('ask-for-essentials');
     expect(step.problems).toEqual(['missing THIRD_PARTY_OFF_ONBOARDING_LINE']);
     const text = await context.pages.tenant.locator('body').innerText();
-    expect(text).toContain('REQUEST_ESSENTIALS');
+    expect(text).toContain('Keep my site');
     expect(text).not.toContain('THIRD_PARTY_OFF');
     expect(rigOf().logs()).toContain('portal.copy_withheld');
   });

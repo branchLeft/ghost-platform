@@ -113,7 +113,7 @@ describe('the Professional enquiry page', () => {
   it('shows a tenant that is not a demo a placeholder and no form', async () => {
     const browser = await signedIn(app.origin, ORG_A);
     const page = await browser.request('/professional');
-    expect(page.body).toContain('NOT_FOR_THIS_TENANT');
+    expect(page.body).toContain('This page is for trial sites.');
     expect(page.body).not.toContain('/professional/send');
   });
 

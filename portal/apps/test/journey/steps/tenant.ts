@@ -20,8 +20,8 @@ export const askForEssentials: JourneyStep = {
     await pages.tenant.getByRole('link', { name: 'NAV_ESSENTIALS', exact: true }).click();
     await pages.tenant.waitForURL(/\/essentials$/);
   },
-  expect: ['ESSENTIALS_TITLE', 'THIRD_PARTY_OFF_ONBOARDING_LINE', 'REQUEST_ESSENTIALS'],
-  forbid: ['NOT_FOR_THIS_TENANT'],
+  expect: ['Move to Essentials', 'THIRD_PARTY_OFF_ONBOARDING_LINE', 'Keep my site'],
+  forbid: ['This page is for trial sites.'],
 };
 
 /** The answer to the request: it is recorded and waiting for the owner. */
@@ -34,11 +34,14 @@ export const essentialsRequested: JourneyStep = {
     // The form also asks for a period and a mail choice; neither is defaulted.
     await pages.tenant.locator('input[name="period"][value="monthly"]').check();
     await pages.tenant.locator('input[name="mail"][value="ours"]').check();
-    await pages.tenant.getByRole('button', { name: 'REQUEST_ESSENTIALS' }).click();
+    await pages.tenant.getByRole('button', { name: 'Keep my site' }).click();
     await pages.tenant.waitForURL(/\/essentials\/sent$/);
   },
-  expect: ['ESSENTIALS_REQUEST_PENDING'],
-  forbid: ['ANOTHER_REQUEST_ALREADY_OPEN', 'ESSENTIALS_NOT_AVAILABLE_NOW'],
+  expect: ['Your request.'],
+  forbid: [
+    'You already have a request open.',
+    "Essentials isn't available for this site right now.",
+  ],
 };
 
 /** Screen 6: the Essentials site, once the owner has approved. A tenant still a demo sees SITE_NOT_PROMOTED here. */

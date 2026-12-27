@@ -10,8 +10,8 @@ export const noTrialPage: JourneyStep = {
     await pages.tenant.getByRole('link', { name: 'NAV_ESSENTIALS', exact: true }).click();
     await pages.tenant.waitForURL(/\/essentials$/);
   },
-  expect: ['NOT_FOR_THIS_TENANT'],
-  forbid: ['REQUEST_ESSENTIALS'],
+  expect: ['This page is for trial sites.'],
+  forbid: ['Keep my site'],
 };
 
 /** The owner's queue: the request is there, its Approve is off, and the reason is named. */
