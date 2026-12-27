@@ -33,6 +33,10 @@ EXIT_USAGE = 2
 EXIT_PROOF_RED = 3
 
 DEFAULT_ERASE_CONFIG = "/etc/branchleft/erase-tenant-backup.env"
+# One tenant slug a line, written by the departure plan for a customer who has
+# left. The erasure destroys a key that cannot be recovered, so it runs only for
+# a slug listed here, and a live customer's name is refused before anything is read.
+DEFAULT_DEPARTED_FILE = "/etc/branchleft/departed-tenants"
 
 ERASE_ENV_PREFIX = "ERASE_BACKUP_SPARE_"
 ERASE_REQUIRED_NAMES = tuple(
@@ -162,6 +166,22 @@ class S3EraseStore(et.S3SpareStore):
 def spare_prefix(tenant: str) -> str:
     """Slugs hold no dot, so `spares/a.` can never match the objects of `a-b`."""
     return f"{et.SPARE_KEY_PREFIX}{tenant}."
+
+
+def load_departed(path: str, *, owner_uid: int) -> frozenset[str]:
+    """The slugs recorded as departed. Root-owned, and writable by no one but
+    its owner. A missing, unreadable or loosely held list refuses."""
+    info, raw = et._read_regular_file(path, what="the departed-tenants list")
+    if info.st_uid != owner_uid:
+        raise et.Refusal(f"the departed-tenants list must be owned by uid {owner_uid}; nothing changed")
+    if stat.S_IMODE(info.st_mode) & 0o022:
+        raise et.Refusal("the departed-tenants list is writable by someone other than its owner; nothing changed")
+    slugs = set()
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            slugs.add(stripped)
+    return frozenset(slugs)
 
 
 def load_erase_config(path: str, *, owner_uid: int) -> EraseConfig:
@@ -433,6 +453,7 @@ def _erase(
     *,
     tenant: str,
     erase_config: str,
+    departed_file: str,
     paths: et.Paths,
     euid: int,
     owner_uid: int,
@@ -448,6 +469,8 @@ def _erase(
 
     with et._EnrolLock(paths.lock_path):
         config = load_erase_config(erase_config, owner_uid=owner_uid)
+        if tenant not in load_departed(departed_file, owner_uid=owner_uid):
+            raise et.Refusal("the tenant is not recorded as departed; nothing changed")
         worker_env = et.read_env_file(paths.worker_env, owner_uid=owner_uid, what="the worker environment")
         drill_env = et.read_env_file(paths.drill_env, owner_uid=owner_uid, what="the restore drill environment")
         try:
@@ -494,6 +517,7 @@ def erase(
     *,
     tenant: str,
     erase_config: str = DEFAULT_ERASE_CONFIG,
+    departed_file: str = DEFAULT_DEPARTED_FILE,
     paths: et.Paths | None = None,
     euid: int | None = None,
     owner_uid: int = 0,
@@ -506,6 +530,7 @@ def erase(
         return _erase(
             tenant=tenant,
             erase_config=erase_config,
+            departed_file=departed_file,
             paths=paths or et.Paths(),
             euid=os.geteuid() if euid is None else euid,
             owner_uid=owner_uid,
@@ -530,6 +555,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tenant", required=True, help="the tenant slug")
     parser.add_argument("--erase-config", default=DEFAULT_ERASE_CONFIG)
+    parser.add_argument("--departed-file", default=DEFAULT_DEPARTED_FILE)
     parser.add_argument("--worker-env-file", default=et.DEFAULT_WORKER_ENV)
     parser.add_argument("--drill-env-file", default=et.DEFAULT_DRILL_ENV)
     parser.add_argument("--tenants-file", default=et.DEFAULT_TENANTS_FILE)
@@ -545,7 +571,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         identity_dir=args.identity_dir,
         lock_path=args.lock_path,
     )
-    return erase(tenant=args.tenant, erase_config=args.erase_config, paths=paths)
+    return erase(
+        tenant=args.tenant,
+        erase_config=args.erase_config,
+        departed_file=args.departed_file,
+        paths=paths,
+    )
 
 
 if __name__ == "__main__":

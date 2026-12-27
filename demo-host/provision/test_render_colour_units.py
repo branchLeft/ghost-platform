@@ -92,17 +92,35 @@ class EffectiveUnitTests(unittest.TestCase):
     def test_starts_exactly_one_colours_service_from_the_slot_compose_file(self):
         for colour in ("a", "b"):
             eff = effective(rcu.render("3", colour))
-            self.assertEqual(eff[("Service", "WorkingDirectory")], ["/opt/branchleft/demo-3"])
+            self.assertEqual(eff[("Service", "WorkingDirectory")], ["-/run/branchleft/slots/demo-3"])
             self.assertEqual(
                 eff[("Service", "ExecStart")],
-                [f"/usr/bin/docker compose up -d --wait ghost-{colour}"],
+                [f"/usr/bin/docker compose -f /run/branchleft/slots/demo-3/compose.yml up -d --wait ghost-{colour}"],
             )
+
+    def test_stopping_a_colour_needs_nothing_from_root_s_copy(self):
+        # A colour already running when this drop-in is first loaded has no
+        # copy: systemd must still run its stop commands. A start still does.
+        for text in rcu.render_all().values():
+            eff = effective(text)
+            for setting in (("Service", "WorkingDirectory"), ("Service", "EnvironmentFile")):
+                for value in eff[setting]:
+                    if "/run/branchleft/slots/" in value:
+                        self.assertTrue(value.startswith("-"), value)
+            asserted = eff[("Unit", "AssertPathExists")]
+            self.assertEqual([p.rsplit("/", 1)[1] for p in asserted[:2]], ["compose.yml", "image.env"])
+
+    def test_no_unit_reads_anything_from_the_broker_written_directory(self):
+        for slot in ("0", "3", "5"):
+            for colour in ("a", "b"):
+                text = rcu.render(slot, colour)
+                self.assertNotIn("/opt/branchleft/", text)
 
     def test_stop_stops_only_that_colour(self):
         eff = effective(rcu.render("4", "b"))
         self.assertEqual(
             eff[("Service", "ExecStop")],
-            [f"{SIDECAR} stop 4 b", "/usr/bin/docker compose stop ghost-b"],
+            [f"{SIDECAR} stop 4 b", f"{SIDECAR} stop-ghost 4 b"],
         )
 
     def test_no_remove_orphans_which_would_remove_the_other_colour(self):
@@ -115,7 +133,7 @@ class EffectiveUnitTests(unittest.TestCase):
         self.assertEqual(
             eff[("Service", "EnvironmentFile")],
             [
-                "/opt/branchleft/demo-5/image.env",
+                "-/run/branchleft/slots/demo-5/image.env",
                 "/etc/branchleft/demo-sidecar.image.env",
                 "-/etc/branchleft/demo-5-a.env",
             ],
@@ -159,6 +177,27 @@ class EffectiveUnitTests(unittest.TestCase):
         self.assertIn("ExecStartPost=\n", rcu.render("0", "a"))
         self.assertIn("ExecStop=\n", rcu.render("0", "a"))
 
+    def test_no_stop_line_runs_compose(self):
+        for slot in rss.SLOT_NAMES:
+            for colour in rss.COLOURS:
+                eff = effective(rcu.render(slot, colour))
+                for phase in ("ExecStop", "ExecStopPost"):
+                    for line in eff[("Service", phase)]:
+                        self.assertNotIn("compose", line)
+
+    def test_each_stop_phase_stops_the_ghost_by_label_after_the_sidecar(self):
+        for slot in rss.SLOT_NAMES:
+            for colour in rss.COLOURS:
+                eff = effective(rcu.render(slot, colour))
+                for phase in ("ExecStop", "ExecStopPost"):
+                    self.assertEqual(
+                        eff[("Service", phase)],
+                        [
+                            f"{SIDECAR} stop {slot} {colour}",
+                            f"{SIDECAR} stop-ghost {slot} {colour}",
+                        ],
+                    )
+
     def test_script_path_is_the_one_the_sidecar_doc_installs(self):
         self.assertEqual(rcu.SIDECAR_SCRIPT, "/usr/local/lib/branchleft/demo_sidecar.py")
 
@@ -167,7 +206,7 @@ class EffectiveUnitTests(unittest.TestCase):
 
 
 class UnitStateTests(unittest.TestCase):
-    STOP = "/usr/bin/docker compose stop ghost-a"
+    STOP = f"{SIDECAR} stop-ghost 1 a"
     SIDECAR_STOP = f"{SIDECAR} stop 1 a"
 
     def test_failed_start_still_stops_the_container(self):
@@ -184,7 +223,9 @@ class UnitStateTests(unittest.TestCase):
 
     def test_a_failed_sidecar_start_removes_the_sidecar_and_stops_ghost(self):
         ran = run_commands(rcu.render("1", "a"), start_ok=True, then_stop=False, post_ok=False)
-        self.assertEqual(ran[0], "/usr/bin/docker compose up -d --wait ghost-a")
+        self.assertEqual(
+            ran[0], "/usr/bin/docker compose -f /run/branchleft/slots/demo-1/compose.yml up -d --wait ghost-a"
+        )
         self.assertIn(f"{SIDECAR} start 1 a", ran)
         self.assertIn(self.SIDECAR_STOP, ran)
         self.assertIn(self.STOP, ran)

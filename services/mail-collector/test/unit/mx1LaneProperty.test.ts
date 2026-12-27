@@ -150,9 +150,9 @@ describe('lane return paths: every mx1 submission, by class and demo', () => {
     'route $route, demo $demo, $mailClass, outcomes $outcomes: the envelope sender is the lane path',
     async ({ route, demo, mailClass, outcomes }) => {
       const bulk = mailClass === 'bulk';
-      // A newsletter cannot fall back from Sweego to mx1; it waits. A demo never
-      // tries Sweego, so for a demo the fallback route reaches mx1 directly.
-      const reachesMx1 = !(route === 'sweego-fallback' && bulk && !demo);
+      // A Sweego customer's mail never reaches mx1 (it is sent through Sweego, or it
+      // waits there). Only the mx1 route and a demo reach mx1.
+      const reachesMx1 = route === 'mx1' || demo;
       shim.enqueue(bulk ? NEWSLETTER('m-1') : LOGIN('m-1'));
       const { sent } = run({
         route,
@@ -167,7 +167,7 @@ describe('lane return paths: every mx1 submission, by class and demo', () => {
         return;
       }
       await until(() => sent.length === 1, 'one submission to mx1');
-      const expected = bulk || demo ? NL : TX;
+      const expected = bulk ? NL : TX;
       expect(sent[0]!.envelope?.from).toBe(expected);
       // The correlation id and the DSN request follow the outcome path alone.
       expect(sent[0]!.dsn !== undefined).toBe(outcomes);
@@ -250,12 +250,12 @@ describe('lane return paths: every mx1 submission, by class and demo', () => {
   }
 
   it.each(cells.filter((cell) => cell.route === 'mx1'))(
-    'with no lane paths set the envelope is untouched: demo $demo, $mailClass, outcomes $outcomes',
+    'with no lane paths set the envelope sender is the outcome path, else the From: demo $demo, $mailClass, outcomes $outcomes',
     async ({ route, demo, mailClass, outcomes }) => {
       shim.enqueue(mailClass === 'bulk' ? NEWSLETTER('m-1') : LOGIN('m-1'));
       const { sent } = run({ route, demo, outcomes, lanes: false });
       await until(() => sent.length === 1, 'one submission to mx1');
-      expect(sent[0]!.envelope?.from).toBe(outcomes ? TX : undefined);
+      expect(sent[0]!.envelope?.from).toBe(outcomes ? TX : sent[0]!.from);
     }
   );
 });

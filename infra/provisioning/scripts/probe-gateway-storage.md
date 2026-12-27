@@ -50,8 +50,10 @@ under "The values you type". The program makes both buckets, so you create none.
    ```
 
    One run executes all six probes at both locations; there is no option that runs only some.
-   It takes several minutes, because `allow-fence` waits for the policy to take effect (300
-   seconds by default).
+   It takes several minutes, because `allow-fence` waits for the policy to take effect. At the
+   default dwell of 300 seconds it can take about ten minutes: up to 300 seconds for the first
+   write, then up to 300 seconds more for the reads, lists and delete. Both locations run at
+   once, so the wait is not doubled again.
 
 4. Read the last line, then paste back what it printed (see "What to paste back"). Then
    revoke both keys (see "The two keys").
@@ -125,7 +127,8 @@ The last line is always one of three phrases, and the exit code matches it.
 `limit-counting` is not measured by this program and is never PASS. It is left out of the
 `all proven` line on purpose, and the line says so.
 
-Every probe line reads `PASS`, `FAIL` or `INCONCLUSIVE`. `FAIL` means the backend answered
+Every probe line reads `PASS`, `FAIL` or `INCONCLUSIVE`, then the reason, then the answers it
+rests on in square brackets. `FAIL` means the backend answered
 and the answer is the wrong one. `INCONCLUSIVE` means there was no usable answer. A
 comparison line is `INCONCLUSIVE` whenever both locations answered alike, which is expected
 when both behave correctly; read each location's own line.
@@ -182,10 +185,36 @@ complete), are the probe. The object is read back and compared by digest. A refu
 probed upload is FAIL; a timeout, a dropped connection or a 5xx is INCONCLUSIVE.
 
 `allow-fence`. The fence key must be refused before any policy exists. The owner key then
-applies a policy with one Allow naming the fence key's principal only, and the program polls
-the fence key's write until it is admitted or the dwell time ends. Once admitted, the fence
-key reads and lists; an unsigned request and the owner's project key must both be refused
-the object the fence key wrote. The policy is removed before exit.
+applies a policy with two Allow statements, both naming the fence key's principal only: one
+for the bucket's list actions (`ListBucket` and `ListBucketVersions`), one for the object
+actions (`GetObject`, `PutObject`, `DeleteObject`). The program polls the fence key's write
+until it is admitted or the dwell time ends.
+
+Once the write is admitted, the program runs rounds. Each round asks every action not yet
+admitted, once and in turn: the read of the first object, the list, the list of versions, the
+write of a second object, and the delete of that second object.
+An action already admitted is not asked again. A round is followed by a wait of 15 seconds.
+The rounds stop when every action is admitted or the shared wait ends. That wait is the dwell
+time, counted from the admitted first write. So one action that is never admitted does not use
+up another's wait. The delete is asked only once the second object is written; if it never is,
+the line says `DELETE=not asked`, which says nothing about the delete.
+
+After the rounds, an unsigned request and the owner's project key must both be refused the
+first object. The fence key never deletes the first object, so these checks do not depend on
+the delete.
+
+Each location's line ends, in square brackets, with every action's answers in order and when
+it was admitted, for example `LIST=403 AccessDenied x4, 200 after 60s`, or `LIST=403
+AccessDenied x21, never in 300s`. No key, name or body is shown.
+
+- An action never admitted, and refused on every ask, is `FAIL`, and the line names it and the
+  wait.
+- An action admitted after its first ask passes, and the line says how late.
+- An action never admitted that was not refused on every ask (a timeout, a dropped
+  connection or a server error among its answers) is `INCONCLUSIVE`.
+
+The policy is removed before exit. Anything the fence key wrote is removed by the bucket's own
+key after that, so a refused delete leaves nothing behind.
 
 `ipv6`. A normal-path `HEAD` of the bucket is the control. Then the endpoint's IPv6
 addresses are looked up and a signed `HEAD` is sent over IPv6 only. No IPv6 address at the
@@ -207,7 +236,8 @@ For each probe the two locations' outcomes are compared. If either is `INCONCLUS
 comparison is `INCONCLUSIVE`. If both gave the same answer, the comparison is
 `INCONCLUSIVE`: the probe did not tell the locations apart, so each location's own line
 stands alone. If the answers differ, the comparison carries the target's verdict and says
-what the control answered.
+what the control answered. For `allow-fence` the comparison looks at the last answers only, so
+two locations that differ only in how long an action took count as the same answer.
 
 The target and control must name different endpoints and locations; otherwise the run is
 refused, because a control that is the target is not a control.

@@ -485,6 +485,7 @@ describe('admit with limits', () => {
       check: () => {
         throw new Error('boom');
       },
+      writesOpen: () => ({ ok: true }),
     };
     const { deps, logged } = setup(limits);
     expect(await admit(request('GET', 'a.png'), deps)).toMatchObject({

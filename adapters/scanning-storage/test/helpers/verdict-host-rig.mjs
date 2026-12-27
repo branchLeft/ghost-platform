@@ -4,12 +4,40 @@
 // the signature check are the shipped ones.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { startVerdictHost } = require('../../verdict-host/service.js');
+
+// A request over the hop socket, answered as a fetch Response so the tests read
+// the same way they did over TCP. fetch cannot dial a unix socket.
+// agent: false gives each request its own connection. The global agent pools
+// keep-alive sockets by path, and a restarted host reuses the same socket path,
+// so a pooled socket from the old host would be written to after it closed
+// (EPIPE). TCP never hit this: each start listened on a new port.
+export function hopFetch(socketPath, method, url, { headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ socketPath, method, path: url, headers, agent: false }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('error', reject);
+      res.on('end', () => {
+        const noBody = [101, 204, 205, 304].includes(res.statusCode);
+        resolve(
+          new Response(noBody ? null : Buffer.concat(chunks), {
+            status: res.statusCode,
+            headers: res.headers,
+          })
+        );
+      });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
 
 export const hashOf = (n) => Buffer.alloc(32, n).toString('base64');
 
@@ -68,11 +96,13 @@ export async function startRig({
     // is the user running the test.
     socketUid: process.geteuid(),
     socketGid: process.getegid(),
+    inboundSocketPath: path.join(directory, 'inbound.sock'),
+    // The test runs as itself and its directory is not setgid, so a new socket
+    // takes the test's own group: that is the hop group the rig names.
+    hopGid: process.getegid(),
     journalFile: path.join(directory, 'state', 'queue.journal'),
     verifyKeyFile: keys.keyFile,
     metricsFile: path.join(directory, 'metrics', 'verdict_host.prom'),
-    inboundHost: '127.0.0.1',
-    inboundPort: 0,
     holdMs: 150,
     leaseMs: 120_000,
     reofferDelayMs: 30_000,
@@ -85,7 +115,7 @@ export async function startRig({
   const host = await startVerdictHost(fullConfig, { logger, now: clock.now });
   // The first second after a start is the replay floor: move past it.
   clock.advance(2000);
-  const base = `http://127.0.0.1:${host.inbound.address.port}`;
+  const inboundSocket = fullConfig.inboundSocketPath;
 
   // The stand-in for the safety service. `signAs` lets a test send a request
   // signed for a different method or path than the one it sends.
@@ -95,8 +125,7 @@ export async function startRig({
       signHeaders(keys.privateKey, signAs?.method ?? method, signAs?.url ?? url, body, {
         now: clock.now(),
       });
-    return fetch(`${base}${url}`, {
-      method,
+    return hopFetch(inboundSocket, method, url, {
       headers: signed,
       body: method === 'GET' ? undefined : body,
     });
@@ -112,7 +141,7 @@ export async function startRig({
     clock,
     keys,
     lines,
-    base,
+    inboundSocket,
     call,
     poll,
     post,

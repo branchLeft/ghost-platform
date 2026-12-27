@@ -195,9 +195,9 @@ describe('the status keys the parser looks up match entryStatusKeys, both ways',
   // parseStatus builds its map inside itself, so a reply cannot show which keys it asked for. The
   // call shapes below are the only places the status keys are looked up in the source.
   const source = readFileSync(new URL('../../src/tenantEntryHost.ts', import.meta.url), 'utf8');
-  const looked = [
-    ...source.matchAll(/(?:yes\(lines, |number\(|lines\.(?:has|get)\()'([^']+)'/g),
-  ].map((match) => match[1] ?? '');
+  const looked = [...source.matchAll(/(?:yes\(lines, |number\(|lines\.get\()'([^']+)'/g)].map(
+    (match) => match[1] ?? ''
+  );
 
   it('every key the parser or claimOf looks up is in entryStatusKeys, and every listed key is looked up', () => {
     expect([...new Set(looked)].sort()).toEqual([...contract.entryStatusKeys].sort());

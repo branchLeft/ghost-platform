@@ -43,6 +43,8 @@ services:
       - '127.0.0.1:3001:2368'
     environment:
       url: 'https://k7m-vale-bright.demo-domain.example.test'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/demo-1/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'
@@ -133,6 +135,8 @@ services:
       - '127.0.0.1:3002:2368'
     environment:
       url: 'https://k7m-vale-bright.demo-domain.example.test'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/demo-1/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'

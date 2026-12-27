@@ -605,6 +605,14 @@ class ContainersTests(unittest.TestCase):
                                 password="rootpw", memory="1g", flag_dir="/run/x")
         return docker, containers
 
+    def test_restore_target_mysql_runs_under_an_init_so_a_first_boot_zombie_is_reaped(self):
+        docker = FakeDocker()
+        containers = rd.Containers(runner=docker, run_id="r")
+        containers.start_mysql(image="m" + DIGEST, password="rootpw", memory="1g")
+        mysql_run = next(c for c in docker.calls
+                         if c[:3] == ["docker", "run", "-d"] and c[c.index("--name") + 1] == containers.mysql)
+        self.assertIn("--init", mysql_run)
+
     def ghost_run(self, docker, containers):
         return next(c for c in docker.calls
                     if c[:3] == ["docker", "run", "-d"] and c[c.index("--name") + 1] == containers.ghost)

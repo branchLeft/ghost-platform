@@ -21,19 +21,26 @@ exist: a slot is one directory shared by both colours, and render-core puts
 both Ghosts in one Compose document. Rather than change the template every
 host runs, each demo instance overrides only what differs:
 
-- the working directory is the slot's directory;
-- the image pin is the slot's own `image.env` (the broker writes it there);
+- the working directory is root's checked copy of the slot's two files,
+  `/run/branchleft/slots/demo-<slot>`, which `branchleft-slot start` writes;
+- the image pin is that copy's `image.env`;
 - the secrets file is `/etc/branchleft/demo-<slot>-<colour>.env`, the file
   `reset` removes;
 - the pull is dropped (demo1 keeps no registry access);
-- start is `docker compose up -d --wait ghost-<colour>` and stop is
-  `docker compose stop ghost-<colour>`, so one colour's unit never touches
-  the other colour's container. `--remove-orphans` is deliberately absent:
+- start is `docker compose up -d --wait ghost-<colour>`; stop is not a
+  Compose command. It is `demo_sidecar.py stop-ghost <slot> <colour>`, which
+  finds the container by its Compose labels. A colour's unit touches only
+  its own container. It runs in no slot directory. `--remove-orphans` is deliberately absent:
   it would remove the sibling colour.
 
 Every list-valued directive is cleared with an empty assignment before being
 set again, because systemd appends otherwise and the template's requirement
 for `/etc/branchleft/%i.image.env` would keep failing the unit.
+
+The working directory and the image file carry systemd's "-" (optional) prefix,
+so that stopping a colour never depends on root's copy being there: a colour
+already running when the drop-in is first loaded has none, and `/run` is emptied
+at boot. A start still requires both, by `AssertPathExists=`.
 
 ## The colour's drain sidecar
 
@@ -41,8 +48,9 @@ Each drop-in also starts and stops that colour's drain sidecar, through
 `/usr/local/lib/branchleft/demo_sidecar.py` (see `demo_sidecar.md`):
 
 - `ExecStartPost=` runs `demo_sidecar.py start <slot> <colour>` once Ghost is up;
-- `ExecStop=` and `ExecStopPost=` both run `demo_sidecar.py stop <slot> <colour>`,
-  ahead of the Compose stop, as the Ghost stop already is in both;
+- `ExecStop=` and `ExecStopPost=` both run `demo_sidecar.py stop <slot> <colour>`
+  and then `demo_sidecar.py stop-ghost <slot> <colour>`, so the sidecar is
+  removed before Ghost is stopped;
 - `/etc/branchleft/demo-sidecar.image.env` is a required `EnvironmentFile=`
   (and an `AssertPathExists=`): it carries the pinned sidecar digest, so a
   host with no digest file starts no colour at all, rather than a Ghost the
@@ -57,9 +65,10 @@ by `docker run --network container:<ghost>`, outside the Compose file.
 `ExecStop=` runs only after a successful start. If `up -d --wait` fails or
 times out the container keeps running and the unit is failed, where
 `systemctl stop` does nothing, so a slot reset would wipe the slot under a
-live Ghost. The same `docker compose stop ghost-<colour>` therefore also
-runs in `ExecStopPost=`, which systemd runs whatever the start's outcome.
-Stop, never down. The tests model this from systemd.service(5).
+live Ghost. The same `demo_sidecar.py stop-ghost` therefore also runs in
+`ExecStopPost=`, which systemd runs whatever the start's outcome. Stop, never
+remove: the container keeps its own grace period. The tests model this from
+systemd.service(5).
 
 The same holds for the sidecar: if `ExecStartPost=` fails after Ghost came
 up, the unit is failed and only `ExecStopPost=` runs, which removes the

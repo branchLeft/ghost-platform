@@ -35,7 +35,6 @@ const UNPAID: ApprovalReadiness = {
   ...READY,
   payment: 'unpaid',
   billingReference: null,
-  signIn: 'after-approval',
   blockers: ['not-paid'],
 };
 
@@ -66,7 +65,7 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
   it('shows an unpaid customer: Approve off with the reason, and the one click that pays and approves', async () => {
     const r = await start(UNPAID);
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    for (const word of ['PAYMENT_UNPAID', 'SIGN_IN_AFTER_APPROVAL', 'PLACE_FREE']) {
+    for (const word of ['PAYMENT_UNPAID', 'SIGN_IN_READY', 'PLACE_FREE']) {
       expect(page).toContain(word);
     }
     expect(page).toContain(button('APPROVE', true));
@@ -183,6 +182,7 @@ describe('the rules run before the provisioning API is asked', () => {
     ['sign-in-not-ready', { ...READY, signIn: 'refused', blockers: ['sign-in-not-ready'] }],
     ['no-free-place', { ...READY, place: 'full', blockers: ['no-free-place'] }],
     ['returned', { ...READY, blockers: ['returned'] }],
+    ['no-open-hold', { ...READY, blockers: ['no-open-hold'] }],
   ] as const)('%s: nothing is sent and nothing is recorded', async (blocker, readiness) => {
     const r = await start(readiness);
     const browser = await r.ownerBrowser();
@@ -366,6 +366,7 @@ describe('the reconcile and an approval that is waiting', () => {
         recorded: 1,
         failed: 0,
         missing: 0,
+        tenants: [TENANT_ONE, TENANT_TWO],
         waiting: { [step]: 1 },
       });
       expect(written).toEqual([TENANT_TWO]);
@@ -386,7 +387,13 @@ describe('the reconcile and an approval that is waiting', () => {
     await reconciler.run();
     expect(asked.filter((id) => id === TENANT_ONE)).toHaveLength(2);
     paid = true;
-    expect(await reconciler.run()).toEqual({ seen: 2, recorded: 1, failed: 0, missing: 0 });
+    expect(await reconciler.run()).toEqual({
+      seen: 2,
+      recorded: 1,
+      failed: 0,
+      missing: 0,
+      tenants: [TENANT_ONE, TENANT_TWO],
+    });
     await reconciler.run();
     expect(asked.filter((id) => id === TENANT_ONE)).toHaveLength(3);
   });
@@ -397,5 +404,53 @@ describe('the reconcile and an approval that is waiting', () => {
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
     expect(page).toContain('APPROVALS_NOT_RECORDED 2');
     expect(page).not.toContain('APPROVALS_WAITING');
+  });
+});
+
+describe('the invoice reference is recorded when the invoice is sent', () => {
+  it('says none is recorded for an unpaid customer, and writes the reference the owner gives', async () => {
+    const r = await start(UNPAID);
+    const page = (await (await r.ownerBrowser()).request('/requests')).body;
+    expect(page).toContain('INVOICE_NOT_RECORDED');
+    expect(page).toContain('action="/requests/invoice-sent"');
+    const browser = await r.ownerBrowser();
+    const reply = await r.post(browser, '/requests/invoice-sent', {
+      request_id: requestId(1),
+      reference: 'INV-2026-0042',
+    });
+    expect(reply.location).toBe('/requests/invoice-recorded');
+    expect(r.references).toEqual([{ tenantId: TENANT_ONE, reference: 'INV-2026-0042' }]);
+    expect(r.paid).toEqual([]);
+    expect(r.approveCalls).toHaveLength(0);
+  });
+});
+
+describe('two waiting requests show their own names and cannot swap', () => {
+  it("each row carries its own customer's names, not the row beside it", async () => {
+    const names = new Map([
+      [TENANT_ONE, { siteName: 'SWAP_SITE_ONE', publicationName: 'SWAP_PUB_ONE' }],
+      [TENANT_TWO, { siteName: 'SWAP_SITE_TWO', publicationName: 'SWAP_PUB_TWO' }],
+    ]);
+    const swap = await startRig({
+      estate: ESTATE,
+      registered: [TENANT_ONE, TENANT_TWO],
+      readiness: () => Promise.resolve(READY),
+      namesOf: (ids) =>
+        Promise.resolve(
+          new Map(ids.flatMap((id) => (names.has(id) ? [[id, names.get(id)!] as const] : [])))
+        ),
+    });
+    rig = swap;
+    swap.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
+    swap.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
+    const page = (await (await swap.ownerBrowser()).request('/requests')).body;
+    const rowOf = (n: number) => page.split('<tr>').find((row) => row.includes(requestId(n))) ?? '';
+    const one = rowOf(1);
+    const two = rowOf(2);
+    expect(one).toContain('SWAP_SITE_ONE');
+    expect(one).toContain('SWAP_PUB_ONE');
+    expect(one).not.toContain('SWAP_SITE_TWO');
+    expect(two).toContain('SWAP_SITE_TWO');
+    expect(two).not.toContain('SWAP_SITE_ONE');
   });
 });

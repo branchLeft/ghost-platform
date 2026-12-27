@@ -19,7 +19,7 @@ export const GATE_SET_REPORT_SCHEMA = 'branchleft-gate-report/1';
  * in gate-set/gate-set.mjs; a test fails if the two lists drift apart.
  */
 export const REQUIRED_GATES: readonly string[] = Object.freeze([
-  'overlay-check',
+  'core-untouched',
   'smoke',
   'storage',
   'theme-scan',

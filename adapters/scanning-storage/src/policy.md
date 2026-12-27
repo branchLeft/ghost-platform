@@ -25,7 +25,7 @@ functions to one table.
 ## The record
 
 A refusal's record (`<digest>.refused.json`) now names the tier and what was
-done: `tier`, `action` (`seal` or `freeze`), and `sealedAt` or `frozenAt`.
+done: `tier`, `action` (`seal` or `freeze`), and `sealedAt` or `frozenAt`. A tier-two record carries `item`, the number of the match it belongs to.
 `sealedAt` is when the reporting clock started; the alarm on it is another
 story. A tier-one freeze is replaced by a seal when a later verdict says
 `exact`, with `sealedAt` taken then. A seal is never replaced by anything. A
@@ -50,6 +50,18 @@ bytes already stored, the adapter:
    tier, in the quarantine directory;
 3. removes it from the served location.
 
+Each copy records `askedAt`, when it was last asked about: an upload sets it
+to now. `recheckCopy(copy)` asks the verdict source again about one stored copy,
+with the same checks and policy as an upload, and answers `clean` (sets
+`askedAt`), `match` (`applyVerdict` withholds the family), `no-answer` or
+`unreadable`. The last two change nothing and never count as clean.
+A `match` is recorded from the bytes in hand, whatever has since happened to
+the path, and freezes the digest's copies with no path hint: a copy that is
+gone is counted as incomplete, and the others are still withheld.
+`copiesToRecheck()` lists copies in families that are not frozen, oldest
+`askedAt` first; a ledger from an older release has no `askedAt`, and its copies
+come first.
+
 A ledger that exists but cannot be read (damaged, or with no list of copies)
 answers every path of its family frozen, and is logged (`COPY_LEDGER_FAILED`):
 "cannot tell" is never taken for "nothing frozen".
@@ -68,4 +80,6 @@ frozen family is not unfrozen by anything else; a later upload to a frozen
 path is refused until it is lifted.
 
 Video and audio on a tier that accepts them are stored unchecked and are not
-in the ledger: no verdict will ever name them (`tier-policy.md`).
+in the ledger: no verdict will ever name them (`tier-policy.md`). The same is
+true of a file that is not an image on Professional, which is stored unchecked
+for the same reason (`tier-policy.md`, `image-kind.md`).

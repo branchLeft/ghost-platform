@@ -12,6 +12,7 @@ import {
   REPLAY_DEDUPE_INDEX,
   SENDER_DOMAIN,
   SENDER_LOCAL_PART,
+  SUPPRESSION_REMOVALS,
   migrationsLedger,
 } from '../../src/migrate.js';
 import {
@@ -244,6 +245,7 @@ describe('createSqliteStore — migrating a database that predates sender_domain
       'events',
       'queue_batches',
       'queue_recipients',
+      'suppression_removals',
       'suppressions',
       'tenants',
     ]);
@@ -266,7 +268,13 @@ describe('createSqliteStore — migrating a database that predates sender_domain
     createSqliteStore(dbPath).close();
     withFixture(dbPath, ({ db }) => {
       // Every newer row goes: the runner re-applies from the oldest forgotten one.
-      for (const index of [SENDER_DOMAIN, SENDER_LOCAL_PART, REPLAY_DEDUPE_INDEX, DEMO_LEASE]) {
+      for (const index of [
+        SENDER_DOMAIN,
+        SENDER_LOCAL_PART,
+        REPLAY_DEDUPE_INDEX,
+        DEMO_LEASE,
+        SUPPRESSION_REMOVALS,
+      ]) {
         db.delete(migrationsLedger).where(eq(migrationsLedger.hash, MIGRATIONS[index]!.hash)).run();
       }
     });

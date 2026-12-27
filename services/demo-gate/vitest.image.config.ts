@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
-// The arrival against a real Ghost from the built image. Needs Docker and
-// IMAGE; one file, one container, run on its own (`pnpm run test:image`).
+// The gate in front of a real Ghost from the built image. Needs Docker and
+// IMAGE; one file at a time, each with its own container (`pnpm run test:image`).
 export default defineConfig({
   test: {
     include: ['test/image/**/*.test.ts'],

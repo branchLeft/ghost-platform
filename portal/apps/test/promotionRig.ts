@@ -11,7 +11,17 @@ import {
 import { createTenantPortal, type TenantPortalOptions } from '../src/tenant/app.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 import { Browser } from './browser.js';
-import { CLIENT_PORTAL, FakeIssuer, ISSUER, jwks, mint, NOW, PROJECT_ID } from './idp.js';
+import {
+  CLIENT_PORTAL,
+  FakeIssuer,
+  ISSUER,
+  jwks,
+  mint,
+  NOW,
+  PROJECT_ID,
+  PROSPECT_ORG,
+  type TokenSpec,
+} from './idp.js';
 
 export const CREDENTIAL_A = 'TEST_CREDENTIAL_FOR_A';
 export const CREDENTIAL_B = 'TEST_CREDENTIAL_FOR_B';
@@ -112,6 +122,7 @@ export function portalOptions(
     issuer: ISSUER,
     clientId: CLIENT_PORTAL,
     projectId: PROJECT_ID,
+    prospectOrgId: PROSPECT_ORG,
     publicOrigin: origin,
     db,
     secureCookies: false,
@@ -131,9 +142,25 @@ export const portalOn = (
   errorLines: string[]
 ) => createTenantPortal(portalOptions(origin, db, extra, errorLines));
 
-export async function signedIn(origin: string, org: string): Promise<Browser> {
+export const signedIn = (origin: string, org: string): Promise<Browser> =>
+  signedInWith(origin, { org, role: 'tenant-admin' });
+
+/** A customer, signed in with the one login they made to sign up. */
+export const signedInAsCustomer = (origin: string, subject: string): Promise<Browser> =>
+  signedInWith(origin, {
+    org: PROSPECT_ORG,
+    role: 'prospect',
+    subject,
+    email: 'customer@example.invalid',
+    emailVerified: true,
+  });
+
+async function signedInWith(
+  origin: string,
+  who: Omit<TokenSpec, 'client' | 'exp'>
+): Promise<Browser> {
   const browser = new Browser(origin);
-  const token = mint({ org, client: CLIENT_PORTAL, role: 'tenant-admin', exp: NOW + 1_000_000 });
+  const token = mint({ ...who, client: CLIENT_PORTAL, exp: NOW + 1_000_000 });
   const reply = await browser.finish(issuer.issue(token));
   if (reply.status !== 302) throw new Error('the test sign-in did not succeed');
   return browser;

@@ -6,11 +6,13 @@
 const PROFESSIONAL = 'professional';
 
 // Decides, from boot config alone, whether this decorator instance accepts
-// video and audio. Never inferred from limits, caps or hostnames, and never
-// read from anything an uploader or a tenant can write. tier-policy.md says
-// what accepting means and what it does not.
+// video and audio, and whether it accepts files that are not images. Both
+// come from the one `tier` key. Never inferred from limits, caps or hostnames,
+// and never read from anything an uploader or a tenant can write. tier-policy.md
+// says what accepting means and what it does not.
 function resolveTierPolicy(config = {}) {
-  return { allowVideoAudio: config?.tier === PROFESSIONAL };
+  const professional = config?.tier === PROFESSIONAL;
+  return { allowVideoAudio: professional, allowNonImage: professional };
 }
 
 module.exports = { PROFESSIONAL, resolveTierPolicy };

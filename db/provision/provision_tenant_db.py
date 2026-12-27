@@ -49,14 +49,17 @@ def _run_sql(
     run=subprocess.run,
 ) -> str:
     """Raises ProvisionError when mysql exits non-zero or does not finish within
-    DEFAULT_SQL_TIMEOUT_S. The timeout error is raised outside the except block
-    and names neither the statement nor the argv, since a CREATE USER statement
-    carries the new password and TimeoutExpired carries the argv."""
+    DEFAULT_SQL_TIMEOUT_S. The statement goes to mysql on stdin, never in argv:
+    a CREATE USER statement carries the new password, and argv is visible to
+    every user on db1 through the process list. The timeout error is raised
+    outside the except block and names neither the statement nor the argv,
+    since TimeoutExpired carries the argv."""
     timed_out = False
     try:
         result = run(
-            ["mysql", "--socket", socket_path, "--user", admin_user, "-N", "-B", "-e", sql],
+            ["mysql", "--socket", socket_path, "--user", admin_user, "-N", "-B"],
             env={**os.environ, "MYSQL_PWD": admin_password},
+            input=sql,
             capture_output=True,
             text=True,
             check=False,

@@ -51,6 +51,37 @@ export interface InviteText {
   readonly footerText: string;
 }
 
+/** The request fields of Zitadel's default login policy (UpdateLoginPolicyRequest
+ * in proto/zitadel/admin.proto at v4.19.4), in the JSON names the admin API uses.
+ * The update replaces the whole policy, so every field here is sent on each
+ * write, the ones not being changed included. Durations are the proto's JSON
+ * form, e.g. `864000s`; the password type is the enum's name. */
+export interface LoginPolicyFields {
+  readonly allowUsernamePassword: boolean;
+  readonly allowRegister: boolean;
+  readonly allowExternalIdp: boolean;
+  readonly forceMfa: boolean;
+  readonly passwordlessType: string;
+  readonly hidePasswordReset: boolean;
+  readonly ignoreUnknownUsernames: boolean;
+  readonly defaultRedirectUri: string;
+  readonly passwordCheckLifetime: string;
+  readonly externalLoginCheckLifetime: string;
+  readonly mfaInitSkipLifetime: string;
+  readonly secondFactorCheckLifetime: string;
+  readonly multiFactorCheckLifetime: string;
+  readonly allowDomainDiscovery: boolean;
+  readonly disableLoginWithEmail: boolean;
+  readonly disableLoginWithPhone: boolean;
+  readonly forceMfaLocalOnly: boolean;
+}
+
+/** The instance restriction on public organisation registration. The allowed
+ * languages are not read or written: the write leaves them as they are. */
+export interface Restrictions {
+  readonly disallowPublicOrgRegistration: boolean;
+}
+
 /** What the reconciler needs from Zitadel, and no more. Every read is by
  * name or by owning organisation, never by a position in a list, and nothing
  * here deletes: removing a tenant's organisation is a decision for a person. */
@@ -99,6 +130,12 @@ export interface ZitadelClient {
   /** Only ever called on a provider this reconciler created and has replaced. */
   deleteSmtp(id: string): Promise<void>;
   findUser(ownerOrgId: string, userName: string): Promise<ExistingUser | null>;
+  /** The instance's default login policy, with the request fields only. */
+  getLoginPolicy(): Promise<LoginPolicyFields>;
+  /** Replaces the default login policy: the caller sends every field, as read. */
+  setLoginPolicy(policy: LoginPolicyFields): Promise<void>;
+  getRestrictions(): Promise<Restrictions>;
+  setRestrictions(restrictions: Restrictions): Promise<void>;
 }
 
 /** A person as the identity service holds them. The address is here so the one
@@ -131,8 +168,8 @@ export interface InvitableUser {
   readonly email: string;
 }
 
-/** What the `attach` command needs: the reconciler's own organisation, project
- * and grant calls, and the reads and writes on people. It holds no call that
+/** The calls a program that makes a person their login needs: the reconciler's own
+ * organisation, project and grant calls, and the reads and writes on people. It holds no call that
  * deletes or changes an existing user. */
 export interface AttachClient extends Pick<
   ZitadelClient,

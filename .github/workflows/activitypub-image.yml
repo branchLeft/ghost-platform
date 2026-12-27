@@ -101,9 +101,18 @@ jobs:
       # linux/amd64 is the platform the scan reads. The service is the upstream
       # `production` target; the migrate image is upstream's own migrate/Dockerfile,
       # built from its directory as the context that Dockerfile expects.
+      # The upstream Dockerfile hard-codes its Node base, so it stays at 26.13.1
+      # at the pinned commit. This named-context override points that one exact
+      # base reference (digest included) at upstream's own 26.15.1-alpine image,
+      # so the pin and the reviewed source stay as they are and only the Node
+      # runtime changes. It is the only FROM on that base in upstream's
+      # Dockerfile; the other five FROM lines name its stages. If upstream moves
+      # its base, the override matches nothing and the build falls back to
+      # upstream's own base, and the `node --version` check below (v26.15.1)
+      # then fails the build. The migrate Dockerfile names alpine, not Node.
       - name: Build the upstream service and migrate images
         run: |
-          docker build --platform linux/amd64 --target production --tag activitypub-upstream:ci upstream
+          docker build --platform linux/amd64 --target production --build-context 'node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5=docker-image://docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33' --tag activitypub-upstream:ci upstream
           docker build --platform linux/amd64 --tag activitypub-migrate-upstream:ci upstream/migrate
 
       # Each image gets the upstream licence from the pinned commit, copied in by
@@ -121,7 +130,7 @@ jobs:
       # licence. No database is reachable here, so nothing is started.
       - name: Check the images run and carry their licence
         run: |
-          docker run --rm --entrypoint node activitypub:ci --version | grep -qx 'v26.13.1'
+          docker run --rm --entrypoint node activitypub:ci --version | grep -qx 'v26.15.1'
           docker run --rm --entrypoint sh activitypub:ci -c 'test -f /opt/activitypub/dist/app.js && test -f /licenses/LICENSE'
           docker run --rm --entrypoint sh activitypub-migrate:ci -c 'test -x /usr/bin/migrate && test -f /licenses/LICENSE'
           docker run --rm --entrypoint migrate activitypub-migrate:ci -version
@@ -265,7 +274,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
+    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
     with:
       image: ${{ needs.push.outputs.service-image }}
 
@@ -275,7 +284,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
+    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
     with:
       image: ${{ needs.push.outputs.migrate-image }}
 
@@ -307,7 +316,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Attest and verify the pushed image
-        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
         with:
           image: ${{ env.IMAGE }}
           digest: ${{ needs.push.outputs.service-digest }}
@@ -335,7 +344,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Attest and verify the pushed image
-        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
         with:
           image: ${{ env.IMAGE }}
           digest: ${{ needs.push.outputs.migrate-digest }}

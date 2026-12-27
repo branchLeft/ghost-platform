@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TENANT_A, TENANT_B } from '../../data/test/helpers.js';
+import { bindTenant } from 'ghost-platform-portal-data/tenant';
 import * as real from '../src/tenant/site.js';
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 import {
@@ -69,5 +70,35 @@ describe('the site screen takes its tenant from the bound scope alone', () => {
     // Tenant B's site is on tenant A's page, and A's own is gone.
     expect(outcome).toEqual({ showsOwn: false, showsOther: true });
     expect(() => assertIsolated(outcome)).toThrow();
+  });
+});
+
+describe('before approval the site screen shows the way to ask and nothing of a site', () => {
+  async function pageOf(module: typeof real): Promise<string> {
+    const waiting = await startMock();
+    try {
+      const page = module.createSiteRoutes(settingsFor(waiting.baseUrl)).pages[real.SITE_PATH];
+      return (await page?.(bindTenant(TENANT_B))) ?? '';
+    } finally {
+      await waiting.close();
+    }
+  }
+
+  it('green: it links to the request and names no state, tier or address', async () => {
+    const page = await pageOf(real);
+    expect(page).toContain(real.ESSENTIALS_REQUEST_PATH);
+    expect(page).not.toMatch(/SITE_(STATE|TIER|HOSTNAMES)_/);
+  });
+
+  it('red: without the check, the page of a site is shown', async () => {
+    const mutant = await importSabotaged<typeof real>(
+      'siteBeforeApproval',
+      "tenant.tier === 'demo'",
+      'false',
+      SOURCE
+    );
+    const page = await pageOf(mutant);
+    expect(page).toContain('SITE_STATE_LABEL');
+    expect(page).not.toContain(real.ESSENTIALS_REQUEST_PATH);
   });
 });

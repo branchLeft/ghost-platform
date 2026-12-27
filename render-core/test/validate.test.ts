@@ -8,10 +8,13 @@ import {
   UnknownDiscriminantError,
   UnknownSchemaVersionError,
   validate,
+  validateTenantStack,
 } from '../src/validate.js';
+import { render } from '../src/render.js';
 import { FieldValidationError } from '../src/brand.js';
 import type { Instant } from '../src/brand.js';
-import type { Slug } from '../src/brand.js';
+import type { SiteTitle, Slug } from '../src/brand.js';
+import { SITE_TITLE_MAX } from '../src/brand.js';
 import type { TenantRecord } from '../src/naming.js';
 import {
   OTHER_TENANT_RECORD,
@@ -1596,6 +1599,89 @@ describe('validate() — zone configuration: no hard-coded platform name', () =>
       },
     };
     expect(() => validate(descriptor, zonesWithTrailingDot)).toThrow(FieldValidationError);
+  });
+});
+
+describe('validate() — siteTitle is demo-only and renders nothing', () => {
+  const TITLE = 'Harbour Weekly' as SiteTitle;
+
+  function withTitle(base: TenantDescriptor, siteTitle: SiteTitle): TenantDescriptor {
+    return { ...base, siteTitle };
+  }
+
+  it('accepts a demo carrying a site title', () => {
+    const descriptor = withTitle(demoDescriptor(), TITLE);
+    expect(validate(descriptor, TEST_ZONES)).toBe(descriptor);
+  });
+
+  it('accepts a demo with the field absent, and renders the same artefacts with it present', () => {
+    expect(() => validate(demoDescriptor(), TEST_ZONES)).not.toThrow();
+    expect(render(validate(withTitle(demoDescriptor(), TITLE), TEST_ZONES), TEST_ZONES)).toEqual(
+      render(validate(demoDescriptor(), TEST_ZONES), TEST_ZONES)
+    );
+  });
+
+  it('refuses a demo whose site title breaks the value rules, without repeating it', () => {
+    let caught: unknown;
+    try {
+      validate(withTitle(demoDescriptor(), ' Harbour Weekly ' as SiteTitle), TEST_ZONES);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FieldValidationError);
+    expect((caught as FieldValidationError).field).toBe('siteTitle');
+    expect((caught as FieldValidationError).message).not.toContain('Harbour');
+  });
+
+  it('refuses a site title that is not a string', () => {
+    const descriptor = { ...demoDescriptor(), siteTitle: 42 } as unknown as TenantDescriptor;
+    expect(() => validate(descriptor, TEST_ZONES)).toThrow(FieldValidationError);
+  });
+
+  it('accepts a demo site title at the length limit and refuses one code point over it', () => {
+    const atLimit = withTitle(demoDescriptor(), '😀'.repeat(SITE_TITLE_MAX) as SiteTitle);
+    expect(validate(atLimit, TEST_ZONES)).toBe(atLimit);
+    const overLimit = withTitle(demoDescriptor(), 'x'.repeat(SITE_TITLE_MAX + 1) as SiteTitle);
+    let caught: unknown;
+    try {
+      validate(overLimit, TEST_ZONES);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FieldValidationError);
+    expect((caught as FieldValidationError).field).toBe('siteTitle');
+    expect((caught as FieldValidationError).message).not.toContain('xxxx');
+  });
+
+  it('refuses a demo site title with a control character, without repeating it', () => {
+    let caught: unknown;
+    try {
+      validate(withTitle(demoDescriptor(), 'Harbour\u0007Weekly' as SiteTitle), TEST_ZONES);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FieldValidationError);
+    expect((caught as FieldValidationError).field).toBe('siteTitle');
+    expect((caught as FieldValidationError).message).not.toContain('Harbour');
+  });
+
+  it('refuses a tenant descriptor carrying a site title, without repeating it', () => {
+    let caught: unknown;
+    try {
+      validate(withTitle(tenantDescriptor(), TITLE), TEST_ZONES);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FieldValidationError);
+    expect((caught as FieldValidationError).field).toBe('siteTitle');
+    expect((caught as FieldValidationError).message).not.toContain('Harbour');
+  });
+
+  it('refuses a tenant stack descriptor carrying a site title', () => {
+    const { ownerEmail: _ownerEmail, ...stack } = tenantDescriptor();
+    expect(() => validateTenantStack({ ...stack, siteTitle: TITLE }, TEST_ZONES)).toThrow(
+      FieldValidationError
+    );
   });
 });
 

@@ -43,6 +43,8 @@ services:
       - '10.20.2.40:3401:2368'
     environment:
       url: 'https://blog.gw-co.example'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: 'db-t1.internal'
       database__connection__port: 3306
@@ -61,7 +63,7 @@ services:
       storage__images__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__images__wrappedConfig__staticFileURLPrefix: 'content/images'
       storage__images__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__images__wrappedConfig__multipartUploadThresholdBytes: 10485760
+      storage__images__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__images__wrappedConfig__multipartChunkSizeBytes: 5242880
       storage__media__adapter: 'ScanningStorageAdapter'
       storage__media__wraps: 'S3Storage'
@@ -75,7 +77,7 @@ services:
       storage__media__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__media__wrappedConfig__staticFileURLPrefix: 'content/media'
       storage__media__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__media__wrappedConfig__multipartUploadThresholdBytes: 10485760
+      storage__media__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__media__wrappedConfig__multipartChunkSizeBytes: 5242880
       storage__files__adapter: 'ScanningStorageAdapter'
       storage__files__wraps: 'S3Storage'
@@ -89,8 +91,9 @@ services:
       storage__files__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__files__wrappedConfig__staticFileURLPrefix: 'content/files'
       storage__files__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__files__wrappedConfig__multipartUploadThresholdBytes: 10485760
+      storage__files__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__files__wrappedConfig__multipartChunkSizeBytes: 5242880
+      NODE_EXTRA_CA_CERTS: '/var/lib/ghost/gateway-ca/authority.pem'
       mail__transport: 'SMTP'
       mail__options__host: 'mx.internal'
       mail__options__port: 587
@@ -171,6 +174,8 @@ services:
       - '10.20.2.40:3402:2368'
     environment:
       url: 'https://blog.gw-co.example'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: 'db-t1.internal'
       database__connection__port: 3306
@@ -189,7 +194,7 @@ services:
       storage__images__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__images__wrappedConfig__staticFileURLPrefix: 'content/images'
       storage__images__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__images__wrappedConfig__multipartUploadThresholdBytes: 10485760
+      storage__images__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__images__wrappedConfig__multipartChunkSizeBytes: 5242880
       storage__media__adapter: 'ScanningStorageAdapter'
       storage__media__wraps: 'S3Storage'
@@ -203,7 +208,7 @@ services:
       storage__media__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__media__wrappedConfig__staticFileURLPrefix: 'content/media'
       storage__media__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__media__wrappedConfig__multipartUploadThresholdBytes: 10485760
+      storage__media__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__media__wrappedConfig__multipartChunkSizeBytes: 5242880
       storage__files__adapter: 'ScanningStorageAdapter'
       storage__files__wraps: 'S3Storage'
@@ -217,8 +222,9 @@ services:
       storage__files__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__files__wrappedConfig__staticFileURLPrefix: 'content/files'
       storage__files__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__files__wrappedConfig__multipartUploadThresholdBytes: 10485760
+      storage__files__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__files__wrappedConfig__multipartChunkSizeBytes: 5242880
+      NODE_EXTRA_CA_CERTS: '/var/lib/ghost/gateway-ca/authority.pem'
       mail__transport: 'SMTP'
       mail__options__host: 'mx.internal'
       mail__options__port: 587

@@ -18,6 +18,7 @@ import {
   parseStreamingTrailer,
 } from './aws-chunked.js';
 import { receiveBody, type ReceivedBody } from './body.js';
+import { contentTypeOf } from './kind-refusal.js';
 import type { RefusalCode } from './contracts.js';
 import type { StateLimits } from './limits/state.js';
 import { createManagedListener, type ListenerOptions, type ManagedListener } from './listener.js';
@@ -211,6 +212,7 @@ export function createStateHandler(
           {
             ceilingBytes: deps.maxBodyBytes,
             spoolDir: deps.spoolDir,
+            kind: { name: route.key, contentType: contentTypeOf(request.headers) },
             ...(deps.spoolThresholdBytes === undefined
               ? {}
               : { thresholdBytes: deps.spoolThresholdBytes }),

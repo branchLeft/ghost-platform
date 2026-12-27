@@ -68,6 +68,29 @@ describe('Sweego delivery client against a fake relay', () => {
     throw new Error('expected the submission to fail');
   }
 
+  describe('one message reaches exactly the one address it names', () => {
+    it.each<[string, Record<string, string>]>([
+      ['a Bcc', { Bcc: 'hidden@else.example' }],
+      ['a Cc', { Cc: 'copied@else.example' }],
+      ['a To', { To: 'second@else.example' }],
+      ['a Bcc of two, in lower case', { bcc: 'one@else.example, two@else.example' }],
+      [
+        'a To, a Cc and a Bcc together',
+        { To: 'a@else.example', Cc: 'b@else.example', Bcc: 'c@else.example' },
+      ],
+    ])('%s header adds no recipient', async (_label, headers) => {
+      await client().deliver({ ...MESSAGE, headers });
+      expect(relay.recipients).toEqual([['reader@example.com']]);
+    });
+
+    it('an address that reads as a list is never split: the relay refuses it and nobody gets it', async () => {
+      await expect(
+        client().deliver({ ...MESSAGE, to: 'reader@example.com, second@else.example' })
+      ).rejects.toThrow();
+      expect(relay.recipients).toEqual([]);
+    });
+  });
+
   it('submits a drained message with the credential read from the file, trailing newline removed', async () => {
     await client().deliver(MESSAGE);
     expect(relay.logins).toEqual([{ user: RELAY_USER, pass: RELAY_PASS }]);

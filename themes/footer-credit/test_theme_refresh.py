@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -111,16 +113,32 @@ class ThemeRefreshTest(unittest.TestCase):
         for rel, text in PRISTINE_OLDER.items():
             write(self.site / "older" / rel, text)
 
-    def run_wrapper(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+    def run_wrapper(
+        self, args: list[str], timeout: float = 20.0
+    ) -> subprocess.CompletedProcess[str]:
         env = {
             "PATH": f"{self.bin}{os.pathsep}/usr/bin{os.pathsep}/bin",
             "GHOST_INSTALL": str(self.install),
             "GHOST_CONTENT": str(self.content),
             **STORAGE_OK,
         }
-        return subprocess.run(
-            ["sh", str(WRAPPER), *args], env=env, capture_output=True, text=True, check=False
+        # Its own process group, so a hung hash child is killed with the wrapper and
+        # never outlives the test (a FIFO or /dev/zero read blocks forever).
+        proc = subprocess.Popen(
+            ["sh", str(WRAPPER), *args],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
         )
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            self.fail(f"the wrapper did not return within {timeout}s")
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
     def assert_no_staged_copies(self) -> None:
         self.assertEqual(list(self.site.glob(".older.refresh-*")), [])
@@ -188,7 +206,29 @@ class ThemeRefreshTest(unittest.TestCase):
         self.assertEqual((self.site / "older" / "default.hbs").read_text(), "tenant's own footer\n")
         self.assertFalse((self.site / "older" / PARTIAL).exists())
         self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
-        self.assertIn("left bundled theme older untouched", result.stderr)
+        # Every start runs this; a customised copy is left with no line at all.
+        self.assertEqual(result.stderr, "")
+
+    def test_partial_that_is_a_symlink_to_a_fifo_or_device_never_blocks(self) -> None:
+        # A symlink whose target blocks a read (a FIFO, or an endless device) must
+        # return promptly and leave the theme alone, not stall the start.
+        fifo = self.tmp / "fifo"
+        os.mkfifo(fifo)
+        for target in (fifo, Path("/dev/zero")):
+            with self.subTest(target=str(target)):
+                self.site_older_pristine()
+                partial = self.site / "older" / PARTIAL
+                partial.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(target, partial)
+                result = self.run_wrapper(GHOST_BOOT, timeout=10.0)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("UPSTREAM", result.stdout)
+                self.assertTrue(partial.is_symlink())
+                self.assertEqual((self.site / "older" / "default.hbs").read_text(), "pristine footer\n")
+                self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
+                self.assert_no_staged_copies()
+                partial.unlink()
+                shutil.rmtree(self.site / "older")
 
     def test_failed_copy_leaves_the_old_theme_live(self) -> None:
         self.site_older_pristine()

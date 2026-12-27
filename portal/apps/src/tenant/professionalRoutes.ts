@@ -161,5 +161,5 @@ export function createProfessionalRoutes(
   const actions: Record<string, PromotionAction> = {
     [PROFESSIONAL_SEND_PATH]: (scope, _identity, form) => submitter.submit(scope, form),
   };
-  return { nav: [{ label: 'NAV_PROFESSIONAL', href: PROFESSIONAL_PATH }], pages, actions };
+  return { nav: [{ label: 'Professional', href: PROFESSIONAL_PATH }], pages, actions };
 }

@@ -86,10 +86,10 @@ export function uploadedHtmlSource(): string {
   );
 }
 
-export function uploadedSvgSource(): string {
+export function uploadedXhtmlSource(): string {
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">` +
-    `<script>window.${MARK_PREFIX}upload_svg=true;</script></svg>`
+    `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>` +
+    `<script>window.${MARK_PREFIX}upload_xhtml=true;</script></body></html>`
   );
 }
 

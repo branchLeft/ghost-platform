@@ -5,19 +5,16 @@ import type { MailClass } from '../../src/sendingTarget.js';
 const PATHS = { tx: 'bounce-tx@tx.example', nl: 'bounce-nl@nl.example' };
 
 describe('mx1Lane', () => {
-  it.each<[MailClass, boolean, 'tx' | 'nl']>([
-    ['transactional', false, 'tx'],
-    ['transactional', true, 'nl'],
-    ['bulk', false, 'nl'],
-    ['bulk', true, 'nl'],
-  ])('%s, demo %s -> %s', (mailClass, demo, lane) => {
-    expect(mx1Lane(mailClass, demo)).toBe(lane);
+  it.each<[MailClass, 'tx' | 'nl']>([
+    ['transactional', 'tx'],
+    ['bulk', 'nl'],
+  ])('%s mail rides the %s lane, trial or paying customer alike', (mailClass, lane) => {
+    expect(mx1Lane(mailClass)).toBe(lane);
   });
 
   it('names the address of the lane', () => {
-    expect(laneReturnPath(PATHS, 'transactional', false)).toBe(PATHS.tx);
-    expect(laneReturnPath(PATHS, 'transactional', true)).toBe(PATHS.nl);
-    expect(laneReturnPath(PATHS, 'bulk', false)).toBe(PATHS.nl);
+    expect(laneReturnPath(PATHS, 'transactional')).toBe(PATHS.tx);
+    expect(laneReturnPath(PATHS, 'bulk')).toBe(PATHS.nl);
   });
 });
 

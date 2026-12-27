@@ -121,6 +121,7 @@ function descriptorFor(mediaMode: 's3' | 'gateway', mail: boolean): unknown {
       user: `ghost_${SLUG}`,
     },
     media,
+    codeInjection: { kind: 'blocked' },
     transport: { kind: 'queue', path: '/var/spool/mail' },
     mail: {
       enabled: mail,
@@ -160,11 +161,28 @@ interface Excused {
 
 /** Keys render-core renders that this builder does not, for every customer. Each is a deliberate gap. */
 const NOT_BUILT: Record<string, Excused> = {
-  sendWelcomeEmail: {
-    render: 'value:false',
+  hostSettings__settingsOverrides__codeinjection_foot: {
+    render: 'value:',
     builder: ABSENT,
     reason:
-      'the host program refuses this name: its ENVIRONMENT_NAMES list does not hold it yet (another issue owns that list)',
+      'the host program refuses these names until its ENVIRONMENT_NAMES list holds them; the controller sets them after that',
+  },
+  hostSettings__settingsOverrides__codeinjection_head: {
+    render: 'value:',
+    builder: ABSENT,
+    reason:
+      'the host program refuses these names until its ENVIRONMENT_NAMES list holds them; the controller sets them after that',
+  },
+};
+
+/** The keys only render-core sets for a gateway tenant: Ghost trusts the storage gateway's CA file. The
+ * builder does not set it yet; the controller places the file on the app host in a later part of #6117. */
+const GATEWAY_ONLY: Record<string, Excused> = {
+  NODE_EXTRA_CA_CERTS: {
+    render: 'value:/var/lib/ghost/gateway-ca/authority.pem',
+    builder: ABSENT,
+    reason:
+      'render-core trusts the gateway CA for a gateway tenant; the builder has not set it yet (workspace#6117)',
   },
 };
 
@@ -254,10 +272,10 @@ describe('customer stack parity: the same customer, built by render-core and by 
   });
 
   it('gateway media, mail off: every key differs only as listed, with both values', () => {
-    checkMix('gateway', false, { ...NOT_BUILT, ...DIFFERENT });
+    checkMix('gateway', false, { ...NOT_BUILT, ...DIFFERENT, ...GATEWAY_ONLY });
   });
 
   it('gateway media, mail on: every key differs only as listed, with both values', () => {
-    checkMix('gateway', true, { ...NOT_BUILT, ...DIFFERENT });
+    checkMix('gateway', true, { ...NOT_BUILT, ...DIFFERENT, ...GATEWAY_ONLY });
   });
 });

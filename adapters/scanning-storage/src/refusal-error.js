@@ -93,6 +93,40 @@ function buildVideoAudioRefusedError(GhostErrors) {
   });
 }
 
+// A file that is not a picture the image check can decode, on a tier that
+// accepts only images. Declined by what it is, before anything is hashed. The
+// wording is a placeholder the owner replaces.
+const NOT_IMAGE_REFUSED_MESSAGE = 'NOT_IMAGE_REFUSED_MESSAGE_PLACEHOLDER';
+const NOT_IMAGE_REFUSED_CONTEXT = 'NOT_IMAGE_REFUSED_CONTEXT_PLACEHOLDER';
+
+function buildNotImageRefusedError(GhostErrors) {
+  return new GhostErrors.UnsupportedMediaTypeError({
+    message: NOT_IMAGE_REFUSED_MESSAGE,
+    context: NOT_IMAGE_REFUSED_CONTEXT,
+  });
+}
+
+// A file the check cannot judge whole (several pictures in one file, or a
+// decoder that throws on it). Declined before anything is stored, so nothing
+// is sealed, quarantined or held. It carries the same wording as a file that
+// is not a picture.
+function buildCannotJudgeRefusedError(GhostErrors) {
+  return new GhostErrors.UnsupportedMediaTypeError({
+    message: NOT_IMAGE_REFUSED_MESSAGE,
+    context: NOT_IMAGE_REFUSED_CONTEXT,
+  });
+}
+
+// A resized copy of a stored picture that the check cannot judge whole (an
+// animation resized by Ghost's size middleware). Ghost's middleware answers
+// NoContentError by redirecting the reader to the original, which is served as
+// it is, and nothing is stored. Internal: the reader sees the redirect only.
+function buildResizeDeclinedError(GhostErrors) {
+  return new GhostErrors.NoContentError({
+    message: 'A resized copy that cannot be judged whole was not stored; the original is served.',
+  });
+}
+
 // The upload-name tables (promised names and lapses) are full, or a file's
 // promised name lapsed before it was saved. Nothing about the bytes was
 // judged, and the import can be run again, so it is a 503 and not a 415.
@@ -128,6 +162,11 @@ module.exports = {
   buildVerdictPendingError,
   buildUncheckableError,
   buildVideoAudioRefusedError,
+  buildNotImageRefusedError,
+  buildCannotJudgeRefusedError,
+  buildResizeDeclinedError,
+  NOT_IMAGE_REFUSED_MESSAGE,
+  NOT_IMAGE_REFUSED_CONTEXT,
   GENERIC_CONTEXT,
   UNCONFIGURED_MESSAGE,
   UNCONFIGURED_CONTEXT,

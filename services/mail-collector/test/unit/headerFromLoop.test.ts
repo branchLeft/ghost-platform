@@ -185,6 +185,20 @@ describe('the header From check in the collector loop', () => {
       expect(run.failures.counts()).toEqual({ 'from-unreadable': 1 });
     });
 
+    it('refuses a Bcc and a Cc header, which would name recipients nobody checked, and delivers the next message', async () => {
+      shimA.enqueue(
+        withFrom('m-bcc', `hello@${SCOPE_A}`, { headers: { Bcc: 'hidden@else.example' } })
+      );
+      shimA.enqueue(
+        withFrom('m-cc', `hello@${SCOPE_A}`, { headers: { Cc: 'copied@else.example' } })
+      );
+      shimA.enqueue(withFrom('m-plain', `hello@${SCOPE_A}`));
+      const run = start({ targets: [target()], withSweego: true });
+      await until(() => ackedA().length === 3, 'all three acked');
+      expect(delivered(run)).toEqual(['m-plain']);
+      expect(other(run)).toEqual([]);
+    });
+
     it('delivers a case and trailing-dot spelling of the in-scope domain', async () => {
       shimA.enqueue(withFrom('case-1', `Hello@TENANT-A.Example.`));
       const run = start({ targets: [target()], withSweego: true });
@@ -259,6 +273,99 @@ describe('the header From check in the collector loop', () => {
       expect(delivered(run)).toEqual([]);
       expect(other(run)).toEqual([]);
       expect(ackedA()).toEqual([]);
+    });
+  });
+
+  describe('a host that holds many sites under one parent', () => {
+    const PARENT = 'hosts.example';
+    const SITE_A = `site-a.${PARENT}`;
+    const SITE_B = `site-b.${PARENT}`;
+    const sitesTarget = (): DrainTarget => ({
+      id: 'app-host',
+      baseUrl: urlA,
+      route: 'mx1',
+      sitesParent: PARENT,
+    });
+    const fromSite = (id: string, from: string, domain: string) => withFrom(id, from, { domain });
+
+    // This is the test that proves the per-site check. It goes red if collectorLoop
+    // passes target.sendingDomain again (none on this host, so every message is
+    // held), and it goes red if scopeOf returns the parent instead of the site's
+    // own name (each site's From is then out of scope).
+    it('two sites on one host each send as themselves: both submitted', async () => {
+      shimA.enqueue(fromSite('a-1', `hello@${SITE_A}`, SITE_A));
+      shimA.enqueue(fromSite('b-1', `hello@${SITE_B}`, SITE_B));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('a-1') && ackedA().includes('b-1'), 'both acked');
+      expect([...run.mx1.calls].sort()).toEqual(['a-1', 'b-1']);
+      expect(run.failures.counts()).toEqual({});
+    });
+
+    it("refuses site B's name in a message signed in for site A, and never submits it", async () => {
+      shimA.enqueue(fromSite('x-1', `hello@${SITE_B}`, SITE_A));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('x-1'), 'acked');
+      await settle();
+      expect(run.mx1.calls).toEqual([]);
+      expect(run.failures.counts()).toEqual({ 'from-out-of-scope': 1 });
+    });
+
+    it('refuses a From that is the parent itself, or two labels below the parent', async () => {
+      shimA.enqueue(fromSite('p-1', `hello@${PARENT}`, SITE_A));
+      shimA.enqueue(fromSite('p-2', `hello@deep.${SITE_A}`, SITE_A));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('p-1') && ackedA().includes('p-2'), 'both acked');
+      await settle();
+      expect(run.mx1.calls).toEqual([]);
+      expect(run.failures.counts()).toEqual({ 'from-out-of-scope': 2 });
+    });
+
+    it('delivers a From and a site name in another letter case, with a trailing dot', async () => {
+      const domain = `Site-A.${PARENT.toUpperCase()}.`;
+      shimA.enqueue(fromSite('case-1', `Hello@${SITE_A.toUpperCase()}.`, domain));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('case-1'), 'acked');
+      expect(run.mx1.calls).toEqual(['case-1']);
+    });
+
+    it.each([
+      ['the parent itself', PARENT],
+      ['two labels under the parent', `a.b.${PARENT}`],
+      ['a look-alike that ends with the parent', `x${PARENT}`],
+      ['a look-alike that carries the parent in the middle', `x.${PARENT}.evil.example`],
+      ['an empty name', ''],
+    ])('refuses and never submits when the credential name is %s', async (_label, domain) => {
+      shimA.enqueue(fromSite('refused-1', `hello@${SITE_A}`, domain));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('refused-1'), 'acked');
+      await settle();
+      expect(run.mx1.calls).toEqual([]);
+      expect(run.failures.counts()).toEqual({ 'credential-out-of-scope': 1 });
+    });
+
+    it('refuses, and never submits, a message with no credential name at all', async () => {
+      const noDomain = fromSite('refused-2', `hello@${SITE_A}`, SITE_A) as Partial<QueuedMessage>;
+      delete noDomain.domain;
+      shimA.enqueue(noDomain as QueuedMessage);
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('refused-2'), 'acked');
+      await settle();
+      expect(run.mx1.calls).toEqual([]);
+      expect(run.failures.counts()).toEqual({ 'credential-out-of-scope': 1 });
+    });
+
+    // The case that matters: a refusal must not hold the host's queue. The bad
+    // message is first in the spool, and the next site's message is still submitted.
+    it("a wrongly registered site's message does not hold up the next site's message", async () => {
+      shimA.enqueue(fromSite('bad-first', `hello@${PARENT}`, `a.b.${PARENT}`));
+      shimA.enqueue(fromSite('next-site', `hello@${SITE_B}`, SITE_B));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(
+        () => ackedA().includes('bad-first') && ackedA().includes('next-site'),
+        'both acked'
+      );
+      expect(run.mx1.calls).toEqual(['next-site']);
+      expect(run.failures.counts()).toEqual({ 'credential-out-of-scope': 1 });
     });
   });
 

@@ -1,7 +1,7 @@
 import express, { type Request, type Response, type Router } from 'express';
 import { Router as createRouter } from 'express';
 import { asyncHandler } from '../asyncHandler.js';
-import { requireDrainToken } from '../drainAuth.js';
+import { requireDrainToken, type DrainTokenCheck } from '../drainAuth.js';
 import type { DrainWake } from '../drainWake.js';
 import {
   dropListUnsubscribePostWithoutHttps,
@@ -182,7 +182,7 @@ function parseOutcomes(body: unknown): OutcomeRequest[] | null {
 export function createDrainRouter(
   store: ShimStore,
   wake: DrainWake,
-  drainToken: string,
+  drainToken: DrainTokenCheck,
   options: DrainRouterOptions,
   log: Logger,
   throttle: Throttle,

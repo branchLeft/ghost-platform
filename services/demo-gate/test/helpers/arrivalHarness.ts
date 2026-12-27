@@ -92,7 +92,8 @@ async function fixtures(): Promise<void> {
 export async function startArrivalHarness(
   mods: Modules = {},
   withArrival = true,
-  startMs = NOW_MS
+  startMs = NOW_MS,
+  trialPageUrl?: string
 ): Promise<ArrivalHarness> {
   await fixtures();
   const createGateHandler = mods.createGateHandler ?? realCreateGateHandler;
@@ -133,6 +134,7 @@ export async function startArrivalHarness(
     decoyHash: decoy as ReturnType<typeof parseArgon2idHash>,
     nowMs: () => now.ms,
     log: (line) => logs.push(line),
+    ...(trialPageUrl === undefined ? {} : { trialPageUrl }),
     ...(withArrival
       ? {
           arrival: {

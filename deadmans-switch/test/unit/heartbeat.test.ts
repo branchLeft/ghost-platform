@@ -11,6 +11,7 @@ describe('createDeadMansSwitch', () => {
   it('pings only in response to onCycleComplete() -- never on its own before being called', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log: silentLogger(),
       fetchImpl,
@@ -23,6 +24,7 @@ describe('createDeadMansSwitch', () => {
   it('onCycleComplete() pings once per call for a single-target collector, with no timer keeping it going on its own', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     const switch_ = createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log: silentLogger(),
       fetchImpl,
@@ -45,6 +47,7 @@ describe('createDeadMansSwitch', () => {
   it('onCycleComplete() never returns a promise the caller could await -- the ping is fire-and-forget', () => {
     const fetchImpl = vi.fn().mockImplementation(() => new Promise(() => {})); // never resolves
     const switch_ = createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log: silentLogger(),
       fetchImpl,
@@ -59,6 +62,7 @@ describe('createDeadMansSwitch', () => {
     const warnings: unknown[] = [];
     const log = { warn: (event: string, fields?: object) => warnings.push({ event, fields }) };
     const switch_ = createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log,
       fetchImpl,
@@ -74,6 +78,7 @@ describe('createDeadMansSwitch', () => {
     const warnings: unknown[] = [];
     const log = { warn: (event: string, fields?: object) => warnings.push({ event, fields }) };
     const switch_ = createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log,
       fetchImpl,
@@ -89,6 +94,7 @@ describe('createDeadMansSwitch', () => {
     const warnings: unknown[] = [];
     const log = { warn: (event: string, fields?: object) => warnings.push({ event, fields }) };
     const switch_ = createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log,
       fetchImpl,
@@ -104,6 +110,7 @@ describe('createDeadMansSwitch', () => {
     let healthy = false;
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     const switch_ = createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log: silentLogger(),
       fetchImpl,
@@ -120,6 +127,7 @@ describe('createDeadMansSwitch', () => {
   it('with no shouldPing supplied, pings unconditionally on every call (the plain default)', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     const switch_ = createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log: silentLogger(),
       fetchImpl,
@@ -132,6 +140,7 @@ describe('createDeadMansSwitch', () => {
   it('with the expected target list empty, withholds the ping rather than treating it as vacuously satisfied', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     const switch_ = createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log: silentLogger(),
       fetchImpl,
@@ -142,10 +151,66 @@ describe('createDeadMansSwitch', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  describe('the cap on pings', () => {
+    function capped(targets: string[], minIntervalMs?: number) {
+      let clock = 1_000;
+      const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+      const switch_ = createDeadMansSwitch({
+        url: 'https://heartbeat.example/ping',
+        log: silentLogger(),
+        fetchImpl,
+        getExpectedTargetIds: () => targets,
+        now: () => clock,
+        ...(minIntervalMs === undefined ? {} : { minIntervalMs }),
+      });
+      return { fetchImpl, switch_, wait: (ms: number) => (clock += ms) };
+    }
+
+    it('a busy worker pings once a minute, not once a cycle', () => {
+      const { fetchImpl, switch_, wait } = capped(['tenant-a']);
+      for (let second = 0; second < 180; second += 1) {
+        switch_.onCycleComplete('tenant-a');
+        wait(1_000);
+      }
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    });
+
+    it('the first ping does not wait', () => {
+      const { fetchImpl, switch_ } = capped(['tenant-a']);
+      switch_.onCycleComplete('tenant-a');
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it('a cycle held back by the cap still counts once the wait is over', () => {
+      const { fetchImpl, switch_, wait } = capped(['tenant-a', 'tenant-b'], 10_000);
+      switch_.onCycleComplete('tenant-a');
+      switch_.onCycleComplete('tenant-b');
+      wait(9_000);
+      switch_.onCycleComplete('tenant-a');
+      switch_.onCycleComplete('tenant-b');
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      wait(1_000);
+      switch_.onCycleComplete('tenant-a');
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it('a target that stops still silences the switch, however long the wait', () => {
+      const { fetchImpl, switch_, wait } = capped(['tenant-a', 'tenant-b'], 10_000);
+      switch_.onCycleComplete('tenant-a');
+      switch_.onCycleComplete('tenant-b');
+      for (let i = 0; i < 20; i += 1) {
+        wait(10_000);
+        switch_.onCycleComplete('tenant-a');
+      }
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('per-host gating', () => {
     it('pings only once EVERY expected target has reported since the last ping, not on the first one alone', async () => {
       const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
       const switch_ = createDeadMansSwitch({
+        minIntervalMs: 0,
         url: 'https://heartbeat.example/ping',
         log: silentLogger(),
         fetchImpl,
@@ -162,6 +227,7 @@ describe('createDeadMansSwitch', () => {
     it('a target that never reports again (wedged, or permanently failing its own cycle) silences every subsequent ping', async () => {
       const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
       const switch_ = createDeadMansSwitch({
+        minIntervalMs: 0,
         url: 'https://heartbeat.example/ping',
         log: silentLogger(),
         fetchImpl,
@@ -182,6 +248,7 @@ describe('createDeadMansSwitch', () => {
     it('recovery: once the silent target reports again, pinging resumes on that very cycle', async () => {
       const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
       const switch_ = createDeadMansSwitch({
+        minIntervalMs: 0,
         url: 'https://heartbeat.example/ping',
         log: silentLogger(),
         fetchImpl,
@@ -202,6 +269,7 @@ describe('createDeadMansSwitch', () => {
     it('all targets completing an EMPTY cycle still pings -- zero mail across the board is not a failure', async () => {
       const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
       const switch_ = createDeadMansSwitch({
+        minIntervalMs: 0,
         url: 'https://heartbeat.example/ping',
         log: silentLogger(),
         fetchImpl,
@@ -217,6 +285,7 @@ describe('createDeadMansSwitch', () => {
       const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
       let expected = ['tenant-a', 'tenant-b'];
       const switch_ = createDeadMansSwitch({
+        minIntervalMs: 0,
         url: 'https://heartbeat.example/ping',
         log: silentLogger(),
         fetchImpl,
@@ -235,6 +304,7 @@ describe('createDeadMansSwitch', () => {
       const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
       let expected = ['tenant-a'];
       const switch_ = createDeadMansSwitch({
+        minIntervalMs: 0,
         url: 'https://heartbeat.example/ping',
         log: silentLogger(),
         fetchImpl,

@@ -15,6 +15,8 @@ export type PrivateIpV4 = Brand<string, 'PrivateIpV4'>;
 /** An ISO-8601 UTC instant, e.g. `2026-09-23T00:00:00.000Z`. */
 export type Instant = Brand<string, 'Instant'>;
 export type EmailAddress = Brand<string, 'EmailAddress'>;
+/** The title a trial site opens with: the publication name as the visitor typed it. */
+export type SiteTitle = Brand<string, 'SiteTitle'>;
 
 export class FieldValidationError extends Error {
   constructor(
@@ -272,4 +274,53 @@ export function validateEmailAddress(value: string, field = 'ownerEmail'): Email
     );
   }
   return value as EmailAddress;
+}
+
+/**
+ * The trial form's own limit on the publication name (`NAME_MAX` in
+ * portal/data/src/demoRequest.ts), counted in code points as the form counts it.
+ * Held here too because render-core cannot import the portal.
+ */
+export const SITE_TITLE_MAX = 100;
+
+/** A C0 or C1 control character, DEL, or a Unicode line or paragraph separator. */
+function hasControlOrLineSeparator(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks a site title without ever putting the value in the error: it is a
+ * customer's own data. The value is stored exactly as typed, so outer white
+ * space is refused rather than trimmed away. See descriptor.md#site-title.
+ */
+export function validateSiteTitle(value: string, field = 'siteTitle'): SiteTitle {
+  assertString(value, field);
+  if (value.length === 0) {
+    throw new FieldValidationError(field, `${field} must not be empty.`);
+  }
+  if ([...value].length > SITE_TITLE_MAX) {
+    throw new FieldValidationError(
+      field,
+      `${field} must be at most ${SITE_TITLE_MAX} characters (value withheld).`
+    );
+  }
+  if (hasControlOrLineSeparator(value)) {
+    throw new FieldValidationError(
+      field,
+      `${field} must be one line: no control characters and no line separators (value withheld).`
+    );
+  }
+  if (value !== value.trim()) {
+    throw new FieldValidationError(
+      field,
+      `${field} must not start or end with white space (value withheld).`
+    );
+  }
+  return value as SiteTitle;
 }

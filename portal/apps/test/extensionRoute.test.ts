@@ -50,7 +50,7 @@ async function liveDemo(): Promise<{ address: string; demoId: string }> {
     verifiedAddress: address,
     publicationName: 'PUBLICATION_NAME',
     newToGhost: true,
-    outletType: 'outlet-type',
+    outletType: 'local-news',
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
   });
@@ -106,7 +106,7 @@ describe('GET /extension', () => {
 });
 
 describe('POST /extension', () => {
-  it('records a consented request with the wording shown and moves the expiry by 14 days', async () => {
+  it('records a consented request with the wording shown and moves the expiry by 7 days', async () => {
     const { address, demoId } = await liveDemo();
     const before = (await provisioner.history(demoId)).length;
     const response = await handleExtension(post(address), deps);
@@ -116,7 +116,7 @@ describe('POST /extension', () => {
     const stored = await provisioner.extensionRequest(demoId);
     expect(stored?.consentWording).toBe('EXTENSION_CONSENT_WORDING');
     expect(stored?.consentedAt).toBeInstanceOf(Date);
-    expect(await endShiftSeconds(fixture.adminDb, demoId, before, before + 1)).toBe(14 * 24 * 3600);
+    expect(await endShiftSeconds(fixture.adminDb, demoId, before, before + 1)).toBe(7 * 24 * 3600);
     expect((await provisioner.currentState(demoId))?.toState).toBe('EXTENDED');
   });
 

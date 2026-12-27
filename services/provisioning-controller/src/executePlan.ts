@@ -15,9 +15,10 @@ import type {
   StateRecord,
   StopReason,
 } from './executePorts.js';
+import { departureHold } from './departureHold.js';
 import { assertApproval } from './gate.js';
 import { orderSteps } from './order.js';
-import type { PlannedStep, TenantPlan } from './plan.js';
+import type { PlannedStep, StepId, TenantPlan } from './plan.js';
 import type { ApprovalScope, PlanPorts } from './ports.js';
 import { redactSecrets } from './redact.js';
 import { delayFor, resolveReportTimeout, resolveRetry } from './retry.js';
@@ -38,6 +39,23 @@ const describeError = (e: unknown): string => {
 export interface PlanKind {
   readonly scopes: readonly ApprovalScope[];
   plan(approvalId: string, ports: PlanPorts): Promise<TenantPlan>;
+  /**
+   * The final export of a departure; every other step of its plan removes something. A removal has
+   * begun only once one of those steps, for this tenant, is recorded complete. Until then the site
+   * is whole, so a run removes nothing unless this approval's first export is `DEPARTURE_HOLD_DAYS`
+   * old (`departureHold`), and it takes a fresh export before its first removal: a run inside the
+   * hold stops and records why, and a failed fresh export removes nothing. Once a removal has begun,
+   * any approval resumes the rest, with no new export of a partly removed site.
+   */
+  readonly exportStep?: StepId;
+}
+
+/** Every recorded completion of one step, in time order. */
+function completionsOf(history: readonly StateRecord[], key: string): Date[] {
+  return history
+    .filter((r) => r.event === 'complete' && r.key === key)
+    .map((r) => new Date(r.at))
+    .sort((a, b) => a.getTime() - b.getTime());
 }
 
 /**
@@ -58,13 +76,16 @@ export async function executePlan(
   const reportTimeoutMs = resolveReportTimeout(options.reportTimeoutMs);
   let tenantId: string | undefined;
   let reportFailures = 0;
+  let lastRecordedAt: string | undefined;
 
   const record = async (
     event: StateRecord['event'],
     extra: Partial<Omit<StateRecord, 'at' | 'approvalId' | 'event'>> = {}
   ): Promise<void> => {
     try {
-      await ports.state.append({ at: ports.clock.now(), approvalId, event, ...extra });
+      const at = ports.clock.now();
+      lastRecordedAt = at;
+      await ports.state.append({ at, approvalId, event, ...extra });
     } catch (cause) {
       throw new StateStoreWriteError(cause);
     }
@@ -129,8 +150,20 @@ export async function executePlan(
     }
   };
 
-  const runStep = async (step: PlannedStep): Promise<'complete' | 'failed' | 'pending'> => {
+  /**
+   * Runs one step on its host. `suffix` makes the host's idempotency key a different request from
+   * any earlier one with the same inputs: a departure's export is keyed by its approval, and its
+   * fresh copy after the hold by a suffix of its own, so the host takes a new export rather than
+   * replaying the old one.
+   */
+  const runStep = async (
+    step: PlannedStep,
+    suffix?: string
+  ): Promise<'complete' | 'failed' | 'pending'> => {
     const common = { key: step.key, inputDigest: step.inputDigest };
+    const base = requestOf(step);
+    const request: StepRequest =
+      suffix === undefined ? base : { ...base, idempotencyKey: `${base.idempotencyKey}#${suffix}` };
     for (let attempt = 1; ; attempt += 1) {
       await guard([step.scope]);
       if (attempt === 1) {
@@ -138,7 +171,7 @@ export async function executePlan(
         await emit('step-started', { key: step.key, attempt });
       }
       try {
-        await ports.hosts[step.entryPoint].run(requestOf(step));
+        await ports.hosts[step.entryPoint].run(request);
       } catch (e) {
         const reason = describeError(e);
         if (e instanceof StepPendingError) {
@@ -181,11 +214,28 @@ export async function executePlan(
   } catch (cause) {
     throw new StateStoreUnreadableError(cause);
   }
-  const done = completedDigests(history);
-
   const plan = await kind.plan(approvalId, ports);
   tenantId = plan.tenantId;
   const ordered = orderSteps(plan.steps);
+  const exportStep = plan.steps.find((s) => s.id === kind.exportStep);
+  const exportKey = exportStep?.key;
+  // The history holds every tenant's records, onboarding included: only a completed removal step of
+  // this departure shows that removal has begun.
+  const removalKeys = new Set(plan.steps.filter((s) => s.key !== exportKey).map((s) => s.key));
+  const removalBegun =
+    exportKey !== undefined &&
+    history.some((r) => r.event === 'complete' && r.key !== undefined && removalKeys.has(r.key));
+  // Before that, a departure reads only its own approval's records: an earlier approval's export
+  // neither skips the export nor starts the hold.
+  const readable =
+    kind.exportStep === undefined || removalBegun
+      ? history
+      : history.filter((r) => r.approvalId === approvalId);
+  const done = completedDigests(readable);
+  const exportTimes = exportKey === undefined ? [] : completionsOf(readable, exportKey);
+  // The hold counts from the first export. No earlier run's fresh export is reused.
+  let exportTakenAt: Date | undefined = exportTimes[0];
+  let freshExportTaken = false;
 
   const ran: string[] = [];
   const notApplicable: string[] = [];
@@ -225,9 +275,38 @@ export async function executePlan(
       notApplicable.push(step.key);
       continue;
     }
-    const outcome = await runStep(step);
+    // Every step after the final export may remove something, so none runs inside the hold. A
+    // missing export also refuses: with no recorded export there is no hold to have passed.
+    if (kind.exportStep !== undefined && step.id !== kind.exportStep && !removalBegun) {
+      const hold = departureHold(exportTakenAt, new Date(ports.clock.now()));
+      if (hold.state !== 'may-remove') {
+        const reason =
+          hold.state === 'held'
+            ? `kept until ${hold.until.toISOString()}: 30 days after the final export`
+            : 'no final export recorded';
+        await record('run-halted', { key: step.key, reason });
+        await emit('run-halted', { reason });
+        return result({ key: step.key, reason: 'departure-held' });
+      }
+      // The site is still whole and may have changed since any earlier export, so this run takes its
+      // own, once, before it removes anything. If that fails, nothing is removed.
+      if (!freshExportTaken && exportTakenAt !== undefined && exportStep !== undefined) {
+        const fresh = await runStep(exportStep, `${approvalId}#fresh-${exportTimes.length}`);
+        if (fresh !== 'complete') {
+          return result({
+            key: exportStep.key,
+            reason: fresh === 'pending' ? 'step-pending' : 'step-failed',
+          });
+        }
+        freshExportTaken = true;
+      }
+    }
+    const outcome = await runStep(step, step.id === kind.exportStep ? approvalId : undefined);
     if (outcome === 'failed') return result({ key: step.key, reason: 'step-failed' });
     if (outcome === 'pending') return result({ key: step.key, reason: 'step-pending' });
+    if (step.id === kind.exportStep && lastRecordedAt !== undefined) {
+      exportTakenAt = new Date(lastRecordedAt);
+    }
     ran.push(step.key);
   }
 

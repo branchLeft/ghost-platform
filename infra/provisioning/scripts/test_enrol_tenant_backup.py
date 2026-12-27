@@ -33,6 +33,7 @@ import install_backup_worker as ibw
 import nightly_dump_loop as loop
 import restore_drill as rd
 import test_nightly_dump_loop as dump_fixtures
+import dial_in_transport as dit
 from dial_in_transport import LocalProcessTransport
 from pull_encrypt_store import CopyTarget
 
@@ -766,7 +767,11 @@ class RefusalGateTests(WorldCase):
         self.addCleanup(handle.close)
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         before = world.state()
-        self._assert_refused_and_unchanged(world.enrol("bravo"), "another enrolment is running")
+        self._assert_refused_and_unchanged(
+            world.enrol("bravo"),
+            "another enrolment is running; nothing changed; run this again once it has finished",
+            exit_code=et.EXIT_TRY_AGAIN,
+        )
         self.assertEqual(world.state(), before)
 
     def test_missing_list_files_are_refused(self) -> None:
@@ -1149,6 +1154,278 @@ class S3SpareStoreTests(unittest.TestCase):
                 {"bucket": "B", "endpoint": "E", "region": "R", "access_key": "ID", "secret_key": "SECRET"},
             )
         self.assertNotIn("SECRET", repr(config))
+
+
+WORKER_PASSWORD = "WORKER-DB-PASSWORD-FIXTURE"
+WORKER_HOST = "db-host.fixture.invalid"
+
+
+def worker_env(**overrides: str) -> dict[str, str]:
+    values = {
+        "BACKUP_WORKER_DB_HOST": WORKER_HOST,
+        "BACKUP_WORKER_DB_PORT": "3306",
+        "BACKUP_WORKER_MYSQL_USER": "backup_fixture",
+        "BACKUP_WORKER_MYSQL_SSL_CA": "/etc/fixture-ca.pem",
+        "DB_DUMP_MYSQL_PWD": WORKER_PASSWORD,
+    }
+    values.update(overrides)
+    return values
+
+
+class _FakeMysqlProcess:
+    # No such process group, so an unpatched kill_process finds nothing to kill.
+    pid = 2**31 - 1
+
+    def __init__(self, client: "FakeMysqlClient") -> None:
+        self._client = client
+        self.returncode = client.returncode
+
+    def communicate(self, data=None, timeout=None):
+        self._client.questions.append(data)
+        if self._client.timeout:
+            raise subprocess.TimeoutExpired("mysql", timeout)
+        return self._client.reply, b""
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+class FakeMysqlClient:
+    """Stands in for the `mysql` client: records how it was started and the
+    question it was sent, then answers once."""
+
+    def __init__(self, reply: bytes = b"", returncode: int = 0, timeout: bool = False) -> None:
+        self.reply = reply
+        self.returncode = returncode
+        self.timeout = timeout
+        self.launches: list[tuple[list[str], dict]] = []
+        self.questions: list = []
+
+    def __call__(self, argv, **kwargs):
+        self.launches.append((list(argv), dict(kwargs)))
+        return _FakeMysqlProcess(self)
+
+
+class DatabaseSourceTests(unittest.TestCase):
+    """The third source: the database server is asked whether the tenant's database
+    exists, before any key, file, list or spare object is touched. These run without
+    age-keygen, because every refusal here stops before a key is made."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name).resolve()
+        etc = root / "etc"
+        etc.mkdir()
+        self.identity_dir = root / "identities"
+        self.identity_dir.mkdir(mode=0o700)
+        os.chmod(self.identity_dir, 0o700)
+        self.paths = et.Paths(
+            spare_config=str(etc / "enrol-tenant-backup.env"),
+            worker_env=str(etc / "backup-worker.env"),
+            drill_env=str(etc / "restore-drill.env"),
+            tenants_file=str(etc / "backup-worker-tenants"),
+            recipients_file=str(etc / "backup-worker-recipients"),
+            identity_dir=str(self.identity_dir),
+            lock_path=str(root / "enrol.lock"),
+        )
+        self.uid, self.gid = os.getuid(), os.getgid()
+        pathlib.Path(self.paths.worker_env).write_text("".join(f"{k}={v}\n" for k, v in worker_env().items()))
+        os.chmod(self.paths.worker_env, 0o600)
+        for path, text in ((self.paths.tenants_file, "alpha\n"), (self.paths.recipients_file, "alpha age1fixture\n")):
+            pathlib.Path(path).write_text(text)
+            os.chmod(path, 0o640)
+        self.events: list[str] = []
+        self.store = FakeSpareStore(self.events)
+        self.keygen_calls = 0
+        self.runs: list[list[str]] = []
+
+    def _keygen(self) -> bytes:
+        self.keygen_calls += 1
+        raise et.Refusal("key generation reached in a test that expects a refusal first")
+
+    def _runner(self, argv, **kwargs):
+        self.runs.append(list(argv))
+        raise et.Refusal("a child process was started in a test that expects a refusal first")
+
+    def state(self) -> dict:
+        paths = [pathlib.Path(self.paths.tenants_file), pathlib.Path(self.paths.recipients_file)]
+        paths += sorted(self.identity_dir.iterdir())
+        files = {}
+        for path in paths:
+            info = path.stat()
+            files[str(path)] = (path.read_bytes(), stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+        return {"files": files, "spare": dict(self.store.objects), "runs": list(self.runs)}
+
+    def enrol(self, names, **overrides) -> int:
+        kwargs = dict(
+            tenant="bravo",
+            tenant_config=None,
+            controller_record=None,
+            from_database_server=True,
+            database_query=names,
+            paths=self.paths,
+            euid=0,
+            owner_uid=self.uid,
+            group_gid=lambda: self.gid,
+            store=self.store,
+            keygen=self._keygen,
+            runner=self._runner,
+        )
+        kwargs.update(overrides)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = et.enrol(**kwargs)
+        self.stdout, self.stderr = out.getvalue(), err.getvalue()
+        return code
+
+    def assert_refused_with_nothing_changed(self, names, expected: int, reason: str, **overrides) -> None:
+        before = self.state()
+        code = self.enrol(names, **overrides)
+        self.assertEqual(code, expected, self.stderr)
+        self.assertIn(reason, self.stderr)
+        self.assertEqual(self.state(), before, self.stderr)
+        self.assertEqual(self.keygen_calls, 0, "a key was made")
+        self.assertEqual(self.store.objects, {}, "something was put in the spare store")
+        self.assertEqual(self.events, [], "the spare store was used")
+        self.assertIn("nothing changed", self.stderr)
+        for secret in (WORKER_PASSWORD, WORKER_HOST):
+            self.assertNotIn(secret, self.stdout + self.stderr)
+
+    def test_a_database_that_exists_is_asked_for_by_its_exact_name_and_goes_on(self) -> None:
+        asked: list[str] = []
+
+        def names(name: str) -> list[str]:
+            asked.append(name)
+            return [name]
+
+        code = self.enrol(names)
+        self.assertEqual(asked, [bw.tenant_database_name("bravo")])
+        self.assertNotIn("holds no database", self.stderr)
+        # Past the question, the next step reads the spare configuration, which this
+        # fixture leaves absent: the refusal comes before any key or spare object.
+        self.assertIn("spare configuration", self.stderr)
+        self.assertEqual(code, et.EXIT_REFUSED)
+        self.assertEqual(self.keygen_calls, 0)
+        self.assertEqual(self.store.objects, {})
+
+    def test_no_such_database_is_refused_and_nothing_changes(self) -> None:
+        self.assert_refused_with_nothing_changed(lambda name: [], et.EXIT_REFUSED, "holds no database named ghost_bravo")
+
+    def test_an_answer_that_is_not_the_name_alone_is_unreadable_and_tries_again(self) -> None:
+        name = bw.tenant_database_name("bravo")
+        for answer in (["GHOST_BRAVO"], ["ghost%", "ghost_brav_"], [name, name], [name, "other"], ["mysql: a warning"], [name + " "]):
+            with self.subTest(answer=answer):
+                self.assert_refused_with_nothing_changed(
+                    lambda _name, answer=answer: answer, et.EXIT_TRY_AGAIN, "is not the tenant's database name alone"
+                )
+
+    def test_a_server_that_cannot_be_asked_tries_again(self) -> None:
+        def unreachable(name: str) -> list[str]:
+            raise et.DatabaseAnswerError("the database server did not answer in time")
+
+        self.assert_refused_with_nothing_changed(unreachable, et.EXIT_TRY_AGAIN, "did not answer in time; nothing changed; the next run tries again")
+
+    def test_an_unexpected_failure_names_only_its_class(self) -> None:
+        def broken(name: str) -> list[str]:
+            raise OSError(f"{WORKER_HOST} refused {WORKER_PASSWORD}")
+
+        self.assert_refused_with_nothing_changed(broken, et.EXIT_TRY_AGAIN, "could not be asked (OSError)")
+
+    def test_exactly_one_source_is_required_and_none_changes_anything(self) -> None:
+        def never_asked(name: str) -> list[str]:
+            raise AssertionError("the database server was asked while the usage was wrong")
+
+        with self.subTest(case="none given"):
+            self.assert_refused_with_nothing_changed(
+                never_asked, et.EXIT_USAGE, "give exactly one", from_database_server=False, tenant_config=None, controller_record=None
+            )
+        with self.subTest(case="database and tenant configuration"):
+            self.assert_refused_with_nothing_changed(never_asked, et.EXIT_USAGE, "give exactly one", tenant_config="/nonexistent")
+        with self.subTest(case="database and controller record"):
+            self.assert_refused_with_nothing_changed(never_asked, et.EXIT_USAGE, "give exactly one", controller_record="/nonexistent")
+
+    def test_without_a_query_the_real_question_goes_to_the_mysql_client(self) -> None:
+        # No `database_query` is given, so enrol() must use ask_database_server itself. The fake
+        # client is the process that would be started; the default must start it.
+        client = FakeMysqlClient(reply=b"")
+        with mock.patch.object(et.subprocess, "Popen", client):
+            code = self.enrol(None)
+        self.assertEqual(len(client.launches), 1, self.stderr)
+        argv, _ = client.launches[0]
+        self.assertEqual(argv[0], "mysql")
+        self.assertEqual(client.questions[0].decode("utf-8"), et.dit.bounded_snapshot.database_lookup_sql(bw.tenant_database_name("bravo")))
+        self.assertIn("holds no database named ghost_bravo", self.stderr)
+        self.assertEqual(code, et.EXIT_REFUSED)
+        self.assertEqual(self.keygen_calls, 0)
+        self.assertEqual(self.store.objects, {})
+
+    def test_a_held_lock_is_a_try_again_and_asks_nothing(self) -> None:
+        handle = open(self.paths.lock_path, "a+")
+        self.addCleanup(handle.close)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        asked: list[str] = []
+
+        def names(name: str) -> list[str]:
+            asked.append(name)
+            return [name]
+
+        self.assert_refused_with_nothing_changed(
+            names, et.EXIT_TRY_AGAIN, "another enrolment is running; nothing changed; run this again once it has finished"
+        )
+        self.assertEqual(asked, [])
+
+
+class DatabaseQueryClientTests(unittest.TestCase):
+    def test_the_question_is_an_exact_match_and_the_password_never_reaches_the_arguments(self) -> None:
+        client = FakeMysqlClient(reply=b"ghost_bravo\n")
+        self.assertEqual(et.ask_database_server("ghost_bravo", worker_env(), popen=client), ["ghost_bravo"])
+        argv, kwargs = client.launches[0]
+        joined = " ".join(argv)
+        self.assertIn("--defaults-extra-file=/dev/fd/", joined)
+        self.assertIn("--ssl-mode=VERIFY_CA", argv)
+        self.assertNotIn(WORKER_PASSWORD, joined)
+        self.assertNotIn(WORKER_PASSWORD, repr(kwargs))
+        self.assertEqual(set(kwargs["env"]), {"PATH"})
+        question = client.questions[0].decode("utf-8")
+        self.assertIn("BINARY SCHEMA_NAME = X'" + b"ghost_bravo".hex() + "'", question)
+        self.assertNotIn("LIKE", question)
+        self.assertNotIn(WORKER_PASSWORD, question)
+
+    def test_a_refused_login_a_timeout_or_an_unreadable_answer_is_a_try_again(self) -> None:
+        with self.subTest(case="refused login"):
+            with self.assertRaises(et.DatabaseAnswerError):
+                et.ask_database_server("ghost_bravo", worker_env(), popen=FakeMysqlClient(returncode=1))
+        with self.subTest(case="timeout"), mock.patch.object(dit.bounded_snapshot, "kill_process") as killed:
+            with self.assertRaises(et.DatabaseAnswerError):
+                et.ask_database_server("ghost_bravo", worker_env(), popen=FakeMysqlClient(timeout=True))
+            killed.assert_called_once()
+        with self.subTest(case="unreadable answer"):
+            with self.assertRaises(et.DatabaseAnswerError):
+                et.ask_database_server("ghost_bravo", worker_env(), popen=FakeMysqlClient(reply=b"\xff\xfe"))
+
+    def test_a_worker_environment_without_its_database_settings_starts_no_client(self) -> None:
+        client = FakeMysqlClient(reply=b"ghost_bravo\n")
+        with self.assertRaises(et.Refusal):
+            et.ask_database_server("ghost_bravo", worker_env(DB_DUMP_MYSQL_PWD=""), popen=client)
+        self.assertEqual(client.launches, [])
+
+
+class DatabaseSourceUsageTests(unittest.TestCase):
+    def test_the_three_sources_are_mutually_exclusive(self) -> None:
+        for argv in (
+            ["--tenant", "bravo", "--from-database-server", "--tenant-config", "/nonexistent"],
+            ["--tenant", "bravo", "--from-database-server", "--controller-record", "/nonexistent"],
+        ):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    et.main(argv)
+            self.assertEqual(raised.exception.code, et.EXIT_USAGE)
+
+    def test_no_source_is_a_usage_refusal(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            et.main(["--tenant", "bravo"])
+        self.assertEqual(raised.exception.code, et.EXIT_USAGE)
 
 
 if __name__ == "__main__":

@@ -65,7 +65,7 @@ const CHILD_ENV_KEYS: readonly string[] = [
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
 const REQUIRED_GATES: readonly string[] = Object.freeze([
-  'overlay-check',
+  'core-untouched',
   'smoke',
   'storage',
   'theme-scan',

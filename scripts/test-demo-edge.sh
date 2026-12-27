@@ -18,6 +18,7 @@ SIM="demo-edge-proof-sim-$RUN_ID"
 GATE="demo-edge-proof-gate-$RUN_ID"
 CADDY="demo-edge-proof-caddy-$RUN_ID"
 HOST="slot0.demo.test"
+TRIAL_FORM="https://trial-form.example.test/start-form"
 PASS="proof-passphrase-slot-0"
 LEASE="01J9F4Q7ZC3M8V2K6X0R5T1B9D"
 PROOF="$HERE/scripts/demo-edge-proof"
@@ -74,7 +75,7 @@ sed "s/demo-host.example.test/$HOST/; s/k7m-vale-bright.demo-domain.example.test
     "$HERE/render-core/test/golden/demo.edge.json" > "$WORK/edge.json"
 # Proof-only global options: a local CA and no trust-store install.
 python3 "$HERE/demo-host/provision/render_demo_site.py" --base "${HOST#*.}" --site 0="$WORK/edge.json" \
-    --tls 'tls internal' --gate-env-out "$WORK/gate.env" \
+    --tls 'tls internal' --trial-form "$TRIAL_FORM" --gate-env-out "$WORK/gate.env" \
     | sed 's/^\tadmin off$/\tadmin off\n\tlocal_certs\n\tskip_install_trust\n\tauto_https disable_redirects/' \
     > "$WORK/Caddyfile"
 if [ "${DEMO_EDGE_PROOF_SABOTAGE:-}" = "narrow-import" ]; then

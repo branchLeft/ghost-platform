@@ -113,7 +113,20 @@ describe('the Ghost admin client', () => {
       expect(ghost.settings.get('members_support_address')).toBe(
         `demo-1@${TEST_ZONES.demoMailDomain}`
       );
+      expect(ghost.settings.get('description')).toBeNull();
+      expect(ghost.settings.get('twitter')).toBeNull();
+      expect(ghost.settings.get('facebook')).toBeNull();
       expect(ghost.sessionsOpen()).toBe(0);
+    });
+
+    it("a fresh site's Ghost default tagline and social links are blanked, not left showing", async () => {
+      ghost.settings.set('description', 'Thoughts, stories and ideas');
+      ghost.settings.set('twitter', '@ghost');
+      ghost.settings.set('facebook', 'ghost');
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.settings.get('description')).toBeNull();
+      expect(ghost.settings.get('twitter')).toBeNull();
+      expect(ghost.settings.get('facebook')).toBeNull();
     });
 
     it('addresses Ghost as the site itself over loopback, and signs in with an Origin', async () => {
@@ -338,6 +351,30 @@ describe('the Ghost admin client', () => {
         'PUT /settings/',
         'GET /members/',
       ]);
+    });
+
+    it('a later configure never overwrites a tagline or social link the publisher has since set', async () => {
+      ghost.settings.set('description', "The publisher's own line");
+      ghost.settings.set('twitter', '@publisher');
+      ghost.settings.set('facebook', 'publisherpage');
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.settings.get('description')).toBe("The publisher's own line");
+      expect(ghost.settings.get('twitter')).toBe('@publisher');
+      expect(ghost.settings.get('facebook')).toBe('publisherpage');
+    });
+
+    it("a publisher's own About page survives a later configure: no page edit is sent", async () => {
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.pages[0]?.title).toBe(ABOUT_PAGE_TITLE);
+      const page = ghost.pages[0];
+      if (page === undefined) throw new Error('the fake Ghost has no About page');
+      page.title = 'Our own About';
+      page.lexical = JSON.stringify({ root: { children: [] } });
+      const before = ghost.requests.length;
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      const later = ghost.requests.slice(before);
+      expect(later.some((r) => r.method === 'PUT' && r.path.startsWith('/pages/'))).toBe(false);
+      expect(ghost.pages[0]?.title).toBe('Our own About');
     });
 
     it('applies managed code injection verbatim', async () => {

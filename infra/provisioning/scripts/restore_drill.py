@@ -745,7 +745,7 @@ class Containers:
     def start_mysql(self, *, image: str, password: str, memory: str) -> None:
         self._docker(["network", "create", *self._label(), self.network])
         self._docker(
-            ["run", "-d", "--name", self.mysql, "--network", self.network, "--memory", memory,
+            ["run", "-d", "--init", "--name", self.mysql, "--network", self.network, "--memory", memory,
              "--tmpfs", f"{MYSQL_DATADIR}:rw,noexec,nosuid,size={MYSQL_TMPFS_SIZE}", *self._label(),
              "-e", "MYSQL_ROOT_PASSWORD", image],
             env_extra={"MYSQL_ROOT_PASSWORD": password},

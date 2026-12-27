@@ -18,6 +18,7 @@ import unittest
 
 import demo_go_live as dgl
 import demo_verdict_evidence as dve
+import render_demo_edge as rde
 
 CLEAN = {
     "slot": "0", "phase": "running", "healthy": True, "notReal": [], "interim": [],
@@ -35,12 +36,43 @@ def serve(**per_slot):
     return fetch
 
 
+def per_slot_caddyfile(*slots):
+    """The per-slot shape (render_demo_site.render_caddyfile): one host matcher and
+    one handle per occupied slot, each importing that slot's snippet."""
+    lines = [rde.render(), "*.base {", "\ttls internal"]
+    for slot in slots:
+        lines += [f"\t@slot{slot} host demo{slot}.base", f"\thandle @slot{slot} {{",
+                  "\t\theader {", "\t\t}", f"\t\timport slot{slot}-upstream", "\t}"]
+    lines += ["\thandle {", "\t\tabort", "\t}", "}"]
+    return "\n".join(lines) + "\n"
+
+
+def front_door_caddyfile(*slots):
+    """The front-door shape (render_demo_site's front door): the trial header is
+    removed, the gate's 200 copies it back, and one match per listed slot routes
+    that slot alone, with the catch-all refusal last. No slot listed: no gate, the
+    refusal only."""
+    routes = []
+    for slot in slots:
+        routes += [f"@frontSlot{slot} header X-Demo-Slot {slot}", f"handle @frontSlot{slot} {{",
+                   f"\timport slot{slot}-upstream", "}"]
+    gate = [] if not slots else ["request_header -X-Demo-Slot", "request_header -X_Demo_Slot",
+                                  "forward_auth 127.0.0.1:8080 {", "uri /__gate/verify",
+                                  "copy_headers X-Demo-Slot", "}"]
+    body = ["*.base {", "route {", "handle {", "route {", *gate, *routes,
+            "handle {", "respond 403", "}", "}", "}", "}", "}"]
+    return rde.render() + "\n" + "\n".join(body) + "\n"
+
+
+RENDERED = front_door_caddyfile()
+
+
 class GoLiveTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.src = pathlib.Path(self.tmp.name, "Caddyfile.rendered")
-        self.src.write_text("rendered\n", encoding="utf-8")
+        self.src.write_text(RENDERED, encoding="utf-8")
         self.dest = pathlib.Path(self.tmp.name, "Caddyfile")
 
     def attempt(self, fetch, clock=lambda: True):
@@ -48,7 +80,7 @@ class GoLiveTests(unittest.TestCase):
 
     def test_clean_broker_opens_the_demo(self):
         self.attempt(serve())
-        self.assertEqual(self.dest.read_text(encoding="utf-8"), "rendered\n")
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), RENDERED)
 
     def test_a_stand_in_refuses_and_writes_nothing(self):
         with self.assertRaisesRegex(dgl.GoLiveRefused, "noop-admin-api"):
@@ -425,6 +457,351 @@ class ClockReaderTests(unittest.TestCase):
     def test_a_missing_timedatectl_is_not_synchronised(self):
         self.stub(None)
         self.assertFalse(dgl.clock_is_synchronised())
+
+
+
+UNWIRED_EVERYWHERE = {slot: UNWIRED for slot in dgl.SLOT_NAMES}
+
+
+class OwnTrialOnlyTests(unittest.TestCase):
+    """--own-trial-only SLOT skips ONLY the production verdict source condition.
+    Every other condition still refuses, over every slot, with the flag on."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.src = pathlib.Path(self.tmp.name, "Caddyfile.rendered")
+        self.src.write_text(RENDERED, encoding="utf-8")
+        self.dest = pathlib.Path(self.tmp.name, "Caddyfile")
+
+    def attempt(self, fetch, clock=lambda: True, own=("3",)):
+        dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                    fetch=fetch, clock=clock, own_trial=own)
+
+    def assertRefusedAndNothingWritten(self, pattern, fetch, clock=lambda: True):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, pattern):
+            self.attempt(fetch, clock=clock)
+        self.assertFalse(self.dest.exists())
+
+    def test_the_flag_opens_a_slot_with_no_picture_check_when_everything_else_is_clean(self):
+        self.attempt(serve(**UNWIRED_EVERYWHERE), own=("3",))
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), RENDERED)
+
+    def test_without_the_flag_the_same_unwired_status_refuses(self):
+        # Same status, no flag: the verdict condition refuses every unwired slot.
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "no production verdict source"):
+            dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                        fetch=serve(**UNWIRED_EVERYWHERE), clock=lambda: True)
+        self.assertFalse(self.dest.exists())
+
+    def test_a_stand_in_on_any_slot_still_refuses_with_the_flag(self):
+        for slot in dgl.SLOT_NAMES:
+            with self.subTest(slot=slot):
+                fetch = serve(**{**UNWIRED_EVERYWHERE, slot: {**UNWIRED, "notReal": ["noop-admin-api"]}})
+                self.assertRefusedAndNothingWritten("noop-admin-api", fetch)
+
+    def test_a_stand_in_on_the_named_slot_itself_still_refuses_with_the_flag(self):
+        fetch = serve(**{**UNWIRED_EVERYWHERE, "3": {**UNWIRED, "notReal": ["noop-drain-source"]}})
+        self.assertRefusedAndNothingWritten("slot 3: test stand-in loaded: noop-drain-source", fetch)
+
+    def test_an_interim_module_on_any_slot_still_refuses_with_the_flag(self):
+        for slot in dgl.SLOT_NAMES:
+            with self.subTest(slot=slot):
+                fetch = serve(**{**UNWIRED_EVERYWHERE, slot: {**UNWIRED, "interim": ["adminApi"]}})
+                self.assertRefusedAndNothingWritten(f"slot {slot}: interim module loaded", fetch)
+
+    def test_an_unreachable_slot_still_refuses_with_the_flag(self):
+        for slot in dgl.SLOT_NAMES:
+            with self.subTest(slot=slot):
+                fetch = serve(**{**UNWIRED_EVERYWHERE, slot: OSError("down")})
+                self.assertRefusedAndNothingWritten(f"slot {slot}: broker status unreadable", fetch)
+
+    def test_a_status_that_is_not_an_object_still_refuses_with_the_flag(self):
+        fetch = serve(**{**UNWIRED_EVERYWHERE, "2": ["not", "an", "object"]})
+        self.assertRefusedAndNothingWritten("slot 2: broker status is not an object", fetch)
+
+    def test_missing_or_malformed_lists_still_refuse_with_the_flag(self):
+        bodies = (
+            {k: v for k, v in UNWIRED.items() if k != "notReal"},
+            {**UNWIRED, "notReal": "x"},
+            {**UNWIRED, "interim": None},
+            {**UNWIRED, "interim": [1]},
+        )
+        for body in bodies:
+            with self.subTest(body=body):
+                fetch = serve(**{**UNWIRED_EVERYWHERE, "5": body})
+                self.assertRefusedAndNothingWritten("slot 5: broker status carries no usable", fetch)
+
+    def test_an_unsynchronised_clock_still_refuses_with_the_flag(self):
+        self.assertRefusedAndNothingWritten("clock", serve(**UNWIRED_EVERYWHERE), clock=lambda: False)
+
+    def test_an_empty_slot_list_still_refuses_with_the_flag(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "no slots"):
+            dgl.check_seams("http://broker.invalid", slots=(), fetch=serve(), require_verdict=False)
+
+    def test_a_refusal_with_the_flag_leaves_a_previous_file_untouched(self):
+        self.dest.write_text("old\n", encoding="utf-8")
+        with self.assertRaises(dgl.GoLiveRefused):
+            self.attempt(serve(**{**UNWIRED_EVERYWHERE, "0": {**UNWIRED, "notReal": ["x"]}}))
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), "old\n")
+
+    def test_the_flag_takes_one_or_two_different_slots_or_none(self):
+        self.assertIsNone(dgl.own_trial_slots(None))
+        self.assertEqual(dgl.own_trial_slots(["4"]), ("4",))
+        self.assertEqual(dgl.own_trial_slots(["1", "2"]), ("1", "2"))
+        self.assertEqual(dgl.own_trial_slots(["none"]), ())
+        for values in ([], ["0", "1", "2"], ["1", "1"], ["9"], ["x"], ["1\nREFUSED"],
+                       ["none", "none"], ["none", "1"], ["1", "none"], ["0", "1", "1"]):
+            with self.subTest(values=values), self.assertRaises(dgl.GoLiveRefused):
+                dgl.own_trial_slots(values)
+
+    def run_cli(self, argv_extra, status, candidate=RENDERED):
+        self.src.write_text(candidate, encoding="utf-8")
+        fetch, clock = dgl.fetch_status, dgl.clock_is_synchronised
+        dgl.fetch_status = lambda _u, _s: status
+        dgl.clock_is_synchronised = lambda: True
+        stdout, stderr = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = dgl.main(["--broker-url", "http://x", "--caddyfile", str(self.src),
+                                 "--install", str(self.dest), *argv_extra])
+        finally:
+            dgl.fetch_status, dgl.clock_is_synchronised = fetch, clock
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_cli_with_one_slot_opens_and_says_so_in_one_line(self):
+        code, stdout, stderr = self.run_cli(["--own-trial-only", "3"], UNWIRED)
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(stdout.count("\n"), 1)
+        self.assertIn("demo open for slot 3 only", stdout)
+        self.assertIn("no picture check stands behind it", stdout)
+        self.assertIn("uploads are refused", stdout)
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), RENDERED)
+
+    def test_cli_with_no_slot_refuses(self):
+        code, stdout, stderr = self.run_cli(["--own-trial-only"], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertIn("one or two different slot numbers, or none; got 0 values", stderr)
+        self.assertEqual(stdout, "")
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_with_two_different_slots_opens_and_names_both(self):
+        code, stdout, stderr = self.run_cli(["--own-trial-only", "1", "2"], UNWIRED,
+                                            candidate=front_door_caddyfile("1", "2"))
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("demo open for slots 1 and 2 only (own trial)", stdout)
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), front_door_caddyfile("1", "2"))
+
+    def test_cli_with_none_opens_a_front_door_that_refuses_every_trial(self):
+        code, stdout, stderr = self.run_cli(["--own-trial-only", "none"], UNWIRED,
+                                            candidate=front_door_caddyfile())
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("demo open for no slot (own trial)", stdout)
+        self.assertTrue(self.dest.exists())
+
+    def test_cli_with_three_slots_refuses(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "1", "2", "3"], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertIn("got 3 values", stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_with_a_repeated_slot_refuses(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "1", "1"], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertIn("names a slot twice", stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_with_none_and_a_slot_refuses(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "none", "1"], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertIn("none stands alone", stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_with_the_flag_refuses_a_configuration_that_routes_another_slot(self):
+        code, stdout, stderr = self.run_cli(["--own-trial-only", "1"], UNWIRED,
+                                            candidate=front_door_caddyfile("1", "4"))
+        self.assertEqual(code, 1)
+        self.assertIn("routes slot 4, which --own-trial-only does not name (named: 1)", stderr)
+        self.assertEqual(stdout, "")
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_with_an_unknown_slot_refuses(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "9"], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertIn("slot 9 is not one of", stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_with_the_flag_still_refuses_a_stand_in(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "3"], {**UNWIRED, "notReal": ["noop-admin-api"]})
+        self.assertEqual(code, 1)
+        self.assertIn("noop-admin-api", stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_without_the_flag_keeps_its_output_and_exit_codes(self):
+        code, stdout, stderr = self.run_cli([], CLEAN)
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(stdout, f"demo opened: {os.path.abspath(self.dest)}\n")
+        self.dest.unlink()
+        code, stdout, stderr = self.run_cli([], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("no production verdict source is rendered", stderr)
+        self.assertNotIn("own trial", stderr)
+        self.assertFalse(self.dest.exists())
+
+
+class RoutedSlotsTests(unittest.TestCase):
+    """The reader of the finished configuration: which slots it routes, or a refusal
+    for any line it cannot place. Shapes are the per-slot form and the front door."""
+
+    def test_the_per_slot_form_routes_the_slots_it_imports(self):
+        self.assertEqual(dgl.routed_slots(per_slot_caddyfile("3")), {"3"})
+        self.assertEqual(dgl.routed_slots(per_slot_caddyfile("1", "4")), {"1", "4"})
+
+    def test_the_front_door_routes_the_listed_slots(self):
+        self.assertEqual(dgl.routed_slots(front_door_caddyfile("1", "2")), {"1", "2"})
+
+    def test_an_empty_front_door_routes_nothing(self):
+        self.assertEqual(dgl.routed_slots(front_door_caddyfile()), frozenset())
+
+    def test_a_comment_naming_a_slot_is_not_a_route(self):
+        text = front_door_caddyfile("1") + "# import slot5-upstream\n"
+        self.assertEqual(dgl.routed_slots(text), {"1"})
+
+    def test_a_front_door_match_whose_header_names_another_slot_is_refused(self):
+        text = front_door_caddyfile("1").replace("@frontSlot1 header X-Demo-Slot 1",
+                                                 "@frontSlot1 header X-Demo-Slot 2")
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "matches slot 1 on the header value 2"):
+            dgl.routed_slots(text)
+
+    def test_an_import_outside_the_slot_table_is_refused(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "imports slot9-upstream"):
+            dgl.routed_slots(front_door_caddyfile("1") + "\n*.base {\n\timport slot9-upstream\n}\n")
+
+    def test_a_snippet_for_a_slot_outside_the_table_is_refused(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "defines snippet slot7-upstream"):
+            dgl.routed_slots(front_door_caddyfile() + "(slot7-upstream) {\n}\n")
+
+    def test_an_import_inside_a_slot_snippet_is_refused(self):
+        text = per_slot_caddyfile("1").replace("(slot1-upstream) {", "(slot1-upstream) {\n\timport slot5-upstream")
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "snippet slot1-upstream is not the one the renderer writes"):
+            dgl.routed_slots(text)
+
+    def test_a_direct_reverse_proxy_to_a_slot_outside_the_snippets_is_refused(self):
+        text = front_door_caddyfile("1").replace("respond 403", "reverse_proxy 127.0.0.1:9310", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "reverse_proxy to 127.0.0.1:9310 is not the gate's address"):
+            dgl.routed_slots(text)
+
+    def test_an_unknown_import_is_refused(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "cannot be read: line"):
+            dgl.routed_slots(front_door_caddyfile() + "*.base {\n\timport elsewhere\n}\n")
+
+    def test_a_trial_header_in_another_form_is_refused(self):
+        text = front_door_caddyfile("1") + "*.base {\n\tcopy_headers X_Demo_Slot\n}\n"
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "cannot be read: line"):
+            dgl.routed_slots(text)
+
+    def test_unbalanced_braces_are_refused(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "closes a brace that is not open"):
+            dgl.routed_slots(front_door_caddyfile("1") + "}\n")
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "braces do not balance"):
+            dgl.routed_slots(front_door_caddyfile("1").rstrip().rsplit("}", 1)[0])
+
+    def test_a_refusal_names_the_line_not_its_text(self):
+        with self.assertRaises(dgl.GoLiveRefused) as caught:
+            dgl.routed_slots("*.base {\n\tcopy_headers X_Demo_Slot\u202e\n}\n")
+        self.assertIn("line 2", str(caught.exception))
+        self.assertNotIn("\u202e", str(caught.exception))
+
+
+class SnippetAndFormTests(unittest.TestCase):
+    """Each slot snippet is exactly what render_slot_snippet writes, and the rest of the
+    file holds only the forms the renderers write. Each refusal is named."""
+
+    def test_a_snippet_pointing_at_another_slots_ports_is_refused(self):
+        text = per_slot_caddyfile("1").replace("127.0.0.1:9302 127.0.0.1:9303 {", "127.0.0.1:9306 127.0.0.1:9307 {", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "snippet slot1-upstream is not the one the renderer writes"):
+            dgl.routed_slots(text)
+
+    def test_a_snippet_changed_in_any_line_is_refused(self):
+        text = per_slot_caddyfile("1").replace(
+            "(slot1-upstream) {\n\treverse_proxy 127.0.0.1:9302 127.0.0.1:9303 {\n\t\tlb_policy first",
+            "(slot1-upstream) {\n\treverse_proxy 127.0.0.1:9302 127.0.0.1:9303 {\n\t\tlb_policy random", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "snippet slot1-upstream is not the one the renderer writes"):
+            dgl.routed_slots(text)
+
+    def test_forward_auth_to_a_slot_port_is_refused(self):
+        text = front_door_caddyfile("1").replace("respond 403", "forward_auth 127.0.0.1:9310 {\n}\nrespond 403", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "forward_auth to 127.0.0.1:9310 is not the gate's address"):
+            dgl.routed_slots(text)
+
+    def test_php_fastcgi_is_refused_by_name(self):
+        text = front_door_caddyfile("1").replace("respond 403", "php_fastcgi 127.0.0.1:9310\nrespond 403", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "names directive php_fastcgi, which the renderer does not write"):
+            dgl.routed_slots(text)
+
+    def test_an_environment_placeholder_is_refused(self):
+        text = front_door_caddyfile("1").replace("respond 403", "respond {$SLOT_ENV}", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "holds an environment placeholder"):
+            dgl.routed_slots(text)
+
+
+class OwnTrialRoutesTests(unittest.TestCase):
+    """With --own-trial-only the finished configuration must route no slot but the
+    named ones, and is read before anything is installed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.src = pathlib.Path(self.tmp.name, "Caddyfile.rendered")
+        self.dest = pathlib.Path(self.tmp.name, "Caddyfile")
+
+    def go(self, text, own, status=None):
+        self.src.write_text(text, encoding="utf-8")
+        dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                    fetch=serve(**(status or {})), clock=lambda: True, own_trial=own)
+
+    def test_a_seven_slot_configuration_is_refused_when_one_slot_is_named(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "routes slot 0, 2, 3, 4, 5, 6, which --own-trial-only does not name"):
+            self.go(per_slot_caddyfile(*dgl.SLOT_NAMES), own=("1",))
+        self.assertFalse(self.dest.exists())
+
+    def test_a_named_pair_installs_the_front_door_that_routes_exactly_that_pair(self):
+        text = front_door_caddyfile("1", "2")
+        self.go(text, own=("1", "2"))
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), text)
+
+    def test_a_configuration_routing_a_slot_not_named_is_refused_even_with_the_named_one_present(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "routes slot 2"):
+            self.go(per_slot_caddyfile("1", "2"), own=("1",))
+        self.assertFalse(self.dest.exists())
+
+    def test_none_installs_only_a_front_door_that_routes_nothing(self):
+        self.go(front_door_caddyfile(), own=())
+        self.assertTrue(self.dest.exists())
+
+    def test_none_refuses_a_configuration_that_routes_a_slot(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "routes slot 3.*named: none"):
+            self.go(front_door_caddyfile("3"), own=())
+        self.assertFalse(self.dest.exists())
+
+    def test_an_unreadable_configuration_is_refused_and_leaves_a_previous_file(self):
+        self.dest.write_text("old\n", encoding="utf-8")
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "cannot be read"):
+            self.go(front_door_caddyfile("1") + "copy_headers X_Demo_Slot\n", own=("1",))
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), "old\n")
+
+    def test_the_seam_conditions_still_refuse_with_the_routes_named(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "slot 1: test stand-in loaded: noop-admin-api"):
+            self.go(front_door_caddyfile("1"), own=("1",), status={"1": {**UNWIRED, "notReal": ["noop-admin-api"]}})
+        self.assertFalse(self.dest.exists())
+
+    def test_without_the_option_the_routes_are_not_read_and_nothing_changes(self):
+        text = per_slot_caddyfile(*dgl.SLOT_NAMES)
+        self.src.write_text(text, encoding="utf-8")
+        dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                    fetch=serve(), clock=lambda: True)
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), text)
 
 
 if __name__ == "__main__":

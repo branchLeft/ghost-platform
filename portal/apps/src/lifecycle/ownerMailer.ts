@@ -2,10 +2,12 @@ import {
   createSmtpSupportMailer,
   type SmtpSupportMailerOptions,
 } from '../tenant/supportSmtpMailer.js';
+import type { InlineAttachment } from '../tenant/supportMailer.js';
 import { assertHeaderValue } from '../tenant/supportValidation.js';
 
 /**
- * One plain-text message to one address. It is the broker's `OwnerMailer`
+ * One message to one address: plain text, and optionally an HTML part and the
+ * inline pictures it shows. It is the broker's `OwnerMailer`
  * (controlPlaneDemoOwnerCopy.ts) in structural form: that interface's `to` is
  * a branded address string, which this one accepts as the plain string it is.
  * This package does not import the broker's types for it.
@@ -14,6 +16,8 @@ export interface OwnerMail {
   readonly to: string;
   readonly subject: string;
   readonly text: string;
+  readonly html?: string;
+  readonly attachments?: readonly InlineAttachment[];
 }
 
 export interface OwnerMailer {
@@ -51,6 +55,8 @@ export function createOwnerMailer(options: OwnerMailerOptions): OwnerMailer {
         replyTo: sender,
         subject: mail.subject,
         body: mail.text,
+        ...(mail.html === undefined ? {} : { html: mail.html }),
+        ...(mail.attachments === undefined ? {} : { attachments: mail.attachments }),
       });
     },
   };

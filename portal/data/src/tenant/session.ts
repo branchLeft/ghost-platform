@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { deriveBillingView, type BillingView } from '../billing.js';
 import { deriveHealthView } from '../healthView.js';
+import { normaliseAcceptedClaim } from '../acceptedIdentity.js';
 import type { HealthView } from '../reading.js';
 import {
   ACCEPTABLE_KINDS,
@@ -47,7 +48,7 @@ import {
   isIssuedProof,
   type DomainProof,
 } from '../domainCheck.js';
-import { UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
+import { FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
 import {
   InvalidQueueItemError,
   deriveQueueItem,
@@ -70,9 +71,20 @@ import {
   professionalEnquiry,
   supportAccessReading,
   supportAccessRequest,
+  demoUpgradeHold,
   tenantErasureRequest,
   tenantRegister,
 } from '../schema.js';
+import {
+  demoUpgradeHoldInsert,
+  endHold,
+  lockDemoHold,
+  openHoldsOfTenant,
+  refusalOf,
+  type ReleaseReason,
+  UpgradeHoldRefusedError,
+} from '../upgradeHold.js';
+import { randomUUID } from 'node:crypto';
 import {
   deriveSupportAccessView,
   type SupportAccessView,
@@ -83,7 +95,7 @@ import { parseTenantId } from '../tenantId.js';
 import { parseChangedBy } from '../tenantSettings.js';
 import { assertBindingIntact } from './binding.js';
 import { parseTenantKind, type TenantKind } from '../tenantKind.js';
-import { isNoSignInOrganisation } from './noSignIn.js';
+import { pendingOrganisationFor } from '../signup.js';
 import { bindTenant, type TenantScope } from './scope.js';
 import { FederationNotAvailableError } from './federation.js';
 
@@ -193,6 +205,60 @@ export class TenantDb {
   }
 
   /**
+   * Opens a hold on the bound tenant's own trial, before the provisioning API is asked for
+   * the upgrade. One transaction under the demo's hold lock writes this press's own `held` row.
+   * The database refuses when the demo is no longer LIVE or EXTENDED, or an erasure is
+   * requested (`too-late`).
+   *
+   * @throws UpgradeHoldRefusedError with `too-late` or `not-a-trial`
+   */
+  async holdForUpgrade(scope: TenantScope): Promise<{ holdId: string; created: boolean }> {
+    return this.run(scope, async (tx) => {
+      const [register] = await tx.select({ demoId: tenantRegister.demoId }).from(tenantRegister);
+      if (register === undefined || register.demoId === null) {
+        throw new UpgradeHoldRefusedError('not-a-trial');
+      }
+      const demoId = register.demoId;
+      // M1: each press writes its own hold and releases only that one, so a second press never
+      // shares or ends another press's hold.
+      await lockDemoHold(tx, demoId);
+      const holdId = randomUUID();
+      try {
+        await tx.insert(demoUpgradeHoldInsert).values({
+          holdEventId: holdId,
+          holdId,
+          demoId,
+          tenantId: scope.tenantId,
+          kind: 'held',
+        });
+      } catch (error) {
+        throw refusalOf(error) ?? error;
+      }
+      return { holdId, created: true };
+    });
+  }
+
+  /**
+   * Ends the bound tenant's own hold with a named reason. Only `controller-not-recorded` is
+   * written from here; the promotion reason is the database's, on the controller's mark. A
+   * hold already ended is left as it is.
+   */
+  async releaseHold(
+    scope: TenantScope,
+    holdId: string,
+    reason: Extract<ReleaseReason, 'controller-not-recorded'>
+  ): Promise<void> {
+    await this.run(scope, async (tx) => {
+      const [held] = await tx
+        .select({ demoId: demoUpgradeHold.demoId, tenantId: demoUpgradeHold.tenantId })
+        .from(demoUpgradeHold)
+        .where(eq(demoUpgradeHold.holdEventId, holdId));
+      if (held === undefined) throw new UpgradeHoldRefusedError('not-a-trial');
+      await endHold(tx, { holdId, demoId: held.demoId }, held.tenantId, reason);
+    });
+  }
+
+  /**
    * The bound tenant's own latest health and version reading, or null when
    * none has been recorded. Row-level isolation limits the read to the bound
    * tenant.
@@ -246,17 +312,39 @@ export class TenantDb {
    * Records the bound tenant's own request to erase its whole site: its own
    * row, with the database's clock and no text. A tenant has one such row for
    * all time, so a second request records nothing and returns false. The row
-   * opens nothing and destroys nothing; it is a request the owner acts on.
+   * opens nothing and destroys nothing; it is a request that is acted on later.
+   * When it is recorded, any open upgrade hold on the tenant's trial ends in the same
+   * transaction, named `erasure-requested`, so the trial is no longer kept for an upgrade.
+   * A sign-up that lapsed in the same moment has no register row left to ask
+   * for: `TenantNotRegisteredError`, and nothing is recorded.
    */
   async requestOwnErasure(scope: TenantScope): Promise<boolean> {
-    const inserted = await this.run(scope, (tx) =>
-      tx
-        .insert(tenantErasureRequest)
-        .values({ tenantId: scope.tenantId })
-        .onConflictDoNothing()
-        .returning({ tenantId: tenantErasureRequest.tenantId })
-    );
-    return inserted.length > 0;
+    try {
+      const inserted = await this.run(scope, async (tx) => {
+        // M2: the demo's lock first, so a hold being written and this erasure cannot interleave.
+        const [register] = await tx.select({ demoId: tenantRegister.demoId }).from(tenantRegister);
+        if (register?.demoId) await lockDemoHold(tx, register.demoId);
+        const rows = await tx
+          .insert(tenantErasureRequest)
+          .values({ tenantId: scope.tenantId })
+          .onConflictDoNothing()
+          .returning({ tenantId: tenantErasureRequest.tenantId });
+        // The customer asked for the site to go: any open upgrade hold on it ends in this same
+        // transaction, before the owner's departure can run. Named `erasure-requested`.
+        if (rows.length > 0) {
+          for (const held of await openHoldsOfTenant(tx, scope.tenantId)) {
+            await endHold(tx, held, scope.tenantId, 'erasure-requested');
+          }
+        }
+        return rows;
+      });
+      return inserted.length > 0;
+    } catch (error) {
+      if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {
+        throw new TenantNotRegisteredError();
+      }
+      throw error;
+    }
   }
 
   /**
@@ -410,7 +498,15 @@ export class TenantDb {
    */
   async acceptDocument(
     scope: TenantScope,
-    request: { kind: DocumentKind; version: number; acceptedBy: string },
+    request: {
+      kind: DocumentKind;
+      version: number;
+      acceptedBy: string;
+      /** The name the sign-in gave at acceptance; absent or not held stores null. */
+      acceptedName?: unknown;
+      /** The address the sign-in confirmed at acceptance; absent or not held stores null. */
+      acceptedAddress?: unknown;
+    },
     now: Date
   ): Promise<void> {
     if (!(ACCEPTABLE_KINDS as readonly string[]).includes(request.kind)) {
@@ -429,6 +525,8 @@ export class TenantDb {
           version: request.version,
           acceptedBy: request.acceptedBy,
           acceptedAt: now,
+          acceptedName: normaliseAcceptedClaim(request.acceptedName),
+          acceptedAddress: normaliseAcceptedClaim(request.acceptedAddress),
         })
         .onConflictDoNothing()
     );
@@ -757,12 +855,29 @@ export class TenantDb {
    *
    * It is also what the tenant portal asks to admit a sign-in, so the answer is
    * read from the register each time: null means no tenant may sign in as this
-   * organisation, whether it has no row, or its row carries the mark of a row no
-   * sign-in can reach (`NO_SIGN_IN_ORG_PREFIX`). A database failure rejects; it
-   * is never read as an admission.
+   * organisation, whether it has no row, or its row carries a mark in place of an
+   * organisation: the one no sign-in can reach (`NO_SIGN_IN_ORG_PREFIX`), or a
+   * sign-up's own, which only `scopeForSignup` may look up. A database failure
+   * rejects; it is never read as an admission.
    */
   async scopeForOrganisation(zitadelOrgId: string): Promise<TenantScope | null> {
-    if (isNoSignInOrganisation(zitadelOrgId)) return null;
+    // Every mark holds a colon and no identity-provider organisation id does.
+    if (zitadelOrgId.includes(':')) return null;
+    return this.scopeOfRowNaming(zitadelOrgId);
+  }
+
+  /**
+   * Turns the signed-in person into the tenant they signed up, found by the mark
+   * their own sign-up left on the register row (`pendingOrganisationFor`). It is
+   * there from the sign-up on, whether or not the owner has approved; null once the
+   * sign-up has lapsed or the tenant has been erased, and for anyone who never
+   * signed up. A database failure rejects, as above.
+   */
+  async scopeForSignup(verifiedSubject: string): Promise<TenantScope | null> {
+    return this.scopeOfRowNaming(pendingOrganisationFor(verifiedSubject));
+  }
+
+  private async scopeOfRowNaming(zitadelOrgId: string): Promise<TenantScope | null> {
     const rows = await this.db.transaction(async (tx) => {
       await enterRole(tx, 'portal_tenant');
       await bind(tx, 'portal.organisation_id', zitadelOrgId);

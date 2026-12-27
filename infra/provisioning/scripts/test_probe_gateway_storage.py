@@ -66,6 +66,12 @@ class Behaviour:
     foreign_after_create: bool = False
     unavailable_at: str = ""
     complete_internal: bool = False
+    # Per fence action ("GET", "LIST", "LIST versions", "DELETE"): refused this many asks
+    # before the Allow admits it, or never admitted at all.
+    fence_refusals: dict[str, int] = dataclasses.field(default_factory=dict)
+    fence_never: frozenset[str] = frozenset()
+    # The fence key's PUT of the object kept for the DELETE: refused this many times.
+    fence_second_put_refusals: int = 0
 
 
 FOREIGN_POLICY = {
@@ -91,6 +97,7 @@ class FakeState:
         self.writer: dict[str, str] = {}
         self.policy: dict | None = None
         self.fence_since_policy = 0
+        self.fence_asks: dict[str, int] = {}
         self.uploads: dict[str, dict[int, bytes]] = {}
         self.seen_bytes: list[bytes] = []
         self.writes: list[str] = []
@@ -126,7 +133,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def error(self, status: int, code: str) -> None:
         self.reply(status, XML_ERROR.format(code).encode())
 
-    def admitted(self, who: str, key: str | None) -> bool:
+    def admitted(self, who: str, key: str | None, query: dict[str, list[str]]) -> bool:
         state = self.server.state
         if who == "owner":
             if key and state.writer.get(key) == "fence":
@@ -138,7 +145,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if who == "fence":
             if state.policy is not None and not state.behaviour.policy_ignored:
                 state.fence_since_policy += 1
-                return state.fence_since_policy > state.behaviour.policy_lag
+                if key is not None:
+                    action = self.command
+                else:
+                    action = "LIST versions" if "versions" in query else "LIST"
+                state.fence_asks[action] = state.fence_asks.get(action, 0) + 1
+                if action in state.behaviour.fence_never:
+                    return False
+                if self.command == "PUT" and key and "delete-object" in key:
+                    asks = state.fence_asks.get("second PUT", 0) + 1
+                    state.fence_asks["second PUT"] = asks
+                    if asks <= state.behaviour.fence_second_put_refusals:
+                        return False
+                return (
+                    state.fence_since_policy > state.behaviour.policy_lag
+                    and state.fence_asks[action]
+                    > state.behaviour.fence_refusals.get(action, 0)
+                )
             return state.behaviour.fence_leaks_without_policy
         return state.behaviour.anonymous_reads
 
@@ -197,7 +220,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             != hashlib.sha256(body).hexdigest()
         ):
             return self.error(400, "XAmzContentSHA256Mismatch")
-        if not self.admitted(who, key):
+        if not self.admitted(who, key, query):
             return self.error(403, "AccessDenied")
         if key is None:
             return self.bucket_level(query)
@@ -545,20 +568,149 @@ class AllowFenceTests(unittest.TestCase):
     def test_exact_fence_passes_and_names_only_the_fence_key(self) -> None:
         fakes = Fakes(self, Behaviour())
         ctx = fakes.context()
-        seen: list[dict] = []
         original = fakes.states["nbg1"]
         outcome = probe.probe_allow_fence(ctx)
         self.assertEqual(outcome.verdict, probe.PASS, outcome.reason)
         self.assertIsNotNone(original.policy)
-        statement = original.policy["Statement"]  # type: ignore[index]
-        seen.extend(statement)
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(seen[0]["Effect"], "Allow")
-        self.assertEqual(
-            seen[0]["Principal"],
-            {"AWS": [f"arn:aws:iam:::user/p{FENCE_PROJECT}:{FENCE_ID}"]},
-        )
         self.assertNotIn(OWNER_ID, json.dumps(original.policy))
+
+    def test_the_policy_document_is_exact(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        self.assertEqual(
+            probe.probe_allow_fence(fakes.context()).verdict, probe.PASS
+        )
+        principal = f"arn:aws:iam:::user/p{FENCE_PROJECT}:{FENCE_ID}"
+        bucket_arn = f"arn:aws:s3:::{NBG1_BUCKET}"
+        expected = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Sid": "FenceKeyBucketActions",
+                    "Effect": "Allow",
+                    "Principal": {"AWS": [principal]},
+                    "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+                    "Resource": bucket_arn,
+                },
+                {
+                    "Sid": "FenceKeyObjectActions",
+                    "Effect": "Allow",
+                    "Principal": {"AWS": [principal]},
+                    "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                    "Resource": f"{bucket_arn}/*",
+                },
+            ],
+        }
+        self.assertEqual(fakes.states["nbg1"].policy, expected)
+
+    def test_every_action_admitted_at_once_is_said_so_and_names_no_value(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        ctx = fakes.context()
+        outcome = probe.probe_allow_fence(ctx)
+        self.assertEqual(outcome.verdict, probe.PASS, outcome.reason)
+        self.assertIn("GET=200 at once", outcome.answer)
+        self.assertIn("LIST=200 at once", outcome.answer)
+        self.assertIn("LIST versions=200 at once", outcome.answer)
+        self.assertIn("DELETE=204 at once", outcome.answer)
+        for value in (FENCE_ID, OWNER_ID, NBG1_BUCKET, ctx.prefix):
+            self.assertNotIn(value, outcome.answer)
+            self.assertNotIn(value, outcome.reason)
+
+    def test_the_run_waits_one_shared_dwell_for_the_actions_not_one_each(self) -> None:
+        fakes = Fakes(self, Behaviour(fence_never=frozenset({"LIST", "LIST versions"})))
+        outcome = probe.probe_allow_fence(fakes.context(dwell=60))
+        self.assertEqual(outcome.verdict, probe.FAIL)
+        self.assertEqual(fakes.time.now, 60)
+
+    def test_list_admitted_on_the_third_ask_passes_and_says_how_late(self) -> None:
+        fakes = Fakes(self, Behaviour(fence_refusals={"LIST": 2}))
+        outcome = probe.probe_allow_fence(fakes.context())
+        self.assertEqual(outcome.verdict, probe.PASS, outcome.reason)
+        self.assertIn("LIST admitted after 30s", outcome.reason)
+        self.assertIn("LIST=403 AccessDenied x2, 200 after 30s", outcome.answer)
+
+    def test_list_never_admitted_fails_and_names_the_action_and_the_wait(self) -> None:
+        fakes = Fakes(self, Behaviour(fence_never=frozenset({"LIST"})))
+        outcome = probe.probe_allow_fence(fakes.context(dwell=60))
+        self.assertEqual(outcome.verdict, probe.FAIL)
+        self.assertIn("never admitted LIST in 60s", outcome.reason)
+        self.assertIn("LIST=403 AccessDenied x5, never in 60s", outcome.answer)
+
+    def test_list_versions_refused_while_list_is_admitted_fails(self) -> None:
+        fakes = Fakes(self, Behaviour(fence_never=frozenset({"LIST versions"})))
+        outcome = probe.probe_allow_fence(fakes.context(dwell=30))
+        self.assertEqual(outcome.verdict, probe.FAIL)
+        self.assertIn("never admitted LIST versions", outcome.reason)
+        self.assertIn("GET=200 at once", outcome.answer)
+        self.assertIn("LIST=200 at once", outcome.answer)
+
+    def test_delete_never_admitted_fails_and_the_object_is_still_removed(self) -> None:
+        fakes = Fakes(self, Behaviour(fence_never=frozenset({"DELETE"})))
+        ctx = fakes.context(dwell=30)
+        outcome = probe.probe_allow_fence(ctx)
+        self.assertEqual(outcome.verdict, probe.FAIL)
+        self.assertIn("never admitted DELETE", outcome.reason)
+        self.assertTrue(fakes.states["nbg1"].objects)
+        removed, left = probe.run_cleanup(ctx)
+        self.assertEqual(left, [])
+        self.assertIsNone(fakes.states["nbg1"].policy)
+        self.assertEqual(fakes.states["nbg1"].objects, {})
+
+    def test_a_refused_second_put_is_never_called_a_refused_delete(self) -> None:
+        fakes = Fakes(self, Behaviour(fence_second_put_refusals=99))
+        ctx = fakes.context(dwell=30)
+        outcome = probe.probe_allow_fence(ctx)
+        self.assertEqual(outcome.verdict, probe.FAIL, outcome.reason)
+        self.assertIn("never admitted second PUT", outcome.reason)
+        self.assertNotIn("never admitted DELETE", outcome.reason)
+        self.assertIn("DELETE was not asked", outcome.reason)
+        self.assertIn("DELETE=not asked", outcome.answer)
+        self.assertEqual(probe.run_cleanup(ctx)[1], [])
+        self.assertEqual(fakes.states["nbg1"].objects, {})
+
+    def test_a_second_put_admitted_late_is_then_deleted(self) -> None:
+        fakes = Fakes(self, Behaviour(fence_second_put_refusals=2))
+        outcome = probe.probe_allow_fence(fakes.context(dwell=60))
+        self.assertEqual(outcome.verdict, probe.PASS, outcome.reason)
+        self.assertIn("second PUT=403 AccessDenied x2, 200 after 30s", outcome.answer)
+        self.assertIn("DELETE=204 after 30s", outcome.answer)
+
+    def test_a_timeout_as_the_last_answer_is_inconclusive(self) -> None:
+        class FenceListTimesOut(probe.Wire):
+            def send(self, method, url, headers, payload, timeout=None):  # type: ignore[no-untyped-def]
+                auth = {k.lower(): v for k, v in headers.items()}.get("authorization", "")
+                if method == "GET" and FENCE_ID in auth and "list-type=2" in url:
+                    return probe.Reply(None, failure="timeout")
+                return super().send(method, url, headers, payload, timeout)
+
+        fakes = Fakes(self, Behaviour())
+        outcome = probe.probe_allow_fence(
+            fakes.context(wire_class=FenceListTimesOut, dwell=30)
+        )
+        self.assertEqual(outcome.verdict, probe.INCONCLUSIVE, outcome.reason)
+        self.assertIn("LIST not admitted", outcome.reason)
+        self.assertIn("no response (timeout)", outcome.reason)
+
+    def test_an_interrupt_while_waiting_leaves_no_policy_and_no_object(self) -> None:
+        fakes = Fakes(self, Behaviour(fence_never=frozenset({"LIST"})))
+        ctx = fakes.context(dwell=300)
+        sleeps = 0
+
+        def interrupt_on_second_wait(seconds: float) -> None:
+            nonlocal sleeps
+            sleeps += 1
+            if sleeps == 2:
+                raise probe.RunStopped()
+            fakes.time.sleep(seconds)
+
+        ctx.sleep = interrupt_on_second_wait
+        with self.assertRaises(probe.RunStopped):
+            probe.probe_allow_fence(ctx)
+        self.assertIsNotNone(fakes.states["nbg1"].policy)
+        self.assertTrue(fakes.states["nbg1"].objects)
+        removed, left = probe.run_cleanup(ctx)
+        self.assertEqual(left, [])
+        self.assertIsNone(fakes.states["nbg1"].policy)
+        self.assertEqual(fakes.states["nbg1"].objects, {})
 
     def test_policy_lag_is_waited_out(self) -> None:
         outcome = probe.probe_allow_fence(
@@ -591,6 +743,44 @@ class AllowFenceTests(unittest.TestCase):
             Fakes(self, Behaviour(anonymous_reads=True)).context()
         )
         self.assertEqual(outcome.verdict, probe.FAIL)
+
+    def test_the_lists_never_admitted_while_delete_is_admitted_on_round_three(self) -> None:
+        fakes = Fakes(
+            self,
+            Behaviour(
+                fence_never=frozenset({"LIST", "LIST versions"}),
+                fence_refusals={"DELETE": 2},
+            ),
+        )
+        outcome = probe.probe_allow_fence(fakes.context(dwell=60))
+        self.assertEqual(outcome.verdict, probe.FAIL, outcome.reason)
+        self.assertIn("never admitted LIST in 60s", outcome.reason)
+        self.assertIn("never admitted LIST versions in 60s", outcome.reason)
+        self.assertNotIn("DELETE", outcome.reason)
+        self.assertIn("DELETE=403 AccessDenied x2, 204 after 30s", outcome.answer)
+        self.assertIn("LIST=403 AccessDenied x5, never in 60s", outcome.answer)
+        self.assertIn("LIST versions=403 AccessDenied x5, never in 60s", outcome.answer)
+
+    def test_a_get_never_admitted_does_not_reduce_the_asks_of_the_others(self) -> None:
+        fakes = Fakes(self, Behaviour(fence_never=frozenset({"GET", "LIST"})))
+        outcome = probe.probe_allow_fence(fakes.context(dwell=60))
+        self.assertEqual(outcome.verdict, probe.FAIL, outcome.reason)
+        self.assertIn("GET=403 AccessDenied x5, never in 60s", outcome.answer)
+        self.assertIn("LIST=403 AccessDenied x5, never in 60s", outcome.answer)
+        self.assertIn("DELETE=204 at once", outcome.answer)
+
+    def test_actions_are_asked_in_rounds_not_one_after_another(self) -> None:
+        # LIST never admitted; LIST versions admitted on its third round. Asked in turn,
+        # LIST versions would wait out LIST's whole wait and be admitted only at 60s.
+        fakes = Fakes(
+            self,
+            Behaviour(
+                fence_never=frozenset({"LIST"}),
+                fence_refusals={"LIST versions": 2},
+            ),
+        )
+        outcome = probe.probe_allow_fence(fakes.context(dwell=60))
+        self.assertIn("LIST versions=403 AccessDenied x2, 200 after 30s", outcome.answer)
 
     def test_the_policy_is_removed_and_the_bucket_is_empty_afterwards(self) -> None:
         fakes = Fakes(self, Behaviour())
@@ -698,6 +888,26 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(probe.compare("p", good, bad).verdict, probe.PASS)
         self.assertEqual(probe.compare("p", bad, good).verdict, probe.FAIL)
 
+    def test_two_locations_that_differ_only_in_delay_answered_alike(self) -> None:
+        quick = Fakes(self, Behaviour())
+        slow = Fakes(self, Behaviour(fence_refusals={"LIST": 2}))
+        outcomes = [
+            probe.probe_allow_fence(fakes.context(dwell=60)) for fakes in (quick, slow)
+        ]
+        self.assertNotEqual(outcomes[0].answer, outcomes[1].answer)
+        comparison = probe.compare("allow-fence", *outcomes)
+        self.assertEqual(comparison.verdict, probe.INCONCLUSIVE)
+        self.assertIn("answered the same way", comparison.reason)
+
+    def test_a_refused_list_at_one_location_answered_differently(self) -> None:
+        good = probe.probe_allow_fence(Fakes(self, Behaviour()).context(dwell=30))
+        bad = probe.probe_allow_fence(
+            Fakes(self, Behaviour(fence_never=frozenset({"LIST"}))).context(dwell=30)
+        )
+        comparison = probe.compare("allow-fence", bad, good)
+        self.assertEqual(comparison.verdict, probe.FAIL)
+        self.assertIn("answered differently", comparison.reason)
+
 
 class EndToEndTests(unittest.TestCase):
     def test_a_fake_that_differs_per_location_is_told_apart(self) -> None:
@@ -732,6 +942,21 @@ class EndToEndTests(unittest.TestCase):
                     len([ln for ln in lines if ln.startswith(f"{prefix} {name} ")]), 1
                 )
         self.assertEqual(len([ln for ln in lines if ln.startswith("cleanup ")]), 2)
+
+    def test_each_locations_own_line_shows_every_answer(self) -> None:
+        fakes = Fakes(
+            self,
+            Behaviour(fence_refusals={"LIST": 1}),
+            Behaviour(fence_refusals={"DELETE": 1}),
+        )
+        _, out, _ = run_main(self, fakes)
+        for location, late in (("nbg1", "LIST"), ("fsn1", "DELETE")):
+            line = next(
+                ln for ln in out.splitlines() if ln.startswith(f"{location} allow-fence ")
+            )
+            self.assertIn(f"{late}=403 AccessDenied, ", line)
+            for name in ("GET=", "LIST=", "LIST versions=", "second PUT=", "DELETE="):
+                self.assertIn(name, line)
 
     def test_the_run_leaves_nothing_in_either_bucket(self) -> None:
         fakes = Fakes(self, Behaviour())
@@ -1119,7 +1344,7 @@ class HygieneTests(unittest.TestCase):
     def test_the_policy_builder_refuses_a_parser_rejected_action(self) -> None:
         with (
             mock.patch.object(
-                probe, "FENCE_ACTIONS", ("s3:GetEncryptionConfiguration",)
+                probe, "FENCE_OBJECT_ACTIONS", ("s3:GetEncryptionConfiguration",)
             ),
             self.assertRaises(probe._policy.PolicyInputError),
         ):

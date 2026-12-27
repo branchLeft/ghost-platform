@@ -6,13 +6,16 @@ import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { parseDatabaseConfig, type DatabaseConfig } from './dbConfig.js';
 import {
   parseDbEntry,
+  parseDepartEntry,
   parseEdgeEntry,
   parseSshEntry,
   type ParsedDbEntry,
+  type ParsedDepartEntry,
   type ParsedEdgeEntry,
 } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
 import { parsePromotionConfig, type PromotionConfig } from './promotionConfig.js';
+import { parseRolloutConfig, type RolloutConfig } from './rolloutConfig.js';
 import type { StackSize } from './tenantEntryHost.js';
 import { parseStorageGatewayConfig, type StorageGatewayConfig } from './storageGatewayConfig.js';
 
@@ -34,6 +37,11 @@ export interface RunConfig {
   /** The tenant edge's entry program and the platform zone; needs `sshEntry`, and absent unless named. */
   readonly edgeEntry?: ParsedEdgeEntry;
   /**
+   * The two departure programs' accounts and their key; needs `sshEntry`. Absent (the default), the
+   * departure's removal steps have no program and are refused, so nothing is removed from a host.
+   */
+  readonly departEntry?: ParsedDepartEntry;
+  /**
    * The backup enrolment's exchange directory on this host (root's; `requests/` is this account's,
    * `results/` is read-only here). Absent, the controller does not take part in backup enrolment.
    */
@@ -47,6 +55,8 @@ export interface RunConfig {
   readonly customerStack?: CustomerStack;
   /** Present only when the promotion switch is on (`promotion.enabled: true`). Absent, nothing of it runs. */
   readonly promotion?: PromotionConfig;
+  /** Present only when the rollout switch is on (`rollout.enabled: true`). Absent, no host is moved. */
+  readonly rollout?: RolloutConfig;
   /**
    * The storage gateway's admin interface for `mint-media-credential`. Needs `dbEntry`, whose
    * hand-over directory holds the gateway copies too. Absent, the `storage-gateway` entry point is
@@ -87,10 +97,12 @@ const TOP_KEYS = [
   'sshEntry',
   'dbEntry',
   'edgeEntry',
+  'departEntry',
   'backupEnrolDir',
   'retry',
   'reportTimeoutMs',
   'promotion',
+  'rollout',
   'customerStack',
   'storageGateway',
 ];
@@ -278,6 +290,20 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? parseEdgeEntry(rawEdge, ssh.transport, problems)
       : undefined;
 
+  const rawDepart = value['departEntry'];
+  if (value['sshEntry'] === undefined && rawDepart !== undefined) {
+    problems.push('departEntry needs sshEntry');
+  }
+  const depart =
+    ssh !== undefined && rawDepart !== undefined
+      ? parseDepartEntry(rawDepart, ssh.transport, problems, [
+          { name: 'sshEntry.keyFile', path: ssh.transport.keyFile },
+          ...(edge !== undefined && edge.keyFile !== undefined
+            ? [{ name: 'edgeEntry.keyFile', path: edge.keyFile }]
+            : []),
+        ])
+      : undefined;
+
   // The customer's stack facts: with the database source they are what the register does not hold,
   // and a configured sshEntry cannot build a stack without them. Absent for the file source.
   const rawCustomer = value['customerStack'];
@@ -339,6 +365,14 @@ export function parseRunConfig(value: unknown): RunConfig {
   if (promotion !== undefined && ssh === undefined)
     problems.push('promotion needs sshEntry: the tenant host is reached through it');
 
+  const rollout =
+    value['rollout'] === undefined ? undefined : parseRolloutConfig(value['rollout'], problems);
+  if (rollout !== undefined && (ssh === undefined || ssh.transport.releaseRecord === undefined)) {
+    problems.push(
+      'rollout needs sshEntry with releaseRecord: the release records are read through it'
+    );
+  }
+
   if (problems.length > 0) throw new RunConfigError(problems);
   return {
     stateFile: value['stateFile'] as string,
@@ -351,10 +385,12 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(ssh !== undefined && { sshEntry: ssh.transport, tenantEntryFiles: ssh.files }),
     ...(db !== undefined && { dbEntry: db }),
     ...(edge !== undefined && { edgeEntry: edge }),
+    ...(depart !== undefined && { departEntry: depart }),
     ...(backupEnrolDir !== undefined && { backupEnrolDir: backupEnrolDir as string }),
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
     ...(promotion !== undefined && { promotion }),
+    ...(rollout !== undefined && { rollout }),
     ...(customerStack !== undefined && { customerStack }),
     ...(gateway !== undefined && { storageGateway: gateway }),
   };

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
 import { removeFileIfPresent } from './atomicFile.js';
 import {
@@ -54,6 +55,7 @@ import { compareParsed } from './parsedDifference.js';
 import { HostConflictError, hostHeldByAnotherSlot, hostOfSlotEntry } from './slotsFile.js';
 import {
   assertHashRotated,
+  errorStateOf,
   evidenceStatusOf,
   readSlotState,
   releaseHeldEvidence,
@@ -63,8 +65,9 @@ import {
   type Phase,
   type SlotState,
 } from './stateStore.js';
+import { clearFreezeOwed, markFreezeOwed, readFreezeOwed } from './freezeOwed.js';
 import { errorLogText, isDetachReceipt, type DetachReceipt, type SlotWrapper } from './wrapper.js';
-import { slotNamesProductionVerdictSource } from './verdictSourceReport.js';
+import { slotNamesProductionVerdictSource, type ClaimProbe } from './verdictSourceReport.js';
 import { writeArtefacts } from './writeArtefacts.js';
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -101,6 +104,9 @@ export interface BrokerDeps {
   readonly appPortBase: number;
   readonly uidBase: number;
   readonly slotDirBase: string;
+  /** Renders what a claim on an unclaimed slot would get, for `/status`.
+   * Absent: an unclaimed slot reads `false`. */
+  readonly claimProbe?: ClaimProbe;
   readonly stateDir: string;
   /** Where `slot-records.json` is written. Defaults to `<stateDir>/records`. */
   readonly slotRecordsDir?: string;
@@ -352,7 +358,7 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
     }
     // A free slot still carrying unconfirmed evidence must not enter the
     // fresh-deploy path: its failure branch resets the slot.
-    const evidenceRefusal = resetRefusal(state, slot);
+    const evidenceRefusal = await resetRefusalFor(deps, slot, state);
     if (evidenceRefusal !== undefined) {
       return reply(409, { error: evidenceRefusal });
     }
@@ -407,6 +413,7 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
         try {
           await clearLeaseAndHash(deps.leaseStoreConfig, slot);
           await deps.adminApi.forget?.(slot);
+          await assertResettable(deps, slot, state);
           await deps.wrapper.reset(slot);
         } catch (teardownErr) {
           // Same rule as `/reset`: a slot is only ever `free` after its
@@ -439,6 +446,7 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
         // teardown that then fails still leaves no live access behind.
         await clearLeaseAndHash(deps.leaseStoreConfig, slot);
         await deps.adminApi.forget?.(slot);
+        await assertResettable(deps, slot, state);
         await deps.wrapper.reset(slot);
         await deps.drainFlags.set(slot, 'a');
         await deps.drainFlags.set(slot, 'b');
@@ -779,6 +787,31 @@ async function handleStop(deps: BrokerDeps, body: SlotBody): Promise<StopResult>
   }
 }
 
+/**
+ * The one reset check every route uses: the slot's state and its owed-freeze
+ * record, read now. A record that cannot be read counts as owed.
+ */
+async function resetRefusalFor(
+  deps: BrokerDeps,
+  slot: SlotName,
+  state: SlotState
+): Promise<string | undefined> {
+  const owed = await readFreezeOwed(deps.stateDir, slot, Date.now());
+  return resetRefusal(state, slot, owed.present);
+}
+
+/** Throws before a wipe if the slot may not be reset now. Used right before each `wrapper.reset`. */
+async function assertResettable(deps: BrokerDeps, slot: SlotName, state: SlotState): Promise<void> {
+  const refusal = await resetRefusalFor(deps, slot, state);
+  if (refusal !== undefined) throw new Error(refusal);
+}
+
+/** A detached marker and its receipt, carried through a reset so a failed reset never drops custody. */
+function detachedHeld(state: SlotState): Partial<SlotState> {
+  if (state.evidence !== 'detached' || state.heldReceipt === undefined) return {};
+  return { evidence: 'detached', heldReceipt: state.heldReceipt };
+}
+
 async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResult> {
   const slot: SlotName = validateSlotLiteral(body.slot, deps.slotLiterals);
 
@@ -796,7 +829,7 @@ async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResul
     // reset: refuse before any write, so the slot is left untouched. The
     // machine-readable reason is what lets a caller tell this (never
     // retry, page) from the lock above (retry later) without reading prose.
-    const refusal = resetRefusal(state, slot);
+    const refusal = await resetRefusalFor(deps, slot, state);
     if (refusal !== undefined) {
       deps.log(`reset refused: ${refusal}`);
       return reply(409, { error: refusal, reason: 'held-evidence' });
@@ -804,6 +837,7 @@ async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResul
     await writeSlotState(deps.stateDir, slot, {
       phase: 'resetting' satisfies Phase,
       lastHashId: state.lastHashId,
+      ...detachedHeld(state),
     });
     // Revoke first (F10): a teardown that then fails must still leave no
     // live access behind, rather than leaving the previous visitor's
@@ -813,6 +847,8 @@ async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResul
       // The slot's Ghost access key goes with its lease, before the wipe:
       // a reset that then fails still leaves no way back into the site.
       await deps.adminApi.forget?.(slot);
+      // A freeze owed since the check above is caught here, before the wipe.
+      await assertResettable(deps, slot, state);
       // The wrapper's `reset` also purges the occupant's mail spool batches
       // and credential on demo1, so a reset that returns has purged them; one
       // that fails leaves the slot out of `free`. The hostname is retired by
@@ -820,10 +856,7 @@ async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResul
       await deps.wrapper.reset(slot);
     } catch (err) {
       deps.log(`reset failed for slot "${slot}": ${errorLogText(err)}`);
-      await writeSlotState(deps.stateDir, slot, {
-        phase: 'error' satisfies Phase,
-        lastHashId: state.lastHashId,
-      });
+      await writeSlotState(deps.stateDir, slot, errorStateOf(state));
       return reply(503, { slot, phase: 'error' });
     }
     // A new colour always boots drained (LLD-2 §01b); setting both here
@@ -876,6 +909,9 @@ function receiptRefusal(receipt: unknown, slot: SlotName): string | undefined {
 async function handleFreeze(deps: BrokerDeps, body: SlotBody): Promise<FreezeResult> {
   const slot: SlotName = validateSlotLiteral(body.slot, deps.slotLiterals);
 
+  // The owed record goes down before the lock and before any try, so a try
+  // refused as `locked` or `occupied` still leaves the freeze owed.
+  await markFreezeOwed(deps.stateDir, slot);
   // Same lock as every other mutating route: a reset or reconcile racing a
   // freeze must see an occupied slot for the whole attempt.
   if (!deps.slotLock.claim(slot)) {
@@ -885,6 +921,32 @@ async function handleFreeze(deps: BrokerDeps, body: SlotBody): Promise<FreezeRes
     });
   }
   try {
+    return await freezeClaimed(deps, slot, true);
+  } finally {
+    deps.slotLock.release(slot);
+  }
+}
+
+/**
+ * One retry of an owed freeze, from the broker's own timer. Takes the slot
+ * lock and does nothing if the slot is busy: the next pass tries again.
+ */
+export async function retryOwedFreeze(deps: BrokerDeps, slot: SlotName): Promise<void> {
+  if (!deps.slotLock.claim(slot)) return;
+  try {
+    await freezeClaimed(deps, slot, false);
+  } finally {
+    deps.slotLock.release(slot);
+  }
+}
+
+/** The freeze itself, with the slot lock already held by the caller. */
+async function freezeClaimed(
+  deps: BrokerDeps,
+  slot: SlotName,
+  collect: boolean
+): Promise<FreezeResult> {
+  {
     const state = await readSlotState(deps.stateDir, slot);
 
     // A confirmed freeze replays from its stored receipt and touches nothing.
@@ -896,6 +958,8 @@ async function handleFreeze(deps: BrokerDeps, body: SlotBody): Promise<FreezeRes
         });
       }
       const { entry, sha256, bytes } = state.heldReceipt;
+      // Only a caller that gets the receipt clears the record; the broker's own retry hands none to anyone.
+      if (collect) clearOnDelivery(deps, slot);
       return reply(200, {
         slot,
         phase: 'error',
@@ -906,6 +970,8 @@ async function handleFreeze(deps: BrokerDeps, body: SlotBody): Promise<FreezeRes
       });
     }
     if (state.phase === 'free' && state.evidence === undefined) {
+      // The existing already-free rule: nothing is held, so nothing is owed.
+      await clearFreezeOwed(deps.stateDir, slot);
       return reply(409, {
         error: `slot "${slot}" is free and holds nothing to freeze`,
         reason: 'nothing-to-freeze',
@@ -945,6 +1011,9 @@ async function handleFreeze(deps: BrokerDeps, body: SlotBody): Promise<FreezeRes
         lastHashId: state.lastHashId,
         heldReceipt: { entry: receipt.entry, sha256: receipt.sha256, bytes: receipt.bytes },
       });
+      // Only a confirmed detach handed to a caller clears the record, and only after the evidence mark is written.
+      // The broker's own retry leaves it standing, so reset stays refused until a caller collects the receipt.
+      if (collect) clearOnDelivery(deps, slot);
       return reply(200, {
         slot,
         phase: 'error',
@@ -957,8 +1026,6 @@ async function handleFreeze(deps: BrokerDeps, body: SlotBody): Promise<FreezeRes
       deps.log(`freeze did not complete for slot "${slot}": ${(err as Error).message}`);
       return reply(503, pending);
     }
-  } finally {
-    deps.slotLock.release(slot);
   }
 }
 
@@ -984,7 +1051,11 @@ async function handleStatus(deps: BrokerDeps, slotParam: string): Promise<Status
     healthy,
     notReal: deps.seamReadiness.notReal.slice(),
     interim: deps.seamReadiness.interim.slice(),
-    productionVerdictSource: await slotNamesProductionVerdictSource(deps.slotDirBase, slot),
+    productionVerdictSource: await slotNamesProductionVerdictSource(
+      deps.slotDirBase,
+      slot,
+      deps.claimProbe
+    ),
   });
 }
 
@@ -1011,7 +1082,7 @@ async function handleDemoDrain(deps: BrokerDeps, body: DemoBody): Promise<DemoDr
   }
   try {
     const state = await readSlotState(deps.stateDir, slot);
-    const refusal = resetRefusal(state, slot);
+    const refusal = await resetRefusalFor(deps, slot, state);
     if (refusal !== undefined) return reply(409, { error: refusal, reason: 'held-evidence' });
     if (state.phase !== 'running' || state.colour === undefined) {
       return reply(409, {
@@ -1145,7 +1216,7 @@ async function handleDemoUndrain(deps: BrokerDeps, body: DemoBody): Promise<Demo
         reason: 'drained-by-other',
       });
     }
-    const refusal = resetRefusal(state, slot);
+    const refusal = await resetRefusalFor(deps, slot, state);
     if (refusal !== undefined) return reply(409, { error: refusal, reason: 'held-evidence' });
     if (state.phase !== 'running' || state.colour !== record.colour) {
       return reply(409, {
@@ -1245,6 +1316,30 @@ class RefusalSent extends Error {}
  * own 401/413/422 straight onto the response and throws `RefusalSent`.
  */
 const responses = new WeakMap<IncomingMessage, ServerResponse>();
+
+/**
+ * The response the current request will be written to. Set around the generated
+ * listener, so a handler that must act only once its answer has reached the
+ * caller can wait for that response's `finish`. A connection that closed first
+ * never finishes, so nothing waiting on it runs.
+ */
+const deliveryContext = new AsyncLocalStorage<ServerResponse>();
+
+/**
+ * Clears the owed record only once the caller's answer is written. A caller that
+ * hung up has no answer to collect, so the record stands for the next freeze.
+ * A call with no HTTP response (the broker's own retry) clears nothing.
+ */
+function clearOnDelivery(deps: BrokerDeps, slot: SlotName): void {
+  const res = deliveryContext.getStore();
+  if (res === undefined) return;
+  res.once('finish', () => {
+    clearFreezeOwed(deps.stateDir, slot).catch(() => {
+      // Fixed text only: the slot and the reason, never a path or the error. The record stands.
+      deps.log(`owed freeze record for slot "${slot}" could not be cleared; it stands`);
+    });
+  });
+}
 
 function describeIssues(issues: readonly { path: PropertyKey[]; message: string }[]): string {
   const shown = issues
@@ -1450,7 +1545,7 @@ export function createBrokerHandler(deps: BrokerDeps): Handler {
         if (declared > MAX_BODY_BYTES) return send(res, 413);
       }
       responses.set(req, res);
-      listener(req, res);
+      deliveryContext.run(res, () => listener(req, res));
     } catch (err) {
       deps.log(`broker error: ${(err as Error).name}: ${errorLogText(err)}`);
       if (!res.headersSent) send(res, 500);

@@ -3,6 +3,7 @@ import {
   type ConsentRecord,
   type PromotionTier,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
+import type { EssentialsChoices } from './essentialsChoices.js';
 import { PromotionError } from './promotionError.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 
@@ -29,7 +30,8 @@ export async function requestPromotion(
   settings: ProvisioningSettings,
   tenantId: string,
   tier: PromotionTier,
-  consent?: ConsentRecord
+  consent?: ConsentRecord,
+  choices?: EssentialsChoices
 ): Promise<PromotionOutcome> {
   const credential = settings.credentialFor(tenantId);
   // No credential was issued for this tenant: the API would refuse it, so it is not asked.
@@ -42,7 +44,11 @@ export async function requestPromotion(
       throwOnError: false,
       signal: AbortSignal.timeout(PROVISIONING_TIMEOUT_MS),
       path: { tenant: tenantId },
-      body: consent === undefined ? { tier } : { tier, consent },
+      body: {
+        tier,
+        ...(consent === undefined ? {} : { consent }),
+        ...(choices === undefined ? {} : { period: choices.period, mail: choices.mail }),
+      },
     });
   } catch (error) {
     throw new PromotionError(

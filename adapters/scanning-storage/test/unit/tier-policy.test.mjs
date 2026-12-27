@@ -6,8 +6,8 @@ const { PROFESSIONAL, resolveTierPolicy } = require('../../src/tier-policy.js');
 
 describe('resolveTierPolicy', () => {
   it('refuses video and audio by default, with no config at all', () => {
-    expect(resolveTierPolicy()).toEqual({ allowVideoAudio: false });
-    expect(resolveTierPolicy(null)).toEqual({ allowVideoAudio: false });
+    expect(resolveTierPolicy()).toEqual({ allowVideoAudio: false, allowNonImage: false });
+    expect(resolveTierPolicy(null)).toEqual({ allowVideoAudio: false, allowNonImage: false });
   });
 
   it('refuses video and audio when only unrelated keys are present', () => {
@@ -42,6 +42,9 @@ describe('resolveTierPolicy', () => {
 
   it('allows video and audio only on the exact value', () => {
     expect(PROFESSIONAL).toBe('professional');
-    expect(resolveTierPolicy({ tier: 'professional' })).toEqual({ allowVideoAudio: true });
+    expect(resolveTierPolicy({ tier: 'professional' })).toEqual({
+      allowVideoAudio: true,
+      allowNonImage: true,
+    });
   });
 });

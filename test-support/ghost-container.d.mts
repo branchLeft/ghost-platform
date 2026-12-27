@@ -10,6 +10,7 @@ export class GhostContainer {
   readonly port: number;
   constructor(name: string, port: number);
   waitForHome(): Promise<{ ok: boolean; detail: string }>;
+  logs(): string;
   static start(extraEnv?: Record<string, string>): Promise<GhostContainer>;
   request(
     method: string,

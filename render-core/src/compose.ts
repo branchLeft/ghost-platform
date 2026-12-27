@@ -71,6 +71,25 @@ export const VERDICT_HOST_NETWORK_MODE = 'none';
 export const VERDICT_HOST_STATE_PATH = '/var/lib/verdict-host';
 
 /**
+ * The machine-level external volume that holds every slot's hop directory. The
+ * host set-up creates it. A slot's sidecar mounts only its own subpath
+ * (`hopSubpath`), never another's, and no Ghost service mounts it at all.
+ * See compose.md#the-hop-socket.
+ */
+export const VERDICT_HOP_VOLUME = 'verdict-hop';
+
+/** Where the sidecar mounts its own hop subpath, read-write. */
+export const VERDICT_HOP_MOUNT_PATH = '/var/lib/verdict-hop';
+
+/** The inbound socket the sidecar listens on, inside its hop subpath. */
+export const VERDICT_HOP_SOCKET_PATH = `${VERDICT_HOP_MOUNT_PATH}/inbound.sock`;
+
+/** The subpath of the hop volume a slot's sidecar mounts: its own uid's. */
+export function hopSubpath(uid: number | string): string {
+  return `slot-${uid}`;
+}
+
+/**
  * The sidecar's resource limits. A small queue process, not a Ghost: it holds
  * at most 10,000 PDQ hashes and serves a handful of connections.
  */
@@ -123,6 +142,12 @@ export interface ComposeStackArgs {
    * both colours. See compose.md#the-verdict-volume.
    */
   readonly verdictVolume?: string | null;
+  /**
+   * Optional. The machine's hop group, non-null exactly when `verdictVolume` is:
+   * the sidecar's inbound socket is group-owned by it, and the sidecar is given
+   * it as a supplementary group. See compose.md#the-hop-socket.
+   */
+  readonly verdictHopGid?: number | null;
   /**
    * Optional. When present, only this colour's Ghost service is rendered and
    * the idle colour is omitted from the document; when absent, both colours
@@ -233,8 +258,15 @@ function ghostService(
 function verdictHostService(
   args: ComposeStackArgs,
   verdict: string,
-  journal: string
+  journal: string,
+  hopGid: number | null | undefined
 ): Record<string, YamlValue> {
+  if (hopGid === undefined || hopGid === null || !Number.isInteger(hopGid) || hopGid < 1) {
+    throw new FieldValidationError(
+      'verdictHopGid',
+      "verdictHopGid must be the machine's hop group, a whole number of 1 or more, when a verdict volume is rendered."
+    );
+  }
   return {
     image: '${IMAGE}',
     restart: 'unless-stopped',
@@ -246,6 +278,9 @@ function verdictHostService(
     user: `${args.uid}:${args.uid}`,
     init: true,
     read_only: true,
+    // The machine's hop group, and no other: the sidecar creates its inbound
+    // socket in its own hop subpath, and the listener shares this group.
+    group_add: [String(hopGid)],
     tmpfs: [`/tmp:rw,noexec,nosuid,nodev,size=${VERDICT_HOST_LIMITS.tmpfsSize}`],
     cap_drop: ['ALL'],
     security_opt: ['no-new-privileges:true'],
@@ -263,21 +298,33 @@ function verdictHostService(
     },
     // The image's own entrypoint starts Ghost; this one starts the host end.
     entrypoint: ['node', VERDICT_HOST_ENTRYPOINT],
-    // The verify key file and the inbound port are the descriptor and edge
-    // route's, not this render's: the host end refuses to start without
-    // them, so it never runs half-configured.
+    // The verify key file is the descriptor's, not this render's: the host end
+    // refuses to start without it, so it never runs half-configured.
     environment: {
       VERDICT_HOST_SOCKET: VERDICT_SOCKET_PATH,
       VERDICT_HOST_SOCKET_UID: String(args.uid),
       VERDICT_HOST_SOCKET_GID: String(args.uid),
+      VERDICT_HOST_INBOUND_SOCKET: VERDICT_HOP_SOCKET_PATH,
+      VERDICT_HOST_HOP_GID: String(hopGid),
       VERDICT_HOST_JOURNAL: `${VERDICT_HOST_STATE_PATH}/queue.journal`,
       VERDICT_HOST_METRICS_FILE: `${VERDICT_HOST_STATE_PATH}/verdict-host.prom`,
     },
     // No network at all, and no `networks` key beside it: see
     // `VERDICT_HOST_NETWORK_MODE`.
     network_mode: VERDICT_HOST_NETWORK_MODE,
-    // Read-write here, read-only in Ghost: the host end creates the socket.
-    volumes: [`${verdict}:${VERDICT_MOUNT_PATH}`, `${journal}:${VERDICT_HOST_STATE_PATH}`],
+    // Read-write here, read-only in Ghost: the host end creates the socket. The
+    // hop mount is this slot's own subpath of the machine's hop volume, and
+    // nothing else of it.
+    volumes: [
+      `${verdict}:${VERDICT_MOUNT_PATH}`,
+      `${journal}:${VERDICT_HOST_STATE_PATH}`,
+      {
+        type: 'volume',
+        source: VERDICT_HOP_VOLUME,
+        target: VERDICT_HOP_MOUNT_PATH,
+        volume: { subpath: hopSubpath(args.uid) },
+      },
+    ],
     healthcheck: {
       test: ['CMD', 'test', '-S', VERDICT_SOCKET_PATH],
       interval: '30s',
@@ -311,6 +358,7 @@ export function composeDocument(args: ComposeStackArgs): Record<string, YamlValu
   if (verdict !== null && journal !== null) {
     volumes[verdict] = { external: true };
     volumes[journal] = { external: true };
+    volumes[VERDICT_HOP_VOLUME] = { external: true };
   }
   if (args.dataMount) {
     volumes[args.dataMount.volumeName] = { external: true };
@@ -329,7 +377,7 @@ export function composeDocument(args: ComposeStackArgs): Record<string, YamlValu
   if (verdict !== null && journal !== null) {
     // Both colours use the one sidecar, so it is rendered whichever colours
     // are, and a one-colour render keeps it from being removed as an orphan.
-    services[VERDICT_HOST_SERVICE] = verdictHostService(args, verdict, journal);
+    services[VERDICT_HOST_SERVICE] = verdictHostService(args, verdict, journal, args.verdictHopGid);
   }
 
   return {
@@ -551,6 +599,8 @@ export function assertRuntimePosture(
 
     const volumes = Array.isArray(service.volumes) ? service.volumes : [];
     for (const volume of volumes) {
+      // The one long-form mount this file renders: the sidecar's own hop subpath.
+      if (name === VERDICT_HOST_SERVICE && isOwnHopMount(volume, service)) continue;
       if (typeof volume !== 'string' || volume.startsWith('/') || volume.startsWith('.')) {
         at(`mounts \`${String(volume)}\` — only named volumes, never a host path`);
       } else if (volume.includes('docker.sock')) {
@@ -561,6 +611,7 @@ export function assertRuntimePosture(
 
   checkVerdictHostNetwork(services, problems);
   checkVerdictVolume(document, services, problems);
+  checkHopMount(document, services, problems);
 
   if (problems.length > 0) {
     throw new Error(
@@ -601,6 +652,91 @@ function checkVerdictHostNetwork(
   }
   for (const key of ['networks', 'links', 'dns', 'dns_search', 'extra_hosts', 'mac_address']) {
     if (key in sidecar) at(`must not set \`${key}\`: it has no network`);
+  }
+}
+
+/**
+ * True only for the sidecar's own hop mount, written exactly as `composeDocument`
+ * renders it: the hop volume at the hop path, as a named volume, with the
+ * subpath for the service's own uid and no other key. Any other long-form mount
+ * is refused by the generic rule.
+ */
+function isOwnHopMount(volume: YamlValue, service: Record<string, YamlValue>): boolean {
+  const mount = asRecord(volume);
+  const subpath = asRecord(mount?.volume);
+  const user = typeof service.user === 'string' ? service.user.split(':')[0] : undefined;
+  return (
+    mount !== undefined &&
+    subpath !== undefined &&
+    user !== undefined &&
+    Object.keys(mount).sort().join(',') === 'source,target,type,volume' &&
+    mount.type === 'volume' &&
+    mount.source === VERDICT_HOP_VOLUME &&
+    mount.target === VERDICT_HOP_MOUNT_PATH &&
+    Object.keys(subpath).join(',') === 'subpath' &&
+    subpath.subpath === hopSubpath(user)
+  );
+}
+
+/**
+ * The hop volume and the sidecar's supplementary group, held to exactly what the
+ * sidecar needs. Only the sidecar mounts the hop volume, at its own subpath, and
+ * only the sidecar has `group_add`, which must be the hop group named in its
+ * environment. Its inbound socket path must be the one it is given. No other
+ * service gets either, and with no sidecar no hop volume is declared.
+ */
+function checkHopMount(
+  document: Record<string, YamlValue>,
+  services: Record<string, Record<string, YamlValue>>,
+  problems: string[]
+): void {
+  const sidecar = services[VERDICT_HOST_SERVICE];
+  for (const [name, service] of Object.entries(services)) {
+    if (name === VERDICT_HOST_SERVICE) continue;
+    if ('group_add' in service) {
+      problems.push(
+        `service "${name}": must not set \`group_add\`: only the verdict host end has a hop group`
+      );
+    }
+    const volumes = Array.isArray(service.volumes) ? service.volumes : [];
+    for (const volume of volumes) {
+      const mount = mountOf(volume);
+      if (mount === null) continue;
+      if (
+        mount.source === VERDICT_HOP_VOLUME ||
+        normalisedMountPath(mount.target).startsWith(VERDICT_HOP_MOUNT_PATH)
+      ) {
+        problems.push(
+          `service "${name}": must not mount the verdict hop volume: only the verdict host end does`
+        );
+      }
+    }
+  }
+  if (sidecar === undefined) {
+    if (asRecord(document.volumes)?.[VERDICT_HOP_VOLUME] !== undefined) {
+      problems.push(
+        `volume "${VERDICT_HOP_VOLUME}": declared with no \`${VERDICT_HOST_SERVICE}\` service to use it`
+      );
+    }
+    return;
+  }
+  const at = (message: string) => problems.push(`service "${VERDICT_HOST_SERVICE}": ${message}`);
+  const environment = asRecord(sidecar.environment);
+  const hopGid = environment?.VERDICT_HOST_HOP_GID;
+  if (typeof hopGid !== 'string') {
+    at('must be given its hop group as `VERDICT_HOST_HOP_GID`');
+  } else if (JSON.stringify(sidecar.group_add) !== JSON.stringify([hopGid])) {
+    at('must have `group_add` set to exactly its hop group, and no other group');
+  }
+  if (environment?.VERDICT_HOST_INBOUND_SOCKET !== VERDICT_HOP_SOCKET_PATH) {
+    at(
+      `must be given its inbound socket as \`VERDICT_HOST_INBOUND_SOCKET=${VERDICT_HOP_SOCKET_PATH}\``
+    );
+  }
+  const volumes = Array.isArray(sidecar.volumes) ? sidecar.volumes : [];
+  const hopMounts = volumes.filter((volume) => mountOf(volume)?.source === VERDICT_HOP_VOLUME);
+  if (hopMounts.length !== 1 || !isOwnHopMount(hopMounts[0], sidecar)) {
+    at('must mount the hop volume exactly once, at its own subpath and nothing else of it');
   }
 }
 

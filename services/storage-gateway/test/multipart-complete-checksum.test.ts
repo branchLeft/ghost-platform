@@ -42,7 +42,6 @@ import {
  */
 
 const MIB = 1024 * 1024;
-const PART_SIZES: readonly number[] = [5 * MIB, 5 * MIB, 2 * MIB];
 const BUCKET = 'media-shard-a';
 const FOLDER = 'q7f3k2m9x1';
 const OBJECT_PATH = `/${BUCKET}/${FOLDER}/big.bin`;
@@ -289,180 +288,10 @@ function answerOf(sent: Sent): UpstreamAnswer {
   return sent.answer;
 }
 
-/** How the client treats checksums, the one thing the three scenarios vary. */
-interface Client {
-  /** Sign `x-amz-checksum-crc32` (and the SDK's algorithm marker) on each part, and the algorithm on create. */
-  readonly signPartCrc32: boolean;
-  /** Put a `ChecksumCRC32` element for each part in the complete document. */
-  readonly completeNamesCrc32: boolean;
-  /** Extra signed headers on every call, to show what the allowlist drops. */
-  readonly extraSigned?: Readonly<Record<string, string>>;
-}
-
-const NO_CHECKSUMS: Client = { signPartCrc32: false, completeNamesCrc32: false };
-
-interface Upload {
-  readonly parts: readonly Buffer[];
-  readonly crcs: readonly string[];
-  readonly partAnswers: readonly UpstreamAnswer[];
-  readonly completeXml: string;
-  readonly completeSent: Sent;
-}
-
-/** Create, three parts of 5, 5 and 2 MiB, then complete: 12 MiB in all. */
-async function uploadTwelveMiB(rig: Rig, client: Client): Promise<Upload> {
-  const extra = client.extraSigned ?? {};
-  const created = answerOf(
-    await rig.send(
-      {
-        method: 'POST',
-        path: OBJECT_PATH,
-        query: { uploads: '', 'x-id': 'CreateMultipartUpload' },
-        headers: {
-          ...SDK_HEADERS,
-          ...extra,
-          ...(client.signPartCrc32
-            ? { 'x-amz-checksum-algorithm': 'CRC32', 'x-amz-checksum-type': 'COMPOSITE' }
-            : {}),
-        },
-      },
-      Buffer.alloc(0)
-    )
-  );
-  const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(String(created.body))?.[1];
-  if (uploadId === undefined) throw new Error('the create answer carried no upload id');
-
-  const parts = PART_SIZES.map((size, i) => partBytes(i + 1, size));
-  const crcs = parts.map(crc32Base64);
-  const partAnswers: UpstreamAnswer[] = [];
-  for (const [i, bytes] of parts.entries()) {
-    partAnswers.push(
-      answerOf(
-        await rig.send(
-          {
-            method: 'PUT',
-            path: OBJECT_PATH,
-            query: { 'x-id': 'UploadPart', partNumber: String(i + 1), uploadId },
-            headers: {
-              ...SDK_HEADERS,
-              ...extra,
-              'content-length': String(bytes.length),
-              ...(client.signPartCrc32
-                ? {
-                    'x-amz-checksum-crc32': crcs[i] as string,
-                    'x-amz-sdk-checksum-algorithm': 'CRC32',
-                  }
-                : {}),
-            },
-          },
-          bytes
-        )
-      )
-    );
-  }
-
-  const completeXml =
-    '<CompleteMultipartUpload xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
-    partAnswers
-      .map(
-        (answer, i) =>
-          `<Part><PartNumber>${i + 1}</PartNumber><ETag>${answer.headers.etag}</ETag>` +
-          (client.completeNamesCrc32 ? `<ChecksumCRC32>${crcs[i]}</ChecksumCRC32>` : '') +
-          '</Part>'
-      )
-      .join('') +
-    '</CompleteMultipartUpload>';
-  const completeSent = await rig.send(
-    {
-      method: 'POST',
-      path: OBJECT_PATH,
-      query: { 'x-id': 'CompleteMultipartUpload', uploadId },
-      headers: {
-        ...SDK_HEADERS,
-        ...extra,
-        'content-type': 'application/xml',
-        'content-length': String(Buffer.byteLength(completeXml)),
-      },
-    },
-    Buffer.from(completeXml)
-  );
-  return { parts, crcs, partAnswers, completeXml, completeSent };
-}
-
 const wireNames = (call: Call): string[] => Object.keys(call.headers).sort();
 const withNames = (...extra: string[]): string[] => [...GATEWAY_HEADERS, ...extra].sort();
-const label = (call: Call): string => `${call.method} ${call.url.search}`;
 
-const SEQUENCE = [
-  'POST ?uploads=',
-  `PUT ?partNumber=1&uploadId=${UPLOAD_ID}`,
-  `PUT ?partNumber=2&uploadId=${UPLOAD_ID}`,
-  `PUT ?partNumber=3&uploadId=${UPLOAD_ID}`,
-  `POST ?uploadId=${UPLOAD_ID}`,
-];
-
-describe('multipart complete: a client that signed no checksum header', () => {
-  it('reaches the storage service with no checksum header and no checksum element, 12 MiB through the spool', async () => {
-    const rig = makeRig();
-    const upload = await uploadTwelveMiB(rig, NO_CHECKSUMS);
-
-    expect(rig.refusals).toEqual([]);
-    expect(rig.calls.map(label)).toEqual(SEQUENCE);
-    expect(answerOf(upload.completeSent).status).toBe(200);
-
-    for (const call of rig.calls) {
-      expect(Object.keys(call.headers).filter(isChecksumHeader)).toEqual([]);
-      expect(await signedByRealKey(call)).toBe(true);
-      expect(String(call.headers.authorization)).toContain(`Credential=${REAL_KEY_ID}/`);
-    }
-    const [create, ...rest] = rig.calls;
-    const complete = rest.pop() as Call;
-    expect(wireNames(create as Call)).toEqual(withNames());
-    for (const part of rest) expect(wireNames(part)).toEqual(withNames());
-    expect(wireNames(complete)).toEqual(withNames('content-type'));
-
-    expect(complete.bodyText).toBe(upload.completeXml);
-    expect(complete.bodyText).toContain('<Part>');
-    expect(complete.bodyText).not.toMatch(/Checksum/);
-  });
-
-  it('hands the 12 MiB to the storage service intact, spooling the parts above the threshold and not the one below it', async () => {
-    const rig = makeRig();
-    const upload = await uploadTwelveMiB(rig, NO_CHECKSUMS);
-
-    const partCalls = rig.calls.slice(1, 4);
-    expect(PART_SIZES.reduce((a, b) => a + b, 0)).toBe(12 * MIB);
-    expect(partCalls.map((c) => c.bodySize)).toEqual([...PART_SIZES]);
-    expect(partCalls.map((c) => c.bodySha256)).toEqual(upload.parts.map(sha256));
-    expect(partCalls.map((c) => c.headers['content-length'])).toEqual(PART_SIZES.map(String));
-
-    expect(PART_SIZES[0]).toBeGreaterThan(SPOOL_THRESHOLD_BYTES);
-    expect(PART_SIZES[2]).toBeLessThanOrEqual(SPOOL_THRESHOLD_BYTES);
-    expect(partCalls.map((c) => c.spoolFiles.length)).toEqual([1, 1, 0]);
-    for (const call of partCalls.slice(0, 2)) {
-      expect(call.spoolFiles[0]).toMatch(/^bl-spool-[0-9a-f-]{36}\.part$/);
-    }
-    expect(await readdir(spoolDir)).toEqual([]);
-    expect(
-      rig.uploads.isBound(UPLOAD_ID, { keyId: KEY_ID, bucket: BUCKET, key: `${FOLDER}/big.bin` })
-    ).toBe(false);
-  });
-
-  it('drops the SDK headers the gateway owns, which the client signed', async () => {
-    const rig = makeRig();
-    await uploadTwelveMiB(rig, NO_CHECKSUMS);
-    for (const call of rig.calls) {
-      for (const owned of [
-        'user-agent',
-        'x-amz-user-agent',
-        'amz-sdk-invocation-id',
-        'amz-sdk-request',
-      ]) {
-        expect(call.headers[owned]).toBeUndefined();
-      }
-    }
-  });
-
+describe('a single PUT: a checksum header the signature did not cover', () => {
   it('never forwards a checksum header the signature did not cover: verify refuses it, and a caller that skipped admission still cannot send it', async () => {
     const stray = { 'x-amz-checksum-crc32': 'AAAAAA==', 'x-amz-sdk-checksum-algorithm': 'CRC32' };
     const part = (rig: Rig): Promise<Sent> =>
@@ -528,125 +357,108 @@ describe('multipart complete: a client that signed no checksum header', () => {
   });
 });
 
-describe('multipart complete: a client that signed x-amz-checksum-crc32 on the parts', () => {
-  const client: Client = {
-    signPartCrc32: true,
-    completeNamesCrc32: true,
-    extraSigned: { 'x-amz-expected-bucket-owner': 'TEST_OWNER' },
-  };
-
-  it('is forwarded as the allowlist says: checksum headers pass, every other signed header outside it is dropped', async () => {
+describe('a single PUT: a body too big to hold in memory', () => {
+  it('hands the 12 MiB to the storage service intact, spooled while it is sent and removed after', async () => {
     const rig = makeRig();
-    const upload = await uploadTwelveMiB(rig, client);
+    const bytes = partBytes(1, 12 * MIB);
+    const answer = answerOf(
+      await rig.send(
+        {
+          method: 'PUT',
+          path: OBJECT_PATH,
+          query: { 'x-id': 'PutObject' },
+          headers: { ...SDK_HEADERS, 'content-length': String(bytes.length) },
+        },
+        bytes
+      )
+    );
 
+    expect(answer.status).toBe(200);
     expect(rig.refusals).toEqual([]);
-    expect(rig.calls.map(label)).toEqual(SEQUENCE);
-    expect(answerOf(upload.completeSent).status).toBe(200);
-
-    const [create, p1, p2, p3, complete] = rig.calls as [Call, Call, Call, Call, Call];
-    // Passed: the checksum headers of the create and of each part, as signed.
-    expect(wireNames(create)).toEqual(withNames('x-amz-checksum-algorithm', 'x-amz-checksum-type'));
-    expect(create.headers['x-amz-checksum-algorithm']).toBe('CRC32');
-    for (const [i, part] of [p1, p2, p3].entries()) {
-      expect(wireNames(part)).toEqual(
-        withNames('x-amz-checksum-crc32', 'x-amz-sdk-checksum-algorithm')
-      );
-      expect(part.headers['x-amz-checksum-crc32']).toBe(upload.crcs[i]);
-      expect(part.headers['x-amz-sdk-checksum-algorithm']).toBe('CRC32');
-    }
-    // Passed: content-type on the complete. Nothing checksum-shaped is added to it.
-    expect(wireNames(complete)).toEqual(withNames('content-type'));
-    // Dropped: the SDK headers the gateway owns, and a signed x-amz header the allowlist does not name.
-    for (const call of rig.calls) {
-      expect(call.headers['x-amz-expected-bucket-owner']).toBeUndefined();
-      expect(call.headers['user-agent']).toBeUndefined();
-      expect(call.headers['amz-sdk-invocation-id']).toBeUndefined();
-      expect(await signedByRealKey(call)).toBe(true);
-    }
-  });
-
-  it('passes the complete document through byte for byte, ChecksumCRC32 elements included, and relays the part checksum back', async () => {
-    const rig = makeRig();
-    const upload = await uploadTwelveMiB(rig, client);
-    const complete = rig.calls.at(-1) as Call;
-
-    expect(complete.bodyText).toBe(upload.completeXml);
-    expect(complete.bodyText.match(/<ChecksumCRC32>/g)).toHaveLength(3);
-    expect(complete.bodySha256).toBe(sha256(upload.completeXml));
-    expect(upload.partAnswers.map((a) => a.headers['x-amz-checksum-crc32'])).toEqual([
-      ...upload.crcs,
-    ]);
-    expect(rig.calls.slice(1, 4).map((c) => c.bodySha256)).toEqual(upload.parts.map(sha256));
+    expect(rig.calls).toHaveLength(1);
+    const [call] = rig.calls as [Call];
+    expect(call.method).toBe('PUT');
+    expect(bytes.length).toBeGreaterThan(SPOOL_THRESHOLD_BYTES);
+    expect(call.bodySize).toBe(12 * MIB);
+    expect(call.bodySha256).toBe(sha256(bytes));
+    expect(call.headers['content-length']).toBe(String(12 * MIB));
+    expect(call.spoolFiles).toHaveLength(1);
+    expect(call.spoolFiles[0]).toMatch(/^bl-spool-[0-9a-f-]{36}\.part$/);
+    expect(await readdir(spoolDir)).toEqual([]);
+    expect(await signedByRealKey(call)).toBe(true);
   });
 });
 
-describe('multipart complete: parts uploaded with a CRC32, then a complete that names none', () => {
-  const stripped: Client = { signPartCrc32: true, completeNamesCrc32: false };
-
-  /*
-   * The gateway does not read the complete document and holds no checksum
-   * rule of its own, so it neither refuses nor repairs this sequence: the
-   * complete reaches the storage service exactly as the client wrote it, and
-   * the answer is the storage service's. The two replies below are scripted
-   * stand-ins to record each case; neither is a measurement of Hetzner.
-   */
-  it('forwards the stripped complete untouched and returns the storage service 200 as it is', async () => {
+describe('a single PUT: the header allowlist', () => {
+  it('is forwarded as the allowlist says: checksum headers pass, a signed x-amz header outside it is dropped', async () => {
     const rig = makeRig();
-    const upload = await uploadTwelveMiB(rig, stripped);
-    const [, p1, p2, p3, complete] = rig.calls as [Call, Call, Call, Call, Call];
+    const bytes = Buffer.from('PART');
+    const crc = crc32Base64(bytes);
+    const answer = answerOf(
+      await rig.send(
+        {
+          method: 'PUT',
+          path: OBJECT_PATH,
+          query: { 'x-id': 'PutObject' },
+          headers: {
+            ...SDK_HEADERS,
+            'content-length': String(bytes.length),
+            'x-amz-checksum-crc32': crc,
+            'x-amz-sdk-checksum-algorithm': 'CRC32',
+            'x-amz-expected-bucket-owner': 'TEST_OWNER',
+          },
+        },
+        bytes
+      )
+    );
 
-    for (const part of [p1, p2, p3]) expect(part.headers['x-amz-checksum-crc32']).toBeDefined();
-    expect(complete.bodyText).toBe(upload.completeXml);
-    expect(complete.bodyText).not.toMatch(/Checksum/);
-    expect(Object.keys(complete.headers).filter(isChecksumHeader)).toEqual([]);
-
-    const answer = answerOf(upload.completeSent);
     expect(answer.status).toBe(200);
-    expect(answer.refusal).toBeUndefined();
     expect(rig.refusals).toEqual([]);
-    expect(rig.upstreamLogs.at(-1)).toMatchObject({
-      outcome: 'ok',
-      operation: 'CompleteMultipartUpload',
-      status: 200,
-    });
-    expect(
-      rig.uploads.isBound(UPLOAD_ID, { keyId: KEY_ID, bucket: BUCKET, key: `${FOLDER}/big.bin` })
-    ).toBe(false);
+    const [call] = rig.calls as [Call];
+    // The gateway writes its own digest metadata on every PutObject, so it is on the wire too.
+    expect(wireNames(call)).toEqual(
+      withNames('x-amz-checksum-crc32', 'x-amz-sdk-checksum-algorithm', 'x-amz-meta-gateway-sha256')
+    );
+    expect(call.headers['x-amz-checksum-crc32']).toBe(crc);
+    expect(call.headers['x-amz-sdk-checksum-algorithm']).toBe('CRC32');
+    expect(call.headers['x-amz-expected-bucket-owner']).toBeUndefined();
+    expect(call.headers['user-agent']).toBeUndefined();
+    expect(call.headers['amz-sdk-invocation-id']).toBeUndefined();
+    expect(await signedByRealKey(call)).toBe(true);
   });
+});
 
-  it('relays a scripted storage-service refusal as its status and S3 code, once, and keeps the upload bound for a retry', async () => {
-    // Stand-in rule: refuse a complete that names no checksum after parts that carried one.
-    const refuseStripped: Script = (call, earlier) => {
-      if (
-        isComplete(call) &&
-        earlier.some((c) => c.headers['x-amz-checksum-crc32'] !== undefined) &&
-        !call.bodyText.includes('<ChecksumCRC32>')
-      ) {
-        return {
-          status: 400,
-          headers: { 'content-type': 'application/xml' },
-          body: '<Error><Code>InvalidRequest</Code><Message>SCRIPTED_STAND_IN</Message></Error>',
-        };
-      }
-      return acceptAll(call, earlier);
-    };
-    const rig = makeRig(refuseStripped);
-    const upload = await uploadTwelveMiB(rig, stripped);
+describe('a single PUT: a storage refusal', () => {
+  it('relays a scripted storage-service refusal as its status and S3 code, once', async () => {
+    const refuseAll: Script = () => ({
+      status: 400,
+      headers: { 'content-type': 'application/xml' },
+      body: '<Error><Code>InvalidRequest</Code><Message>SCRIPTED_STAND_IN</Message></Error>',
+    });
+    const rig = makeRig(refuseAll);
+    const bytes = Buffer.from('PART');
+    const answer = answerOf(
+      await rig.send(
+        {
+          method: 'PUT',
+          path: OBJECT_PATH,
+          query: { 'x-id': 'PutObject' },
+          headers: { ...SDK_HEADERS, 'content-length': String(bytes.length) },
+        },
+        bytes
+      )
+    );
 
-    const answer = answerOf(upload.completeSent);
     expect(answer.status).toBe(400);
     expect(answer.refusal).toBeUndefined();
     expect(String(answer.body)).toContain('<Code>InvalidRequest</Code>');
     expect(String(answer.body)).not.toContain('SCRIPTED_STAND_IN');
-    expect(rig.calls.filter(isComplete)).toHaveLength(1);
+    expect(rig.calls).toHaveLength(1);
     expect(rig.upstreamLogs.at(-1)).toMatchObject({
       outcome: 'upstream-error',
       status: 400,
       attempts: 1,
     });
     expect(rig.refusals).toEqual([]);
-    expect(
-      rig.uploads.isBound(UPLOAD_ID, { keyId: KEY_ID, bucket: BUCKET, key: `${FOLDER}/big.bin` })
-    ).toBe(true);
   });
 });

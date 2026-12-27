@@ -197,8 +197,39 @@ function staticGhostUrls(text) {
   return found;
 }
 
+const BLANKED_SETTINGS = ['description', 'twitter', 'facebook'];
+/** An accent and an apostrophe: the owner's words are copied as typed. */
+const TAGLINE = "Le Journal d'Été: the valley's news";
+const PUBLISHER_SETTINGS = {
+  description: 'A tagline the publisher wrote',
+  twitter: 'https://x.com/publisher-example',
+  facebook: 'https://www.facebook.com/publisher-example',
+};
+
 let sink;
 let ownerCookie;
+
+/** The values of BLANKED_SETTINGS, as the owner sees them through Ghost's Admin API. */
+async function readBlankedSettings(container) {
+  const res = await container.request('GET', '/ghost/api/admin/settings/', undefined, {
+    cookie: ownerCookie,
+  });
+  assert.equal(res.status, 200, res.text);
+  const byKey = Object.fromEntries(JSON.parse(res.text).settings.map((s) => [s.key, s.value]));
+  return Object.fromEntries(BLANKED_SETTINGS.map((key) => [key, byKey[key]]));
+}
+
+/** Writes settings as the owner, through Ghost's own Admin API. */
+async function writeSettings(container, values) {
+  const settings = Object.entries(values).map(([key, value]) => ({ key, value }));
+  const res = await container.request(
+    'PUT',
+    '/ghost/api/admin/settings/',
+    { settings },
+    { cookie: ownerCookie }
+  );
+  assert.equal(res.status, 200, res.text);
+}
 
 describe('a fresh tenant Ghost against a first visitor', { timeout: 600_000 }, () => {
   let unprovisioned;
@@ -230,7 +261,7 @@ describe('a fresh tenant Ghost against a first visitor', { timeout: 600_000 }, (
   });
 
   it('creates the owner and asks Ghost to mail them a sign-in link, not a password', () => {
-    const result = provisionOwner({ container: provisioned.name, ...owner });
+    const result = provisionOwner({ container: provisioned.name, ...owner, tagline: TAGLINE });
     assert.deepEqual(result, { created: true, alreadySetUp: false, linkRequested: true });
   });
 
@@ -307,6 +338,57 @@ describe('a fresh tenant Ghost against a first visitor', { timeout: 600_000 }, (
     // Ghost's default navigation links to /about/ (default-settings.json).
     const about = await provisioned.request('GET', '/about/', undefined, {});
     assert.equal(about.status, 200, `the About link answered ${about.status}`);
+  });
+
+  it("shows the owner's tagline on a fresh site, and blanks Ghost's X and Facebook settings", async () => {
+    const settings = await readBlankedSettings(provisioned);
+    assert.equal(settings.description, TAGLINE, 'the tagline is not shown as typed');
+    assert.equal(settings.twitter, '', "twitter still shows Ghost's default on a fresh site");
+    assert.equal(settings.facebook, '', "facebook still shows Ghost's default on a fresh site");
+  });
+
+  it('a second run with a different tagline changes no setting', async () => {
+    const before = await readBlankedSettings(provisioned);
+    const result = provisionOwner({
+      container: provisioned.name,
+      ...owner,
+      tagline: 'A different line, typed later',
+    });
+    assert.deepEqual(result, { created: false, alreadySetUp: true });
+    assert.deepEqual(
+      await readBlankedSettings(provisioned),
+      before,
+      'a re-run with a different tagline changed a setting'
+    );
+  });
+
+  it("leaves a publisher's own tagline and X and Facebook settings alone on a re-run", async () => {
+    await writeSettings(provisioned, PUBLISHER_SETTINGS);
+    const written = await readBlankedSettings(provisioned);
+    for (const key of BLANKED_SETTINGS) {
+      assert.notEqual(written[key], '', `${key} was not written by the publisher`);
+    }
+    const result = provisionOwner({ container: provisioned.name, ...owner });
+    assert.deepEqual(result, { created: false, alreadySetUp: true });
+    assert.deepEqual(
+      await readBlankedSettings(provisioned),
+      written,
+      'a re-run changed a publisher setting'
+    );
+  });
+
+  it('a second run on a set-up site changes no setting', async () => {
+    await writeSettings(provisioned, PUBLISHER_SETTINGS);
+    const before = await readBlankedSettings(provisioned);
+    for (let run = 0; run < 2; run += 1) {
+      const result = provisionOwner({ container: provisioned.name, ...owner });
+      assert.deepEqual(result, { created: false, alreadySetUp: true });
+    }
+    assert.deepEqual(
+      await readBlankedSettings(provisioned),
+      before,
+      'a second run changed a setting'
+    );
   });
 
   it('is a no-op the second time: no new owner, no second email', async () => {

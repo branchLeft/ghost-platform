@@ -5,6 +5,6 @@
   "compilerOptions": {
     "noEmit": false
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/**/*.cts"],
   "exclude": ["test/**/*.ts"]
 }

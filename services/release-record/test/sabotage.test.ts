@@ -169,7 +169,7 @@ describe('the reader: source-mutation sabotage', () => {
     await recordPair(
       {
         file: 'record.ts',
-        find: 'if (keys.length !== RECORD_KEYS.length || keys.some((key, i) => key !== RECORD_KEYS[i])) {',
+        find: 'if (!isBase && !isWithGoesBack) {',
         replace: 'if (false) {',
       },
       (mod) => !mod.checkRecord({ ...RECORD, extra: 1 }).ok

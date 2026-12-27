@@ -11,7 +11,7 @@ export const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
 // Cheapest first. A candidate must have exactly these results in its record.
 export const REQUIRED_GATES = [
-  'overlay-check',
+  'core-untouched',
   'smoke',
   'storage',
   'theme-scan',

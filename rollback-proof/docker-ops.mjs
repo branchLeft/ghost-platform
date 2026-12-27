@@ -17,12 +17,13 @@ const SCHEMA_MODULE = '/var/lib/ghost/current/core/server/data/schema/schema.js'
 // production never creates, in this module. Loading it also loads Ghost's config
 // and logger, which may write a line to stdout first, so the JSON follows a marker. An older image has no such file.
 const IN_DEVELOPMENT_MODULE = '/var/lib/ghost/current/core/server/data/schema/in-development.js';
+// The raw modules are printed; contract.mjs reads their shape (top level or under `default`).
 const READ_SCHEMA = `const fs = require('node:fs');
-const tables = require(${JSON.stringify(SCHEMA_MODULE)});
-const inDevelopment = fs.existsSync(${JSON.stringify(IN_DEVELOPMENT_MODULE)})
-  ? require(${JSON.stringify(IN_DEVELOPMENT_MODULE)}).IN_DEVELOPMENT_TABLES
-  : [];
-process.stdout.write(${JSON.stringify(SCHEMA_MARKER)} + JSON.stringify({ tables, inDevelopment }));`;
+const schema = require(${JSON.stringify(SCHEMA_MODULE)});
+const inDevelopmentModule = fs.existsSync(${JSON.stringify(IN_DEVELOPMENT_MODULE)})
+  ? require(${JSON.stringify(IN_DEVELOPMENT_MODULE)})
+  : null;
+process.stdout.write(${JSON.stringify(SCHEMA_MARKER)} + JSON.stringify({ schema, inDevelopmentModule }));`;
 
 const PLATFORM_STORAGE_ENV = Object.freeze({
   BRANCHLEFT_ALLOW_LOCAL_STORAGE: 'true',
@@ -115,6 +116,8 @@ class Colour extends GhostContainer {
       // `marker` is the proof's own note of what to look for, not a Ghost field.
       createPost: ({ slug, title, html }) => admin.createPost({ slug, title, html }),
       createMember: (member) => admin.createMember(member),
+      uploadPicture: (picture) => admin.uploadPicture(picture),
+      createIntegration: (integration) => admin.createIntegration(integration),
       listPosts: () => admin.listPosts(),
       me: async () => (await admin.call('GET', '/users/me/')).status,
     };

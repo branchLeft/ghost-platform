@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   CURATED_FONTS,
   CURATED_OUTLET_TYPES,
+  CURATED_PLATFORMS,
   CURATED_THEMES,
   LANDING_PLACEHOLDER,
+  OTHER,
   isListed,
   type CuratedChoice,
 } from '../src/curatedLists.js';
@@ -13,6 +15,7 @@ import {
   parseDemoRequest,
   type DemoRequestInput,
 } from '../src/demoRequest.js';
+import approved from './fixtures/approvedChoices.json' with { type: 'json' };
 
 // The three curated lists the front door offers. The table fixes only a slug's
 // shape; the record accepts a theme, font or outlet type only when it is a
@@ -46,6 +49,7 @@ describe('curated lists', () => {
     ['themes', CURATED_THEMES],
     ['fonts', CURATED_FONTS],
     ['outlet types', CURATED_OUTLET_TYPES],
+    ['platforms', CURATED_PLATFORMS],
   ];
 
   it.each(lists)(
@@ -58,8 +62,18 @@ describe('curated lists', () => {
     }
   );
 
-  it.each(lists)('every label on the %s list is an ALL_CAPS placeholder', (_name, list) => {
-    for (const choice of list) expect(choice.label).toMatch(ALL_CAPS_PLACEHOLDER);
+  it('offers the choices the owner approved, in that order', () => {
+    const labels = (list: readonly CuratedChoice[]) => list.map((choice) => choice.label);
+    expect(labels(CURATED_THEMES)).toEqual(approved.themes);
+    expect(labels(CURATED_FONTS)).toEqual(approved.fonts);
+    expect(labels(CURATED_OUTLET_TYPES)).toEqual(approved.outletTypes);
+    expect(labels(CURATED_PLATFORMS)).toEqual(approved.platforms);
+  });
+
+  it('the choice that asks for their own words is last on both lists that have it', () => {
+    for (const list of [CURATED_OUTLET_TYPES, CURATED_PLATFORMS]) {
+      expect(list.findIndex((choice) => choice.slug === OTHER)).toBe(list.length - 1);
+    }
   });
 
   it('the landing shown after a verified request is an ALL_CAPS placeholder', () => {
@@ -68,7 +82,7 @@ describe('curated lists', () => {
   });
 
   it('isListed is true for a member and false for anything else', () => {
-    expect(isListed(CURATED_THEMES, 'theme-one')).toBe(true);
+    expect(isListed(CURATED_THEMES, 'casper')).toBe(true);
     expect(isListed(CURATED_THEMES, 'theme-not-listed')).toBe(false);
     expect(isListed(CURATED_THEMES, '')).toBe(false);
   });

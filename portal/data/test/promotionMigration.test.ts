@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,11 +23,11 @@ import {
 } from './helpers.js';
 
 // Migration 0032 runs twice without harm, and over a database that holds today's kind of
-// data: tenants, a demo's binding, and none of the new tables or the new column yet.
+// data: tenants, a demo's binding, and none of the new tables or the new columns yet.
 //
 // "Today's database" is built by the real migrator over a copy of the migrations folder whose
-// journal stops before 0032, into a database of its own; then the real migrator runs over the
-// full folder. No DDL is written here.
+// journal stops before 0032 (every migration from 0032 on is cut), into a database of its own;
+// then the real migrator runs over the full folder. No DDL is written here.
 
 let fx: Fixture;
 
@@ -51,16 +51,24 @@ async function apply(): Promise<void> {
   for (const statement of statements) await fx.admin.query(statement);
 }
 
-/** A copy of the migrations folder whose journal stops just before 0032. */
+/**
+ * A copy of the migrations folder whose journal stops just before 0032: the journal is cut at
+ * 0032, and every migration file from 0032 on is removed from the copy.
+ */
 function migrationsBefore0032(): string {
   const dir = mkdtempSync(join(tmpdir(), 'pre0032-'));
   cpSync(MIGRATIONS, dir, { recursive: true });
-  rmSync(join(dir, `${MIGRATION_TAG}.sql`));
+  for (const name of readdirSync(dir)) {
+    if (name.endsWith('.sql') && name >= `${MIGRATION_TAG}.sql`) rmSync(join(dir, name));
+  }
   const journalPath = join(dir, 'meta', '_journal.json');
   const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
     entries: { tag: string }[];
   };
-  journal.entries = journal.entries.filter((entry) => entry.tag !== MIGRATION_TAG);
+  journal.entries = journal.entries.slice(
+    0,
+    journal.entries.findIndex((entry) => entry.tag === MIGRATION_TAG)
+  );
   writeFileSync(journalPath, JSON.stringify(journal, null, 2));
   return dir;
 }
@@ -134,7 +142,7 @@ describe('migration 0032', () => {
         .orderBy(oldTenantRegister.tenantId);
       expect(before.length).toBeGreaterThanOrEqual(3);
 
-      // The real migrator, over the full folder: applies 0032 and nothing else.
+      // The real migrator, over the full folder: applies 0032 and what follows it.
       await migrateSchema(pre, { migrationsTable: '__pre0032_migrations' });
 
       const after = await db
@@ -169,7 +177,7 @@ describe('migration 0032', () => {
       verifiedAddress: `${demo}@example.invalid`,
       publicationName: 'PUBLICATION_NAME',
       newToGhost: false,
-      outletType: 'outlet-type',
+      outletType: 'local-news',
       consentWording: 'CONSENT_CONTACT_WORDING',
       explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
     });

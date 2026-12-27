@@ -1,11 +1,11 @@
 import {
   buildFromSpecs,
+  mailDnsNotApplicable,
   noHostnames,
   PORT_AND_UID,
   PORT_ONLY,
   s3Media,
   slotOf,
-  type NotApplicableReason,
   type PlannedStep,
   type StepSpec,
 } from './plan.js';
@@ -17,9 +17,6 @@ import type { RegisterEntry } from './ports.js';
  * asked to record, so a change of meaning changes the step's digest.
  */
 export const RESIDUAL_WINDOW_RECORD = 'backup-retention';
-
-const mailOff = (e: RegisterEntry): NotApplicableReason | undefined =>
-  noHostnames(e) ?? (e.mail === false ? 'mail-off' : undefined);
 
 /**
  * The departure, as specs. Each step undoes one onboarding step on the entry point that did it, and
@@ -63,7 +60,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'departure',
     dependsOn: ['remove-app-host-slot'],
     inputs: (e) => ({ hostnames: e.hostnames }),
-    notApplicable: mailOff,
+    notApplicable: mailDnsNotApplicable,
   },
   {
     id: 'revoke-media-credential',

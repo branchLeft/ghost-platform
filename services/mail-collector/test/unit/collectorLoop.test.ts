@@ -699,6 +699,7 @@ describe('collector loop -- against real local shim servers and a real SMTP sink
       // each one. Removing that call from collectorLoop.ts leaves `pings`
       // at zero and this test fails.
       const realHeartbeat = createDeadMansSwitch({
+        minIntervalMs: 0,
         url: 'https://heartbeat.example/ping',
         log,
         getExpectedTargetIds: () => store.targets.map((t) => t.id),
@@ -748,6 +749,7 @@ describe('collector loop -- against real local shim servers and a real SMTP sink
         const health = createHealthState();
         const log = createLogger(() => {});
         const heartbeat = createDeadMansSwitch({
+          minIntervalMs: 0,
           url: 'https://heartbeat.example/ping',
           log,
           fetchImpl,

@@ -1,3 +1,4 @@
+import { pngBytes } from '../helpers/real-images.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
@@ -31,8 +32,8 @@ const keyByDigest = async (buffer) => ({
 const { digestBytes } = require('../../src/pdq.js');
 const GhostErrors = require('@tryghost/errors');
 
-const CLEAN_BYTES = Buffer.from('clean-image-bytes');
-const BAD_BYTES = Buffer.from('known-bad-image-bytes');
+const CLEAN_BYTES = pngBytes('clean-image-bytes');
+const BAD_BYTES = pngBytes('known-bad-image-bytes');
 const BAD_DIGEST = digestBytes(BAD_BYTES);
 const SILENT_LOGGER = { error: () => {} };
 const RETRY_MS = 20;
@@ -478,6 +479,86 @@ describe('the reporting clock', () => {
       statusCode: 415,
     });
     expect(valueOf(metrics.render(), STARTED)).toBe(1_700_000_500);
+  });
+});
+
+describe('the sealed-item series', () => {
+  const SEALED = 'scanning_storage_tier_two_sealed_timestamp_seconds';
+  const UNREADABLE = 'scanning_storage_tier_two_sealed_unreadable_records';
+  const STARTED = 'scanning_storage_reporting_clock_started_timestamp_seconds';
+  const REFUSED = 'scanning_storage_uploads_refused_total';
+  const sampleLines = (text) => text.match(new RegExp(`^${SEALED}\\{`, 'gm')) ?? [];
+
+  it('writes one line per item the source lists, with its item label and seal time in whole Unix seconds', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme' });
+    metrics.setSealedItemsSource(() => ({
+      items: [
+        { item: 1, sealedAt: '2023-11-14T22:13:20.000Z' },
+        { item: 2, sealedAt: 1_700_000_500_123 },
+      ],
+      skipped: 0,
+    }));
+    const text = metrics.render();
+    expect(valueOf(text, SEALED, { tenant: 'acme', item: '1' })).toBe(1_700_000_000);
+    expect(valueOf(text, SEALED, { tenant: 'acme', item: '2' })).toBe(1_700_000_500);
+    expect(sampleLines(text)).toHaveLength(2);
+    expect(valueOf(text, UNREADABLE, { tenant: 'acme' })).toBe(0);
+  });
+
+  it('counts skipped records and unusable entries in the unreadable gauge', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme' });
+    metrics.setSealedItemsSource(() => ({
+      items: [
+        { item: 5, sealedAt: 1_700_000_500_123 },
+        { item: 4, sealedAt: 'not a time' },
+      ],
+      skipped: 2,
+    }));
+    const text = metrics.render();
+    expect(sampleLines(text)).toHaveLength(1);
+    expect(valueOf(text, UNREADABLE, { tenant: 'acme' })).toBe(3);
+  });
+
+  it('writes the unreadable gauge as 1 and no sealed line when the source throws, and keeps the other metrics', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme' });
+    metrics.recordRefusal('verdict');
+    metrics.setSealedItemsSource(() => {
+      throw new Error('listing failed');
+    });
+    const text = metrics.render();
+    expect(valueOf(text, UNREADABLE, { tenant: 'acme' })).toBe(1);
+    expect(sampleLines(text)).toHaveLength(0);
+    expect(valueOf(text, REFUSED, { reason: 'verdict' })).toBe(1);
+  });
+
+  it('writes HELP and TYPE lines and no sample line for both families when no source is set', () => {
+    const text = new ScannerMetrics({ tenant: 'acme' }).render();
+    expect(text).toMatch(new RegExp(`# TYPE ${SEALED} gauge`));
+    expect(text).toMatch(new RegExp(`# TYPE ${UNREADABLE} gauge`));
+    expect(sampleLines(text)).toHaveLength(0);
+    expect(text).not.toMatch(new RegExp(`^${UNREADABLE}[ {]`, 'm'));
+  });
+
+  it('calls the source at each render, so a change between renders shows in the second', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme' });
+    let items = [{ item: 1, sealedAt: 1_700_000_500_123 }];
+    const source = vi.fn(() => ({ items, skipped: 0 }));
+    metrics.setSealedItemsSource(source);
+    const first = metrics.render();
+    items = [...items, { item: 2, sealedAt: 1_700_000_600_000 }];
+    const second = metrics.render();
+    expect(source).toHaveBeenCalledTimes(2);
+    expect(sampleLines(first)).toHaveLength(1);
+    expect(sampleLines(second)).toHaveLength(2);
+  });
+
+  it('leaves the reporting clock alone: a sealed item starts no clock', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme' });
+    metrics.setSealedItemsSource(() => ({
+      items: [{ item: 1, sealedAt: 1_700_000_500_123 }],
+      skipped: 0,
+    }));
+    expect(metrics.render()).not.toMatch(new RegExp(`^${STARTED}[ {]`, 'm'));
   });
 });
 

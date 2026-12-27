@@ -77,6 +77,11 @@ class ContractShape(unittest.TestCase):
         assert found is not None
         self.assertEqual(found.group(1), contract.UPSTREAM_COMMIT)
 
+    def test_the_node_base_is_replaced_as_the_published_image_replaces_it(self) -> None:
+        workflow = REPOSITORY / ".github" / "workflows" / "activitypub-image.yml"
+        steps = re.sub(r"(?m)^\s*#.*$", "", workflow.read_text())
+        self.assertIn(f"--build-context '{contract.NODE_BUILD_CONTEXT}'", steps)
+
     def test_the_document_carries_the_facts_as_stated(self) -> None:
         text = (HERE / "CONTRACT.md").read_text()
         begin = text.index(contract.TABLE_BEGIN) + len(contract.TABLE_BEGIN)

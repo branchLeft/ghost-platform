@@ -10,8 +10,14 @@ also refuses the route for every hostname (`hetzner/edge/render.md` in
 
 ```sh
 node provision-owner.mjs --container <name> --secrets-file /etc/branchleft/<slug>.env \
-  --name <owner name> --site-url <https url> --site-title <title>
+  --name <owner name> --site-url <https url> --site-title <title> [--tagline <text>]
 ```
+
+`--tagline` is optional. It is the new site's tagline (Ghost's `description`
+setting), copied exactly as given and sent on stdin like the other values. When
+it is absent, or empty, the tagline is set to empty, so Ghost's default line
+does not show. It is read on a fresh build only: a re-run never writes it. A
+`--tagline` with no value after it is refused, never read as blank.
 
 The owner's address is the `GHOST_OWNER_EMAIL` line in `--secrets-file`, the
 tenant's root-only secrets file. It is never an argument: argv is visible in
@@ -28,8 +34,9 @@ unrecognised argument. The file's other lines are not read.
    never sends a second link or changes anything.
 2. Creates the owner through Ghost's own setup route, with a password
    generated inside the container and dropped. It is never printed, logged,
-   or placed in argv or env, so no one holds it. The owner's address and name
-   reach the container on `docker exec` stdin, not in its argv.
+   or placed in argv or env, so no one holds it. The owner's address, name and
+   tagline reach the container on `docker exec` stdin, not in its argv. On this
+   fresh build the tagline and the blank X and Facebook settings are written.
 3. Asks Ghost to email the owner a password-reset link. That link is how the
    owner first signs in and chooses a password: the owner receives a link,
    never a password.
@@ -45,6 +52,11 @@ redirects or rejects a request that does not look like its configured URL.
 
 One JSON line: `{created, alreadySetUp, linkRequested?}`. Ghost refusing a
 step throws `OwnerProvisionRefusedError` with the status it answered.
+
+Ghost reads its settings only when it starts, so the script restarts the
+container after changing them. It does so even when a later step fails, such as
+the sign-in link, and then reports that failure. If the restart fails as well,
+the message says so: restart the container, because a second run does not.
 
 ## Order of use
 

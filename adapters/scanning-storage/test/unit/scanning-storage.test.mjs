@@ -1,3 +1,4 @@
+import { pngBytes } from '../helpers/real-images.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -28,8 +29,8 @@ const {
 } = require('../../src/hold.js');
 const GhostErrors = require('@tryghost/errors');
 
-const CLEAN_BYTES = Buffer.from('clean-image-bytes');
-const BAD_BYTES = Buffer.from('known-bad-image-bytes');
+const CLEAN_BYTES = pngBytes('clean-image-bytes');
+const BAD_BYTES = pngBytes('known-bad-image-bytes');
 const BAD_DIGEST = digestBytes(BAD_BYTES);
 
 let tmpDir;
@@ -213,7 +214,7 @@ describe('delegation of everything not intercepted', () => {
 });
 
 describe('replacing a same-name thumbnail (Ghost deletes, then saves)', () => {
-  const NEW_BYTES = Buffer.from('replacement-thumbnail-bytes');
+  const NEW_BYTES = pngBytes('replacement-thumbnail-bytes');
   const NEW_DIGEST = digestBytes(NEW_BYTES);
 
   // The two shapes the wrapper fronts: a local-disk adapter (no bucket) and
@@ -295,7 +296,7 @@ describe('replacing a same-name thumbnail (Ghost deletes, then saves)', () => {
     await adapter.wrapped.saveRaw(CLEAN_BYTES, 'dir/thumb.png');
     await replaceThumbnail(adapter, await writeTempFile(NEW_BYTES, 'thumb.png'), 'dir');
 
-    await adapter.save(await writeTempFile(Buffer.from('another'), 'thumb.png'), 'dir');
+    await adapter.save(await writeTempFile(pngBytes('another'), 'thumb.png'), 'dir');
 
     const keys = [...adapter.wrapped.files.keys()].sort();
     expect(keys).toHaveLength(2);
@@ -1194,7 +1195,7 @@ describe('the hold branch', () => {
     });
 
     it('two different held uploads sharing an original filename do not collide on promotion', async () => {
-      const otherBytes = Buffer.from('a second known-bad payload, different from the first');
+      const otherBytes = pngBytes('a second known-bad payload, different from the first');
       const otherDigest = digestBytes(otherBytes);
       const { instance: adapter } = buildBackendAdapter({ unavailable: [BAD_DIGEST, otherDigest] });
 
@@ -1225,7 +1226,7 @@ describe('the hold branch', () => {
     });
 
     it('stores a held original at its held processed name plus `_o`, so Ghost finds it', async () => {
-      const originalBytes = Buffer.from('a held original, different bytes');
+      const originalBytes = pngBytes('a held original, different bytes');
       const originalDigest = digestBytes(originalBytes);
       const { instance: adapter, verdictClient } = buildBackendAdapter({
         unavailable: [BAD_DIGEST, originalDigest],

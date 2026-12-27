@@ -15,6 +15,7 @@ interface GoldenStateDirs {
   readonly brokerSlotsDir: string;
   readonly brokerSlotsFile: string;
   readonly dockerVolumeRoot: string;
+  readonly occupancyDir: string;
   readonly brokerLeaseDir: string;
   readonly gateTrafficCounterDir: string;
 }
@@ -54,6 +55,7 @@ const EXPECTED_WRITABLE: readonly string[] = [
   golden.brokerSlotsDir,
   '/run/branchleft',
   golden.dockerVolumeRoot,
+  golden.occupancyDir,
 ];
 
 /** What differs between the unit's writable set and the expected one. */

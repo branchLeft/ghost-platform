@@ -328,9 +328,12 @@ def edge_for(host: str) -> JsonObject:
     return edge
 
 
+TRIAL_FORM = "https://trial-form.example.test/start-form"
+
+
 def render_wildcard_caddyfile(dns_directive: str | None = None, tls: str | None = None) -> str:
     sites = [(str(index), edge_for(host)) for index, host in enumerate(HOSTS)]
-    return rds.render_caddyfile(BASE, sites, tls=tls, dns_directive=dns_directive)
+    return rds.render_caddyfile(BASE, sites, tls=tls, dns_directive=dns_directive, trial_form_url=TRIAL_FORM)
 
 
 def per_host_caddyfile() -> str:

@@ -126,3 +126,70 @@ export function parseEstateSettings(raw: unknown): EstateSettings {
  * of "plac".
  */
 export const PLACEMENT_LOCK_KEY = 1_886_350_435;
+
+/** The places one estate has, read for every listed host. `free` is never below zero. */
+export interface PlacesFigure {
+  readonly kind: 'figure';
+  readonly free: number;
+  readonly total: number;
+}
+
+/** The count could not be read. Nothing about the places is shown then, not even a number. */
+export interface PlacesUnreadable {
+  readonly kind: 'unreadable';
+}
+
+export type PlacesReading = PlacesFigure | PlacesUnreadable;
+
+/** How many tenants one host holds now. Read only; it never writes and never allocates. */
+export type OccupiedOn = (host: string) => Promise<number>;
+
+/**
+ * The free places of the estate, read from one count per listed host. A host
+ * holds at most `perHostLimit`, so a count above the limit is taken as full,
+ * the same way `choosePlace` takes it. Any reader error, or a count that is not
+ * a non-negative safe integer, makes the whole reading unreadable: a partial
+ * sum is never shown as a figure.
+ */
+export async function readPlacesFigure(
+  settings: EstateSettings,
+  occupiedOn: OccupiedOn
+): Promise<PlacesReading> {
+  const total = settings.hosts.length * settings.perHostLimit;
+  try {
+    let occupied = 0;
+    for (const host of settings.hosts) {
+      const count = await occupiedOn(host);
+      if (!Number.isSafeInteger(count) || count < 0) return { kind: 'unreadable' };
+      occupied += Math.min(count, settings.perHostLimit);
+    }
+    return { kind: 'figure', free: total - occupied, total };
+  } catch {
+    return { kind: 'unreadable' };
+  }
+}
+
+/** The two paid plans a visitor or customer chooses between. */
+export const PAID_PLANS = ['essentials', 'professional'] as const;
+export type PaidPlan = (typeof PAID_PLANS)[number];
+
+/**
+ * The places reading for each paid plan. Both plans take their places from the
+ * same hosts and the same per-host limit, and the register does not tell the
+ * plans apart, so both carry the one estate figure. Professional's larger share
+ * of a host is not counted here (#4518).
+ */
+export type PlacesByPlan = Readonly<Record<PaidPlan, PlacesReading>>;
+
+/**
+ * The places reading for every paid plan, from the register's count per host.
+ * Read only; it never writes and never allocates. An unreadable count is
+ * unreadable for every plan, never a wrong figure for one.
+ */
+export async function placesByPlan(
+  settings: EstateSettings,
+  occupiedOn: OccupiedOn
+): Promise<PlacesByPlan> {
+  const reading = await readPlacesFigure(settings, occupiedOn);
+  return { essentials: reading, professional: reading };
+}

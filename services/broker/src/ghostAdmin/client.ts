@@ -20,8 +20,10 @@ import { adminApiToken } from './token.js';
 
 export const OWNER_NAME_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_OWNER_NAME';
 export const SITE_TITLE_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_SITE_TITLE';
-export const ABOUT_PAGE_TITLE = 'ABOUT_PAGE_TITLE';
-export const ABOUT_PAGE_BODY = 'ABOUT_PAGE_BODY';
+// The owner's approved wording. The paid path (adapters/sso/scripts/provision-owner.mjs)
+// holds the same two strings; a test there compares them, so the two cannot drift.
+export const ABOUT_PAGE_TITLE = 'About';
+export const ABOUT_PAGE_BODY = 'This site is new. This page has not been written yet.';
 
 // The same strings and fixture slugs as the paid path (provision-owner.mjs).
 const FIXTURE_POST_SLUG = 'coming-soon';
@@ -215,7 +217,8 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
     target: Target,
     slot: SlotName,
     key: string,
-    descriptor: TenantDescriptor
+    descriptor: TenantDescriptor,
+    freshSite: boolean
   ): Promise<void> {
     const rendered = renderSettings(descriptor, options.zones);
     const wanted: Record<string, string> = {
@@ -223,6 +226,13 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
       codeinjection_foot: rendered.codeinjection_foot,
       members_support_address: rendered.members_support_address,
     };
+    // Ghost's default tagline and X and Facebook links name Ghost's own accounts.
+    // Blanked on a fresh site only: a later configure must not overwrite what the publisher wrote.
+    if (freshSite) {
+      wanted.description = '';
+      wanted.twitter = '';
+      wanted.facebook = '';
+    }
     const res = await call(target, 'PUT', '/settings/', {
       body: { settings: Object.entries(wanted).map(([k, value]) => ({ key: k, value })) },
       headers: { Authorization: `Ghost ${adminApiToken(key, Math.floor(nowMs() / 1000))}` },
@@ -357,7 +367,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
         await options.keyStore.remove(slot);
         const key = await firstBuild(target, descriptor.ownerEmail);
         await options.keyStore.write(slot, key);
-        await applySettings(target, slot, key, descriptor);
+        await applySettings(target, slot, key, descriptor, true);
         await replaceFixtureContent(target, slot, key);
         await ensureOwnerReader(target, slot, key);
         return;
@@ -366,7 +376,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
       if (key === null) {
         throw new AdminAccessLostError(slot, 'no owner access token is stored for this site');
       }
-      await applySettings(target, slot, key, descriptor);
+      await applySettings(target, slot, key, descriptor, false);
       await ensureOwnerReader(target, slot, key);
     },
 

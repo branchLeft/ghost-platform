@@ -36,7 +36,10 @@ executes nothing and writes nothing.
 - **Steps that do not apply.** A step the register makes empty is planned in its place with a typed
   `notApplicable` reason, which is also one of its `inputs`, so its `inputDigest` is its own. The
   register's facts are: no hostnames (`publish-mail-dns` and `publish-hostnames` are
-  `no-hostnames`); `mail: false` (`publish-mail-dns` is `mail-off`); `mediaMode: "s3"` (the
+  `no-hostnames`); `mail: false` (`publish-mail-dns` is `mail-off`); every name one label under the
+  sites zone, `<name>.sites.publicpress.co.uk`, with no other name (`publish-mail-dns` and
+  `withdraw-mail-dns` are `shared-mail-key`, since those tenants share one mail key and have no
+  mail records of their own); `mediaMode: "s3"` (the
   storage-gateway media mint is `s3-media`, and it names the placeholder secrets it stands
   in for in `inputs.placeholders`, never a value); `backups: false` (`enrol-backups` is
   `backups-off`). `mail`, `mediaMode` and `backups` default to the applicable choice when absent, so
@@ -257,7 +260,7 @@ Known limits: the SSH transport and its file-based inputs are wired (see "Runnin
 something must still write those files on the controller host, and, for a paying tenant, the
 owners file's delivery to the controller's inputs directory (the provisioning API writes `owners.json`
 on approval; the relay that copies it is built in shared-infra, and the `ownersFile` key that makes the
-controller read it is switched on there, by the role's gate, once the pinned bundle reads the key); the edge steps need the `edgeEntry` section (below), or no program serves them; with the file source, `confirm-register-assignment` goes to the configured `controller` program; with the database source the controller serves it itself (see the database register below). The host needs the owner script and node installed before the `owner` verb
+controller read it is switched on there, by the role's gate, once the pinned bundle reads the key); the edge steps need the `edgeEntry` section (below), or no program serves them; with the database source (every database customer) the controller serves `confirm-register-assignment` itself (see the database register below); only with the file source does it go to the configured `controller` program. The host needs the owner script and node installed before the `owner` verb
 works; until a role does, the step is recorded failed as `program-missing`.
 
 ### The storage gateway's mint (`src/storageGatewayHost.ts`, `src/storageGatewayAdmin.ts`, `src/gatewayHandOver.ts`)
@@ -270,7 +273,7 @@ The `storage-gateway` entry point serves `mint-media-credential` and refuses eve
 
 Ownership, for both `caFile` and `keyFile`: each must be owned by the user the controller runs as, not by root or anyone else, even where the controller could read a root-owned file. The key must have no group or other access at all. The CA must not be writable by group or others. Anything else is refused by name.
 
-- `uploadCeilingMib`: the ceiling every mint carries, a whole number from 1 to 5120.
+- `uploadCeilingMib`: the ceiling every mint carries, a whole number from 1 to 128, required with no default; the controller refuses to start without it or above 128.
 
 A mint runs in this order. If the hand-over already holds the tenant's copy, the step is done and nothing is sent. Otherwise the app host is asked, with its `status` verb, whether the site already has its secrets. If it does, the step is done and nothing is sent to the gateway: the site's secrets are written only after the mint, so the working key is already in them. If the host has no secrets for the slot, or never claimed it, any leftover copy is removed, the folder's keys are disabled, one key is minted, and its answer is held. If the host cannot be asked, or its answer cannot be read, the step fails and is tried again; nothing is sent to the gateway. The claim line of the reply must read `claimed-here=yes` or `claimed-here=no`, and a claimed slot's reply must say whether its secrets are in place with a `secrets=yes` or `secrets=no` line; a reply without either is unreadable. The gateway gives a secret in one answer only, so a run that died after the mint and before the hand-over leaves one live key after the next run: that run disables the folder first. The copy is keyed by tenant, taken from the step's key. The request carries the slot, which the question to the host needs. The slot is not part of the step's digest, so a run recorded before it was sent is still skipped.
 
@@ -717,10 +720,11 @@ colour? }`, read only by the owner step, and the site address it sends is the st
   `s3` and `gateway` row sets its folder as `tenantPrefix`, since the one bucket is shared. The
   stack's database name and user are `ghost_` and the slot with
   hyphens as underscores, the name the db host creates. The site address is `https://` and the
-  row's one host name, and the owner is colour `a`, named by the row's slug (the publication's own
-  name is not yet in the register). The stack file's `stack` and `owner` are not read then. An
-  error names the path, the slot and the field, never
-  anything the file held, and not the parser's message.
+  row's one host name, and the owner is colour `a`, named by the row's slug. The site's title is
+  the publication name the customer gave at sign-up, or the slug when the row holds none, and
+  their tagline is sent when the row holds one. Neither is a plan input or in a log line. The
+  stack file's `stack` and `owner` are not read then. An error names the path, the slot and the
+  field, never anything the file held, and not the parser's message.
 - **Trusted files** (`src/trustedFile.ts`): the configuration, the approvals
   file (`{ "approvals": [...] }`) and the register file (`{ "entries": [...] }`)
   are refused unless they are regular files, not links, owned by the user the
@@ -754,3 +758,32 @@ the compiled controller under `lib/src`, and its production dependencies as real
 times and owners, no gzip name or time), the workflow packs twice and compares, and
 `release/test_pack_bundle.py` tests the layout and the refusals
 (`python3 -m unittest discover -s release -p 'test_*.py'`).
+
+## The site rollout (off by default)
+
+With `rollout.enabled: true` and a list of site slugs, each run moves the listed sites, one at a
+time, to the newest accepted Ghost release, and sends a site back when it is unhealthy after its
+move. The rules the pass keeps (`src/siteRollout.ts`, `src/nextMove.ts`):
+
+- **A move needs the offline proof of both digests.** Before a move opens, the proof of the digest
+  it goes to and the proof of the digest it comes from must both be stored and confirmed by the host.
+  A site that cannot be moved from is skipped with `from-unproven`, and nothing is written. Until
+  both versions carry a proof, no site moves by itself. That is intended.
+- **Going back needs no newer release.** An open move is read before anything about the newest
+  release. A going-back uses the digest it returns to and that digest's proof, and it runs even when
+  no release can be read. If it cannot be done (its proof is missing), the state is `stopped` with
+  `go-back-unavailable` on every pass until it can.
+- **The history decides, not the list.** One function, `releasesHeldBack` in `src/siteRollout.ts`,
+  says which release is held back, from the step file alone: a `sent-back` of it; a going-back from
+  it still open, listed or not; a move to it still open on a site the list does not name. The verdict
+  that a release went wrong on a site is written before the proof of its going-back is checked, so a
+  going-back that cannot be done still holds the release. An
+  erasure does not free it: a going-back that began is a verdict on its release, whatever becomes of
+  the site. A held release moves no listed site until a newer release exists (stop `release-refused`).
+  Taking a site off the list holds it; it does not free its release.
+- **An open move is never left unread for ever.** Every open move older than the limit that no row
+  closes, waits on, or sends back stops the pass `move-too-long`, and nothing is deployed on that
+  site. This covers a busy site (an unfinished step, never read) and a ready site whose proof is
+  gone, so its prepare fails before its step is written and its attempts never count.
+- The release key file is read through the trusted-file check, as every other file the controller
+  takes orders from.

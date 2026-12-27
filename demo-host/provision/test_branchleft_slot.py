@@ -287,6 +287,31 @@ class SpoolImagePinDriftGuardTests(unittest.TestCase):
         self.assertTrue(pinned.reference.endswith(f"@{pinned.digest}"))
 
 
+def _accepting_broker_files(cls):
+    """Class decorator for tests that pin volumes, occupancy or spool behaviour
+    with their own simplified compose text. The broker-file checks are
+    pinned by StartChecksSlotFilesTests; here they pass the files through so
+    these tests keep exercising what they name. The copy root writes goes to
+    a scratch RUN_ROOT, never /run."""
+    original_setup = cls.setUp
+
+    def setUp(self) -> None:
+        patch = mock.patch.object(bs, "check_slot_files", lambda slot, compose, image: (compose or "", image or ""))
+        patch.start()
+        self.addCleanup(patch.stop)
+        run_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, run_root, True)
+        run_patch = mock.patch.object(bs, "RUN_ROOT", run_root)
+        run_patch.start()
+        self.addCleanup(run_patch.stop)
+        original_setup(self)
+
+    cls.setUp = setUp
+    return cls
+
+
+
+
 class FakeSlotOps:
     """Records every call. `calls` holds the calls that predate the occupancy
     record (volumes, units, wipes), so their exact-order tests stand as written;
@@ -305,6 +330,7 @@ class FakeSlotOps:
         self.env_present: set[str] = set()
         self.local_part: str | None = None
         self.written_keys: dict[str, str] = {}
+        self.run_copies: dict[str, tuple[str, str]] = {}
 
     def _record(self, call: tuple[str, ...], *, occupancy_op: bool = False) -> None:
         self.all_calls.append(call)
@@ -320,12 +346,34 @@ class FakeSlotOps:
     def ensure_slot_volumes(self, slot_dir: str, slot: str) -> None:
         self._record(("ensure_slot_volumes", slot_dir, slot))
 
+    def stop_slot_ghosts(self, slot: str) -> None:
+        # Kept out of `calls`, so the exact-order tests stand as written.
+        self._record(("stop_slot_ghosts", slot), occupancy_op=True)
+
+    def write_run_copy(self, slot: str, compose_text: str, image_line: str) -> str:
+        self._record(("write_run_copy", slot), occupancy_op=True)
+        self.run_copies[slot] = (compose_text, image_line)
+        return bs.run_dir(slot)
+
+    def read_slot_file(self, slot_dir: str, name: str) -> str | None:
+        """The broker's file as render-core writes it for the slot in
+        `slot_dir`. Not recorded: the checks read these before the calls the
+        exact-order tests pin."""
+        slot = slot_dir.rsplit("demo-", 1)[1]
+        if name == "compose.yml":
+            expected = bs._expected_compose(slot, "https://k7mvalebrightq2w3e4r5.trypublicpress.co.uk", "x")
+            return bs.yaml.safe_dump(expected, default_flow_style=False, sort_keys=True)
+        return f"IMAGE={bs.TENANT_IMAGE_REPOSITORY}@sha256:{'a' * 64}\n"
+
     def load_image(self, path: str) -> None:
         self._record(("load_image", path))
 
     def read_content_volume_name(self, slot_dir: str) -> str | None:
         self._record(("read_content_volume_name", slot_dir))
         return self.content_volume
+
+    def refuse_if_evidence_held(self, volume_dir: str) -> None:
+        self._record(("refuse_if_evidence_held", volume_dir))
 
     def remove_volume_contents(self, volume_dir: str) -> None:
         self._record(("remove_volume_contents", volume_dir))
@@ -396,7 +444,7 @@ class PerformDispatchTests(unittest.TestCase):
         self.assertEqual(
             ops.calls,
             [
-                ("ensure_slot_volumes", "/opt/branchleft/demo-3", "3"),
+                ("ensure_slot_volumes", bs.run_dir("3"), "3"),
                 ("systemctl", "start", "branchleft-compose@demo-3-a"),
             ],
         )
@@ -421,6 +469,7 @@ class PerformDispatchTests(unittest.TestCase):
                 ("systemctl", "stop", "branchleft-compose@demo-4-a"),
                 ("systemctl", "stop", "branchleft-compose@demo-4-b"),
                 ("read_content_volume_name", "/opt/branchleft/demo-4"),
+                ("refuse_if_evidence_held", "/var/lib/docker/volumes/ghost-demo-5-content/_data"),
                 ("remove_volume_contents", "/var/lib/docker/volumes/ghost-demo-30005-data/_data"),
                 ("remove_volume_contents", "/var/lib/docker/volumes/ghost-demo-5-content/_data"),
                 ("remove_dir_contents", "/opt/branchleft/demo-4"),
@@ -448,6 +497,39 @@ class PerformDispatchTests(unittest.TestCase):
         with self.assertRaises(bs.RefusedVolume):
             bs.perform(bs.ResetInvocation(slot="4"), ops)
         self.assertEqual([call[0] for call in ops.calls], ["systemctl", "systemctl"])
+
+    def test_reset_checks_for_held_evidence_after_both_stops_and_before_any_wipe(self):
+        ops = FakeSlotOps(content_volume="ghost-demo-5-content", occupancy="0" * 26)
+        bs.perform(bs.ResetInvocation(slot="4"), ops)
+        names = [call[0] for call in ops.all_calls]
+        check = names.index("refuse_if_evidence_held")
+        self.assertEqual(names[:2], ["systemctl", "systemctl"])
+        self.assertLess(names.index("systemctl", 1), check)
+        for changed in ("purge_occupancy_mail", "delete_occupancy", "remove_volume_contents", "remove_dir_contents"):
+            with self.subTest(before=changed):
+                self.assertLess(check, names.index(changed))
+
+    def test_reset_without_a_content_volume_runs_no_evidence_check(self):
+        ops = FakeSlotOps(content_volume=None)
+        bs.perform(bs.ResetInvocation(slot="4"), ops)
+        self.assertNotIn("refuse_if_evidence_held", [call[0] for call in ops.calls])
+
+    def test_a_held_evidence_refusal_stops_before_any_wipe_or_mail_purge(self):
+        class HeldOps(FakeSlotOps):
+            def refuse_if_evidence_held(self, volume_dir: str) -> None:
+                super().refuse_if_evidence_held(volume_dir)
+                raise bs.RefusedQuarantine("held")
+
+        ops = HeldOps(content_volume="ghost-demo-5-content", occupancy="0" * 26)
+        with self.assertRaises(bs.RefusedQuarantine):
+            bs.perform(bs.ResetInvocation(slot="4"), ops)
+        names = [call[0] for call in ops.all_calls]
+        self.assertEqual(names.count("systemctl"), 2)
+        for changed in (
+            "purge_occupancy_mail", "delete_occupancy", "remove_volume_contents",
+            "remove_dir_contents", "remove_file_if_present", "recreate_empty_dir",
+        ):
+            self.assertNotIn(changed, names)
 
     def test_reset_never_names_the_adapters_volume(self):
         ops = FakeSlotOps(content_volume="ghost-demo-5-content")
@@ -983,10 +1065,15 @@ class RealSlotOpsWiringTests(unittest.TestCase):
                 mock.patch.object(bs, "ETC_DIR", tmp), \
                 mock.patch.object(bs, "DOCKER_VOLUME_ROOT", Path(tmp) / "volumes"), \
                 mock.patch("branchleft_slot.subprocess.run") as run:
+                run.return_value = _show("")
                 bs.perform(bs.ResetInvocation(slot="1"), bs.RealSlotOps())
         for call in run.call_args_list:
             argv = call.args[0]
-            self.assertEqual(argv[0], "systemctl")
+            self.assertIsInstance(argv, list)
+            self.assertNotIn("shell", call.kwargs)
+            # The one docker call a reset with nothing running makes is a listing.
+            if argv[0] != "systemctl":
+                self.assertEqual(argv[:2], ["docker", "ps"])
 
 
 def _show(stdout: str) -> subprocess.CompletedProcess:
@@ -1304,6 +1391,9 @@ class RealSlotOpsFilesystemTests(unittest.TestCase):
 
 GOLDEN_COMPOSE = Path(__file__).parents[2] / "render-core" / "test" / "golden" / "demo.compose.yml"
 BRAND_TS = Path(__file__).parents[2] / "render-core" / "src" / "brand.ts"
+QUARANTINE_JS = (
+    Path(__file__).parents[2] / "adapters" / "scanning-storage" / "src" / "quarantine.js"
+)
 
 _COMPOSE_TEMPLATE = """\
 services:
@@ -1557,7 +1647,7 @@ class StartCreatesSlotVolumesTests(unittest.TestCase):
         self.assertEqual(
             [call[0] for call in ops.calls], ["ensure_slot_volumes", "systemctl"]
         )
-        self.assertEqual(ops.calls[0][1:], ("/opt/branchleft/demo-2", "2"))
+        self.assertEqual(ops.calls[0][1:], (bs.run_dir("2"), "2"))
 
     def test_a_failure_creating_a_volume_stops_before_the_unit_is_started(self):
         ops = FakeSlotOps()
@@ -1597,6 +1687,7 @@ def _scratch_volume_root(case: unittest.TestCase, root: Path, data_volumes: tupl
     case.addCleanup(chown_patch.stop)
 
 
+@_accepting_broker_files
 class RealEnsureSlotVolumesTests(unittest.TestCase):
     """`RealSlotOps.ensure_slot_volumes` against a scratch slot directory with
     `subprocess.run` patched: the one Docker CLI use `start` makes."""
@@ -1818,6 +1909,7 @@ class VolumeCreateTimeoutBudgetTests(unittest.TestCase):
         )
 
 
+@_accepting_broker_files
 class DataVolumeOwnershipTests(unittest.TestCase):
     """A fresh volume's directory is root-owned 0755, and the slot's Ghost runs
     as `<uid>:<uid>` with no capabilities, so it could not create its SQLite
@@ -2020,7 +2112,7 @@ class ResetOnVolumesThatDoNotExistYetTests(unittest.TestCase):
     """A slot that was never started has no volumes, since they are now made
     by `start`. `reset` of it must still finish, and must not make one."""
 
-    def test_reset_empties_the_slot_when_none_of_its_volumes_exist_and_runs_no_docker(self):
+    def test_reset_empties_the_slot_when_none_of_its_volumes_exist_and_makes_none(self):
         with tempfile.TemporaryDirectory() as tmp:
             slot_dir = Path(tmp, "demo-1")
             slot_dir.mkdir()
@@ -2038,7 +2130,9 @@ class ResetOnVolumesThatDoNotExistYetTests(unittest.TestCase):
             self.assertEqual(list(slot_dir.iterdir()), [])
             self.assertEqual(list(volumes.iterdir()), [])
         for call in run.call_args_list:
-            self.assertEqual(call.args[0][0], "systemctl")
+            argv = call.args[0]
+            if argv[0] != "systemctl":
+                self.assertEqual(argv[:2], ["docker", "ps"])
 
 
 class VolumeEmptyingResetTests(unittest.TestCase):
@@ -2137,12 +2231,14 @@ class VolumeEmptyingResetTests(unittest.TestCase):
         self.assertEqual(os.listdir(self.slot_dir), [])
         self.assertFalse((self.etc / "demo-1-a.env").exists())
 
-    def test_reset_runs_only_systemctl(self):
+    def test_reset_runs_only_systemctl_and_a_container_listing(self):
         self._seed(self.data)
         self.assertEqual(self._reset(), 0, self.stderr)
         self.assertTrue(self.run_mock.call_args_list)
         for call in self.run_mock.call_args_list:
-            self.assertEqual(call.args[0][0], "systemctl")
+            argv = call.args[0]
+            if argv[0] != "systemctl":
+                self.assertEqual(argv[:2], ["docker", "ps"])
 
     def test_reset_with_no_volumes_on_the_host_succeeds(self):
         shutil.rmtree(self.volumes)
@@ -2272,6 +2368,173 @@ class VolumeEmptyingResetTests(unittest.TestCase):
         self.assertIn("mount point", self.stderr)
         self.assertEqual((mounted / "keep.txt").read_text(), "visitor data")
 
+    def _snapshot(self) -> dict[str, tuple[str, object]]:
+        """Every entry under the content volume, the data volume and the slot
+        directory: its kind, and its link target or bytes."""
+        found: dict[str, tuple[str, object]] = {}
+        for root in (self.content, self.data, self.slot_dir):
+            for dirpath, dirnames, filenames in os.walk(root):
+                for name in dirnames + filenames:
+                    path = os.path.join(dirpath, name)
+                    if os.path.islink(path):
+                        found[path] = ("link", os.readlink(path))
+                    elif os.path.isdir(path):
+                        found[path] = ("dir", None)
+                    else:
+                        found[path] = ("file", Path(path).read_bytes())
+        return found
+
+    def _held_quarantine(self) -> Path:
+        quarantine = self.content / "quarantine"
+        quarantine.mkdir()
+        return quarantine
+
+    def test_a_refusal_record_in_quarantine_refuses_and_leaves_every_file_as_it_was(self):
+        self._seed(self.data)
+        self._seed(self.content)
+        digest = "a" * 64
+        quarantine = self._held_quarantine()
+        (quarantine / f"{digest}.refused.json").write_text('{"reason": "held"}')
+        (quarantine / digest).write_bytes(b"refused bytes")
+        before = self._snapshot()
+        with mock.patch.object(bs.RealSlotOps, "read_occupancy", return_value="0" * 26), \
+             mock.patch.object(bs.RealSlotOps, "purge_occupancy_mail") as purge, \
+             mock.patch.object(bs.RealSlotOps, "delete_occupancy") as delete:
+            self.assertEqual(self._reset(), 1)
+        self.assertIn("refusal record", self.stderr)
+        self.assertNotIn(digest, self.stderr)
+        purge.assert_not_called()
+        delete.assert_not_called()
+        self.assertEqual(self._snapshot(), before)
+        stopped = [call.args[0] for call in self.run_mock.call_args_list]
+        self.assertIn(["systemctl", "stop", "branchleft-compose@demo-1-a"], stopped)
+        self.assertIn(["systemctl", "stop", "branchleft-compose@demo-1-b"], stopped)
+
+    def test_a_leftover_temporary_record_name_refuses_too(self):
+        quarantine = self._held_quarantine()
+        leftover = quarantine / ("." + "a" * 64 + ".refused.json.4242.0123456789ab.tmp")
+        leftover.write_text("partial")
+        before = self._snapshot()
+        self.assertEqual(self._reset(), 1)
+        self.assertIn("refusal record", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_a_sealed_item_claim_with_no_record_refuses_too(self):
+        quarantine = self._held_quarantine()
+        (quarantine / "sealed-item-1.claim").write_bytes(b"")
+        before = self._snapshot()
+        self.assertEqual(self._reset(), 1)
+        self.assertIn("refusal record", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_an_empty_quarantine_is_wiped_with_the_rest(self):
+        self._held_quarantine()
+        (self.data / "marker").write_text("visitor data")
+        self.assertEqual(self._reset(), 0, self.stderr)
+        self.assertEqual(os.listdir(self.content), [])
+        self.assertEqual(os.listdir(self.data), [])
+
+    def test_a_quarantine_with_only_sidecars_is_wiped_with_the_rest(self):
+        digest = "b" * 64
+        quarantine = self._held_quarantine()
+        for name in (digest, f"{digest}.holds.json", f"{digest}.copies.json"):
+            (quarantine / name).write_text("visitor data")
+        self.assertEqual(self._reset(), 0, self.stderr)
+        self.assertEqual(os.listdir(self.content), [])
+
+    def test_a_quarantine_that_is_a_symlink_is_refused_and_its_target_is_untouched(self):
+        self._seed(self.content)
+        os.symlink(self.outside_dir, self.content / "quarantine")
+        before = self._snapshot()
+        self.assertEqual(self._reset(), 1)
+        self.assertIn("refused", self.stderr)
+        self._assert_outside_untouched()
+        self.assertEqual(self._snapshot(), before)
+
+    def test_a_quarantine_that_is_a_plain_file_is_refused(self):
+        self._seed(self.content)
+        (self.content / "quarantine").write_text("not a directory")
+        before = self._snapshot()
+        self.assertEqual(self._reset(), 1)
+        self.assertIn("refused", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_an_unreadable_quarantine_refuses_rather_than_reading_as_empty(self):
+        self._seed(self.content)
+        self._held_quarantine()
+        real_open = os.open
+
+        def deny_quarantine(name, flags, *args, **kwargs):
+            if name == "quarantine":
+                raise PermissionError(13, "denied")
+            return real_open(name, flags, *args, **kwargs)
+
+        before = self._snapshot()
+        with mock.patch("branchleft_slot.os.open", side_effect=deny_quarantine):
+            self.assertEqual(self._reset(), 1)
+        self.assertIn("cannot be read", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_a_quarantine_that_cannot_be_listed_refuses(self):
+        self._seed(self.content)
+        self._held_quarantine()
+        real_listdir = os.listdir
+
+        def deny_listing(path=None):
+            if isinstance(path, int):
+                raise PermissionError(13, "denied")
+            return real_listdir(path)
+
+        before = self._snapshot()
+        with mock.patch("branchleft_slot.os.listdir", side_effect=deny_listing):
+            self.assertEqual(self._reset(), 1)
+        self.assertIn("cannot be read", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_a_content_volume_without_its_data_directory_passes_the_check(self):
+        shutil.rmtree(self.content)
+        self.assertEqual(self._reset(), 0, self.stderr)
+        self.assertEqual(os.listdir(self.slot_dir), [])
+
+
+class QuarantineContractTests(unittest.TestCase):
+    """The quarantine's name and suffix are the scanner's, so the wrapper's
+    copies are held to its real source and to the golden compose that mounts
+    the content volume, never to a typed second copy."""
+
+    def test_the_refused_suffix_is_the_scanners_own(self):
+        found = re.search(r"^const REFUSED_SUFFIX = '([^']*)';$", QUARANTINE_JS.read_text(), re.M)
+        self.assertIsNotNone(found)
+        self.assertEqual(bs.REFUSED_SUFFIX, found.group(1))
+
+    def test_the_claim_name_is_the_scanners_own(self):
+        source = QUARANTINE_JS.read_text()
+        for constant in ("CLAIM_PREFIX", "CLAIM_SUFFIX"):
+            with self.subTest(constant=constant):
+                found = re.search(rf"^const {constant} = '([^']*)';$", source, re.M)
+                self.assertIsNotNone(found)
+                self.assertEqual(getattr(bs, constant), found.group(1))
+        # The name is built from the two and a number, with nothing around it.
+        self.assertIn("`${CLAIM_PREFIX}${item}${CLAIM_SUFFIX}`", source)
+
+    def test_the_scanners_temporary_name_carries_the_record_name(self):
+        # `.<record name>.<pid>.<hex>.tmp`: the suffix survives inside it, so
+        # a crash that leaves only the temporary file is still refused.
+        self.assertRegex(
+            QUARANTINE_JS.read_text(),
+            r"path\.join\(path\.dirname\(target\), `\.\$\{path\.basename\(target\)\}\.\$\{suffix\}`\)",
+        )
+
+    def test_the_quarantine_directory_is_the_content_mount_plus_its_name(self):
+        golden = GOLDEN_COMPOSE.read_text()
+        mounts = set(re.findall(r"'ghost-demo-\d+-content:(/[^'\s]+)'", golden))
+        quarantine_paths = re.findall(r"quarantinePath: '([^']+)'", golden)
+        self.assertEqual(len(mounts), 1)
+        self.assertTrue(quarantine_paths)
+        for path in quarantine_paths:
+            with self.subTest(path=path):
+                self.assertEqual(path, f"{next(iter(mounts))}/{bs.QUARANTINE_DIR}")
+
 
 _NEEDS_TIMEOUT =unittest.skipUnless(shutil.which("timeout"), "needs GNU coreutils timeout")
 
@@ -2367,6 +2630,7 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
             "branchleft_slot",
             SIDECAR_IMAGE_ENV_PATH=self._path("demo-sidecar.image.env"),
             GATE_IMAGE_ENV_PATH=self._path("demo-gate.image.env"),
+            EDGE_IMAGE_ENV_PATH=self._path("demo-edge.image.env"),
             SIDECAR_IMAGE_ENV_OWNER_UID=self._own_uid,
         )
         self._pin_patch.start()
@@ -2907,6 +3171,134 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
         self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
         self.assertEqual(self._systemctl_calls(), [])
 
+    # The front door's image is named from its own pin file by the gate's
+    # rules, after the sidecar, the gate and the spool. Reasons:
+    # branchleft_slot.md#a-loaded-image-is-tagged-by-the-reference-the-host-pins.
+    def _write_edge_pin(self, text: str, mode: int = 0o644) -> None:
+        path = self._path("demo-edge.image.env")
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write(text)
+        os.chmod(path, mode)
+
+    def _edge_pin_line(self, image_id: str | None = None, name: str | None = None) -> str:
+        return (
+            f"{bs.EDGE_IMAGE_VARIABLE}="
+            f"{name or bs.EDGE_IMAGE_NAME}@{image_id or self.LOADED_ID}\n"
+        )
+
+    @_NEEDS_TIMEOUT
+    def test_the_image_the_host_pins_as_the_front_door_is_tagged_with_the_edge_name(self):
+        self._write_edge_pin(self._edge_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.EDGE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_the_edge_pin_file_without_a_trailing_newline_is_read(self):
+        self._write_edge_pin(self._edge_pin_line().rstrip("\n"))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.EDGE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_a_site_image_is_tagged_with_the_slot_name_whatever_the_edge_pin_says(self):
+        # A site's image is never the front door's: its digest is not the pin's.
+        self._write_edge_pin(self._edge_pin_line("sha256:" + "cd" * 32))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_an_edge_pin_never_names_the_gate_the_sidecar_or_the_spool(self):
+        # The edge pin holds the loaded digest, but the gate pins it too: the
+        # gate's name stands, and the edge pin is refused for that digest.
+        self._write_gate_pin(self._gate_pin_line())
+        self._write_edge_pin(self._edge_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_two_pins_with_the_same_digest_refuse_the_edge_pin(self):
+        # The sidecar pins another digest, the gate and the edge pin the loaded
+        # one: the edge pin is refused, so the image is the gate's, not the edge's.
+        self._write_pin(self._pin_line("sha256:" + "cd" * 32))
+        self._write_gate_pin(self._gate_pin_line())
+        self._write_edge_pin(self._edge_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_an_edge_pin_that_is_not_the_exact_line_is_not_believed(self):
+        other = self._edge_pin_line("sha256:" + "cd" * 32)
+        for bad in (
+            self._edge_pin_line(name="ghcr.io/branchleft/demo-edge"),
+            self._edge_pin_line(name=bs.GATE_IMAGE_NAME),
+            self._edge_pin_line(name="branchleft/demo-edge-arrival"),
+            self._gate_pin_line(),
+            self._edge_pin_line() + other,
+            self._edge_pin_line() + "EXTRA=1\n",
+            self._edge_pin_line().upper(),
+            f"{bs.EDGE_IMAGE_VARIABLE}={bs.EDGE_IMAGE_NAME}:latest\n",
+            f"{bs.EDGE_IMAGE_VARIABLE}={bs.EDGE_IMAGE_NAME}@sha256:abc\n",
+            f" {self._edge_pin_line()}",
+            "",
+        ):
+            with self.subTest(bad=bad):
+                self._write_edge_pin(bad)
+                self.assertEqual(
+                    self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)]
+                )
+                os.remove(self._calls_file())
+
+    def test_an_edge_pin_whose_digest_another_pin_holds_is_refused(self):
+        self._write_edge_pin(self._edge_pin_line())
+        path = self._path("demo-edge.image.env")
+
+        self.assertEqual(bs._pinned_edge_id(path, frozenset()), self.LOADED_ID)
+        self.assertIsNone(bs._pinned_edge_id(path, frozenset({self.LOADED_ID})))
+
+    @_NEEDS_TIMEOUT
+    def test_an_edge_pin_file_not_owned_by_root_is_not_believed(self):
+        self._write_edge_pin(self._edge_pin_line())
+
+        with mock.patch.object(bs, "SIDECAR_IMAGE_ENV_OWNER_UID", self._own_uid + 1):
+            self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_a_group_or_world_writable_edge_pin_file_is_not_believed(self):
+        for mode in (0o664, 0o646, 0o666):
+            with self.subTest(mode=oct(mode)):
+                self._write_edge_pin(self._edge_pin_line(), mode)
+                self.assertEqual(
+                    self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)]
+                )
+                os.remove(self._calls_file())
+
+    @_NEEDS_TIMEOUT
+    def test_a_symlinked_edge_pin_file_is_not_followed(self):
+        target = self._path("real-edge.env")
+        with open(target, "w", encoding="ascii") as handle:
+            handle.write(self._edge_pin_line())
+        os.chmod(target, 0o644)
+        os.symlink(target, self._path("demo-edge.image.env"))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_loading_the_front_door_restarts_nothing(self):
+        self._write_edge_pin(self._edge_pin_line())
+        self._write_spool_compose(id_="sha256:" + "cd" * 32)
+        self._write_fake_systemctl()
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.EDGE_IMAGE_NAME)])
+        self.assertEqual(self._systemctl_calls(), [])
+
+    def test_the_front_door_and_the_other_names_are_different_names_and_files(self):
+        names = {bs.EDGE_IMAGE_NAME, bs.GATE_IMAGE_NAME, bs.SIDECAR_IMAGE_NAME, bs.SPOOL_IMAGE_NAME}
+        paths = {bs.EDGE_IMAGE_ENV_PATH, bs.GATE_IMAGE_ENV_PATH, bs.SIDECAR_IMAGE_ENV_PATH}
+        variables = {bs.EDGE_IMAGE_VARIABLE, bs.GATE_IMAGE_VARIABLE, bs.SIDECAR_IMAGE_VARIABLE}
+        self.assertEqual(len(names), 4)
+        self.assertEqual(len(paths), 3)
+        self.assertEqual(len(variables), 3)
+        self.assertNotIn(bs.EDGE_IMAGE_NAME, {bs.SLOT_IMAGE_NAME})
+
     # The spool image. The host's Compose file (root-owned, delivered with the
     # signed commit) pins it by digest; a loaded image with that id is named
     # after the spool, the pin file is pointed at the pinned reference and the
@@ -3293,6 +3685,7 @@ class OccupancyStartDispatchTests(unittest.TestCase):
         self.assertEqual(
             self.names(ops),
             [
+                "write_run_copy",
                 "ensure_slot_volumes",
                 "read_occupancy",
                 "mail_local_part",
@@ -3408,10 +3801,11 @@ class OccupancyResetDispatchTests(unittest.TestCase):
         bs.perform(bs.ResetInvocation(slot="4"), ops)
         names = self.names(ops)
         self.assertEqual(
-            names[:6],
+            names[:7],
             [
                 "systemctl",
                 "systemctl",
+                "stop_slot_ghosts",
                 "read_content_volume_name",
                 "read_occupancy",
                 "purge_occupancy_mail",
@@ -3570,6 +3964,7 @@ class FakeSpool:
 import secrets  # noqa: E402  (kept beside the one class that uses it)
 
 
+@_accepting_broker_files
 class OccupancyEndToEndTests(HostCase):
     """`perform` with `RealSlotOps` on a scratch host: the record, the key
     files and the spool commands as they are on demo1."""
@@ -3771,6 +4166,7 @@ class MailLocalPartTests(unittest.TestCase):
                     bs._mail_local_part(text, "0")
 
 
+@_accepting_broker_files
 class OccupancyRecordRefusalTests(HostCase):
     """A record, its directory or a key file that is not what a root process
     trusts is refused, never read through."""
@@ -3920,6 +4316,7 @@ class OccupancyRecordRefusalTests(HostCase):
         self.assertEqual(self.env_path("1", "a").read_text(), f"{bs.MAIL_KEY_VARIABLE}={'k' * 43}\n")
 
 
+@_accepting_broker_files
 class SpoolCliTests(HostCase):
     def test_every_call_is_an_argv_list_into_the_spool_container_with_no_shell(self):
         self.start("1", "a")
@@ -3966,6 +4363,7 @@ class SpoolCliTests(HostCase):
         self.assertNotEqual(self.spool.rows[bs._mail_credential_domain("1")]["key"], "old")
 
 
+@_accepting_broker_files
 class CredentialNeverLeaksTests(HostCase):
     """The key exists in the spool's output, in memory, and in the two 0600 key
     files, and nowhere else: not in any argv the wrapper runs, not on stdout or
@@ -4001,7 +4399,17 @@ class CredentialNeverLeaksTests(HostCase):
         self.assertNotIn("shown once", self.everything_seen(out, err))
 
     def test_a_key_file_write_that_fails_leaks_nothing_either(self):
-        with mock.patch("branchleft_slot.os.replace", side_effect=OSError(28, "No space left on device")):
+        real_replace = os.replace
+
+        def fail_outside_run_copy(src: str, dst: str) -> None:
+            # The run copy is written first and must succeed; the key file
+            # write is the one that fails here.
+            if dst.startswith(bs.RUN_ROOT):
+                real_replace(src, dst)
+                return
+            raise OSError(28, "No space left on device")
+
+        with mock.patch("branchleft_slot.os.replace", side_effect=fail_outside_run_copy):
             code, out, err = self.run_main(["1", "a", "start"])
         self.assertEqual(code, 1)
         key = str(self.spool.rows[bs._mail_credential_domain("1")]["key"])
@@ -4027,3 +4435,106 @@ class CredentialNeverLeaksTests(HostCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _SlotFilesOps(FakeSlotOps):
+    """A FakeSlotOps whose broker files are the defaults except for `overrides`."""
+
+    def __init__(self, **overrides: str | None) -> None:
+        super().__init__()
+        self.overrides = overrides
+
+    def read_slot_file(self, slot_dir: str, name: str) -> str | None:
+        if name in self.overrides:
+            return self.overrides[name]
+        return super().read_slot_file(slot_dir, name)
+
+
+class StartChecksSlotFilesTests(unittest.TestCase):
+    """`start` checks the broker's compose.yml and image.env before anything
+    else: a file root does not accept refuses the start, with nothing run."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._patch = mock.patch.object(bs, "LOCK_DIR", self._tmp.name)
+        self._patch.start()
+
+    def tearDown(self) -> None:
+        self._patch.stop()
+        self._tmp.cleanup()
+
+    def _start(self, ops: FakeSlotOps) -> None:
+        bs.perform(bs.ColourInvocation(slot="2", colour="b", verb="start"), ops)
+
+    def test_start_runs_the_unit_when_both_files_are_accepted(self):
+        ops = _SlotFilesOps()
+        self._start(ops)
+        self.assertEqual(ops.calls[-1], ("systemctl", "start", bs.UNIT_TEMPLATE.format(slot="2", colour="b")))
+
+    def test_refuses_a_compose_file_that_is_not_the_rendered_shape(self):
+        good = FakeSlotOps().read_slot_file("/opt/branchleft/demo-2", "compose.yml")
+        bad = good.replace("read_only: true", "read_only: false", 1)
+        ops = _SlotFilesOps(**{"compose.yml": bad})
+        with self.assertRaises(bs.RefusedSlotFile):
+            self._start(ops)
+        self.assertEqual(ops.calls, [])
+
+    def test_refuses_an_image_file_with_more_than_the_digest(self):
+        ops = _SlotFilesOps(**{"image.env": "IMAGE=x\nEXTRA=1\n"})
+        with self.assertRaises(bs.RefusedSlotFile):
+            self._start(ops)
+        self.assertEqual(ops.calls, [])
+
+    def test_refuses_a_missing_compose_file(self):
+        ops = _SlotFilesOps(**{"compose.yml": None})
+        with self.assertRaises(bs.RefusedSlotFile):
+            self._start(ops)
+        self.assertEqual(ops.calls, [])
+
+
+class StartRunsFromRootsOwnCopyTests(unittest.TestCase):
+    """`start` writes root's checked copy of the slot's files and hands that
+    copy's directory to everything that follows, never the broker's directory."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        for patch in (
+            mock.patch.object(bs, "LOCK_DIR", self._tmp.name),
+            mock.patch.object(bs, "RUN_ROOT", os.path.join(self._tmp.name, "run")),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_start_copies_the_checked_files_and_runs_from_the_copy(self):
+        ops = _SlotFilesOps()
+        bs.perform(bs.ColourInvocation(slot="2", colour="b", verb="start"), ops)
+        compose_copy, image_copy = ops.run_copies["2"]
+        self.assertIn("name: demo-2\n", compose_copy)
+        self.assertEqual(image_copy, f"IMAGE={bs.TENANT_IMAGE_REPOSITORY}@sha256:{'a' * 64}")
+        self.assertEqual(ops.calls[0], ("ensure_slot_volumes", bs.run_dir("2"), "2"))
+
+    def test_the_occupancy_reads_the_mail_local_part_from_roots_copy(self):
+        # A fresh occupant's local part comes from root's copy, not the broker's directory.
+        ops = _SlotFilesOps()
+        bs.perform(bs.ColourInvocation(slot="2", colour="b", verb="start"), ops)
+        self.assertIn(("mail_local_part", bs.run_dir("2"), "2"), [c[:3] for c in ops.all_calls])
+        self.assertNotIn(("mail_local_part", bs.SLOT_DIR.format(slot="2"), "2"), [c[:3] for c in ops.all_calls])
+
+    def test_the_copy_is_root_serialisation_not_the_broker_bytes(self):
+        good = FakeSlotOps().read_slot_file("/opt/branchleft/demo-2", "compose.yml")
+        ops = _SlotFilesOps(**{"compose.yml": good + "# broker comment\n"})
+        bs.perform(bs.ColourInvocation(slot="2", colour="b", verb="start"), ops)
+        self.assertNotIn("broker comment", ops.run_copies["2"][0])
+
+    def test_write_run_copy_writes_root_only_files_and_refuses_a_loose_directory(self):
+        real = bs.RealSlotOps()
+        directory = real.write_run_copy("2", "name: demo-2\n", "IMAGE=x")
+        self.assertEqual(directory, bs.run_dir("2"))
+        self.assertEqual(stat.S_IMODE(os.stat(directory).st_mode), 0o700)
+        for name in ("compose.yml", "image.env"):
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(directory, name)).st_mode), 0o600)
+        self.assertEqual(Path(directory, "image.env").read_text(), "IMAGE=x\n")
+        os.chmod(directory, 0o755)
+        with self.assertRaises(bs.RefusedSlotFile):
+            real.write_run_copy("2", "name: demo-2\n", "IMAGE=x")

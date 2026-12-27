@@ -12,9 +12,25 @@
       "vulnerability": "CVE-2026-76641",
       "package": "expat",
       "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for expat 2.5.0-9.el9_9.8 (Grype not-fixed, checked 2026-12-12). Exploiting it needs the process to parse attacker-supplied XML. mysqld, mysql and the server plugins do not link libexpat (ldd, 2026-12-12) and nothing else in the container parses XML. Revisit when UBI ships an expat fix.",
-      "granted": "2026-12-12",
-      "expires": "2026-12-29"
+      "reason": "No fix: Red Hat's record for RHEL 9 still lists expat as Affected with no fixed build (checked 2026-12-23), and the scan of 2026-12-19 reports none. Exploiting it needs the process to parse attacker-supplied XML. mysqld, mysql and the server plugins do not link libexpat (ldd, 2026-12-12) and nothing else in the container parses XML. Revisit when UBI ships an expat fix.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "vulnerability": "CVE-2026-137717",
+      "package": "krb5-libs",
+      "image": "ghcr.io/branchleft/percona-server",
+      "reason": "No fix: Red Hat's record for RHEL 9 lists krb5 as Affected with no fixed build for krb5-libs 1.21.1-10.el9_9.2 (checked 2026-12-23). The flaw crashes a Kerberos KDC, and Red Hat says hosts that do not run the KDC daemon are not exposed. The image holds Kerberos libraries, no server program: its parts list of 2026-12-19 has no krb5kdc, kadmind or libkadm5srv, and mysqld is the only service. Revisit when UBI ships a krb5 fix.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "vulnerability": "CVE-2026-144715",
+      "package": "krb5-libs",
+      "image": "ghcr.io/branchleft/percona-server",
+      "reason": "No fix: Red Hat's record for RHEL 9 lists krb5 as Affected with no fixed build for krb5-libs 1.21.1-10.el9_9.2 (checked 2026-12-23). The flaw is in kadmind, the Kerberos administration server, and needs a caller with its set-key right. The image holds Kerberos libraries, no server program: its parts list of 2026-12-19 has no krb5kdc, kadmind or libkadm5srv, and mysqld is the only service. Revisit when UBI ships a krb5 fix.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22"
     },
     {
       "vulnerability": "CVE-2025-69720",
@@ -553,30 +569,6 @@
       "expires": "2027-01-08"
     },
     {
-      "vulnerability": "CVE-2026-137992",
-      "package": "expat",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for expat 2.5.0-9.el9_9.8 (Grype not-fixed, checked 2026-12-12). Exploiting it needs the process to parse attacker-supplied XML. mysqld, mysql and the server plugins do not link libexpat (ldd, 2026-12-12) and nothing else in the container parses XML. Revisit when UBI ships an expat fix.",
-      "granted": "2026-12-12",
-      "expires": "2026-12-29"
-    },
-    {
-      "vulnerability": "CVE-2026-143951",
-      "package": "dbus",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for dbus 1:1.12.20-10.el9 (Grype not-fixed, checked 2026-12-12). A local attacker must forge a reply to a service that uses libdbus as a client. No dbus daemon runs (PID 1 is mysqld) and mysqld, mysql and the server plugins do not link libdbus (ldd, 2026-12-12). Revisit when UBI ships a dbus fix.",
-      "granted": "2026-12-12",
-      "expires": "2026-12-29"
-    },
-    {
-      "vulnerability": "CVE-2026-143951",
-      "package": "dbus-common",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for dbus-common 1:1.12.20-10.el9 (Grype not-fixed, checked 2026-12-12). A local attacker must forge a reply to a service that uses libdbus as a client. No dbus daemon runs (PID 1 is mysqld) and mysqld, mysql and the server plugins do not link libdbus (ldd, 2026-12-12). Revisit when UBI ships a dbus fix.",
-      "granted": "2026-12-12",
-      "expires": "2026-12-29"
-    },
-    {
       "vulnerability": "CVE-2026-148636",
       "package": "perl-base",
       "image": "ghcr.io/branchleft/db-recovery",
@@ -615,6 +607,237 @@
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc6 2.41-12+deb13u6 (CVE-2026-146838) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
       "granted": "2026-12-12",
       "expires": "2027-01-08"
+    },
+    {
+      "vulnerability": "GHSA-wp8c-jm64-5g84",
+      "package": "parse5",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "CVE-2026-133245. The copy is in the image, but by reading Ghost's code it is not loaded: Ghost uses cheerio/slim, which leaves parse5 out. Fixed only in parse5 8.1.1, which cheerio 1.2.0, the newest cheerio, does not accept. Revisit when a cheerio release takes it and Ghost ships that cheerio.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22",
+      "held-by": {
+        "product": "Ghost",
+        "version": "6.85.1",
+        "package-version": "7.3.0",
+        "checked": "2026-12-22",
+        "evidence": "https://github.com/TryGhost/Ghost/blob/v6.85.1/pnpm-lock.yaml"
+      }
+    },
+    {
+      "vulnerability": "GHSA-42h4-gpjh-8xhf",
+      "package": "domutils",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "CVE-2026-145165. Ghost loads this copy when it reads outside pages, for link previews and mentions; a page built for it can keep one site's process busy. It gives no access to data. Fixed only in domutils 4.1.0, which cheerio 1.2.0, the newest cheerio, does not accept. Revisit when a cheerio release takes it and Ghost ships that cheerio.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22",
+      "held-by": {
+        "product": "Ghost",
+        "version": "6.85.1",
+        "package-version": "3.2.2",
+        "checked": "2026-12-22",
+        "evidence": "https://github.com/TryGhost/Ghost/blob/v6.85.1/pnpm-lock.yaml"
+      }
+    },
+    {
+      "vulnerability": "GHSA-67qx-9g9r-35qr",
+      "package": "domutils",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "CVE-2026-145164. The flaw is in reading RSS or Atom feeds with getFeed(); Ghost's own code and its libraries' sources do not call it or parseFeed() (searched 2026-12-22). Fixed only in domutils 4.1.0, which cheerio 1.2.0, the newest cheerio, does not accept. Revisit when a cheerio release takes it and Ghost ships that cheerio.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22",
+      "held-by": {
+        "product": "Ghost",
+        "version": "6.85.1",
+        "package-version": "3.2.2",
+        "checked": "2026-12-22",
+        "evidence": "https://github.com/TryGhost/Ghost/blob/v6.85.1/pnpm-lock.yaml"
+      }
+    },
+    {
+      "vulnerability": "CVE-2026-119586",
+      "package": "libsqlite3-0",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-119586 in libsqlite3-0 3.46.1-7+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 3.46.1-7+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-154739",
+      "package": "libsqlite3-0",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-154739 in libsqlite3-0 3.46.1-7+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 3.46.1-7+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-154740",
+      "package": "libsqlite3-0",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-154740 in libsqlite3-0 3.46.1-7+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 3.46.1-7+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libssl3t64",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-120664 in libssl3t64 3.5.10-1~deb13u1 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 3.5.10-1~deb13u1.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "openssl",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-120664 in openssl 3.5.10-1~deb13u1 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 3.5.10-1~deb13u1.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "openssl-provider-legacy",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-120664 in openssl-provider-legacy 3.5.10-1~deb13u1 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 3.5.10-1~deb13u1.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-137717",
+      "package": "krb5-locales",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-137717 in krb5-locales 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-137717",
+      "package": "libgssapi-krb5-2",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-137717 in libgssapi-krb5-2 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-137717",
+      "package": "libk5crypto3",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-137717 in libk5crypto3 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-137717",
+      "package": "libkrb5-3",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-137717 in libkrb5-3 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-137717",
+      "package": "libkrb5support0",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-137717 in libkrb5support0 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144713",
+      "package": "krb5-locales",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144713 in krb5-locales 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144713",
+      "package": "libgssapi-krb5-2",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144713 in libgssapi-krb5-2 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144713",
+      "package": "libk5crypto3",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144713 in libk5crypto3 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144713",
+      "package": "libkrb5-3",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144713 in libkrb5-3 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144713",
+      "package": "libkrb5support0",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144713 in libkrb5support0 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144714",
+      "package": "krb5-locales",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144714 in krb5-locales 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144714",
+      "package": "libgssapi-krb5-2",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144714 in libgssapi-krb5-2 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144714",
+      "package": "libk5crypto3",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144714 in libk5crypto3 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144714",
+      "package": "libkrb5-3",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144714 in libkrb5-3 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-144714",
+      "package": "libkrb5support0",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144714 in libkrb5support0 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix. Package version 1.21.3-5+deb13u2.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-151128",
+      "package": "perl-base",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "Unfixable: scan run 51774498735 (2026-12-25) reports CVE-2026-151128 in perl-base 5.40.1-6+deb13u1 for the db-recovery image pinned by this digest. The platform owner accepted it for 30 days (record: https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092). Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26",
+      "approved-by": "https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092"
+    },
+    {
+      "vulnerability": "CVE-2026-151129",
+      "package": "perl-base",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "Unfixable: scan run 51774498735 (2026-12-25) reports CVE-2026-151129 in perl-base 5.40.1-6+deb13u1 for the db-recovery image pinned by this digest. The platform owner accepted it for 30 days (record: https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092). Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26",
+      "approved-by": "https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092"
     }
   ]
 }

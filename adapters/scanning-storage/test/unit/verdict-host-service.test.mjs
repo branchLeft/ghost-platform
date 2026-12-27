@@ -97,7 +97,8 @@ describe('configuration', () => {
     VERDICT_HOST_JOURNAL: '/var/lib/vh/queue.journal',
     VERDICT_HOST_VERIFY_KEY_FILE: '/etc/vh/channel-signing.pub',
     VERDICT_HOST_METRICS_FILE: '/var/lib/node_exporter/vh.prom',
-    VERDICT_HOST_INBOUND_PORT: '8443',
+    VERDICT_HOST_INBOUND_SOCKET: '/run/vh/hop/inbound.sock',
+    VERDICT_HOST_HOP_GID: '30100',
   };
 
   it('reads a complete environment and applies the defaults', () => {
@@ -105,8 +106,8 @@ describe('configuration', () => {
       socketMode: 0o600,
       socketUid: 30007,
       socketGid: 30007,
-      inboundHost: '127.0.0.1',
-      inboundPort: 8443,
+      inboundSocketPath: '/run/vh/hop/inbound.sock',
+      hopGid: 30100,
       holdMs: 30_000,
       replayWindowSeconds: 60,
     });
@@ -117,9 +118,8 @@ describe('configuration', () => {
       ...base,
       VERDICT_HOST_SOCKET_MODE: '660',
       VERDICT_HOST_HOLD_MS: '5000',
-      VERDICT_HOST_INBOUND_HOST: '::1',
     });
-    expect(config).toMatchObject({ socketMode: 0o660, holdMs: 5000, inboundHost: '::1' });
+    expect(config).toMatchObject({ socketMode: 0o660, holdMs: 5000 });
   });
 
   it.each([
@@ -131,15 +131,24 @@ describe('configuration', () => {
       'VERDICT_HOST_VERIFY_KEY_FILE',
     ],
     ['a metrics file not ending .prom', { VERDICT_HOST_METRICS_FILE: '/var/x.txt' }, '.prom'],
-    ['no inbound port', { VERDICT_HOST_INBOUND_PORT: undefined }, 'INBOUND_PORT is required'],
-    ['a port out of range', { VERDICT_HOST_INBOUND_PORT: '70000' }, 'between 1 and 65535'],
-    ['a port that is not a number', { VERDICT_HOST_INBOUND_PORT: 'http' }, 'whole number'],
     [
-      'an inbound address that is not loopback',
-      { VERDICT_HOST_INBOUND_HOST: '10.0.0.5' },
-      'loopback',
+      'no inbound socket',
+      { VERDICT_HOST_INBOUND_SOCKET: undefined },
+      'VERDICT_HOST_INBOUND_SOCKET',
     ],
-    ['a wildcard inbound address', { VERDICT_HOST_INBOUND_HOST: '0.0.0.0' }, 'loopback'],
+    [
+      'a relative inbound socket',
+      { VERDICT_HOST_INBOUND_SOCKET: 'inbound.sock' },
+      'VERDICT_HOST_INBOUND_SOCKET must be an absolute path',
+    ],
+    [
+      'an inbound socket that is the local socket',
+      { VERDICT_HOST_INBOUND_SOCKET: '/run/vh/v.sock' },
+      'must not be the local socket',
+    ],
+    ['no hop group', { VERDICT_HOST_HOP_GID: undefined }, 'VERDICT_HOST_HOP_GID'],
+    ['a hop group of root', { VERDICT_HOST_HOP_GID: '0' }, 'VERDICT_HOST_HOP_GID'],
+    ['a hop group that is a name', { VERDICT_HOST_HOP_GID: 'hop' }, 'VERDICT_HOST_HOP_GID'],
     ['no socket uid', { VERDICT_HOST_SOCKET_UID: undefined }, 'VERDICT_HOST_SOCKET_UID'],
     ['no socket gid', { VERDICT_HOST_SOCKET_GID: undefined }, 'VERDICT_HOST_SOCKET_GID'],
     ['an empty socket uid', { VERDICT_HOST_SOCKET_UID: '' }, 'VERDICT_HOST_SOCKET_UID'],

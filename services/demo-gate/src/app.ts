@@ -20,6 +20,7 @@ import {
 import type { CurrentLease, GatedHost } from './slots.js';
 import type { SourceResolver } from 'ghost-platform-request-guard/dist/index.js';
 import type { TrafficCounterStore } from './trafficCounter.js';
+import { FONT_PATH, GATE_FONT, GATE_STYLE_SOURCE } from './style.js';
 
 export const VERIFY_PATH = '/__gate/verify';
 
@@ -92,6 +93,11 @@ export interface GateDeps {
   readonly trafficCounter?: TrafficCounterStore;
   /** Absent: `/__gate/enter` answers 404, and the passphrase form is the only way in. */
   readonly arrival?: ArrivalDeps;
+  /**
+   * The portal's "Your trial" address, from configuration and never from a
+   * request. Absent: the arrival notices render as they always have.
+   */
+  readonly trialPageUrl?: string;
 }
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
@@ -102,17 +108,22 @@ const COMMON_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-const PAGE_HEADERS: Record<string, string> = {
+/** The font is public and cacheable; it carries no visitor's data. Its headers override COMMON_HEADERS' no-store. */
+const FONT_HEADERS: Record<string, string> = {
+  'Content-Type': 'font/woff2',
+  'Cache-Control': 'public, max-age=86400',
+};
+
+export const PAGE_HEADERS: Record<string, string> = {
   'Content-Type': 'text/html; charset=utf-8',
-  'Content-Security-Policy':
-    "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy': `default-src 'none'; style-src ${GATE_STYLE_SOURCE}; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   'Referrer-Policy': 'no-referrer',
 };
 
 function send(
   res: ServerResponse,
   status: number,
-  body = '',
+  body: string | Buffer = '',
   headers: Record<string, string> = {}
 ): void {
   res.writeHead(status, { ...COMMON_HEADERS, ...headers });
@@ -173,7 +184,9 @@ async function verify(deps: GateDeps, req: IncomingMessage, res: ServerResponse)
 
   const host = hostOf(req);
   const gated = host === null ? undefined : (await deps.slots()).get(host);
-  if (!gated) return deny();
+  // An unknown host names no slot, so there is nothing to prompt for: a trial
+  // that has ended (or never was) answers 404, not the passphrase page.
+  if (!gated) return send(res, 404);
 
   const nowSeconds = Math.floor(deps.nowMs() / 1000);
   const claims = readGateCookies(req.headers.cookie)
@@ -187,7 +200,10 @@ async function verify(deps: GateDeps, req: IncomingMessage, res: ServerResponse)
   const current = await currentLease(deps, gated.slot);
   if (current === null || !claims.some((claim) => claim.lease === current.lease)) return deny();
 
-  send(res, 200);
+  // The slot is the one the host name maps to in the slots file -- never a
+  // value the request sent. A cookie made for another host's slot fails the
+  // claim check above, so it cannot reach this line with a different slot.
+  send(res, 200, '', { 'X-Demo-Slot': gated.slot });
   // After the response, never before it (F10's own ordering reason,
   // applied here): a crash between these two lines undercounts a real
   // admitted request rather than counting one Caddy never actually
@@ -390,7 +406,7 @@ function refuseArrival(
     }
   }
   const headers = refusal.status === 503 ? { ...PAGE_HEADERS, 'Retry-After': '30' } : PAGE_HEADERS;
-  send(res, refusal.status, arrivalNoticePage(refusal.notice), headers);
+  send(res, refusal.status, arrivalNoticePage(refusal.notice, deps.trialPageUrl), headers);
 }
 
 async function enter(
@@ -428,7 +444,12 @@ async function enter(
   const nowSeconds = Math.floor(deps.nowMs() / 1000);
   if (!(await arrival.ledger.consume(verdict.claims.jti, verdict.claims.exp, nowSeconds))) {
     deps.log('arrival refused: used');
-    return send(res, 410, arrivalNoticePage('DEMO_ARRIVAL_LINK_USED'), PAGE_HEADERS);
+    return send(
+      res,
+      410,
+      arrivalNoticePage('DEMO_ARRIVAL_LINK_USED', deps.trialPageUrl),
+      PAGE_HEADERS
+    );
   }
   const cookie = signCookie(deps.signingKey, {
     slot: verdict.gated.slot,
@@ -453,6 +474,9 @@ export function createGateHandler(deps: GateDeps): Handler {
       const path = (req.url ?? '').split('?')[0];
       if (path === VERIFY_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
         return await verify(deps, req, res);
+      }
+      if (path === FONT_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
+        return send(res, 200, GATE_FONT, FONT_HEADERS);
       }
       if (path === LOGIN_PATH && req.method === 'POST') {
         return await login(deps, req, res);

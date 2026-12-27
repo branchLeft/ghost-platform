@@ -57,14 +57,15 @@ last as long as `cleanupCompletedBatches` keeps the batch.
 the versioned migrations drizzle-kit writes from it, with a snapshot per
 migration in `drizzle/meta/`:
 
-| #   | Migration                 | What it does                                                                                                                     |
-| --- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 0   | `0000_pre_drain_baseline` | The schema as a host running the pre-drain release has it: the baseline. Generated.                                              |
-| 1   | `0001_drain_handover`     | Converts the queue to the drain shape in place. Hand-written; see [the drain-handover migration](#the-drain-handover-migration). |
-| 2   | `0002_sender_domain`      | Adds `tenants.sender_domain`. Generated.                                                                                         |
-| 3   | `0003_sender_local_part`  | Adds `tenants.sender_local_part` (NULL on every existing row) and the unique index `idx_tenants_sender_address`. Generated.      |
-| 4   | `0004_replay_dedupe_index` | Adds the index `idx_queue_batches_domain_email`. Generated; see [a replayed batch is refused](#a-replayed-batch-is-refused).       |
-| 5   | `0005_demo_lease`         | Adds `tenants.lease_id` and `queue_batches.lease_id` (NULL on every existing row) and the index `idx_queue_batches_lease`. Generated; see [the lease a batch belongs to](#the-lease-a-batch-belongs-to). |
+| #   | Migration                   | What it does                                                                                                                                                                                                                                         |
+| --- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0   | `0000_pre_drain_baseline`   | The schema as a host running the pre-drain release has it: the baseline. Generated.                                                                                                                                                                  |
+| 1   | `0001_drain_handover`       | Converts the queue to the drain shape in place. Hand-written; see [the drain-handover migration](#the-drain-handover-migration).                                                                                                                     |
+| 2   | `0002_sender_domain`        | Adds `tenants.sender_domain`. Generated.                                                                                                                                                                                                             |
+| 3   | `0003_sender_local_part`    | Adds `tenants.sender_local_part` (NULL on every existing row) and the unique index `idx_tenants_sender_address`. Generated.                                                                                                                          |
+| 4   | `0004_replay_dedupe_index`  | Adds the index `idx_queue_batches_domain_email`. Generated; see [a replayed batch is refused](#a-replayed-batch-is-refused).                                                                                                                         |
+| 5   | `0005_demo_lease`           | Adds `tenants.lease_id` and `queue_batches.lease_id` (NULL on every existing row) and the index `idx_queue_batches_lease`. Generated; see [the lease a batch belongs to](#the-lease-a-batch-belongs-to).                                             |
+| 6   | `0006_suppression_removals` | Adds the table `suppression_removals` (domain, recipient, removed_at), the column `events.queue_id` and the index `idx_events_recipient_time`. Hand-written to drizzle-kit's shape; see [temporary failures in a row](#temporary-failures-in-a-row). |
 
 To change the schema: edit `schema.ts`, run
 `pnpm exec drizzle-kit generate --name <what-it-does>` in this package, and commit
@@ -96,13 +97,13 @@ A file written before this release has no `__drizzle_migrations` table. When the
 ledger is empty but a `tenants` table exists, the runner records every migration
 the file's shape already reflects, then applies the rest as usual:
 
-| `queue_recipients` columns                                       | `tenants` has `sender_domain` | Recorded as applied |
-| ---------------------------------------------------------------- | ----------------------------- | ------------------- |
-| pre-drain (`attempts`, `next_attempt_at`) or no table at all     | no                            | 0                   |
-| drain-shaped (`id`, `drain_count`, `available_at`, `held_until`) | no                            | 0, 1                |
-| drain-shaped                                                     | yes                           | 0, 1, 2             |
-| drain-shaped                                                     | yes, and `sender_local_part`  | 0, 1, 2, 3          |
-| drain-shaped                                                     | yes, `sender_local_part` and `lease_id` | 0, 1, 2, 3, 4 |
+| `queue_recipients` columns                                       | `tenants` has `sender_domain`           | Recorded as applied |
+| ---------------------------------------------------------------- | --------------------------------------- | ------------------- |
+| pre-drain (`attempts`, `next_attempt_at`) or no table at all     | no                                      | 0                   |
+| drain-shaped (`id`, `drain_count`, `available_at`, `held_until`) | no                                      | 0, 1                |
+| drain-shaped                                                     | yes                                     | 0, 1, 2             |
+| drain-shaped                                                     | yes, and `sender_local_part`            | 0, 1, 2, 3          |
+| drain-shaped                                                     | yes, `sender_local_part` and `lease_id` | 0, 1, 2, 3, 4       |
 
 For the first row it also creates any baseline table or index the file lacks,
 which is what the pre-drain release's own `CREATE TABLE IF NOT EXISTS` did on
@@ -290,7 +291,10 @@ newsletter. The rule is the mail collector's own (`mailClassOf`), so the shim
 and the collector's login lane agree on what a message is. Inside each class
 candidates come oldest batch first and, within a batch (or between batches
 enqueued at the same moment), in enqueue order: SQLite's `rowid`, the one
-ordering key the schema does not otherwise carry. A row already claimed stays
+ordering key the schema does not otherwise carry. Inside a class, a row never
+offered before (`drain_count` 0) comes ahead of every row offered before, so a
+row a drainer keeps refusing cannot hold back the rest of its class: the rest
+are claimed first, and the refused rows follow on their own longer holds. A row already claimed stays
 with its drainer until its lease lapses; this orders what is claimed next, it
 does not take a claim back.
 
@@ -315,8 +319,14 @@ does not take a claim back.
   throttle: they were never going to consume a send. Omitting `canSend` means
   unthrottled.
 - A claimed row becomes `held` with `drain_count` incremented and
-  `held_until = now + leaseSeconds`. Being handed out again is not itself an
-  error; only an unacked row left forever would be.
+  `held_until = now + hold`. The first hold is the caller's `leaseSeconds`, as
+  before. Each later offer doubles it (30 s, 60 s, 120 s with a 30 s lease), to at
+  most 5 minutes for a single email (no email id) and 15 minutes for a newsletter
+  (`holdSecondsAfter` in [`store.ts`](store.ts)). So after a drainer that refused
+  for a while starts taking mail again, a held row is offered again within at most
+  that cap. An ack is taken whenever it names the current claim, even after its
+  hold has lapsed and it was not yet re-offered. Being handed out again is not
+  itself an error; only an unacked row left forever would be.
 - A batch is stamped complete, with the caller's `now`, the moment its last
   recipient reaches a terminal state, and only once.
 
@@ -364,6 +374,69 @@ accepts on submission and delivers afterwards can still bounce.
   again.
 - **failed, temporary**: an event only. The row stays `sent`, because the
   receiving MTA may still deliver and a later final outcome must still land.
+  Each temporary report also counts toward the address's run of temporary
+  failures, below.
+
+## Temporary failures in a row
+
+The count is derived from the `events` table, with no counter column. For a
+temporary report, `recordOutcomes` inserts the event, then counts that address's
+temporary failures at that sending domain in a row:
+
+1. The run's start is the later of two times: the address's last `delivered`
+   event, and its removal time (`suppression_removals`, below). Both are read
+   from the store's own record of when each was recorded.
+2. The count is the number of distinct messages among the `failed` events with
+   severity `temporary` recorded strictly after that start. A message is its
+   queue row (`events.queue_id`, the report's `id`). An event written before
+   `queue_id` existed is keyed by its `emailId`. An event with neither has no
+   message identity and is not counted: an old sign-in report no longer counts,
+   and the old reports are not a message of their own. Five reports about one
+   sign-in message, recorded since the column, are one message.
+   Upgrade effect: an old newsletter report counts by its email id; a newsletter
+   counts twice only if its reports straddle the upgrade (some keyed by email id,
+   some by queue row).
+3. The query stops at the fifth distinct message (`LIMIT 5`), so it never reads
+   further than that.
+
+A permanent failure neither counts nor ends the run.
+
+**Order is recording time.** A report carries no time of its own: the event's
+`timestamp` is the store's `now` when it recorded the report (the drain route's
+clock). A late report is ordered as late. A failure recorded at exactly a
+delivery's or removal's time does not count.
+
+When the count reaches `REPEATED_TEMPORARY_FAILURE_LIMIT` (five, a named constant
+in `store.ts`), the store writes the same `bounces` suppression a permanent
+failure writes, in the same transaction. A suppression already there is left as it
+is. After the transaction commits, a log line `address_suppressed` is written with
+the reason `repeated_temporary_failures` and the domain, never the address.
+
+**Held addresses and Ghost.** The shim exposes no suppression read (only the
+DELETE route), so Ghost cannot see a held address as suppressed. What Ghost's
+events poll gets: each temporary report as a `failed` event with severity
+`temporary`, and for a permanent bounce a `failed` event with severity
+`permanent`. A send to a held address gets no event at all: `claimForDrain`
+resolves the row to `suppressed` and records nothing.
+
+**Removal.** `removeSuppression` deletes the suppression and, when a `bounces`
+suppression was actually deleted, writes the address's removal time into
+`suppression_removals` (one row per domain and address, `removed_at` in seconds,
+the events' clock; removing again moves it). Removing an address that was never
+suppressed writes no row. `removeSuppression` takes `now` (default
+`Date.now() / 1000`).
+
+**Erasure and sweep.** The store has no per-address erasure. The one sweep that
+removes event history, `pruneEvents`, also deletes every removal row older than
+its cutoff, in the same transaction. That is safe: a removal older than the cutoff
+means every event that could have been counted before it is already gone too.
+`removeTenant` and `purgeLease` do not touch `suppression_removals`.
+
+**Schema (migration `0006_suppression_removals`, not yet released).** It adds the
+table `suppression_removals`, the nullable column `events.queue_id`, and the index
+`idx_events_recipient_time` on `events (domain, recipient, timestamp)`. The index
+serves the two queries of the count. A database file written before it opens
+through the ordinary migration path: the ledger records 0 to 5, then 6 applies.
 
 A report is checked against the row exactly as an ack is: an unknown id, a stale
 generation, or a row not yet acked is `unknown`; a row already `delivered` or
@@ -399,8 +472,8 @@ mail provider's events retention, so nothing Ghost polls for changes is lost.
 
 Suppressions are not pruned, on purpose. A suppressed address that aged out
 would be mailed again and could damage sender reputation, which the estate
-cannot replace. Suppressions are instead removed when the tenant is offboarded
-or the member is erased, as the record of processing describes.
+cannot replace. No code in the shim removes suppressions when a tenant is offboarded
+or a member is erased; `removeTenant` leaves them in place.
 
 ## Database-specific code
 
@@ -446,3 +519,25 @@ would delete it; a purge by lease cannot. `storeLeasePurge.test.ts` holds that
 case, and goes red when the purge is keyed on the credential.
 
 A malformed lease id is a `TypeError` and removes nothing.
+
+## Keyed registration
+
+`registerTenantKeyed` backs `register --key-stdin`. Every slow hash runs before the
+write lock, as `registerTenant`'s scan does: the new key's hash, the repeat's one
+check, and each other row that is new or has changed since the last pass. Then one
+IMMEDIATE transaction reads the rows again and only compares what was found, by salt
+and hash. If a row changed meanwhile, or the new name was taken, the pass runs again and
+judges that row on its new content, at most a few times. Without `rotate`, a row that already holds the key,
+sender domain, sender local part and (when given) lease reports `unchanged`; any other
+existing row reports `different` and is not written. Sabotage coverage:
+test/unit/cliKeyStdin.test.ts and test/unit/storeKeyedLock.test.ts.
+
+## Writes wait for the lock
+
+`enqueueBatch`, `claimForDrain`, `ackDrain`, `recordOutcomes`, `purgeLease` and
+`cleanupCompletedBatches` read first and then write, so they are `IMMEDIATE`. A deferred
+transaction that has read can fail at once: if another connection commits while its read
+snapshot is open, the upgrade to a write returns SQLITE_BUSY without waiting, so the busy
+timeout does not apply. `IMMEDIATE` takes the lock before the read and waits up to the
+busy timeout. Sabotage coverage: test/unit/storeWriteWait.test.ts,
+for `enqueueBatch` and `claimForDrain`.

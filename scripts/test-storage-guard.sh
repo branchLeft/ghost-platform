@@ -12,6 +12,11 @@
 set -e
 
 IMAGE="${1:?usage: test-storage-guard.sh <image-tag>}"
+
+# Per-field refusals, no Docker: each required wrappedConfig field, one at a
+# time. Run first, so under set -e a failing field case fails this script.
+sh "$(dirname "$0")/test-storage-guard-fields.sh"
+
 COMMON_ENV="-e url=http://localhost:2368 -e database__client=sqlite3 -e database__connection__filename=/var/lib/ghost/content/data/ghost.db"
 FAILURES=0
 

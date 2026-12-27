@@ -112,9 +112,10 @@ async function waitForSessionReady(
       lastStatus = response.status;
       lastBody = body;
     } catch (err) {
-      // An attempt this client cut off says nothing about Ghost, so it never
-      // replaces an answer Ghost did give.
-      if (!controller.signal.aborted || lastStatus === 0) {
+      // An attempt this client cut off says nothing about Ghost, so it is
+      // recorded only when no earlier attempt was: it never replaces an
+      // answer Ghost gave or a connection failure already on record.
+      if (!controller.signal.aborted || lastBody === '(no answer)') {
         lastStatus = 0;
         lastBody = `(request failed: ${String(err)})`;
       }

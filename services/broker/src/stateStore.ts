@@ -120,12 +120,19 @@ function holdsUnconfirmedEvidence(evidence: unknown): boolean {
  * releases it. Every path that wipes a slot asks this first. See
  * stateStore.md#resetrefusal.
  */
-export function resetRefusal(state: SlotState, slot: SlotName): string | undefined {
+export function resetRefusal(
+  state: SlotState,
+  slot: SlotName,
+  freezeOwed: boolean
+): string | undefined {
   if (state.phase === 'detaching') {
     return `slot "${slot}" is detaching its held evidence -- refusing to reset it until the detach is confirmed`;
   }
   if (holdsUnconfirmedEvidence(state.evidence)) {
     return `slot "${slot}" holds frozen evidence not yet confirmed detached (phase "${state.phase}") -- refusing to reset it`;
+  }
+  if (freezeOwed) {
+    return `slot "${slot}" has a freeze owed that has not taken yet -- refusing to reset it until the freeze is confirmed detached`;
   }
   return undefined;
 }

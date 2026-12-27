@@ -36,6 +36,8 @@ export const READS: ReadonlySet<string> = new Set([
   'listSmtp',
   'getInviteText',
   'findUser',
+  'getLoginPolicy',
+  'getRestrictions',
 ]);
 
 const DRY = 'dry:';

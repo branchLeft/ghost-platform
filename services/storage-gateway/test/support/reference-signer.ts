@@ -48,7 +48,7 @@ export interface SignSpec {
   readonly query?: Readonly<Record<string, QueryValue>>;
   /** Headers set before signing, with lower-case names. */
   readonly headers: Readonly<Record<string, string>>;
-  readonly body?: string;
+  readonly body?: string | Buffer;
   /** Omit to let the signer compute the payload hash itself. */
   readonly payloadHash?: string;
 }
@@ -81,8 +81,10 @@ export function buildQuery(
   return parts.join('&');
 }
 
-export function sha256Hex(body: string): string {
-  return createHash('sha256').update(body, 'utf8').digest('hex');
+export function sha256Hex(body: string | Buffer): string {
+  return createHash('sha256')
+    .update(body, typeof body === 'string' ? 'utf8' : undefined)
+    .digest('hex');
 }
 
 export interface SignedRequest {

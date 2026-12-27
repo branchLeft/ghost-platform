@@ -15,6 +15,14 @@ export type LimitDecision =
 /** The gate an admitted request passes before it is forwarded. */
 export interface TenantLimits {
   check(request: { readonly keyId: string; readonly operation: AllowedOperation }): LimitDecision;
+  /**
+   * The write switches alone, asked again for a request that waited for a
+   * place. It spends no rate allowance: `check` has already spent it.
+   */
+  writesOpen(request: {
+    readonly keyId: string;
+    readonly operation: AllowedOperation;
+  }): LimitDecision;
 }
 
 /**
@@ -27,11 +35,15 @@ export function createTenantLimits(options: {
   readonly switches: WriteKillSwitches;
   readonly quotas?: QuotaMonitor;
 }): TenantLimits {
+  const writesOpen: TenantLimits['writesOpen'] = ({ keyId, operation }) =>
+    WRITE_OPERATIONS.has(operation) && options.switches.writesBlocked(keyId)
+      ? { ok: false, refusal: refusal('writes-disabled') }
+      : { ok: true };
   return {
+    writesOpen,
     check({ keyId, operation }) {
-      if (WRITE_OPERATIONS.has(operation) && options.switches.writesBlocked(keyId)) {
-        return { ok: false, refusal: refusal('writes-disabled') };
-      }
+      const open = writesOpen({ keyId, operation });
+      if (!open.ok) return open;
       const taken = options.rate.take(keyId);
       if (!taken.allowed) {
         return { ok: false, refusal: refusal('rate-limited'), retryAfterMs: taken.retryAfterMs };

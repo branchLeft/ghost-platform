@@ -3,10 +3,16 @@ import assert from 'node:assert/strict';
 import { EXIT, main } from './cli.mjs';
 import { fakeOps } from './fake-ops.mjs';
 
-const schema = { posts: { id: { nullable: false } } };
+// Every Ghost has these three tables; a schema without them is refused.
+const CORE = {
+  posts: { id: { nullable: false } },
+  users: { id: { nullable: false } },
+  settings: { id: { nullable: false } },
+};
+const schema = { ...CORE };
 const goodImages = { 'ghost:old': { schema }, 'ghost:new': { schema } };
 const withBatches = (provider) => ({
-  posts: schema.posts,
+  ...CORE,
   email_batches: { id: { nullable: false }, [provider]: { nullable: true } },
 });
 const renamedImages = {

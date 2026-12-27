@@ -228,6 +228,22 @@ describe('RegisterTenantEntryInputs: the owner and the file-based inputs', () =>
     });
   });
 
+  it('titles the site with the customer’s publication name and passes their tagline', async () => {
+    const row: RegisterEntry = {
+      ...HERALD,
+      publicationName: 'PLACEHOLDER Hérald',
+      tagline: 'PLACEHOLDER line',
+    };
+    const { inputs } = inputsFor(row);
+    await expect(inputs.owner(requestFor(row, 'create-owner-account'))).resolves.toEqual({
+      colour: 'a',
+      name: 'the-herald',
+      siteTitle: 'PLACEHOLDER Hérald',
+      tagline: 'PLACEHOLDER line',
+      siteUrl: 'https://the-herald.sites.publicpress.co.uk',
+    });
+  });
+
   it('refuses an owner for a row with no slug, by name', async () => {
     const { slug: _omit, ...noSlug } = HERALD;
     const { inputs } = inputsFor(noSlug as RegisterEntry);

@@ -106,6 +106,7 @@ const demoBlock = {
     theme__uploadLimits__totalUncompressedBytes: 67108864,
     privacy__useUpdateCheck: false,
     privacy__useGravatar: false,
+    sendWelcomeEmail: false,
     logging__transports: '["stdout"]',
     database__connection__password: { secret: 'GHOST_DB_PASSWORD' },
     storage__images__wrappedConfig__accessKeyId: { secret: 'GHOST_S3_ACCESS_KEY_ID' },
@@ -255,6 +256,8 @@ describe('stackFromRow', () => {
       expect(env[`${p}bucket`]).toBe('hel1-shard-01');
       expect(env[`${p}region`]).toBe('gateway-region');
       expect(env[`${p}tenantPrefix`]).toBe('demo-tenant');
+      // 128 MiB ceiling plus one byte: S3Storage splits at size >= threshold, so a body of exactly the ceiling is not split.
+      expect(env[`${p}multipartUploadThresholdBytes`]).toBe(134217729);
       expect(env[`${p}accessKeyId`]).toEqual({ secret: 'GHOST_STORAGE_GATEWAY_KEY_ID' });
       expect(env[`${p}secretAccessKey`]).toEqual({ secret: 'GHOST_STORAGE_GATEWAY_SECRET' });
     }

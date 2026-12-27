@@ -101,7 +101,7 @@ describe('deliveryClient outcomes (opt-in)', () => {
     const lanes = { tx: 'bounce-tx@tx.example', nl: 'bounce-nl@nl.example' };
 
     it('sends a bulk message from the newsletter path, outcomes off', async () => {
-      await client(undefined, lanes).deliver(BULK, 'tenant-a', { demo: false });
+      await client(undefined, lanes).deliver(BULK, 'tenant-a');
       const [received] = await sink.waitForCount(1);
       expect(received!.envelopeFrom).toBe(lanes.nl);
       expect(received!.dsnNotify).toBeUndefined();
@@ -109,25 +109,19 @@ describe('deliveryClient outcomes (opt-in)', () => {
     });
 
     it('sends a login message from the transactional path, outcomes off', async () => {
-      await client(undefined, lanes).deliver(MESSAGE, 'tenant-a', { demo: false });
+      await client(undefined, lanes).deliver(MESSAGE, 'tenant-a');
       const [received] = await sink.waitForCount(1);
       expect(received!.envelopeFrom).toBe(lanes.tx);
     });
 
-    it('sends a demo login message from the newsletter path', async () => {
-      await client(undefined, lanes).deliver(MESSAGE, 'tenant-a', { demo: true });
-      const [received] = await sink.waitForCount(1);
-      expect(received!.envelopeFrom).toBe(lanes.nl);
-    });
-
-    it('takes a login message with no context as not demo, and needs no spool named', async () => {
+    it('sends a login message from the transactional path, with no spool named', async () => {
       await client(undefined, lanes).deliver(MESSAGE);
       const [received] = await sink.waitForCount(1);
       expect(received!.envelopeFrom).toBe(lanes.tx);
     });
 
     it('keeps the correlation id and the DSN request when outcomes are on', async () => {
-      await client({}, lanes).deliver(BULK, 'tenant-a', { demo: false });
+      await client({}, lanes).deliver(BULK, 'tenant-a');
       const [received] = await sink.waitForCount(1);
       expect(received!.envelopeFrom).toBe(lanes.nl);
       expect(decodeOutcomeMessageId(received!.parsed.messageId ?? '')).toEqual({

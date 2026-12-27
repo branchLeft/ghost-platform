@@ -28,8 +28,11 @@ root of every other module the binary is built from are copied into
 ## Why the final image is Alpine
 
 The compose healthcheck pipes `wget` into `grep` under `sh`. The upstream image
-gets them from busybox, and so does this one. The version is whatever the pinned
-Alpine ships, and the scan names it.
+gets them from busybox, and so does this one. The final image takes its busybox
+and busybox-binsh from Alpine's package source at a version floor of 1.37.0-r35,
+because the pinned Alpine image ships an older one with published CVE fixes. Drop
+that `apk add` line from the Dockerfile once the pinned Alpine image ships r35 or
+newer.
 
 ## Raising a pin
 

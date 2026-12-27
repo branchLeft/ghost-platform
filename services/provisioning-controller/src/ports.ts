@@ -63,9 +63,13 @@ export interface RegisterEntry {
    * register holds none (a demo slot). Never derived from another field here.
    */
   readonly slug?: string;
+  // The customer's own words for their site: its title and tagline. Absent when the register
+  // holds none. Never logged, and never a plan input: a change must not alter a step's digest.
+  readonly publicationName?: string;
+  readonly tagline?: string;
   /** Empty for a private slot with no public name; the steps that need one are then not applicable. */
   readonly hostnames: readonly string[];
-  /** Whether the tenant sends mail. Absent means yes; `false` makes the mail DNS step not applicable. */
+  /** Whether the tenant sends mail. Absent means yes. The mail DNS step reads it (`mailDnsNotApplicable`). */
   readonly mail?: boolean;
   /**
    * Where media credentials come from. Absent or `gateway`: the storage gateway mints them.

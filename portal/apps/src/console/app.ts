@@ -6,7 +6,7 @@ import {
 } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
-import { renderErasureQueue } from '../shell/erasureHtml.js';
+import { renderErasureQueue, renderErasuresWaiting } from '../shell/erasureHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
 import { renderSupportQueue } from '../shell/supportAccessHtml.js';
@@ -16,6 +16,7 @@ import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createBillingScreen } from './billingScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
 import { createSettingsScreen } from './settingsScreen.js';
+import { createHoldsScreen } from './holdsScreen.js';
 import {
   approvalRecorder,
   createRequestsScreen,
@@ -26,6 +27,7 @@ import {
 } from './requestsScreen.js';
 import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
+import { createTrialsScreen } from './trialsScreen.js';
 
 /** The line under a list for approvals the API has and the database is holding back, by reason. */
 const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
@@ -98,6 +100,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     readinessOf: (tenantId: string, demoId: string) =>
       options.db.approvalReadinessOf(tenantId, estate, demoId),
     markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
+    recordReference: (tenantId: string, reference: string) =>
+      options.db.setBillingReference(tenantId, reference),
   };
   const requests = createRequestsScreen(
     options.provisioning,
@@ -106,7 +110,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
-    checks
+    checks,
+    (tenantIds) => options.db.namesOf(tenantIds)
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(
@@ -115,9 +120,29 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     async () => (await options.db.listHealth()).map((tenant) => tenant.tenantId),
     recorder
   );
+  const trials = createTrialsScreen(
+    options.ownerOrgId,
+    async () =>
+      (await options.db.runningDemos()).map((demo) => ({
+        demoId: demo.demoId,
+        state: demo.state,
+        hostname: demo.hostname,
+        leaseEndsAt: demo.leaseEndsAt,
+      })),
+    async () => {
+      // A trial is not stoppable when a move is approved for it or an upgrade hold is open on it.
+      const [moved, held] = await Promise.all([
+        options.db.movedDemoIds(),
+        options.db.heldDemoIds(),
+      ]);
+      return new Set([...moved, ...held]);
+    },
+    (demoId) => options.db.requestDemoStop(demoId)
+  );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
   const billing = createBillingScreen(options.db, options.ownerOrgId, options.onError);
   const settings = createSettingsScreen(options.db, options.ownerOrgId, options.onError);
+  const holds = createHoldsScreen(options.db);
   // An approval the API accepted but the database write lost is written again when the owner
   // opens either list (and on the timer in main.ts): see approvalReconcile.ts.
   const reconciler =
@@ -165,16 +190,20 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...requests.nav,
       ...tickets.nav,
       ...departures.nav,
+      ...trials.nav,
       ...documents.nav,
       ...billing.nav,
+      ...holds.nav,
       ...settings.nav,
     ],
     pages: {
       ...reconciling(requests.pages, [QUEUE_PATH]),
       ...tickets.pages,
       ...reconciling(departures.pages, [DEPARTURES_PATH]),
+      ...trials.pages,
       ...documents.pages,
       ...billing.pages,
+      ...holds.pages,
       ...settings.pages,
     },
     formLimits: documents.formLimits,
@@ -188,22 +217,24 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       : { clientLimit: { trustedProxies: options.trustedProxies } }),
     bind: async () => true,
     landing: async () => {
-      const [tenants, requests, waiting, erasures, enquiries] = await Promise.all([
+      const [tenants, requests, waiting, erasures, enquiries, owed] = await Promise.all([
         options.db.listHealth(),
         options.db.listSupportRequests(),
         options.db.waitingCount(),
         options.db.listErasureRequests(),
         options.db.countProfessionalEnquiries(),
+        options.db.erasuresWaiting(),
       ]);
       const rows = tenants
         .map((t) => `<li><code>${escapeHtml(t.tenantId)}</code>${renderHealth(t.health)}</li>`)
         .join('');
-      return `<h1>LANDING_PLACEHOLDER</h1><p>TENANTS_REGISTERED ${tenants.length}</p><p>DEMOS_WAITING ${waiting}</p><p>PROFESSIONAL_ENQUIRIES ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasureQueue(erasures)}`;
+      return `<h1>LANDING_PLACEHOLDER</h1><p>TENANTS_REGISTERED ${tenants.length}</p><p>DEMOS_WAITING ${waiting}</p><p>PROFESSIONAL_ENQUIRIES ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasuresWaiting(owed)}${renderErasureQueue(erasures)}`;
     },
     actions: {
       ...requests.actions,
       ...tickets.actions,
       ...departures.actions,
+      ...trials.actions,
       ...documents.actions,
       ...billing.actions,
       ...settings.actions,

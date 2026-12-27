@@ -23,6 +23,8 @@ const time = (value: Date): string =>
   `<time datetime="${value.toISOString()}">${value.toISOString()}</time>`;
 
 const REQUEST_PATH = '/erasure/request';
+/** The second page: the first press opens it and writes nothing. */
+export const CONFIRM_PATH = '/erasure/confirm';
 
 /** The words for a reason code; anything not recognised is not worded as a reason. */
 function reasonLabel(reason: string): string {
@@ -55,7 +57,8 @@ export function renderResidualWindow(
 /**
  * The tenant's erasure page. It is about the tenant's own whole site and says
  * so; a member's request goes to the tenant and is not made here. With no
- * request there is one button, which carries no field. With a request whose key
+ * request there is one button, which carries no field, records nothing and opens
+ * the confirmation (`renderErasureConfirm`). With a request whose key
  * has not been recorded as destroyed, the page says a request was made and that
  * nothing has been erased, and states no residual window. Only a request
  * recorded as having its key destroyed shows the residual window.
@@ -66,7 +69,7 @@ export function renderErasure(view: ErasureShown): string {
   if (view.state === 'none') {
     return (
       head +
-      `<form method="post" action="${REQUEST_PATH}"><button type="submit">ERASURE_REQUEST_BUTTON</button></form>`
+      `<form method="get" action="${CONFIRM_PATH}"><button type="submit">ERASURE_REQUEST_BUTTON</button></form>`
     );
   }
   if (view.state === 'requested') {
@@ -82,6 +85,35 @@ export function renderErasure(view: ErasureShown): string {
     '<p>ERASURE_STATUS_KEY_DESTROYED</p>' +
     renderResidualWindow(view)
   );
+}
+
+/**
+ * The second page, reached by the first press: it says what follows from the
+ * request, that the person will no longer be able to sign in among it, and
+ * carries the one button that records it. Reading it records nothing. With a
+ * request already made there is nothing to confirm, so it is the erasure page.
+ */
+export function renderErasureConfirm(view: ErasureShown): string {
+  if (view.state !== 'none') return renderErasure(view);
+  return (
+    '<h1>ERASURE_CONFIRM_HEADING</h1><p>ERASURE_SCOPE_WHOLE_SITE</p>' +
+    '<p>ERASURE_CONFIRM_NO_SIGN_IN_AFTERWARDS</p>' +
+    `<form method="post" action="${REQUEST_PATH}"><button type="submit">ERASURE_CONFIRM_BUTTON</button></form>` +
+    '<p><a href="/erasure">ERASURE_CONFIRM_BACK</a></p>'
+  );
+}
+
+/**
+ * How many people still wait for an erasure to be carried out, and since when.
+ * It counts what the owner console's list cannot show: a customer who was never
+ * approved, whose sign-up is gone while the rest is still owed.
+ */
+export function renderErasuresWaiting(waiting: {
+  readonly count: number;
+  readonly oldest: Date | null;
+}): string {
+  const since = waiting.oldest === null ? '' : `<p>ERASURES_OLDEST ${time(waiting.oldest)}</p>`;
+  return `<p>ERASURES_WAITING ${String(waiting.count)}</p>${since}`;
 }
 
 /**
