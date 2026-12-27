@@ -38,8 +38,9 @@ move for a person, since a restart does not start a failed unit; any other state
 until one hour after `mail-release-sent`, and after that stops the move, naming the last state. A
 pending step is not a stop: it alerts nothing, counts nothing and reopens nothing.
 
-Within one pass an executor retry never sends a second restack: after a lost or failed reply, the
-retry ends the pass pending, and the next pass sends the restack once more. A death between the host's
+Within one pass a second restack is never sent: a lost or failed reply counts as one stop and ends the
+pass, and the next pass sends the restack once more, so a host that keeps failing alerts a person at
+the third stop. A death between the host's
 acceptance and the `mail-release-sent` record does the same on the next pass. A host that refuses the
 restack, or says the unit is not running (`not restarted`), stops the move.
 
