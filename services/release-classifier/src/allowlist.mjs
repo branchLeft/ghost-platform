@@ -83,3 +83,11 @@ export const KNOWN_MODULES = Object.freeze({
   crypto: 'id generation; randomBytes is the only helper checked',
   '@tryghost/database-info': 'dialect check; isSQLite is the only helper checked',
 });
+
+// Modules whose named imports are judged where each name is called, not by the module.
+// A name is held if up reaches it and it has no verdict of its own in the classifier's
+// tables; a name used only in down, or never used, is not held. Whole-module imports are
+// refused.
+export const CALL_SITE_MODULES = Object.freeze({
+  '../../../schema/commands': 'Ghost schema commands; each named import is judged by its calls',
+});

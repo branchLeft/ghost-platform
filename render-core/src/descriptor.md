@@ -63,3 +63,27 @@ of its own and no Hetzner key: `render()` names
 `GHOST_STORAGE_GATEWAY_KEY_ID` and `GHOST_STORAGE_GATEWAY_SECRET` in the
 secrets template instead of the two `GHOST_S3_*` keys. See
 media.md#the-tenant-folder and media.md#the-two-object-storage-kinds.
+
+## Site title
+
+`siteTitle` is the title a trial site opens with: the publication name the
+visitor typed on the trial form, copied exactly as typed. It is optional, and
+only a demo may carry it. A `kind: "tenant"` descriptor, and so a tenant stack
+descriptor, is refused with it. Absent means no title is set here, and every
+descriptor written before the field existed is still accepted unchanged.
+
+It is prospect data, held beside `ownerEmail` on the demo side and never
+committed by a tenant repository. The value is checked by `validateSiteTitle()`
+in `./brand.ts`: one non-empty line, with no control character and no line
+separator, no white space at either end (refused, never trimmed away), and at
+most `SITE_TITLE_MAX` characters counted by code point. That limit is the trial
+form's own `NAME_MAX` in `portal/data/src/demoRequest.ts`, which it counts the
+same way. A refusal names the field and the rule and never repeats the value.
+
+`render()` reads nothing from it: no environment variable, no compose line and
+no Caddy line. Its only effect is on the descriptor hash the broker computes,
+which covers every field present, so a descriptor without `siteTitle` hashes
+exactly as it did before.
+
+Schema version: no bump. The field is additive and optional, as `analytics`
+and `activitypub` were: `CURRENT_SCHEMA_VERSION` stays at 1.

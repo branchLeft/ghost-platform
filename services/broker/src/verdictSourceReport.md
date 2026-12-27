@@ -20,11 +20,17 @@ treats as real (`adapters/scanning-storage/src/verdict-source.md`). A slot that
 was never rendered, a file that cannot be read, a missing key, the in-process
 fake, any other value and an empty file are all `false`.
 
-Today render-core renders no `verdictSource` for a demo, on purpose
-(`render-core/src/environment.md#verdict-source`), so every slot reads
-`false` and the demo keeps refusing uploads until the production render lands.
+An unclaimed slot has no `compose.yml`. For it the answer is what a claim on
+that slot would render (`ClaimProbe`, the same builder and renderer
+`/reconcile` uses), read with the same reader. A probe that throws, renders
+no compose file or names anything else is `false`. The demo descriptor names
+no verdict source yet (`render-core/src/environment.md#verdict-source`), so
+every slot reads `false` until the broker names it.
 
 ## Sabotage
+
+The probe tests in `verdictSourceReport.test.ts` go red without the probe
+argument: an unclaimed slot then reads `false` where the probe names production.
 
 `test/unit/verdictSourceReport.test.ts` and `test/unit/app.test.ts` go red when
 `handleStatus` drops the field or the reader always answers `true`.

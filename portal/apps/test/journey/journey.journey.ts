@@ -23,6 +23,7 @@ import {
 import { targetFromEnv } from './target.js';
 import { StepFailure, walk, type JourneyContext, type JourneyStep } from './walk.js';
 import words from '../fixtures/approvedFormWords.json' with { type: 'json' };
+import pageWords from '../fixtures/approvedPageWords.json' with { type: 'json' };
 
 // The portal's journey in a real browser: the tenant portal and the owner
 // console as their own processes (from `dist/`, or from the image named by
@@ -171,7 +172,7 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     expect(step.stepId).toBe('ask-for-essentials');
     expect(step.problems).toEqual(['missing THIRD_PARTY_OFF_ONBOARDING_LINE']);
     const text = await context.pages.tenant.locator('body').innerText();
-    expect(text).toContain('REQUEST_ESSENTIALS');
+    expect(text).toContain('Keep my site');
     expect(text).not.toContain('THIRD_PARTY_OFF');
     expect(rigOf().logs()).toContain('portal.copy_withheld');
   });
@@ -300,12 +301,12 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
   it('fails a step whose screen shows text it must not', async () => {
     const context = await journeyContext();
     const sabotaged: JourneyStep[] = JOURNEY.map((step) =>
-      step.id === 'tenant-home' ? { ...step, forbid: ['LANDING_PLACEHOLDER'] } : step
+      step.id === 'tenant-home' ? { ...step, forbid: ['Home.'] } : step
     );
     const failure = await walk(sabotaged, context, `${OUT}/control-forbidden-text`).catch(
       (e: unknown) => e
     );
-    expect((failure as StepFailure).problems).toEqual(['shows LANDING_PLACEHOLDER']);
+    expect((failure as StepFailure).problems).toEqual(['shows Home.']);
   });
 });
 
@@ -337,7 +338,7 @@ describe('the front door in a browser', () => {
       ).catch((e: unknown) => e);
       expect(failure).toBeInstanceOf(StepFailure);
       expect((failure as StepFailure).stepId).toBe('frontdoor-provision-refused');
-      expect((failure as StepFailure).problems).toContain('missing SIGN_IN_REQUIRED_HEADING');
+      expect((failure as StepFailure).problems).toContain(`missing ${pageWords['login-first.1']}`);
     }
   );
 

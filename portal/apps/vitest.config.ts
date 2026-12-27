@@ -24,6 +24,7 @@ export default defineConfig({
         'src/frontdoor/main.ts',
         'src/register/registerMain.ts',
         'src/lifecycle/main.ts',
+        'src/lifecycle/stopMain.ts',
       ],
       thresholds: { lines: 90, statements: 90, functions: 90, branches: 90 },
     },

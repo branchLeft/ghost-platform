@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { FieldValidationError, type Slug } from '../src/brand.js';
 import type { MediaSpec, TenantDescriptor } from '../src/descriptor.js';
 import type { tenantEnvironment as TenantEnvironmentFn } from '../src/environment.js';
-import { tenantEnvironment } from '../src/environment.js';
+import { GATEWAY_CA_PATH, tenantEnvironment } from '../src/environment.js';
 import type { validateMediaFolder as ValidateMediaFolderFn } from '../src/media.js';
 import { MEDIA_BUCKET_PREFIX, validateMediaFolder } from '../src/media.js';
 import { secretsEnvPath } from '../src/naming.js';
@@ -91,6 +91,10 @@ describe('gateway media — what Ghost is given', () => {
       const prefix = String(env[`storage__${feature}__wrappedConfig__tenantPrefix`]);
       expect(prefix.toLowerCase()).not.toContain('gw-co');
     }
+  });
+
+  it('Ghost trusts the storage gateway authority from its mounted file', () => {
+    expect(env.NODE_EXTRA_CA_CERTS).toBe(GATEWAY_CA_PATH);
   });
 
   it('cdnUrl names neither the shard, nor the gateway, nor a per-tenant bucket', () => {

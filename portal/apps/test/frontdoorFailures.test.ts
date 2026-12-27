@@ -2,6 +2,7 @@ import { createServer, request as httpRequest, type IncomingHttpHeaders } from '
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createFrontDoor, type FrontDoorOptions } from '../src/frontdoor/app.js';
+import { refusalPage } from '../src/frontdoor/refusalPage.js';
 
 const SIGNED_IN = { subject: 'subject-prospect', address: 'prospect@example.test' };
 /** A marker only, standing for whatever a failure's message might carry. */
@@ -48,6 +49,7 @@ async function start(overrides: {
   const record = (line: string): void => void lines.push(line);
   handler = createFrontDoor({
     publicOrigin: origin,
+    allowPlaceholderCopy: true,
     session: overrides.session ?? (() => Promise.resolve(SIGNED_IN)),
     demo: {
       submit: () => Promise.resolve({ demoId: 'demo-id' }),
@@ -59,6 +61,7 @@ async function start(overrides: {
     acceptsAccount: () => true,
     choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+    limits: { account: () => 'skip', signup: () => ({ giveBack: () => undefined }) },
     ...(overrides.onError === null ? {} : { onError: overrides.onError ?? record }),
   });
   return {
@@ -89,11 +92,11 @@ async function start(overrides: {
 }
 
 describe('a sign-up whose write fails for a reason that is not the fault of the visitor', () => {
-  it('answers 500 with a fixed word, and logs the step and the error name alone', async () => {
+  it('answers 500 with its fixed page, and logs the step and the error name alone', async () => {
     const rig = await start({ signUp: () => Promise.reject(new StorageDown()) });
     const reply = await rig.signup();
     expect(reply.status).toBe(500);
-    expect(reply.body).toBe('FAILED');
+    expect(reply.body).toBe(refusalPage('FAILED'));
     expect(rig.lines).toEqual(['frontdoor.route StorageDown']);
     expect(rig.lines.join('\n')).not.toContain(DETAIL);
   });
@@ -122,12 +125,12 @@ describe('a sign-up whose write fails for a reason that is not the fault of the 
       },
     });
     const first = await throwing.signup();
-    expect([first.status, first.body]).toEqual([500, 'FAILED']);
+    expect([first.status, first.body]).toEqual([500, refusalPage('FAILED')]);
     await close?.();
 
     const silent = await start({ signUp: () => Promise.reject(new StorageDown()), onError: null });
     const second = await silent.signup();
-    expect([second.status, second.body]).toEqual([500, 'FAILED']);
+    expect([second.status, second.body]).toEqual([500, refusalPage('FAILED')]);
   });
 });
 
@@ -142,7 +145,7 @@ describe('a session that cannot be read', () => {
       },
     });
     const reply = await rig.signup();
-    expect([reply.status, reply.body]).toEqual([503, 'UNAVAILABLE']);
+    expect([reply.status, reply.body]).toEqual([503, refusalPage('UNAVAILABLE')]);
     expect(rig.lines).toEqual(['frontdoor.session StorageDown']);
     expect(writes).toBe(0);
   });

@@ -17,7 +17,7 @@ per-colour health check (`X-Colour-Upstream`, answered by the slot's health
 router) are the same ones `render_demo_edge.py` already pins.
 
 ```text
-render_demo_site.py --base BASE --site 0=EDGE0.json --site 1=EDGE1.json \
+render_demo_site.py --base BASE --site 0=EDGE0.json --site 1=EDGE1.json --trial-form URL \
     --dns-directive 'dns PROVIDER {file./ABSOLUTE/PATH/TO/TOKEN}' [--out FILE] [--gate-env-out FILE]
 ```
 
@@ -49,7 +49,7 @@ have to reach the edge's config. `--front-door` renders one static site for the
 whole demo from a slot list and a policy, and nothing else:
 
 ```text
-render_demo_site.py --front-door --base BASE --slots 0,3 --policy EDGE_JSON \
+render_demo_site.py --front-door --base BASE --slots 0,3 --policy EDGE_JSON --trial-form URL \
     (--dns-directive 'dns PROVIDER {file./ABSOLUTE/PATH}' | --tls 'tls internal') [--out FILE]
 ```
 

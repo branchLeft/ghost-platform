@@ -82,6 +82,16 @@ export function imageSequenceBytes(majorBrand = 'avis') {
   return Buffer.concat([fileTypeBox(majorBrand, ['msf1']), movieBox('pict'), MEDIA_DATA]);
 }
 
+// An ISO file with exactly these brands. `track` adds a movie box holding one
+// track of that kind; without it the file is a still picture's shape.
+export function isoFileBytes({ first, compatible = [], track = null }) {
+  return Buffer.concat([
+    fileTypeBox(first, compatible),
+    track === null ? box('meta', Buffer.alloc(4)) : movieBox(track),
+    MEDIA_DATA,
+  ]);
+}
+
 // A video that claims an image brand.
 export function videoWithImageBrandBytes(majorBrand = 'avif') {
   return mp4Bytes(majorBrand);

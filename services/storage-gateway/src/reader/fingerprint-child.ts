@@ -51,7 +51,7 @@ export type ChildFailure =
 
 interface PdqModule {
   pdqHashOfImage(buffer: Buffer): Promise<{
-    hash: string | null;
+    hashes: string[];
     quality: number | null;
     reason: string | null;
   }>;
@@ -122,10 +122,12 @@ async function fingerprintPicture(
             .catch(() => undefined);
     if (frame === undefined) return { ok: false, reason: 'frame-unreadable' };
     const result = await pdq.pdqHashOfImage(frame);
-    if (result.hash === null || result.quality === null) {
+    // A picture with real transparency has a hash of its white and of its black
+    // drawing as well as of its stored pixels; each one is asked about.
+    if (result.hashes.length === 0 || result.quality === null) {
       return { ok: false, reason: 'frame-unreadable' };
     }
-    prints.push({ hash: result.hash, quality: result.quality });
+    for (const hash of result.hashes) prints.push({ hash, quality: result.quality });
   }
   return { ok: true, prints: prints.map((p) => ({ hash: p.hash, quality: p.quality })) };
 }

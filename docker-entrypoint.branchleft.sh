@@ -244,6 +244,14 @@ refresh_bundled_themes() {
     return 0
 }
 
+# A site whose mail is held also publishes nothing on a timer, so a newsletter that falls
+# due waits for the restart that switches mail on. See
+# docker-entrypoint.branchleft.md#held-mail-holds-the-scheduler.
+if [ "${mail__transport:-}" = "stub" ]; then
+    export adapters__scheduling__active=SchedulingDisabled
+    echo "mail is held (mail__transport=stub): sign-in and staff email is discarded, and no scheduled post is published" >&2
+fi
+
 case "$*" in
     "node current/index.js"|"node "*"current/index.js"*)
         check_storage_feature images

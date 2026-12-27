@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  SLOT_COUNT,
+  ADMITTED_DEMOS,
   TEST_ADDRESS_FREE_SLOTS,
   type Admission,
   type DemoState,
@@ -104,14 +104,14 @@ describe('isReservedTestAddress', () => {
 
 describe('admission of a reserved test address', () => {
   it('is given a slot when at least two slots are free and nobody waits', async () => {
-    await hold(SLOT_COUNT - TEST_ADDRESS_FREE_SLOTS);
+    await hold(ADMITTED_DEMOS - TEST_ADDRESS_FREE_SLOTS);
     const { admission } = await arrive(testAddress());
     expect(admission.state).toBe('CLAIMED');
     expect(admission.queuePosition).toBeNull();
   });
 
   it('is held back with one slot free: still VERIFIED, not queued, and the next prospect gets the last slot', async () => {
-    await hold(SLOT_COUNT - 1);
+    await hold(ADMITTED_DEMOS - 1);
     const test = await arrive(testAddress());
     expect(test.admission.state).toBe('HELD_BACK');
     expect(test.admission.queuePosition).toBeNull();
@@ -122,7 +122,7 @@ describe('admission of a reserved test address', () => {
   });
 
   it('is held back with every slot held, and is never put on the waiting list', async () => {
-    await hold(SLOT_COUNT);
+    await hold(ADMITTED_DEMOS);
     const test = await arrive(testAddress());
     expect(test.admission.state).toBe('HELD_BACK');
     expect((await provisioner.currentState(test.demoId))?.toState).toBe('VERIFIED');
@@ -132,7 +132,7 @@ describe('admission of a reserved test address', () => {
   });
 
   it('is held back, not queued, while a prospect waits, even with two or more slots free', async () => {
-    const held = await hold(SLOT_COUNT);
+    const held = await hold(ADMITTED_DEMOS);
     const waiting = await arrive(prospectAddress());
     expect(waiting.admission.state).toBe('WAITING');
     for (const demoId of held.slice(0, 3)) await moveOn(demoId, ['KILLED']);
@@ -141,7 +141,7 @@ describe('admission of a reserved test address', () => {
   });
 
   it('is decided again on a later pass: the held-back demo is admitted once two slots are free', async () => {
-    const held = await hold(SLOT_COUNT - 1);
+    const held = await hold(ADMITTED_DEMOS - 1);
     const test = await arrive(testAddress());
     expect(test.admission.state).toBe('HELD_BACK');
     await moveOn(held[0]!, ['KILLED']);
@@ -150,7 +150,7 @@ describe('admission of a reserved test address', () => {
   });
 
   it('control: a prospect address takes the last free slot exactly as before', async () => {
-    await hold(SLOT_COUNT - 1);
+    await hold(ADMITTED_DEMOS - 1);
     const { admission } = await arrive(prospectAddress());
     expect(admission.state).toBe('CLAIMED');
   });

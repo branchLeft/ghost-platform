@@ -170,6 +170,7 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     ("portal/apps/src/tenant/promotionPages.ts", True, "tenant page: promotion copy"),
     ("portal/apps/src/tenant/supportPages.ts", True, "tenant page: support copy"),
     ("portal/apps/src/tenant/thirdPartyOff.ts", True, "tenant page: third-party-off copy"),
+    ("portal/apps/src/tenant/trialGuide.ts", True, "tenant page: trial guide copy"),
     ("services/demo-gate/src/page.ts", True, "visitor page: passphrase and arrival copy"),
     ("portal/apps/src/frontdoor/app.ts", False, "front door HTTP surface: no copy"),
     ("services/demo-gate/src/app.ts", False, "demo gate HTTP surface: no copy"),

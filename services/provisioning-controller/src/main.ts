@@ -52,6 +52,7 @@ import type { PromotionConfig } from './promotionConfig.js';
 import { PromotionStoreError } from './promotionStores.js';
 import { BrokerAddressError } from './brokerDrainClient.js';
 import type { RolloutConfig } from './rolloutConfig.js';
+import { writeRolloutPassMetrics } from './rolloutMetric.js';
 import {
   loadTrustedKeys,
   releaseRecordStartupProblems,
@@ -76,7 +77,7 @@ import {
   stateLine,
   type ListableRegister,
 } from './rolloutWiring.js';
-import type { RolloutPorts, RolloutSettings } from './siteRollout.js';
+import type { RolloutPorts, RolloutResult, RolloutSettings } from './siteRollout.js';
 
 /** What the caller sees: 0 the run is complete, 1 it stopped, 2 the approval refused it, 3 bad input, 4 anything else. */
 export const EXIT = { complete: 0, stopped: 1, refused: 2, usage: 3, failed: 4 } as const;
@@ -111,6 +112,8 @@ interface RolloutRun {
   readonly sites: readonly RolloutSite[];
   readonly settings: RolloutSettings;
   readonly ports: RolloutPorts;
+  /** Writes the pass's textfile, when the configuration names one. */
+  readonly writeMetrics?: (result: RolloutResult, nowSeconds: number) => void;
 }
 
 /**
@@ -134,9 +137,14 @@ async function rolloutRunFor(
   // A key file that cannot be read stops the rollout's pass with a reason; the controller goes on.
   const trustedKeys = await loadTrustedKeys(releaseRecord.trustedKeysFile).catch(() => undefined);
   const newest = newestReleaseFrom(proofs, trustedKeys ?? [], now);
+  const metricsFile = rollout.metricsFile;
   return {
     sites,
     settings: rolloutSettings(),
+    ...(metricsFile !== undefined && {
+      writeMetrics: (result, nowSeconds) =>
+        writeRolloutPassMetrics(metricsFile, result, nowSeconds),
+    }),
     ports: {
       host: sshRolloutHost(
         new SshEntryTransport(ssh, env),
@@ -155,6 +163,15 @@ async function rolloutRunFor(
         (await releaseRecordStartupProblems(releaseRecord.trustedKeysFile))[0],
     },
   };
+}
+
+/**
+ * The textfile a pass stopped for its settings leaves, so the stop alert can fire: the stop word,
+ * written where the rollout's pass would have written it. Nothing is written without a metrics file.
+ */
+function writeSettingsStopMetrics(rollout: RolloutConfig | undefined, nowMs: number): void {
+  if (rollout?.metricsFile === undefined) return;
+  writeRolloutPassMetrics(rollout.metricsFile, STOPPED_SETTINGS, nowMs / 1000);
 }
 
 const systemClock: Clock = {
@@ -355,12 +372,14 @@ async function rolloutOnly(configPath: string, io: CliIo): Promise<number> {
       run = await rolloutRunFor(config, config.rollout, listable, state, childEnvironment(io.env));
     } catch {
       io.stderr(stateLine(STOPPED_SETTINGS));
+      writeSettingsStopMetrics(config.rollout, Date.now());
       return EXIT.complete;
     }
     await runRolloutOnly(
       { now: Date.now(), sites: run.sites, settings: run.settings },
       run.ports,
-      io.stderr
+      io.stderr,
+      run.writeMetrics
     );
     return EXIT.complete;
   } catch (e) {
@@ -428,7 +447,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   let options: RunOptions;
   let database: OpenedPool | undefined;
   let rollout: RolloutRun | undefined;
-  let rolloutSettingsProblem = false;
+  // The rollout's configuration, kept when its settings cannot be used, so the stop still reaches the metrics file.
+  let rolloutSettingsProblem: RolloutConfig | undefined;
   try {
     const config = parseRunConfig(await readTrustedJson(configPath));
     // The files unless the configuration switched to the database, so nothing changes until it is.
@@ -468,7 +488,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         );
       } catch {
         // The rollout's own settings are unusable: its pass stops with a reason; the controller goes on.
-        rolloutSettingsProblem = true;
+        rolloutSettingsProblem = config.rollout;
       }
     }
     // The promotion is off unless the configuration says so, and then nothing of it is built.
@@ -522,10 +542,12 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       await runLoggedRolloutPass(
         { now: Date.now(), sites: rollout.sites, settings: rollout.settings },
         rollout.ports,
-        io.stderr
+        io.stderr,
+        rollout.writeMetrics
       );
-    } else if (rolloutSettingsProblem && result.status === 'complete') {
+    } else if (rolloutSettingsProblem !== undefined && result.status === 'complete') {
       io.stderr(stateLine(STOPPED_SETTINGS));
+      writeSettingsStopMetrics(rolloutSettingsProblem, Date.now());
     }
     return result.status === 'complete' ? EXIT.complete : EXIT.stopped;
   } catch (e) {

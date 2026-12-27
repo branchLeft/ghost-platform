@@ -104,6 +104,13 @@ data, not a hit, except as the argument of `require`.
    template (escapes are decoded first), `truncate`, `delete`, and `del` other than
    a `.del()` with no argument. Also `noop-rollback`: a `down()` that does nothing, or
    only logs, in a file that also calls something destructive-looking.
+   **Undo step**: a removal is not read only when it sits in a positively identified undo:
+   the `down` argument after an `up` argument of the builder call, a `down` property of the
+   exported object, or `exports.down =` with a plain function or name. A top-level
+   non-exported function is skipped only when the undo names it and no other code does.
+   If `down` is spelled anywhere else (`this.down()`, `exports.up = exports.down`, a
+   chained assignment, an exported `down`), nothing is skipped. The grammar and
+   `noop-rollback` are unchanged.
 4. **Contracting** (routed by `CONTRACTING_ROUTE`, pinned to the refused route `consent`). Lossy:
    `dropColumn`, `dropColumns`, `createDropColumnMigration`, `.del()` with no argument,
    and permission removal (`removePermission`, `removePermissionFromRole`,

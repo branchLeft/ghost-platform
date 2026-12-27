@@ -298,3 +298,45 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     trialPageUrl: arrival.trialPageUrl,
   };
 }
+
+/** The settings the stop pass reads: the database login, the broker and its signing key. Nothing else. */
+export interface StopConfig {
+  /** The provisioner login's connection URL, read from its file. A secret: never log it. */
+  readonly databaseUrl: string;
+  readonly brokerUrl: string;
+  /** Path of the 32 raw bytes of the broker signing key. The caller reads it. */
+  readonly brokerKeyFile: string;
+}
+
+/**
+ * The stop pass's settings from its environment, with the same names, validation
+ * and error as `loadLifecycleConfig`. It asks for no mail, owner or estate setting,
+ * so a stop is never held up by a mail credential it does not send with.
+ *
+ * @throws LifecycleConfigError
+ */
+export function loadStopConfig(env: Env, read: FileReader = readText): StopConfig {
+  const names = LIFECYCLE_VARIABLES;
+  const bad: string[] = [];
+  const need = <T>(value: T | undefined, name: string): T | undefined => {
+    if (value === undefined) bad.push(name);
+    return value;
+  };
+
+  const databaseUrl = need(
+    databaseUrlOf(readOnce(read, pathOf(env[names.databaseUrlFile]))),
+    names.databaseUrlFile
+  );
+  const brokerUrl = need(brokerUrlOf(env[names.brokerUrl]), names.brokerUrl);
+  const brokerKeyFile = need(pathOf(env[names.brokerKeyFile]), names.brokerKeyFile);
+
+  if (
+    bad.length > 0 ||
+    databaseUrl === undefined ||
+    brokerUrl === undefined ||
+    brokerKeyFile === undefined
+  ) {
+    throw new LifecycleConfigError([...new Set(bad)]);
+  }
+  return { databaseUrl, brokerUrl, brokerKeyFile };
+}

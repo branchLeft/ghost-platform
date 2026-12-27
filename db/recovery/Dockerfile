@@ -31,9 +31,11 @@
 # age is built from pinned source, not taken from Debian: Debian's age was
 # built with a Go toolchain that carries stdlib findings with fixed versions.
 # The upstream release binary embeds go1.27.0, which is below those fixes, so
-# it is built here with the Go 1.27.3 builder, pinned by digest, from the
+# it is built here with the Go 1.27.5 builder, pinned by digest, from the
 # v1.3.2 tag commit. x/crypto is bumped to the fixed v0.56.0 for the build.
-FROM golang:1.27.3-trixie@sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80 AS age-build
+# Go 1.27.5 is the release that clears the stdlib findings GO-2026-7037,
+# GO-2026-7038, GO-2026-7051 and GO-2026-7052 that the 1.27.3 builder carried.
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS age-build
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64
 RUN git clone --depth 1 --branch v1.3.2 https://github.com/FiloSottile/age.git /src/age \
     && test "$(git -C /src/age rev-parse HEAD)" = "b74dce4cdbe35b5e5f66c06d9612b72f89028758"
@@ -49,7 +51,8 @@ FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f0
 # https via the standard library) -- nothing here is part of the toolchain
 # the image exists to carry. zlib1g is pinned to the fixed version the base
 # digest's zlib finding needs, and libc6 and libc-bin to the glibc release
-# that clears the glibc findings which have a fix.
+# that clears the glibc findings which have a fix. passwd and login.defs are
+# pinned to the trixie-security release that clears CVE-2026-150246.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     gnupg \
@@ -57,6 +60,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
     libc6=2.41-12+deb13u6 \
     libc-bin=2.41-12+deb13u6 \
+    passwd=1:4.17.5-0+deb13u1 \
+    login.defs=1:4.17.5-0+deb13u1 \
     && rm -rf /var/lib/apt/lists/*
 
 # The exact script db1 itself runs (db/RUNBOOK-db.md §1) to converge onto

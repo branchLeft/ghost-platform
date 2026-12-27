@@ -31,16 +31,29 @@ Professional (`tier-policy.md` and the README say what follows).
 ## Rulings in the code
 
 - **Images that share the ISO container are images.** AVIF and HEIC use
-  `ftyp` with image brands (`avif`, `heic`, `mif1`, `msf1` and the rest of
-  the list in the source). A file with an image brand is video or audio when
+  `ftyp` with picture brands (`PICTURE_BRANDS` in the source). One brand is
+  enough, first or compatible: a reader that knows any of a file's brands may
+  show it. A file with a picture brand is video or audio when
   any of its `moov` boxes holds a track whose handler is video or sound. The
   format allows one `moov`, but a reader may use a later one, so every `moov`
   is checked, not only the first. A still image has no `moov`, and an
   animated image sequence has picture tracks, so both stay images; an MP4 that
   merely claims an image brand is caught.
-  A file whose top-level boxes cannot all be read to the end is refused as
+  A file whose boxes after the first cannot all be read to the end counts as
   video, because a box it could not read may hold the movie. Any other brand,
   including an unknown one, is video or audio.
+- **A picture brand is never stored unchecked.** `namesPictureBrand(bytes)`
+  answers whether an `ftyp` box names one. A file that names one and is also
+  video or audio here is refused on every tier, Professional included, and
+  counted as `cannot-judge`: a reader may show its picture, and the check
+  cannot judge it whole. Ordinary MP4, MOV, M4A and 3GP recordings name none.
+  An `ftyp` box over 4096 bytes is not read through and counts as naming one.
+- **Where the brands come from.** Read on 23 December 2026 from the brand
+  register (`mp4ra.org/registered-types/brands`): every brand it files under
+  HEIF, MIAF or AVIF, and those other codecs and profiles register for
+  pictures in HEIF files. `mif3` is from the HEIF authors' technical page
+  (`nokiatech.github.io/heif/technical.html`), not yet in the register. When
+  the register gains a picture brand, add it to the list and to the test.
 - **ID3v2 tags are skipped.** The declared size is read, a footer flag adds
   ten bytes, and up to eight tags are skipped, all bounds-checked. A tag
   that declares more than the file holds leaves nothing after it to match.

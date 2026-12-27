@@ -1,10 +1,10 @@
 {
   "$comment": "Pins for the six CDN script bundles plus one CDN stylesheet that the Ghost image built by the root Dockerfile loads by default (the widget config keys in that Ghost release's shared/config/defaults.json). Each row overrides one Ghost config key via its env-var form (nconf, separator \"__\") so the byte served is exactly the one pinned here, not whatever jsdelivr currently resolves the floating range to. Re-generate with widgets/scripts/fetch-pins.mjs; verify with widgets/scripts/verify-pins.mjs, which also fails when ghostVersion or sourceGhostImage stop matching the Dockerfile.",
-  "ghostVersion": "6.85.0",
-  "sourceGhostImage": "ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb",
-  "sourceDefaultsJson": "TryGhost/Ghost @ v6.85.0, ghost/core/shared/config/defaults.json",
+  "ghostVersion": "6.85.1",
+  "sourceGhostImage": "ghost:6.85.1-alpine@sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8",
+  "sourceDefaultsJson": "TryGhost/Ghost @ v6.85.1, ghost/core/shared/config/defaults.json",
   "servedFrom": "widgets/origin (Caddy file_server on /bl-assets/, reverse-proxying everything else to the Ghost container) -- see widgets/README.md",
-  "pinnedAt": "2026-12-23",
+  "pinnedAt": "2026-12-25",
   "bundles": [
     {
       "configKey": "portal",
@@ -15,9 +15,9 @@
       "mime": "application/javascript",
       "sourceUrl": "https://cdn.jsdelivr.net/ghost/portal@~2.72/umd/portal.min.js",
       "resolvedFrom": "portal@~2.72",
-      "resolvedVersion": "2.72.68",
-      "sha384": "sha384-hMeWXkKNJV5s1JH1T5jUylZmzpdFSQWQSCUCqsNusklkv9htC//8PGmZPkyQh+r+",
-      "bytes": 2646759
+      "resolvedVersion": "2.72.69",
+      "sha384": "sha384-EFdn1PA9cGhC1wRgy907lbwM0qPbtArXnyMzX3XWGBtzO2Zpjhak+nOwaYLNBn3v",
+      "bytes": 2648622
     },
     {
       "configKey": "sodoSearch",

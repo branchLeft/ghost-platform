@@ -1,5 +1,6 @@
 import { OTHER, type CuratedChoice } from 'ghost-platform-portal-data/prospect';
 import { escapeHtml } from '../shell/html.js';
+import { DEMO_LOGO_COPY } from './demoLogoCopy.js';
 
 /**
  * The demo request form at the front door: structure, parsing and the
@@ -285,10 +286,10 @@ export function parseDemoRequestForm(
 }
 
 /** Beside the label of an answer the form cannot go on without. The input's `required` says it to a screen reader. */
-const STAR = ' <span class="required" aria-hidden="true">*</span>';
+export const STAR = ' <span class="required" aria-hidden="true">*</span>';
 const star = (name: CarriedField) => (REQUIRED.includes(name) ? STAR : '');
 const required = (name: CarriedField) => (REQUIRED.includes(name) ? ' required' : '');
-const LEGEND = '<p><span class="required">*</span> Needs an answer</p>';
+export const LEGEND = '<p><span class="required">*</span> Needs an answer</p>';
 
 const LABELS: Readonly<Record<CarriedField, string>> = {
   publicationName: "Your publication's name",
@@ -329,7 +330,7 @@ function refusalOf(name: CarriedField, value = ''): string {
     case 'accentColour':
       return 'Write the colour as # and six letters or numbers, like #3255a4.';
     case 'logo':
-      return 'LOGO_REFUSED';
+      return DEMO_LOGO_COPY.logoRefused;
   }
 }
 
@@ -413,7 +414,7 @@ function summary(text: DemoRequestText, choices: DemoRequestChoices): string {
     newToGhost: YES_OR_NO,
     theme: choices.themes,
     font: choices.fonts,
-    logo: [{ slug: text.logo ?? '', label: 'LOGO_CHOSEN' }],
+    logo: [{ slug: text.logo ?? '', label: DEMO_LOGO_COPY.logoChosen }],
   };
   const rows = CARRIED.flatMap((name) => {
     const value = text[name];

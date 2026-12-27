@@ -12,6 +12,9 @@ const targets = [
     in: 'dist/plugins/refusingDrainSource.js',
     out: 'dist/bundle/plugins/refusingDrainSource.mjs',
   },
+  // The listed-image sender, shipped in the release so a host can install it by checksum. Run with
+  // an empty list it prints {"listed":0} and exits 0, reading no key and no script.
+  { in: 'dist/listedImagePushCli.js', out: 'dist/bundle/listedImagePush.mjs' },
 ];
 
 for (const target of targets) {

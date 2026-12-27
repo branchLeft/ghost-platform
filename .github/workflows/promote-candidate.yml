@@ -324,6 +324,103 @@ jobs:
             --signer-workflow branchLeft/ghost-platform/.github/workflows/promote-candidate.yml \
             --version "$VERSION" --from-version "$FROM_VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Writes the held-release gauge to the state branch, so the monitoring pull
+  # can page the owner once per held version. A consent predicate is a hold;
+  # a fast-path one clears the gauge. The job runs after attest has signed and
+  # verified, signs nothing and pushes no image. Its one write is the state
+  # branch, which carries no ruleset, as release-watcher's does.
+  hold-gauge:
+    name: Record the held release for the monitoring pull
+    needs: attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: ghost-platform-release-held-state
+      cancel-in-progress: false
+
+    steps:
+      - name: Refuse any ref other than main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::the held-release gauge is written from main only (ref was $GITHUB_REF)"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Download the signed predicate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: promotion-predicate
+          path: ${{ runner.temp }}/promotion
+
+      - name: Fetch the state branch, or create it as an orphan
+        id: state
+        env:
+          STATE_WORKTREE: ${{ runner.temp }}/release-held-state
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The checkout keeps no credentials; the token reaches git for this step only.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+          if git ls-remote --exit-code --heads origin state/release-held > /dev/null; then
+            git fetch origin state/release-held
+            git worktree add "$STATE_WORKTREE" origin/state/release-held --detach
+          else
+            git worktree add --detach "$STATE_WORKTREE"
+            (
+              cd "$STATE_WORKTREE"
+              git checkout --orphan state/release-held
+              git rm -r -f --quiet --ignore-unmatch .
+            )
+          fi
+          echo "gauge=$STATE_WORKTREE/release-held.prom" >> "$GITHUB_OUTPUT"
+
+      - name: Write the held-release gauge
+        env:
+          PREDICATE: ${{ runner.temp }}/promotion/predicate.json
+          GAUGE: ${{ steps.state.outputs.gauge }}
+        # --previous is the gauge the state branch holds now, so a nightly rerun of the same held version keeps its first-held time.
+        run: python3 promote/write_hold_gauge.py --predicate "$PREDICATE" --out "$GAUGE" --previous "$GAUGE"
+
+      - name: Commit the gauge to the state branch
+        working-directory: ${{ runner.temp }}/release-held-state
+        env:
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add release-held.prom
+          if [ "$(git ls-files)" != "release-held.prom" ]; then
+            echo "::error::the state branch must track only release-held.prom"
+            exit 1
+          fi
+          if git diff --cached --quiet; then
+            echo "no change to the held-release gauge"
+            exit 0
+          fi
+          git commit -m "release-held: record ${IMAGE_DIGEST}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+          git push origin HEAD:refs/heads/state/release-held
+
   # Hands the attested digest to the release record, which verifies this
   # attestation itself before it writes anything. It runs only after attest has
   # signed and verified, holds no key, and its one permission is to dispatch.

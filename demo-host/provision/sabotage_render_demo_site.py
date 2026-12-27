@@ -41,8 +41,8 @@ SABOTAGES = [
      'f"\\thandle @slot{slot} {{",',
      '"\\thandle {",'),
     ("wildcard site: replace the wildcard address with per-host addresses",
-     'f"*.{base} {{",\n        *tls_lines,\n        *_render_slot_handles(base, sites),\n',
-     '", ".join(f"https://{edge[\'displayHostname\']}" for _slot, edge in sites) + " {",\n        *tls_lines,\n        *_render_slot_handles(base, sites),\n'),
+     'f"*.{base} {{",\n        *tls_lines,\n        *_render_slot_handles(base, sites, trial_form_url),\n',
+     '", ".join(f"https://{edge[\'displayHostname\']}" for _slot, edge in sites) + " {",\n        *tls_lines,\n        *_render_slot_handles(base, sites, trial_form_url),\n'),
     ("wildcard site: drop the tls block's DNS directive",
      'return ["\\ttls {", f"\\t\\t{_checked_dns_directive(dns_directive)}", "\\t}"]\n',
      'return ["\\ttls {", "\\t}"]\n'),
@@ -211,6 +211,12 @@ SABOTAGES = [
     ("demo upload limit: a demo's site takes the descriptor's limit, not the 10 MiB cap",
      "    if body_limit_bytes(max_size) > body_limit_bytes(DEMO_BODY_LIMIT):\n        max_size = DEMO_BODY_LIMIT\n",
      ""),
+    ("no address, no render: the wildcard renders with no trial form address",
+     "    validate_trial_form_url(trial_form_url)\n    tls_lines = render_tls_lines(tls, dns_directive)\n    lines = [",
+     "    tls_lines = render_tls_lines(tls, dns_directive)\n    lines = ["),
+    ("start page: answers 200 instead of 302 to the trial form",
+     '        f"\\t\\tredir {trial_form_url} 302",\n',
+     '        "\\t\\trespond 200",\n'),
 ]
 
 

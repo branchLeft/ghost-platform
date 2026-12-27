@@ -14,7 +14,7 @@
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 RUN apt-get update -qq \
- && apt-get install -y -qq systemd sudo python3 curl ca-certificates xz-utils libatomic1 \
+ && apt-get install -y -qq systemd sudo python3 python3-yaml curl ca-certificates xz-utils libatomic1 \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/*
 
@@ -52,7 +52,7 @@ RUN case "$(dpkg --print-architecture)" in \
 # The real wrapper and sudoers generator (RUNBOOK-broker-deploy.md step 3),
 # straight from the repo-root build context -- never a copy pasted into
 # this fixture.
-COPY demo-host/provision/render_slot_sudoers.py demo-host/provision/branchleft_slot.py /repo-demo-host-provision/
+COPY demo-host/provision/render_slot_sudoers.py demo-host/provision/branchleft_slot.py demo-host/provision/render_colour_units.py /repo-demo-host-provision/
 
 RUN useradd --system --home-dir /var/lib/branchleft-broker --shell /usr/sbin/nologin broker \
  && python3 /repo-demo-host-provision/render_slot_sudoers.py --install /etc/sudoers.d/branchleft-slot \

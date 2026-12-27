@@ -15,6 +15,7 @@ import {
   validateInstant,
   validatePort,
   validatePrivateIpV4,
+  validateSiteTitle,
   validateSlug,
   validateTenantUid,
 } from './brand.js';
@@ -215,6 +216,7 @@ const DESCRIPTOR_KEYS = [
   'expiresAt',
   'analytics',
   'activitypub',
+  'siteTitle',
 ] as const;
 /** `DESCRIPTOR_KEYS` without `ownerEmail`: see validateTenantStack. */
 const STACK_DESCRIPTOR_KEYS = DESCRIPTOR_KEYS.filter((key) => key !== 'ownerEmail');
@@ -392,6 +394,9 @@ function assertShape(descriptor: TenantStackDescriptor, owner: OwnerEmailPlaceme
   assertString(descriptor.slug, 'slug');
   assertString(descriptor.siteUrl, 'siteUrl');
   assertString(descriptor.image, 'image');
+  if (descriptor.siteTitle !== undefined) {
+    assertString(descriptor.siteTitle, 'siteTitle');
+  }
   if (owner === 'inline') {
     assertString((descriptor as TenantDescriptor).ownerEmail, 'ownerEmail');
   }
@@ -1391,9 +1396,10 @@ function assertVerdictInbound(safety: Record<string, unknown>): void {
 
 /**
  * Both flags are on for every tenant today — see SafetySpec's own doc
- * comment. A demo may not name the production verdict source: its upload
- * route stays refusing until the demo's own go-live gate reads a real
- * source (environment.md#verdict-source).
+ * comment. A demo may name the production verdict source (it names nothing
+ * by itself: the broker sets it only once a verdict host runs for the demo),
+ * but never takes an inbound block: a demo has no inbound verdict path
+ * (environment.md#verdict-source).
  */
 function checkSafety(descriptor: TenantStackDescriptor): void {
   if (!descriptor.safety.near || !descriptor.safety.exact) {
@@ -1403,12 +1409,10 @@ function checkSafety(descriptor: TenantStackDescriptor): void {
         `exact=${descriptor.safety.exact}.`
     );
   }
-  const verdictSource = descriptor.safety.verdictSource;
-  if (descriptor.kind === 'demo' && verdictSource === 'production') {
+  if (descriptor.kind === 'demo' && 'inbound' in descriptor.safety) {
     throw new FieldValidationError(
-      'safety.verdictSource',
-      'safety.verdictSource "production" is refused for a demo: a demo keeps refusing uploads ' +
-        'until its go-live gate reads a real verdict source.'
+      'safety.inbound',
+      'safety.inbound is refused for a demo: a demo never takes an inbound verdict block.'
     );
   }
 }
@@ -1745,6 +1749,24 @@ function validateActivityPub(descriptor: TenantStackDescriptor): void {
   }
 }
 
+/**
+ * The site title is a trial visitor's publication name, so only a demo may
+ * carry it. Absent means no title is set here. A paying tenant's title is a
+ * separate decision, never this field. See descriptor.md#site-title.
+ */
+function validateSiteTitleField(descriptor: TenantStackDescriptor): void {
+  if (descriptor.siteTitle === undefined) {
+    return;
+  }
+  if (descriptor.kind === 'tenant') {
+    throw new FieldValidationError(
+      'siteTitle',
+      "a tenant descriptor may not carry siteTitle: it is a trial visitor's publication name."
+    );
+  }
+  validateSiteTitle(descriptor.siteTitle);
+}
+
 function validateFields(
   descriptor: TenantStackDescriptor,
   zones: ZoneConfig,
@@ -1815,6 +1837,7 @@ function validateFields(
   validateGate(descriptor.gate);
   validateAnalytics(descriptor);
   validateActivityPub(descriptor);
+  validateSiteTitleField(descriptor);
   validateCodeInjection(descriptor.codeInjection);
   validateBreakGlass(descriptor.breakGlass);
   if (descriptor.expiresAt !== null) {

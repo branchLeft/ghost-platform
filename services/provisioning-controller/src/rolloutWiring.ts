@@ -183,7 +183,8 @@ export async function runLoggedRolloutPass(
     readonly settings: RolloutSettings;
   },
   ports: RolloutPorts,
-  write: (line: string) => void
+  write: (line: string) => void,
+  writeMetrics?: (result: RolloutResult, nowSeconds: number) => void
 ): Promise<RolloutResult> {
   const counts = emptyCounts();
   let result: RolloutResult;
@@ -197,6 +198,7 @@ export async function runLoggedRolloutPass(
   if (input.settings.enabled) {
     write(stateLine(result));
     write(JSON.stringify({ rollout_counts: counts }));
+    writeMetrics?.(result, input.now / 1000);
   }
   return result;
 }
@@ -213,7 +215,8 @@ export async function runRolloutOnly(
     readonly settings: RolloutSettings;
   },
   ports: RolloutPorts,
-  write: (line: string) => void
+  write: (line: string) => void,
+  writeMetrics?: (result: RolloutResult, nowSeconds: number) => void
 ): Promise<RolloutResult> {
   let result: RolloutResult;
   try {
@@ -223,6 +226,7 @@ export async function runRolloutOnly(
     result = { state: 'stopped', reason, site: null, moved: 0, skipped: [], release: null };
   }
   write(stateLine(result));
+  writeMetrics?.(result, input.now / 1000);
   return result;
 }
 

@@ -245,7 +245,7 @@ Known limits: the SSH transport and its file-based inputs are wired (see "Runnin
 something must still write those files on the controller host, and, for a paying tenant, the
 owners file's delivery to the controller's inputs directory (the provisioning API writes `owners.json`
 on approval; the relay that copies it is built in shared-infra, and the `ownersFile` key that makes the
-controller read it is switched on there, by the role's gate, once the pinned bundle reads the key); the edge steps need the `edgeEntry` section (below), or no program serves them; with the file source, `confirm-register-assignment` goes to the configured `controller` program; with the database source the controller serves it itself (see the database register below). The host needs the owner script and node installed before the `owner` verb
+controller read it is switched on there, by the role's gate, once the pinned bundle reads the key); the edge steps need the `edgeEntry` section (below), or no program serves them; with the database source (every database customer) the controller serves `confirm-register-assignment` itself (see the database register below); only with the file source does it go to the configured `controller` program. The host needs the owner script and node installed before the `owner` verb
 works; until a role does, the step is recorded failed as `program-missing`.
 
 ### The storage gateway's mint (`src/storageGatewayHost.ts`, `src/storageGatewayAdmin.ts`, `src/gatewayHandOver.ts`)

@@ -23,7 +23,7 @@ separately approved step, against the demo host only.
 | Stop | 10 failures in a row | `MAX_CONSECUTIVE_ERRORS` | Stops the run early instead of hammering a slot that is down. Decided. |
 | Per-request timeout | 10 seconds | `REQUEST_TIMEOUT_SECONDS` | Decided. |
 
-Aggregate across the demo: the six offered slots (`SLOT_COUNT = 6`,
+Aggregate across the demo: the five admitted places (`ADMITTED_DEMOS = 5`,
 `portal/data/src/demoStates.ts`) at the planned rate would be 12 requests a
 second. The run is one slot at a time, so no run reaches that figure. Not
 verified here: the demo host's own core count and memory; nothing on main names

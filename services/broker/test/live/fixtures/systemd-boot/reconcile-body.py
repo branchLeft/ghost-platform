@@ -28,7 +28,7 @@ def descriptor(slot: int) -> dict[str, object]:
         "kind": "demo",
         "slug": f"demo-{slot}",
         "siteUrl": f"https://{sub}.{DEMO_ZONE}",
-        "image": "ghost:alpine@sha256:" + "a" * 64,
+        "image": "ghcr.io/branchleft/ghost-tenant@sha256:" + "a" * 64,
         "ownerEmail": "owner@example.com",
         "uid": UID_BASE + slot,
         "ports": {"a": port_a, "b": port_a + 1, "health": HEALTH_PORT_BASE + slot},

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DemoState } from '../src/demoStates.js';
@@ -7,19 +6,13 @@ import { ProspectDb } from '../src/prospect/index.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
 import { tenantRegister } from '../src/schema.js';
 import { createFixture, trialRequest, type Fixture } from './helpers.js';
+import { functionText } from './sqlSabotage.js';
 
 // Which trial a sign-up is tied to, through the production writers. Each rule is proven by
 // sabotage too: the same scenario against the committed function, and against a copy with that
 // one rule changed. A change that matches nothing throws, so it cannot turn into a no-op.
 
-const MIGRATION = readFileSync(
-  new URL('../drizzle/0035_signup_running_trial.sql', import.meta.url),
-  'utf8'
-);
-const FUNCTION_TEXT =
-  /CREATE OR REPLACE FUNCTION "portal"\."tenant_register_demo_link"[\s\S]*?\n\$\$;/.exec(
-    MIGRATION
-  )?.[0];
+const DEMO_LINK = 'portal.tenant_register_demo_link()';
 
 const RUNNING = "ARRAY['LIVE', 'REBUILDING', 'EXTENDED', 'EXPIRING']";
 const SAME_PERSON =
@@ -71,11 +64,11 @@ async function tiedAtSignUp(subject: string): Promise<string | null> {
 
 /** Replaces the function with a copy that has `from` changed to `to` wherever it stands. */
 async function sabotage(from: string, to: string, times: number): Promise<void> {
-  if (FUNCTION_TEXT === undefined) throw new Error('the migration holds no trial link function');
-  if (FUNCTION_TEXT.split(from).length !== times + 1) {
+  const committed = await functionText(fx.admin, DEMO_LINK);
+  if (committed.split(from).length !== times + 1) {
     throw new Error(`the target must occur exactly ${times} time(s) in the function`);
   }
-  await fx.admin.query(FUNCTION_TEXT.split(from).join(to));
+  await fx.admin.query(committed.split(from).join(to));
 }
 
 const person = (): string => `subject-${randomUUID()}`;

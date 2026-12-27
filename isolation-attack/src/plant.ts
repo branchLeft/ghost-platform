@@ -12,7 +12,7 @@ import {
   scriptCard,
   uploadedHtmlSource,
   uploadedScriptSource,
-  uploadedSvgSource,
+  uploadedXhtmlSource,
   type AttackerContext,
 } from './payloads.ts';
 
@@ -32,10 +32,10 @@ const UPLOADS: readonly UploadSpec[] = [
     source: () => uploadedHtmlSource(),
   },
   {
-    kind: 'svg',
-    name: 'attack-suite.svg',
-    mime: 'image/svg+xml',
-    source: () => uploadedSvgSource(),
+    kind: 'xhtml',
+    name: 'attack-suite.xhtml',
+    mime: 'application/xhtml+xml',
+    source: () => uploadedXhtmlSource(),
   },
 ];
 

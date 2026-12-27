@@ -127,6 +127,13 @@ export const VERDICT_MOUNT_PATH = '/var/lib/ghost/verdict';
  * `verdictSource=production`. See environment.md#verdict-source. */
 export const VERDICT_SOCKET_PATH = `${VERDICT_MOUNT_PATH}/verdict.sock`;
 
+/** The file holding the storage gateway's certificate authority, which a
+ * `gateway` tenant's Ghost must trust so its uploads reach the gateway over
+ * TLS. Ghost reads it through `NODE_EXTRA_CA_CERTS`. The file is placed on the
+ * app host by the controller; until it is there Node only warns. See
+ * environment.md#gateway-media-environment. */
+export const GATEWAY_CA_PATH = '/var/lib/ghost/gateway-ca/authority.pem';
+
 /**
  * The verdict source keys for all three storage features: the production
  * source and its socket when the descriptor names `production`, and nothing
@@ -277,10 +284,11 @@ function mediaEnvironment(
         // same guard refuses a decorator wrapping a `Local*Storage` value
         // too — see that constant's own comment.
         env[`storage__${feature}__adapter`] = SCANNING_STORAGE_ADAPTER;
-        // No `verdictSource` is rendered for a demo: validate() refuses a
-        // demo that names one, so the decorator has no source and refuses
-        // every upload. A demo must never name the in-process fake. See
-        // environment.md#verdict-source.
+        // No `verdictSource` is rendered for a demo that does not name one:
+        // the decorator then has no source and refuses every upload. A demo
+        // names the production source only through its descriptor, and must
+        // never name the in-process fake (validate() refuses that value).
+        // See environment.md#verdict-source.
         env[`storage__${feature}__wraps`] = LOCAL_WRAPPED_ADAPTER[feature];
         env[`storage__${feature}__quarantinePath`] = QUARANTINE_PATH;
       } else {
@@ -385,6 +393,7 @@ function gatewayMediaEnvironment(
     env[`${prefix}multipartUploadThresholdBytes`] = GATEWAY_MULTIPART_THRESHOLD_BYTES;
     env[`${prefix}multipartChunkSizeBytes`] = MULTIPART_CHUNK_SIZE_BYTES;
   }
+  env.NODE_EXTRA_CA_CERTS = GATEWAY_CA_PATH;
   if (scanningRequired) {
     Object.assign(env, verdictEnvironment(safety));
   }
