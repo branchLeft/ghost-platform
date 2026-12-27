@@ -27,13 +27,19 @@ export interface TenantPortalConfig {
   readonly provisioning?: ProvisioningSettings;
   /** Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`; otherwise a tenant is never shown an unfilled placeholder. */
   readonly allowPlaceholderCopy: boolean;
+  /** Set by `PORTAL_MODERATION_ON=1`; otherwise /moderation is the coming-soon page and the settings, queue and held items are not served. */
+  readonly moderationOn: boolean;
 }
 
 /** Off unless the variable is exactly `1`; `0` and unset are off, anything else stops the process. */
-export function parseAllowPlaceholderCopy(value: string | undefined): boolean {
+export function parseSwitch(name: string, value: string | undefined): boolean {
   if (value === undefined || value === '' || value === '0') return false;
   if (value === '1') return true;
-  throw new ConfigError('PORTAL_ALLOW_PLACEHOLDER_COPY must be 1 or 0');
+  throw new ConfigError(`${name} must be 1 or 0`);
+}
+
+export function parseAllowPlaceholderCopy(value: string | undefined): boolean {
+  return parseSwitch('PORTAL_ALLOW_PLACEHOLDER_COPY', value);
 }
 
 /**
@@ -60,6 +66,7 @@ export function loadTenantConfig(
     databaseUrl: read(requireEnv(env, 'PORTAL_DATABASE_URL_FILE')).trim(),
     port: parsePort(env['PORT'], 8080),
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
+    moderationOn: parseSwitch('PORTAL_MODERATION_ON', env['PORTAL_MODERATION_ON']),
     ...(trustedProxies === undefined ? {} : { trustedProxies }),
     ...(provisioning === undefined ? {} : { provisioning }),
   };
