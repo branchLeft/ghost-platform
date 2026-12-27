@@ -4,13 +4,15 @@ import {
   ProspectDb,
   CURATED_FONTS,
   CURATED_OUTLET_TYPES,
+  CURATED_PLATFORMS,
   CURATED_THEMES,
 } from 'ghost-platform-portal-data/prospect';
 import { createPortalPool } from '../shell/pool.js';
 import { createFrontDoor, type FrontDoorSession } from './app.js';
 import { loadFrontDoorConfig } from './config.js';
+import { createRequestLimits } from './requestLimit.js';
 import { createFrontDoorSignIn } from './signIn.js';
-import { createRouter } from './router.js';
+import { createFrontDoorRoute } from './wiring.js';
 import type { LogoVerdictSource } from './logoCheck.js';
 
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
@@ -31,8 +33,8 @@ const session = (request: IncomingMessage): Promise<FrontDoorSession | undefined
 };
 
 /**
- * No safety-service client is configured here, so every logo is answered
- * UNAVAILABLE and refused. Fail-closed: a logo is never accepted unchecked.
+ * No safety-service client is configured here, so the form asks for no logo, and
+ * one would be answered UNAVAILABLE and refused: none is ever accepted unchecked.
  */
 const noVerdicts: LogoVerdictSource = { getVerdict: () => Promise.resolve(undefined) };
 
@@ -41,16 +43,24 @@ const frontDoor = createFrontDoor({
   session,
   demo: prospect,
   acceptsAccount: config.acceptsAccount,
-  choices: { themes: CURATED_THEMES, fonts: CURATED_FONTS, outletTypes: CURATED_OUTLET_TYPES },
+  allowPlaceholderCopy: config.allowPlaceholderCopy,
+  choices: {
+    themes: CURATED_THEMES,
+    fonts: CURATED_FONTS,
+    outletTypes: CURATED_OUTLET_TYPES,
+    platforms: CURATED_PLATFORMS,
+    logos: false,
+  },
+  limits: createRequestLimits({ trustedProxies: config.trustedProxies }),
   logo: { verdicts: noVerdicts },
   onError: writeLine,
 });
 
-const route = createRouter({
-  publicOrigin: config.publicOrigin,
-  callbackPath: CALLBACK_PATH,
+const route = createFrontDoorRoute(config, {
+  session,
   signIn,
   frontDoor,
+  callbackPath: CALLBACK_PATH,
   onError: writeLine,
 });
 

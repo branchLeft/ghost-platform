@@ -9,6 +9,7 @@ import { open, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
+import type { DemoBroker } from './controlPlaneDemoBroker.js';
 import {
   DemoNotClaimedError,
   DemoRecordMissingError,
@@ -30,6 +31,12 @@ export const HEARTBEAT_FILE = 'branchleft_demo_lifecycle.prom';
  * on the portal.
  */
 export interface LifecycleWorkerStore extends LifecycleStore {
+  /**
+   * Gives each free place (at most `places`) to the longest-waiting request,
+   * moving it to CLAIMED; returns the ids moved. Run first in each pass, so a
+   * place that cleared since the last pass is filled before the pass provisions.
+   */
+  promoteWaiting(places: number): Promise<readonly string[]>;
   /** The demos whose latest state is CLAIMED, oldest claim first. */
   claimedDemoIds(): Promise<readonly string[]>;
   /** The slot of each binding a demo still holds, in any order: not a PURGED demo's, nor a FAILED demo's once its hostname is retired. */
@@ -49,6 +56,17 @@ export interface Heartbeat {
   readonly atSeconds: number;
   /** The demos the pass took to an outcome (LIVE or FAILED). */
   readonly demosHandled: number;
+  /**
+   * Candidate slots no demo holds when the pass ended. 0 means every candidate slot is held. It does not by
+   * itself mean a CLAIMED demo is waiting: that is `noFreeSlot`, set when a CLAIMED demo was left for the next pass.
+   */
+  readonly freeSlots: number;
+  /**
+   * Candidate slots the broker shows as broken when the pass ended, held or not: no usable status answer,
+   * a throw, phase `error`, or phase `running` with `healthy: false`. A free slot is never counted.
+   * A dead slot no demo holds counts here as well as in `freeSlots`.
+   */
+  readonly unhealthySlots: number;
 }
 
 export interface LifecycleDeps {
@@ -78,6 +96,10 @@ export interface CompletedPass {
   readonly errored: number;
   /** True when a CLAIMED demo was left for the next pass because every candidate slot was held. */
   readonly noFreeSlot: boolean;
+  /** Candidate slots no demo holds when the pass ended. */
+  readonly freeSlots: number;
+  /** Candidate slots the broker shows as broken when the pass ended: no usable answer, phase `error`, or `running` with `healthy: false`. A free slot is never counted. */
+  readonly unhealthySlots: number;
 }
 
 /** `skipped: true`: another pass held the guard, so nothing was swept or provisioned and no heartbeat was written. */
@@ -97,6 +119,36 @@ export function lowestFreeSlot(
   return [...candidates].sort((a, b) => a - b).find((slot) => !held.has(slot));
 }
 
+/** How many candidate slots no demo holds. */
+export function freeSlotCount(candidates: readonly number[], bound: readonly number[]): number {
+  const held = new Set(bound);
+  return candidates.filter((slot) => !held.has(slot)).length;
+}
+
+/**
+ * How many candidate slots the broker shows as broken: no usable answer, a throw, phase `error`,
+ * or phase `running` with `healthy: false`. A free slot (phase `free`) is not broken, healthy or not,
+ * and transitional phases are not counted. Uses the same `status` call provisioning already makes;
+ * a throw counts, it does not fail the pass.
+ */
+export async function countUnhealthySlots(
+  broker: Pick<DemoBroker, 'status'>,
+  candidates: readonly number[]
+): Promise<number> {
+  let unhealthy = 0;
+  for (const slot of candidates) {
+    try {
+      const reading = await broker.status(String(slot) as SlotName);
+      if (reading === undefined) unhealthy += 1;
+      else if (reading.phase === 'error') unhealthy += 1;
+      else if (reading.phase === 'running' && !reading.healthy) unhealthy += 1;
+    } catch {
+      unhealthy += 1;
+    }
+  }
+  return unhealthy;
+}
+
 /**
  * One pass. A throw from the guard, the sweep or a store read fails the pass
  * (it rejects, and no heartbeat is written); a throw from one demo's
@@ -109,6 +161,8 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
   const report = await store.exclusive(async (): Promise<CompletedPass> => {
     const swept = (await store.sweepStaleProvisioning(staleSeconds)).length;
     if (swept > 0) log(`lifecycle: swept ${swept} stale provisioning`);
+    const promoted = (await store.promoteWaiting(deps.slots.length)).length;
+    if (promoted > 0) log(`lifecycle: promoted ${promoted} waiting to CLAIMED`);
 
     const claimed = await store.claimedDemoIds();
     let live = 0;
@@ -139,7 +193,19 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
         }
       }
     }
-    return { skipped: false, swept, live, failed, left, errored, noFreeSlot };
+    const freeSlots = freeSlotCount(deps.slots, await store.boundSlots());
+    const unhealthySlots = await countUnhealthySlots(deps.provision.broker, deps.slots);
+    return {
+      skipped: false,
+      swept,
+      live,
+      failed,
+      left,
+      errored,
+      noFreeSlot,
+      freeSlots,
+      unhealthySlots,
+    };
   });
 
   if (report === undefined) {
@@ -152,6 +218,8 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
   await deps.writeHeartbeat({
     atSeconds: Math.floor(deps.nowMs() / 1000),
     demosHandled: report.live + report.failed,
+    freeSlots: report.freeSlots,
+    unhealthySlots: report.unhealthySlots,
   });
   return report;
 }
@@ -165,6 +233,12 @@ export function renderHeartbeat(heartbeat: Heartbeat): string {
     '# HELP branchleft_demo_lifecycle_demos_handled Demos the last completed pass took to LIVE or FAILED.',
     '# TYPE branchleft_demo_lifecycle_demos_handled gauge',
     `branchleft_demo_lifecycle_demos_handled ${heartbeat.demosHandled}`,
+    '# HELP branchleft_demo_lifecycle_free_slots Candidate demo slots no demo holds when the last completed pass ended.',
+    '# TYPE branchleft_demo_lifecycle_free_slots gauge',
+    `branchleft_demo_lifecycle_free_slots ${heartbeat.freeSlots}`,
+    '# HELP branchleft_demo_lifecycle_unhealthy_slots Candidate demo slots the broker shows as broken (no usable answer, phase error, or running with healthy false) when the last completed pass ended.',
+    '# TYPE branchleft_demo_lifecycle_unhealthy_slots gauge',
+    `branchleft_demo_lifecycle_unhealthy_slots ${heartbeat.unhealthySlots}`,
     '',
   ].join('\n');
 }

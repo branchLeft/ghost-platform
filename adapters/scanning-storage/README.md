@@ -46,7 +46,8 @@ serves nothing until one arrives. It does **not** build:
   (`src/verdict-socket.md`), which the entry file passes for `production`.
   Under `production` it asks about the picture's PDQ perceptual hash
   (`src/pdq.js`, `src/pdq.md`), never the SHA-256 digest of the bytes; bytes
-  that are not a decodable picture have no hash and are held, never allowed.
+  that have no hash are held, or refused when the check cannot judge the file
+  whole (`src/pdq.md`), never allowed.
 - **An automated check for video, audio or arbitrary files.** PDQ is an
   image hash and no automated check for video or arbitrary files exists; it
   is not built here, and no frame sampling or fingerprinting is designed.
@@ -69,8 +70,10 @@ decides the rest: `storage__<feature>__tier`.
 | Upload | Demo | Essentials (entry) | Professional | Tier unknown or malformed |
 |---|---|---|---|---|
 | Image of an accepted kind, including a video's poster image | existing check | existing check | existing check | existing check |
-| File that is not an image: PDF, SVG, ICO, archive, text, unrecognised bytes | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
+| File that is not an image: PDF, archive, text, unrecognised bytes | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
+| Drawing, icon or other picture the check does not read: SVG, ICO, CUR, BMP, BigTIFF, JPEG 2000, JPEG XL | refused, 415 | refused, 415 | refused, 415 | refused, 415 |
 | Video or audio, recognised by container signature | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
+| Video or audio that also names a HEIF or AVIF brand | refused, 415 | refused, 415 | refused, 415 | refused, 415 |
 
 - **The existing check** is the blocking check, refusal records, policy and
   hold path described in the rest of this file, unchanged in what it asks.
@@ -102,10 +105,9 @@ decides the rest: `storage__<feature>__tier`.
   success; a site with no verdict source (the default, and every demo) answers
   every upload with a 503.
   SVG is the case to watch: Ghost lets a site owner upload an SVG logo or icon,
-  and on a demo or Essentials site that upload is refused with a 415. Ghost's
-  zip import stops on that 415; see `image-kind.md`. On Professional an SVG is
-  stored unchecked, and `content-type.js`
-  deliberately does not type SVG, so it is served as `application/octet-stream`.
+  and that upload is refused with a 415 on every tier. Ghost's zip import stops
+  on that 415; see `image-kind.md`. `content-type.js` deliberately does not type
+  SVG, so it is served as `application/octet-stream`.
 - **Not yet reachable.** render-core renders no `tier` key for any tenant or
   demo, so every rendered configuration refuses video, audio and files that are
   not images on all three features today. Accepting them on a Professional
@@ -261,10 +263,13 @@ is ever invoked by this adapter -- it can never acquire the power to refuse
 a customer's upload by construction. `PdqKnownMaterialCheck` (`src/checks.js`)
 ships `blocking: true`; its two primitives are injected: `digestBytes`
 (SHA-256, which names the bytes: quarantine files and the evidence of every
-verdict) and the verdict key (`src/pdq.js`'s `pdqHashOfImage`, the PDQ hash the
-hash source is asked about; matching by distance is the verdict channel's job,
-not this decorator's). Bytes with no hash are `unavailable` and held
-(`src/pdq.md`).
+verdict) and the verdict keys (`src/pdq.js`'s `pdqHashOfImage`: the PDQ hashes the
+hash source is asked about, one of the stored pixels and, for a picture with real
+transparency, of it drawn on white and on black; matching by distance is the verdict
+channel's job, not this decorator's). The file gets the most serious answer among
+its hashes, and is clean only when every hash is clean. Bytes with no hash are
+`unavailable`: held, or refused on a media upload when the check cannot judge
+the file whole (`src/pdq.md`).
 
 ### No verdict source
 
@@ -581,8 +586,9 @@ the middleware would make one:
   size path through Ghost itself.
 - The size is 256x256 (Ghost's `icon` internal size). A plain variant is
   written when `shouldResizeFileExtension` says so (png, jpg, jpeg, webp); a
-  format variant when `blog-icon.js` would ask for one (jpg as jpeg; webp and
-  svg as png). A type Ghost cannot transform, an `.ico` for one, gets none.
+  format variant when `blog-icon.js` would ask for one (jpg as jpeg; webp as
+  png). A type Ghost cannot transform gets none. An SVG or `.ico` icon is
+  refused before any of this (`src/image-kind.md`).
 - Never for a `size/` key (a variant is not resized again) and never for a
   `_o` original.
 - The variants go through this decorator's own `saveRaw`, so they are scanned,
@@ -593,10 +599,8 @@ the middleware would make one:
   `@tryghost/image-transform` the object-storage images tier logs
   `ICON_VARIANTS_UNAVAILABLE` at boot.
 
-Not covered: a plain `size/w256h256/` URL for an `.svg` or `.ico` icon, which
-Ghost's middleware answers with a redirect to the original and the bucket has
-no object for. Images uploaded before this shipped have no variants either,
-until they are asked for through Ghost or re-uploaded.
+Not covered: images uploaded before this shipped have no variants until they
+are asked for through Ghost or re-uploaded.
 
 ## What Ghost's extension point does, and the traps in it
 
@@ -633,10 +637,10 @@ derivatives; `S3Storage.ts`/`LocalStorageBase.ts` implement `save`,
 ```sh
 pnpm install --frozen-lockfile && pnpm run coverage                       # unit, 90% threshold on every metric
 docker build -t ghost-platform:ci ../..
-IMAGE=ghost-platform:ci pnpm run test:image       # real Ghost 6.78.0 in Docker
+IMAGE=ghost-platform:ci pnpm run test:image       # real Ghost in Docker
 ```
 
-The image test (`test/image/`) drives a real Ghost 6.78.0 container through
+The image test (`test/image/`) drives a real Ghost container through
 the real adapter manager: a refused upload (415, typed error, quarantined by
 digest, nothing in the served tree), a clean upload, post creation, the
 public site, the admin API and an on-demand resize -- all still working
@@ -729,10 +733,10 @@ its last test, not only in `after`: `node:test` on Node 22 reports a failing
 `test/image/storage-contract.image.test.mjs` runs the built image (the base
 image is pinned by digest in the root `Dockerfile`) behind this decorator,
 against a recording S3 double (`test/helpers/recording-s3-double.cjs`), and
-asserts the exact set of request shapes Ghost 6.55.0 sends to storage. The
+asserts the exact set of request shapes that image sends to storage. The
 signing gateway in front of the object store allows these shapes and no
-others, so a Ghost version that adds or changes one must fail here, before it
-reaches a tenant. `build.yml` already runs every `test/image/*.image.test.mjs`
+others, so a Ghost version that adds or changes one on a path these tests drive
+must fail here, before it reaches a tenant. `build.yml` already runs every `test/image/*.image.test.mjs`
 file against each pull request's image, which is where a Ghost bump lands, so
 the contract needs no workflow of its own.
 
@@ -764,7 +768,4 @@ No `DeleteObject` reaches the store: this decorator never forwards `delete()`,
 and turns the same-name thumbnail's delete-then-save into an overwrite. A
 gateway that allows only these seven shapes therefore fits.
 
-When Ghost is bumped, the version check (`PINNED_GHOST_VERSION`) fails on
-purpose. Read the shape tests' result first: if they pass the new version
-still fits the gateway, and the constant and the docs that name the version
-move together.
+A new Ghost version needs no entry in any list. The upload tests above run against each new image in `test:image`, and `probe/assert_upload_tests_ran.py` stops the image unless every one of the ten upload and picture tests ran and passed. What this does not see is a new type of request on a path these tests do not drive. Behind the storage gateway such a request is refused, so that one upload fails. A site that talks to its bucket directly has only its bucket policy.

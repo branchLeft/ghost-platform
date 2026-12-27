@@ -1,9 +1,16 @@
+import { execFile as execFileCb } from 'node:child_process';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EXIT, FileTenantEntryInputs, runCli, type Env, type RunResult } from '../../src/index.js';
 import { FakePool } from '../support/fakePool.js';
 import { FAKE_HOST, Workdir } from '../support/workdir.js';
+
+const execFile = promisify(execFileCb);
 
 // Customers in the portal's register. Every row names the one shared media bucket and its own folder,
 // as the portal does, so the runs must tell customers apart by folder, sender and sign-in name alone.
@@ -47,12 +54,27 @@ const MAILER = {
   hostnames: ['the-mailer.sites.publicpress.co.uk'],
 };
 
+// A mail-on customer on `gateway` media: its media is written into the shared shard, not a bucket of its own.
+const GAZETTE = {
+  ...HERALD,
+  tenant_id: '66666666-6666-4666-8666-666666666666',
+  tenant_name: 'the-gazette',
+  slot: 5,
+  state_folder: 'Gz5Qr6St7Uv8',
+  media_folder: 'gazette-media-opaque',
+  media_bucket: 'hel1-shard-01',
+  media_mode: 'gateway',
+  mail_enabled: true,
+  hostnames: ['the-gazette.sites.publicpress.co.uk'],
+};
+
 const APPROVALS = [
   { approval_id: '55555555-5555-4555-8555-555555555551', tenant_id: HERALD.tenant_id },
   { approval_id: '55555555-5555-4555-8555-555555555552', tenant_id: TRIBUNE.tenant_id },
   { approval_id: '55555555-5555-4555-8555-555555555553', tenant_id: MAILER.tenant_id },
+  { approval_id: '55555555-5555-4555-8555-555555555554', tenant_id: GAZETTE.tenant_id },
 ];
-const ROWS = [HERALD, TRIBUNE, MAILER];
+const ROWS = [HERALD, TRIBUNE, MAILER, GAZETTE];
 
 const DATABASE = {
   host: '127.0.0.1',
@@ -68,6 +90,9 @@ const CUSTOMER = {
   databasePort: 3306,
   s3Region: 'hel1',
   s3Endpoint: 'https://hel1.your-objectstorage.com',
+  gatewayAddress: 'https://gateway.example.test',
+  gatewayRegion: 'gateway-region',
+  mediaAddress: 'https://media.example.test',
 };
 
 const KEY = '/CONTROLLER_PLACEHOLDER/entry_key';
@@ -84,14 +109,79 @@ const PINNED = [
 
 let work: Workdir;
 let dir: string;
+let gateway: { readonly port: number; readonly caFile: string; readonly keyFile: string };
+let gatewayServer: HttpsServer;
 beforeEach(async () => {
   work = await Workdir.create();
   dir = work.dir;
   await mkdir(join(dir, 'hand-over'), { mode: 0o700 });
+  gateway = await fakeGateway();
 });
 afterEach(async () => {
+  await new Promise<void>((resolve) => gatewayServer.close(() => resolve()));
   await work.remove();
 });
+
+/**
+ * A stand-in for the storage gateway's admin listener, over HTTPS. The certificate and the controller's
+ * signing key are made at run time, so no key is committed. A folder disable answers 200; a mint answers
+ * 201 with a fresh key id and secret, as the gateway does.
+ */
+async function fakeGateway(): Promise<{ port: number; caFile: string; keyFile: string }> {
+  const certPath = join(dir, 'gateway-cert.pem');
+  const certKeyPath = join(dir, 'gateway-cert-key.pem');
+  await execFile('openssl', [
+    'req',
+    '-x509',
+    '-newkey',
+    'ec',
+    '-pkeyopt',
+    'ec_paramgen_curve:prime256v1',
+    '-nodes',
+    '-keyout',
+    certKeyPath,
+    '-out',
+    certPath,
+    '-days',
+    '1',
+    '-subj',
+    '/CN=localhost',
+    '-addext',
+    'subjectAltName=DNS:localhost',
+  ]);
+  const keyFile = join(dir, 'controller-ed25519.pem');
+  const { privateKey } = generateKeyPairSync('ed25519');
+  await writeFile(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  await chmod(keyFile, 0o600);
+  gatewayServer = createHttpsServer(
+    { key: await readFile(certKeyPath), cert: await readFile(certPath) },
+    (req, res) => {
+      req.resume();
+      req.on('end', () => {
+        if (req.method === 'POST' && /^\/folders\/[^/]+\/disable$/.test(req.url ?? '')) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end('{}');
+          return;
+        }
+        if (req.method === 'POST' && req.url === '/credentials') {
+          const keyId = `KEY${randomBytes(8).toString('hex').toUpperCase()}`;
+          const secret = randomBytes(32).toString('base64url');
+          res.writeHead(201, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ keyId, secret }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    }
+  );
+  await new Promise<void>((resolve) => gatewayServer.listen(0, 'localhost', resolve));
+  return {
+    port: (gatewayServer.address() as AddressInfo).port,
+    caFile: certPath,
+    keyFile,
+  };
+}
 
 /**
  * A stand-in for the ssh client that answers the app host's and the database host's verbs the way
@@ -169,6 +259,7 @@ async function configFor(ssh: string): Promise<string> {
         { tenantId: HERALD.tenant_id, address: 'owner-herald@example.test' },
         { tenantId: TRIBUNE.tenant_id, address: 'owner-tribune@example.test' },
         { tenantId: MAILER.tenant_id, address: 'owner-mailer@example.test' },
+        { tenantId: GAZETTE.tenant_id, address: 'owner-gazette@example.test' },
       ],
     })
   );
@@ -199,6 +290,12 @@ async function configFor(ssh: string): Promise<string> {
       handOverDir: join(dir, 'hand-over'),
     },
     customerStack: CUSTOMER,
+    storageGateway: {
+      adminUrl: `https://localhost:${gateway.port}`,
+      caFile: gateway.caFile,
+      keyFile: gateway.keyFile,
+      uploadCeilingMib: 128,
+    },
     retry: { maxAttempts: 2, baseDelayMs: 1, maxDelayMs: 2 },
   });
 }
@@ -356,5 +453,89 @@ describe('a database customer is built from its own register row', () => {
     });
 
     expect(await sentTemplate('secrets-app-t1-9.json')).toMatch(/^GHOST_BULK_EMAIL_API_KEY=$/m);
+  });
+});
+
+describe('two mail-on customers on different media never share their settings', () => {
+  it("keeps each customer's mail sender, sign-in and media keys to its own stack", async () => {
+    const ssh = await fakeSsh();
+    const config = await configFor(ssh);
+    const pool = portal();
+    expect((await runApproval(config, '55555555-5555-4555-8555-555555555553', pool)).code).toBe(
+      EXIT.complete
+    );
+    expect((await runApproval(config, '55555555-5555-4555-8555-555555555554', pool)).code).toBe(
+      EXIT.complete
+    );
+
+    const mailer = (await readJson('stack-app-t1-9.json')) as {
+      mail: boolean;
+      environment: Record<string, unknown>;
+    };
+    const gazette = (await readJson('stack-app-t1-5.json')) as {
+      mail: boolean;
+      environment: Record<string, unknown>;
+    };
+    expect(mailer.mail).toBe(true);
+    expect(gazette.mail).toBe(true);
+
+    // Mail: each sender and sign-in is its own site's domain.
+    expect(mailer.environment['mail__from']).toBe('hello@the-mailer.sites.publicpress.co.uk');
+    expect(gazette.environment['mail__from']).toBe('hello@the-gazette.sites.publicpress.co.uk');
+    expect(mailer.environment['mail__options__auth__user']).toBe(
+      'the-mailer.sites.publicpress.co.uk'
+    );
+    expect(gazette.environment['mail__options__auth__user']).toBe(
+      'the-gazette.sites.publicpress.co.uk'
+    );
+
+    // Media: the s3 customer writes its own bucket through the shared store; the gateway customer writes the shard.
+    expect(mailer.environment['storage__media__wrappedConfig__bucket']).toBe(
+      'branchleft-media-herald'
+    );
+    expect(mailer.environment['storage__media__wrappedConfig__endpoint']).toBe(CUSTOMER.s3Endpoint);
+    expect(gazette.environment['storage__media__wrappedConfig__bucket']).toBe('hel1-shard-01');
+    expect(gazette.environment['storage__media__wrappedConfig__endpoint']).toBe(
+      CUSTOMER.gatewayAddress
+    );
+    expect(gazette.environment['storage__media__wrappedConfig__cdnUrl']).toBe(
+      CUSTOMER.mediaAddress
+    );
+    expect(mailer.environment['storage__media__wrappedConfig__tenantPrefix']).toBe(
+      'mailer-media-opaque'
+    );
+    expect(gazette.environment['storage__media__wrappedConfig__tenantPrefix']).toBe(
+      'gazette-media-opaque'
+    );
+
+    // Nothing of one customer appears in the other's stack.
+    const mailerText = JSON.stringify(mailer);
+    const gazetteText = JSON.stringify(gazette);
+    const gazetteOnly = [
+      'the-gazette',
+      'gazette-media-opaque',
+      'hel1-shard-01',
+      'gateway.example.test',
+    ];
+    for (const v of gazetteOnly) expect(mailerText).not.toContain(v);
+    const mailerOnly = [
+      'the-mailer',
+      'mailer-media-opaque',
+      'branchleft-media-herald',
+      'hel1.your-objectstorage.com',
+    ];
+    for (const v of mailerOnly) expect(gazetteText).not.toContain(v);
+
+    // Keys: each template names only its own media pair, and both name the one bulk-mail key.
+    const mailerTemplate = await sentTemplate('secrets-app-t1-9.json');
+    const gazetteTemplate = await sentTemplate('secrets-app-t1-5.json');
+    expect(mailerTemplate).toMatch(/^GHOST_S3_ACCESS_KEY_ID=$/m);
+    expect(mailerTemplate).not.toMatch(/GHOST_STORAGE_GATEWAY_/);
+    expect(gazetteTemplate).toMatch(/^GHOST_STORAGE_GATEWAY_KEY_ID=$/m);
+    expect(gazetteTemplate).toMatch(/^GHOST_STORAGE_GATEWAY_SECRET=$/m);
+    expect(gazetteTemplate).not.toMatch(/GHOST_S3_/);
+    for (const t of [mailerTemplate, gazetteTemplate]) {
+      expect(t).toMatch(/^GHOST_BULK_EMAIL_API_KEY=$/m);
+    }
   });
 });

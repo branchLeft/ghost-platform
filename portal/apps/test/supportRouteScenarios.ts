@@ -117,7 +117,7 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
           const browser = await signedIn(app.origin, ORG_A);
           const page = await browser.request(path);
           expect(page.status).toBe(200);
-          expect(page.body).toContain('NAV_SUPPORT');
+          expect(page.body).toContain('>Support</a>');
           expect(page.body).toContain('href="/support"');
           expect(page.body).toContain(`href="${link}"`);
           expect(page.body).toContain('SUPPORT_LINK');
@@ -130,7 +130,7 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
           const browser = await signedIn(app.origin, ORG_A);
           const page = await browser.request(path);
           expect(page.status).toBe(200);
-          expect(page.body).toContain('NAV_SUPPORT');
+          expect(page.body).toContain('>Support</a>');
           const controls = [...page.body.matchAll(/<(input|textarea|select)\b[^>]*>/g)].map(
             (match) => match[0]
           );
@@ -163,7 +163,9 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
         const page = await browser.request(path);
         // The text between a tag's end and the next tag's start: attributes are never in it,
         // and the stylesheet is a separate route, so none is in the document.
-        const words = [...page.body.matchAll(/>([^<]*)</g)].flatMap((match) =>
+        // The title and the shell header (approved wording) are not placeholders; the body is.
+        const body = page.body.replace(/<title>[^<]*<\/title>|<header>[\s\S]*?<\/header>/g, '');
+        const words = [...body.matchAll(/>([^<]*)</g)].flatMap((match) =>
           (match[1] ?? '').split(/\s+/).filter((word) => word !== '')
         );
         expect(words).toContain(heading);
@@ -482,7 +484,7 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
           const browser = await signedIn(plain.origin, ORG_A);
           const page = await browser.request(path);
           expect(page.status).toBe(200);
-          expect(page.body).not.toContain('NAV_SUPPORT');
+          expect(page.body).not.toContain('>Support</a>');
           expect(page.body).not.toContain('SUPPORT_LINK');
           expect(page.body).not.toContain('/support');
         }

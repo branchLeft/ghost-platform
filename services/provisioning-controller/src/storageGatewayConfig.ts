@@ -17,8 +17,12 @@ export interface StorageGatewayConfig {
   readonly uploadCeilingMib: number;
 }
 
-/** The gateway refuses a mint above this (its `MAX_UPLOAD_CEILING_MIB`); the controller refuses it first. */
-export const STORAGE_GATEWAY_MAX_CEILING_MIB = 5 * 1024;
+/**
+ * render-core's `DEFAULT_UPLOAD_CEILING_MIB`, the largest file a site sends whole. Copied, because this
+ * package cannot import render-core at run time. A higher ceiling lets a site split an allowed file, which
+ * the gateway then refuses.
+ */
+export const DEFAULT_UPLOAD_CEILING_MIB = 128;
 
 const KEYS = ['adminUrl', 'caFile', 'keyFile', 'uploadCeilingMib'] as const;
 
@@ -75,14 +79,11 @@ export function parseStorageGatewayConfig(
   if (!isAbsolutePath(value['keyFile']))
     problems.push('storageGateway.keyFile is not an absolute path');
   const ceiling = value['uploadCeilingMib'];
-  if (
-    typeof ceiling !== 'number' ||
-    !Number.isInteger(ceiling) ||
-    ceiling < 1 ||
-    ceiling > STORAGE_GATEWAY_MAX_CEILING_MIB
-  ) {
+  if (typeof ceiling !== 'number' || !Number.isInteger(ceiling) || ceiling < 1) {
+    problems.push('storageGateway.uploadCeilingMib is not a whole number of MiB from 1 up');
+  } else if (ceiling > DEFAULT_UPLOAD_CEILING_MIB) {
     problems.push(
-      `storageGateway.uploadCeilingMib is not a whole number of MiB from 1 to ${STORAGE_GATEWAY_MAX_CEILING_MIB}`
+      'storageGateway.uploadCeilingMib is above DEFAULT_UPLOAD_CEILING_MIB: a site would split a file the gateway refuses'
     );
   }
   if (problems.length > before || adminUrl === undefined) return undefined;

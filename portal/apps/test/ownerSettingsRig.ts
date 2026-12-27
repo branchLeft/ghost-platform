@@ -160,6 +160,7 @@ export async function startSettingsRig(
         listSupportRequests: () => Promise.resolve([]),
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
+        erasuresWaiting: () => Promise.resolve({ count: 0, oldest: null }),
         waitingCount: () => Promise.resolve(0),
         listOverdue: () => Promise.resolve([]),
         listBilling: () => Promise.resolve([]),

@@ -20,8 +20,10 @@ import { adminApiToken } from './token.js';
 
 export const OWNER_NAME_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_OWNER_NAME';
 export const SITE_TITLE_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_SITE_TITLE';
-export const ABOUT_PAGE_TITLE = 'ABOUT_PAGE_TITLE';
-export const ABOUT_PAGE_BODY = 'ABOUT_PAGE_BODY';
+// The owner's approved wording. The paid path (adapters/sso/scripts/provision-owner.mjs)
+// holds the same two strings; a test there compares them, so the two cannot drift.
+export const ABOUT_PAGE_TITLE = 'About';
+export const ABOUT_PAGE_BODY = 'This site is new. This page has not been written yet.';
 
 // The same strings and fixture slugs as the paid path (provision-owner.mjs).
 const FIXTURE_POST_SLUG = 'coming-soon';

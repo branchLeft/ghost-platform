@@ -16,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 
+from sabotage_parallel import run_in_parallel, suite_passed
+
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 PROVISION = "demo-host/provision"
@@ -75,11 +77,14 @@ SABOTAGES: list[tuple[str, ...]] = [
      '    if not slots:\n        raise GoLiveRefused("no slots to check, so nothing was verified")\n    reasons: list[str] = []\n',
      "    reasons: list[str] = []\n"),
     ("install before the check",
-     "    check_seams(broker_url, fetch=fetch or fetch_status)\n",
-     "    write_generated_file(install_path, open(caddyfile_src, encoding='utf-8').read())\n    check_seams(broker_url, fetch=fetch or fetch_status)\n"),
+     "    check_seams(\n        broker_url,\n        fetch=fetch or fetch_status,\n        require_verdict=own_trial is None,\n    )\n",
+     "    write_generated_file(install_path, open(caddyfile_src, encoding='utf-8').read())\n    check_seams(\n        broker_url,\n        fetch=fetch or fetch_status,\n        require_verdict=own_trial is None,\n    )\n"),
     ("go-live ignores the verdict source (an unwired demo opens)",
-     "{', '.join(_clean(n) for n in sorted(names))}\")\n        reasons.extend(verdict_source_reasons(slot, status))\n",
+     "{', '.join(_clean(n) for n in sorted(names))}\")\n        if require_verdict:\n            reasons.extend(verdict_source_reasons(slot, status))\n",
      "{', '.join(_clean(n) for n in sorted(names))}\")\n"),
+    ("the own-trial flag also skips the clock check (an unsynced clock opens)",
+     "    if not (clock or clock_is_synchronised)():",
+     "    if own_trial is None and not (clock or clock_is_synchronised)():"),
     ("the verdict check passes a status that reports `false`",
      "    if status[VERDICT_KEY] is not True:",
      "    if False:"),
@@ -106,8 +111,44 @@ SABOTAGES: list[tuple[str, ...]] = [
      "        return 1\n",
      "        return 0\n",
      EVIDENCE),
+    ("the own-trial check compares the option with itself, not the finished configuration (a seven-slot configuration opens)",
+     "    extra = sorted(routed_slots(caddyfile) - set(named), key=int)",
+     "    extra = sorted(set(named) - set(named), key=int)"),
+    ("the reader ignores import lines (a configuration importing other slots reads as routing none)",
+     "routed.add(imported.group(1))",
+     "pass"),
+    ("the reader accepts a front-door match whose header names another slot",
+     "if named != value or named not in SLOT_NAMES:",
+     "if named not in SLOT_NAMES:"),
+    ("the reader names no directive it does not write (php_fastcgi to a slot passes)",
+     '        raise _unplaced(number, f"names directive {first}, which the renderer does not write")',
+     "        pass"),
+    ("the reader ignores unbalanced braces",
+     "    if depth != 0:",
+     "    if False:"),
+    ("the snippet check compares a pattern, not the renderer's text (a snippet pointing at another slot's ports passes)",
+     'if "\\n".join(block) != render_slot_snippet(slot):',
+     'if not block[1].startswith("\\treverse_proxy "):'),
+    ("the reader does not check forward_auth or reverse_proxy targets (a slot's port passes)",
+     "        if target != GATE_UPSTREAM:",
+     "        if False:"),
+    ("the reader accepts any directive name",
+     '    if not (line.startswith((">", "@", "*.")) or first in RENDERED_DIRECTIVES):',
+     "    if False:"),
+    ("the reader reads environment placeholders as text",
+     "    if ENV_PLACEHOLDER in line:",
+     "    if False:"),
+    ("the option takes three slots",
+     "OWN_TRIAL_MAX_SLOTS = 2",
+     "OWN_TRIAL_MAX_SLOTS = 3"),
+    ("the option takes a repeated slot",
+     "    if len(set(values)) != len(values):",
+     "    if False:"),
+    ("the configuration is installed before its routes are read",
+     "    if own_trial is not None:\n        check_routes(content, own_trial)\n    write_generated_file(install_path, content)\n",
+     "    write_generated_file(install_path, content)\n    if own_trial is not None:\n        check_routes(content, own_trial)\n"),
     ("the broker's status answer drops the verdict field",
-     "    productionVerdictSource: await slotNamesProductionVerdictSource(deps.slotDirBase, slot),\n",
+     "    productionVerdictSource: await slotNamesProductionVerdictSource(\n      deps.slotDirBase,\n      slot,\n      deps.claimProbe\n    ),\n",
      "",
      "services/broker/src/app.ts"),
     ("the broker's spec stops requiring the verdict field",
@@ -122,7 +163,7 @@ def run_suite(root: pathlib.Path) -> bool:
         [sys.executable, "-m", "unittest", "test_demo_go_live"],
         cwd=root / PROVISION, capture_output=True, text=True,
     )
-    return result.returncode == 0
+    return suite_passed(result.returncode, "test_demo_go_live")
 
 
 def mirror(root: pathlib.Path) -> None:
@@ -134,29 +175,37 @@ def mirror(root: pathlib.Path) -> None:
         shutil.copy(REPO / relative, target)
 
 
-def main() -> int:
-    failures = 0
-    for name, old, new, *rest in SABOTAGES:
-        relative = rest[0] if rest else GO_LIVE
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            mirror(root)
-            target = root / relative
-            source = target.read_text(encoding="utf-8")
-            if source.count(old) != 1:
-                print(f"BROKEN SABOTAGE (pattern found {source.count(old)} times): {name}")
-                failures += 1
-                continue
-            target.write_text(source.replace(old, new), encoding="utf-8")
-            red = not run_suite(root)
-        print(f"{'RED' if red else 'NOT RED'}: {name}")
-        failures += 0 if red else 1
+def prove_case(case: tuple[str, ...]) -> tuple[str, bool]:
+    """One sabotage on its own scratch copy: (the output line, whether it is proven)."""
+    name, old, new, *rest = case
+    relative = rest[0] if rest else GO_LIVE
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         mirror(root)
-        green = run_suite(root)
-    print(f"{'GREEN' if green else 'NOT GREEN'}: unsabotaged suite")
-    return 0 if failures == 0 and green else 1
+        target = root / relative
+        source = target.read_text(encoding="utf-8")
+        if source.count(old) != 1:
+            return f"BROKEN SABOTAGE (pattern found {source.count(old)} times): {name}", False
+        target.write_text(source.replace(old, new), encoding="utf-8")
+        red = not run_suite(root)
+    return f"{'RED' if red else 'NOT RED'}: {name}", red
+
+
+def main() -> int:
+    # The control first: the untouched copy, run as each case is run. If it is not
+    # green, every case would read RED for the wrong reason, so the proof stops here.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        mirror(root)
+        if not run_suite(root):
+            print("CONTROL: the untouched scratch copy is not green")
+            return 1
+    failures = 0
+    for _case, (line, proven) in run_in_parallel(SABOTAGES, prove_case):
+        print(line)
+        failures += 0 if proven else 1
+    print("GREEN: unsabotaged suite")
+    return 0 if failures == 0 else 1
 
 
 if __name__ == "__main__":

@@ -24,6 +24,10 @@ export interface AcceptanceView {
   kind: AcceptableKind;
   version: number;
   acceptedBy: string;
+  /** The name held with the acceptance, or null when the sign-in gave none. */
+  acceptedName: string | null;
+  /** The confirmed address held with the acceptance, or null when none was held. */
+  acceptedAddress: string | null;
   acceptedAt: Date;
   title: string;
   effectiveAt: Date;
@@ -50,6 +54,8 @@ export function deriveAcceptanceView(
     kind: acceptance.kind as AcceptableKind,
     version: acceptance.version,
     acceptedBy: acceptance.acceptedBy,
+    acceptedName: acceptance.acceptedName,
+    acceptedAddress: acceptance.acceptedAddress,
     acceptedAt: acceptance.acceptedAt,
     title: version.title,
     effectiveAt: version.effectiveAt,

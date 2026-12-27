@@ -38,16 +38,11 @@ export interface DeliveryClientOptions {
 export interface DeliveryClient {
   /**
    * `targetId` names the spool the message came from; only used when outcomes
-   * are on. `context.demo` marks mail from a demo host, which rides the
-   * newsletter lane; only the mx1 client reads it. `context.checkedDomain` is
-   * the domain the header From check accepted; the outcome row is chosen by it,
-   * and never by reading the From line here.
+   * are on. `context.checkedDomain` is the domain the header From check
+   * accepted; the outcome row is chosen by it, and never by reading the From
+   * line here. The lane follows the kind of mail only (see mx1Lane.ts).
    */
-  deliver(
-    message: WireMessage,
-    targetId?: string,
-    context?: { demo: boolean; checkedDomain?: string }
-  ): Promise<void>;
+  deliver(message: WireMessage, targetId?: string, context?: { checkedDomain?: string }): Promise<void>;
   close(): void;
 }
 
@@ -74,14 +69,14 @@ export function createDeliveryClient(opts: DeliveryClientOptions): DeliveryClien
   async function deliver(
     message: WireMessage,
     targetId?: string,
-    context?: { demo: boolean; checkedDomain?: string }
+    context?: { checkedDomain?: string }
   ): Promise<void> {
     // The lane return path is the envelope sender of every submission, outcome
     // path or not. Without lanes, the row for the checked domain is the envelope
     // sender, when a spool is named; with no row the envelope sender stays the
     // From address, and nothing of the outcome path is requested or signed.
     const sender = opts.lanes
-      ? laneReturnPath(opts.lanes, mailClassOf(message.emailId), context?.demo === true)
+      ? laneReturnPath(opts.lanes, mailClassOf(message.emailId))
       : opts.outcomes && targetId !== undefined
         ? returnPathFor(context?.checkedDomain, opts.outcomes.returnPaths)
         : undefined;
@@ -128,5 +123,11 @@ function defaultTransporterFactory(opts: DeliveryClientOptions): Transporter {
     port: opts.port,
     secure: opts.secure,
     auth: { user: opts.user, pass: opts.pass },
+    // Nothing is handed over before the greeting, so giving up early here
+    // cannot send a message twice. socketTimeout is deliberately left unset:
+    // it covers the wait for our mail server's answer after a message is
+    // handed over (RFC 5321 section 4.5.3.2.6).
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
   });
 }

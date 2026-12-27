@@ -23,11 +23,11 @@ import {
 } from './helpers.js';
 
 // Migration 0032 runs twice without harm, and over a database that holds today's kind of
-// data: tenants, a demo's binding, and none of the new tables or the new column yet.
+// data: tenants, a demo's binding, and none of the new tables or the new columns yet.
 //
 // "Today's database" is built by the real migrator over a copy of the migrations folder whose
-// journal stops before 0032, into a database of its own; then the real migrator runs over the
-// full folder. No DDL is written here.
+// journal stops before 0032 (every migration from 0032 on is cut), into a database of its own;
+// then the real migrator runs over the full folder. No DDL is written here.
 
 let fx: Fixture;
 
@@ -177,7 +177,7 @@ describe('migration 0032', () => {
       verifiedAddress: `${demo}@example.invalid`,
       publicationName: 'PUBLICATION_NAME',
       newToGhost: false,
-      outletType: 'outlet-type',
+      outletType: 'local-news',
       consentWording: 'CONSENT_CONTACT_WORDING',
       explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
     });

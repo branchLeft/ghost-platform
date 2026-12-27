@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { refuse } from './app.js';
 
 /**
  * Sends each request to the shell's sign-in or to the front door. It lives apart from main.ts,
@@ -13,9 +14,21 @@ export interface RouterOptions {
   readonly frontDoor: (request: IncomingMessage, response: ServerResponse) => Promise<void>;
   /** Receives one line per error that is answered rather than thrown. */
   readonly onError: (line: string) => void;
+  /**
+   * The `listed` audience's test. When set, every path is refused with a bare 404 unless it
+   * returns true, except `/healthz` and the sign-in start and return paths, which are never refused.
+   * Unset, nothing is refused (the `public` audience).
+   */
+  readonly admits?: ((request: IncomingMessage) => Promise<boolean>) | undefined;
 }
 
-const PLAIN = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' };
+// The audience gate says nothing about what is behind it: no page and no words.
+const BARE = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' };
+
+/** Paths answered whoever asks: the health check, and the sign-in start and return. */
+function isOpenPath(path: string, callbackPath: string): boolean {
+  return path === '/healthz' || path === '/login' || path === callbackPath;
+}
 
 /** Sign-in and sign-out belong to the shell; every other path is the front door's. */
 export function createRouter(options: RouterOptions) {
@@ -25,21 +38,25 @@ export function createRouter(options: RouterOptions) {
       path = new URL(request.url ?? '/', options.publicOrigin).pathname;
     } catch {
       // A target no URL parser accepts is a bad request. Thrown here, it would end the process.
-      response.writeHead(400, PLAIN);
-      response.end('BAD_REQUEST');
-      return;
+      return refuse(response, 400, 'BAD_REQUEST');
     }
     try {
+      if (
+        options.admits !== undefined &&
+        !isOpenPath(path, options.callbackPath) &&
+        !(await options.admits(request).catch(() => false))
+      ) {
+        response.writeHead(404, BARE);
+        response.end('NOT_FOUND');
+        return;
+      }
       await (path === '/login' || path === '/logout' || path === options.callbackPath
         ? options.signIn(request, response)
         : options.frontDoor(request, response));
     } catch (error) {
       // Nothing above may leave a rejected promise unhandled: answer, and log the error's name only.
       options.onError(`frontdoor.route ${error instanceof Error ? error.name : 'Error'}`);
-      if (!response.headersSent) {
-        response.writeHead(500, PLAIN);
-        response.end('FAILED');
-      }
+      if (!response.headersSent) refuse(response, 500, 'FAILED');
     }
   };
 }

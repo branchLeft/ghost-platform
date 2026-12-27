@@ -109,6 +109,7 @@ describe('end-to-end wiring: a real DescriptorTargetStore feeding the real colle
     // up too.
     let pingCount = 0;
     const heartbeat = createDeadMansSwitch({
+      minIntervalMs: 0,
       url: 'https://heartbeat.example/ping',
       log,
       shouldPing: () => health.isHealthy(5),

@@ -29,7 +29,7 @@ import {
 } from './media.js';
 import { MAIL_SPOOL_BASE_URL, MAIL_SPOOL_SERVICE, MAIL_SPOOL_SMTP_PORT } from './spool.js';
 import { databaseAndUserName, validateDatabaseIdentity } from './naming.js';
-import type { UploadLimits } from './runtime.js';
+import { DEFAULT_UPLOAD_CEILING_MIB, type UploadLimits } from './runtime.js';
 import type { ZoneConfig } from './validate.js';
 
 /** The keys of `/etc/branchleft/<slug>.env`. Every key but `ownerEmail` is a
@@ -53,6 +53,10 @@ export const SECRET_ENV_KEYS = {
 
 const MULTIPART_UPLOAD_THRESHOLD_BYTES = 10485760; // 10 MiB
 const MULTIPART_CHUNK_SIZE_BYTES = 5242880; // S3Storage's own floor
+// A gateway tenant's threshold is its upload ceiling plus one byte, so Ghost never
+// splits an upload: the gateway refuses every multipart call. S3Storage splits at
+// size >= threshold, so a body of exactly the ceiling would be split.
+const GATEWAY_MULTIPART_THRESHOLD_BYTES = DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024 + 1;
 
 // Ghost sends transactional mail inside the reader's own request, so a silent
 // spool must fail that request in seconds, not the library's minutes.
@@ -122,6 +126,13 @@ export const VERDICT_MOUNT_PATH = '/var/lib/ghost/verdict';
 /** The local verdict socket the scanning adapter dials for
  * `verdictSource=production`. See environment.md#verdict-source. */
 export const VERDICT_SOCKET_PATH = `${VERDICT_MOUNT_PATH}/verdict.sock`;
+
+/** The file holding the storage gateway's certificate authority, which a
+ * `gateway` tenant's Ghost must trust so its uploads reach the gateway over
+ * TLS. Ghost reads it through `NODE_EXTRA_CA_CERTS`. The file is placed on the
+ * app host by the controller; until it is there Node only warns. See
+ * environment.md#gateway-media-environment. */
+export const GATEWAY_CA_PATH = '/var/lib/ghost/gateway-ca/authority.pem';
 
 /**
  * The verdict source keys for all three storage features: the production
@@ -273,10 +284,11 @@ function mediaEnvironment(
         // same guard refuses a decorator wrapping a `Local*Storage` value
         // too — see that constant's own comment.
         env[`storage__${feature}__adapter`] = SCANNING_STORAGE_ADAPTER;
-        // No `verdictSource` is rendered for a demo: validate() refuses a
-        // demo that names one, so the decorator has no source and refuses
-        // every upload. A demo must never name the in-process fake. See
-        // environment.md#verdict-source.
+        // No `verdictSource` is rendered for a demo that does not name one:
+        // the decorator then has no source and refuses every upload. A demo
+        // names the production source only through its descriptor, and must
+        // never name the in-process fake (validate() refuses that value).
+        // See environment.md#verdict-source.
         env[`storage__${feature}__wraps`] = LOCAL_WRAPPED_ADAPTER[feature];
         env[`storage__${feature}__quarantinePath`] = QUARANTINE_PATH;
       } else {
@@ -378,9 +390,10 @@ function gatewayMediaEnvironment(
     env[`${prefix}tenantPrefix`] = media.folder;
     env[`${prefix}staticFileURLPrefix`] = STATIC_FILE_URL_PREFIX[feature];
     env[`${prefix}cdnUrl`] = cdnUrl;
-    env[`${prefix}multipartUploadThresholdBytes`] = MULTIPART_UPLOAD_THRESHOLD_BYTES;
+    env[`${prefix}multipartUploadThresholdBytes`] = GATEWAY_MULTIPART_THRESHOLD_BYTES;
     env[`${prefix}multipartChunkSizeBytes`] = MULTIPART_CHUNK_SIZE_BYTES;
   }
+  env.NODE_EXTRA_CA_CERTS = GATEWAY_CA_PATH;
   if (scanningRequired) {
     Object.assign(env, verdictEnvironment(safety));
   }

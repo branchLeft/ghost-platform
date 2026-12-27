@@ -1,5 +1,5 @@
 import type { BlockList } from 'node:net';
-import { CALLBACK_PATH } from 'ghost-platform-identity/dist/index.js';
+import { CALLBACK_PATH, withOptionalIdentity } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import {
   TenantDb,
@@ -10,17 +10,12 @@ import {
 } from 'ghost-platform-portal-data/tenant';
 import { renderDocuments } from '../shell/documentsHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
-import { renderErasure } from '../shell/erasureHtml.js';
-import { escapeHtml } from '../shell/html.js';
+import { CONFIRM_PATH, renderErasure, renderErasureConfirm } from '../shell/erasureHtml.js';
+import { escapeHtml, type NavItem } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
-import { createShell } from '../shell/app.js';
+import { createShell, type Signed } from '../shell/app.js';
 import { createAdmission } from './admission.js';
-import {
-  explainerLinks,
-  payingOnlyBody,
-  renderExplainerPage,
-  renderFaqPage,
-} from './explainerPages.js';
+import { explainerLinks, guideBody, payingOnlyBody, renderFaqPage } from './explainerPages.js';
 import { createDemoRoutes } from './demoScreen.js';
 import { federationBody } from './federationSettings.js';
 import { moderationBody, saveModeration } from './moderationSettings.js';
@@ -74,6 +69,12 @@ export interface TenantPortalOptions {
    * item screen is not served and the queue lists the held items without links.
    */
   readonly moderationContent?: ContentSource;
+  /**
+   * Whether the moderation settings, queue, held item and save are served. Absent, they
+   * are served as today; the portal's config sets it from `PORTAL_MODERATION_ON`, off by
+   * default, where /moderation is the coming-soon page and the others are not found.
+   */
+  readonly moderationOn?: boolean;
 }
 
 /**
@@ -93,6 +94,12 @@ export function createTenantPortal(options: TenantPortalOptions) {
     leewaySeconds: 30,
     clock: options.clock,
     fetchKeys: options.fetchKeys,
+    fetch: options.fetch,
+  });
+  // The name and the confirmed address the sign-in gives, asked with the token. They are
+  // optional: a sign-in that gives neither still signs the tenant in.
+  const verifier = withOptionalIdentity(admission.verifier, {
+    issuer: options.issuer,
     fetch: options.fetch,
   });
   const now = (): Date =>
@@ -124,13 +131,14 @@ export function createTenantPortal(options: TenantPortalOptions) {
     recorder
   );
   const content = options.moderationContent;
+  const moderationOn = options.moderationOn !== false;
   const moderationItemPages: Readonly<
     Record<
       string,
       (scope: TenantScope, identity: unknown, query: URLSearchParams) => Promise<string>
     >
   > =
-    content === undefined
+    content === undefined || !moderationOn
       ? {}
       : {
           [ITEM_PATH]: async (scope: TenantScope, _identity: unknown, query: URLSearchParams) =>
@@ -142,6 +150,24 @@ export function createTenantPortal(options: TenantPortalOptions) {
               query.get('id') ?? ''
             ),
         };
+  const navTail = [...demo.nav, ...site.nav, ...support.nav, ...promotion.nav];
+  const realNav: readonly NavItem[] = [
+    { label: 'Home', href: '/' },
+    { label: 'Documents', href: '/documents' },
+    { label: 'Moderation', href: '/moderation' },
+    { label: 'Fediverse', href: '/federation' },
+    { label: 'Support access', href: '/site-access' },
+    { label: 'Erase your site', href: '/erasure' },
+    ...navTail,
+  ];
+  const trialNav: readonly NavItem[] = [
+    { label: 'Home', href: '/' },
+    { label: 'Documents', href: '/documents' },
+    { label: 'Trial guide', href: '/explainer' },
+    { label: 'Support access', href: '/site-access' },
+    { label: 'Erase your site', href: '/erasure' },
+    ...navTail,
+  ];
   return createShell<TenantScope>({
     issuer: options.issuer,
     clientId: options.clientId,
@@ -149,22 +175,21 @@ export function createTenantPortal(options: TenantPortalOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'portal',
-    verifier: admission.verifier,
+    verifier,
     secureCookies: options.secureCookies,
-    title: 'TENANT_PORTAL',
-    nav: [
-      { label: 'NAV_HOME', href: '/' },
-      { label: 'NAV_DOCUMENTS', href: '/documents' },
-      { label: 'NAV_MODERATION', href: '/moderation' },
-      { label: 'NAV_FEDERATION', href: '/federation' },
-      { label: 'NAV_SITE_ACCESS', href: '/site-access' },
-      { label: 'NAV_ERASURE', href: '/erasure' },
-      ...demo.nav,
-      ...site.nav,
-      ...support.nav,
-      ...promotion.nav,
-    ],
-    signOutLabel: 'SIGN_OUT',
+    title: 'PublicPress',
+    nav: realNav,
+    // A trial is offered only what a trial has: no comment checks, held comments
+    // or social web, and its own guide in place of the explainer. A kind that
+    // cannot be read gets the trial menu, never more than a trial is offered.
+    navFor: async (bound) => {
+      try {
+        return (await options.db.ownKind(bound)) === 'REAL' ? realNav : trialNav;
+      } catch {
+        return trialNav;
+      }
+    },
+    signOutLabel: 'Log out',
     clock: options.clock,
     fetch: options.fetch,
     sessionSeconds: options.sessionSeconds,
@@ -175,40 +200,53 @@ export function createTenantPortal(options: TenantPortalOptions) {
     bind: admission.bind,
     rebindEachRequest: true,
     // Without this scope the sign-in service gives no address, and no customer is admitted.
-    extraScopes: ['email'],
+    // The profile scope gives the name the acceptance records (the name of the person accepting).
+    extraScopes: ['email', 'profile'],
     landing: async (scope) => {
       const own = await options.db.ownRegistration(scope);
-      const id = own ? escapeHtml(own.tenantId) : 'NO_TENANT';
+      const id = own ? escapeHtml(own.tenantId) : 'none yet';
       const health = await options.db.ownHealth(scope);
       const pending = await options.db.pendingAcceptances(scope, now());
       const notice =
-        pending.length === 0 ? '' : '<p><a href="/documents">DOCUMENTS_AWAIT_ACCEPTANCE</a></p>';
+        pending.length === 0
+          ? ''
+          : '<p><a href="/documents">There are documents for you to read and accept</a></p>';
       const explainer = explainerLinks(await options.db.ownKind(scope));
-      return `<h1>LANDING_PLACEHOLDER</h1><p>YOUR_TENANT_ID <code>${id}</code></p>${notice}${explainer}${renderHealth(health)}${support.linkFrom('HOME')}`;
+      return `<h1>Home.</h1><p>Your site's reference: <code>${id}</code></p>${notice}${explainer}${renderHealth(health)}${support.linkFrom('HOME')}`;
     },
     pages: {
       ...support.pages,
-      '/explainer': async (scope) =>
-        payingOnlyBody(scope, (bound) => options.db.ownKind(bound), renderExplainerPage),
+      '/explainer': async (scope) => guideBody(scope, (bound) => options.db.ownKind(bound)),
       '/faq': async (scope) =>
         payingOnlyBody(
           scope,
           (bound) => options.db.ownKind(bound),
-          () => renderFaqPage(options.support !== undefined)
+          () => renderFaqPage(options.support !== undefined, moderationOn)
         ),
       ...site.pages,
       ...demo.pages,
       ...promotion.pages,
       '/moderation': async (scope) =>
-        (await moderationBody(
-          scope,
-          (bound) => options.db.ownKind(bound),
-          (bound) => options.db.moderationSettings(bound)
-        )) +
-        `<p><a href="${QUEUE_PATH}">MODERATION_QUEUE_LINK</a></p>` +
-        support.linkFrom('MODERATION'),
-      [QUEUE_PATH]: async (scope) =>
-        queueBody(scope, (bound) => options.db.ownKind(bound), options.db, content !== undefined),
+        moderationOn
+          ? (await moderationBody(
+              scope,
+              (bound) => options.db.ownKind(bound),
+              (bound) => options.db.moderationSettings(bound)
+            )) +
+            `<p><a href="${QUEUE_PATH}">MODERATION_QUEUE_LINK</a></p>` +
+            support.linkFrom('MODERATION')
+          : '<h1>COMING_SOON_LABEL</h1><h2>COMMENT_CHECKS_HEADING</h2><p>COMMENT_CHECKS_BODY</p>',
+      ...(moderationOn
+        ? {
+            [QUEUE_PATH]: async (scope: TenantScope) =>
+              queueBody(
+                scope,
+                (bound) => options.db.ownKind(bound),
+                options.db,
+                content !== undefined
+              ),
+          }
+        : {}),
       ...moderationItemPages,
       '/federation': async (scope) => federationBody(scope, options.db),
       '/site-access': async (scope) => {
@@ -219,6 +257,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
         return renderSupportAccess(access, request);
       },
       '/erasure': async (scope) => renderErasure(await options.db.ownErasure(scope)),
+      // What the first press opens. Only the button on it records a request.
+      [CONFIRM_PATH]: async (scope) => renderErasureConfirm(await options.db.ownErasure(scope)),
       '/documents': async (scope) => {
         const at = now();
         const [documents, pending, accepted, upcoming] = await Promise.all([
@@ -240,17 +280,25 @@ export function createTenantPortal(options: TenantPortalOptions) {
     actions: {
       ...support.actions,
       ...promotion.actions,
-      '/moderation/save': async (scope, identity, form) => {
-        await saveModeration({
-          scope,
-          kindOf: (bound) => options.db.ownKind(bound),
-          store: options.db,
-          updatedBy: identity.subject,
-          form,
-          now: now(),
-        });
-        return '/moderation';
-      },
+      ...(moderationOn
+        ? {
+            '/moderation/save': async (
+              scope: TenantScope,
+              identity: Signed,
+              form: URLSearchParams
+            ) => {
+              await saveModeration({
+                scope,
+                kindOf: (bound) => options.db.ownKind(bound),
+                store: options.db,
+                updatedBy: identity.subject,
+                form,
+                now: now(),
+              });
+              return '/moderation';
+            },
+          }
+        : {}),
       // The switch the page posts. The tenant is the session's; the store reads
       // the tenant's own kind in the same transaction and refuses a demo slot.
       '/federation/save': async (scope, identity, form) => {
@@ -280,7 +328,14 @@ export function createTenantPortal(options: TenantPortalOptions) {
         const version = Number(form.get('version'));
         await options.db.acceptDocument(
           scope,
-          { kind: kind as DocumentKind, version, acceptedBy: identity.subject },
+          {
+            kind: kind as DocumentKind,
+            version,
+            acceptedBy: identity.subject,
+            // The name and address come from the verified sign-in, never from the form.
+            acceptedName: identity.name ?? null,
+            acceptedAddress: identity.address ?? null,
+          },
           now()
         );
         return '/documents';

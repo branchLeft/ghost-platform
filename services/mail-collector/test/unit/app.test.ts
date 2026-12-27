@@ -38,4 +38,46 @@ describe('createApp', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: 'ok', targetCount: 0, descriptorStale: true });
   });
+
+  it('healthz gives the account cap as numbers: reached, since when in epoch seconds, and messages sent above it', async () => {
+    const store = new DescriptorTargetStore({
+      descriptorDir: '/does/not/exist',
+      shimScheme: 'http',
+      shimPort: 8080,
+      maxStalenessMs: 60_000,
+      log: createLogger(() => {}),
+    });
+    const baseUrl = await listen(
+      createApp(store, undefined, () => ({
+        reached: true,
+        sinceMs: 1_700_000_123_456,
+        sentAboveCap: 4,
+      }))
+    );
+    const body = (await (await fetch(`${baseUrl}/healthz`)).json()) as Record<string, unknown>;
+    expect(body.sweegoAccountCap).toEqual({
+      reached: true,
+      sinceEpochSeconds: 1_700_000_123,
+      sentAboveCap: 4,
+    });
+  });
+
+  it('healthz says since is null and omits nothing when the cap is not reached', async () => {
+    const store = new DescriptorTargetStore({
+      descriptorDir: '/does/not/exist',
+      shimScheme: 'http',
+      shimPort: 8080,
+      maxStalenessMs: 60_000,
+      log: createLogger(() => {}),
+    });
+    const baseUrl = await listen(
+      createApp(store, undefined, () => ({ reached: false, sinceMs: undefined, sentAboveCap: 0 }))
+    );
+    const body = (await (await fetch(`${baseUrl}/healthz`)).json()) as Record<string, unknown>;
+    expect(body.sweegoAccountCap).toEqual({
+      reached: false,
+      sinceEpochSeconds: null,
+      sentAboveCap: 0,
+    });
+  });
 });

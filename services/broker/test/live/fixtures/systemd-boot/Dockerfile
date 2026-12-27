@@ -14,7 +14,7 @@
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 RUN apt-get update -qq \
- && apt-get install -y -qq systemd sudo python3 curl ca-certificates xz-utils libatomic1 \
+ && apt-get install -y -qq systemd sudo python3 python3-yaml curl ca-certificates xz-utils libatomic1 \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/*
 
@@ -52,7 +52,7 @@ RUN case "$(dpkg --print-architecture)" in \
 # The real wrapper and sudoers generator (RUNBOOK-broker-deploy.md step 3),
 # straight from the repo-root build context -- never a copy pasted into
 # this fixture.
-COPY demo-host/provision/render_slot_sudoers.py demo-host/provision/branchleft_slot.py /repo-demo-host-provision/
+COPY demo-host/provision/render_slot_sudoers.py demo-host/provision/branchleft_slot.py demo-host/provision/render_colour_units.py /repo-demo-host-provision/
 
 RUN useradd --system --home-dir /var/lib/branchleft-broker --shell /usr/sbin/nologin broker \
  && python3 /repo-demo-host-provision/render_slot_sudoers.py --install /etc/sudoers.d/branchleft-slot \
@@ -87,6 +87,21 @@ RUN ln -s /opt/branchleft/broker/releases/proof /opt/branchleft/broker/current \
 # the env file below is the shipped template itself, so this proof boots
 # exactly what a real install boots. No test stand-in is copied in.
 COPY services/broker/test/live/fixtures/systemd-boot/make-verify-key.mjs services/broker/test/live/fixtures/systemd-boot/sign-request.mjs /opt/branchleft/broker/proof/
+
+# Stand-ins for what a real start needs and this container cannot run. The
+# container runtime (no daemon, no images) answers only the volume create and
+# the mail spool's register that the slot wrapper makes on a start; each
+# colour's Ghost Admin API is served per slot port by the workflow. The wrapper,
+# the broker and the unit are the real files, never stood in.
+COPY services/broker/test/live/fixtures/systemd-boot/docker-stand-in.py /usr/local/bin/docker
+COPY services/broker/test/live/fixtures/systemd-boot/ghost-stand-in.py services/broker/test/live/fixtures/systemd-boot/reconcile-body.py /opt/branchleft/broker/proof/
+COPY services/broker/test/live/fixtures/systemd-boot/occupancy-not-writable.conf /opt/branchleft/broker/proof/
+RUN chmod 0755 /usr/local/bin/docker /opt/branchleft/broker/proof/ghost-stand-in.py /opt/branchleft/broker/proof/reconcile-body.py
+
+# The slot directories the host build makes (demo-host/provision/slot-dirs.golden.json),
+# owned by the broker so its reconcile can write a slot's rendered stack there. The
+# wrapper reads them as root.
+RUN install -d -o broker -g broker -m 0750 /opt/branchleft/demo-1 /opt/branchleft/demo-2 /opt/branchleft/demo-3
 # root:broker 0640, and a non-empty slots.json seeding a real leased slot
 # "0": see systemd/README.md for why (ownership found by EACCES, the
 # `{"slots": []}` shape found by a 500, and the non-empty seed added after a

@@ -129,4 +129,18 @@ describe("the owner mailer sends over the support mailer's transport", () => {
     expect(server.connections()).toBe(0);
     expect(server.delivered).toHaveLength(0);
   });
+
+  it('sends a message with no HTML and no pictures as plain text, as before', async () => {
+    const server = await startSmtpHarness(harnessOptions(cert));
+    try {
+      await createOwnerMailer(optionsFor(server.port)).send(MAIL);
+    } finally {
+      await server.close();
+    }
+    const raw = server.delivered[0]?.raw ?? '';
+    expect(raw).toContain('text/plain');
+    expect(raw).not.toContain('text/html');
+    expect(raw).not.toContain('multipart/');
+    expect(raw).not.toMatch(/content-id:/i);
+  });
 });

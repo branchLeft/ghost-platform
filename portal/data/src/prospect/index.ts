@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
 import {
+  DemoRequestErasureOwedError,
   DemoRequestExistsError,
   DemoRequestIdTakenError,
   deriveOwnRequestView,
@@ -18,7 +19,7 @@ import {
   parseDemoExtension,
   type DemoExtensionInput,
 } from '../demoExtension.js';
-import { NoDemoToEndError } from '../demoEnd.js';
+import { DemoEndHeldError, NoDemoToEndError, isHeldRefusal } from '../demoEnd.js';
 import {
   parseSignupName,
   parseSignupSubject,
@@ -30,6 +31,7 @@ import type { NewAccountRequest } from '../accountRequest.js';
 import { accountRequest, demoEndRequest, demoExtensionRequest, demoRequest } from '../schema.js';
 
 export {
+  DemoRequestErasureOwedError,
   DemoRequestExistsError,
   DemoRequestIdTakenError,
   InvalidDemoRequestError,
@@ -39,7 +41,9 @@ export {
 export {
   CURATED_FONTS,
   CURATED_OUTLET_TYPES,
+  CURATED_PLATFORMS,
   CURATED_THEMES,
+  OTHER,
   isListed,
   type CuratedChoice,
 } from '../curatedLists.js';
@@ -50,7 +54,7 @@ export {
   NoDemoToExtendError,
   type DemoExtensionInput,
 } from '../demoExtension.js';
-export { NoDemoToEndError } from '../demoEnd.js';
+export { DemoEndHeldError, NoDemoToEndError } from '../demoEnd.js';
 export {
   InvalidAccountRequestError,
   parseAccountRequest,
@@ -62,6 +66,7 @@ export {
   InvalidTenantNameError,
   TenantNameTakenError,
   SignupAlreadyOpenError,
+  SignupErasureOwedError,
   SignupCapacityError,
   TenantNameLookalikeError,
   TenantNameReservedError,
@@ -124,6 +129,8 @@ export class ProspectDb {
         await tx.insert(demoRequest).values({ ...row, demoId });
       } catch (error) {
         const found = readDatabaseError(error);
+        if (found?.constraint === 'demo_request_erasure_owed')
+          throw new DemoRequestErasureOwedError();
         if (found?.code === UNIQUE_VIOLATION) {
           if (found.constraint === 'demo_request_pkey') throw new DemoRequestIdTakenError();
           throw new DemoRequestExistsError();
@@ -212,6 +219,7 @@ export class ProspectDb {
    *
    * @throws InvalidDemoRequestError when the address is not one the table could hold
    * @throws NoDemoToEndError
+   * @throws DemoEndHeldError while an upgrade hold is open on the demo
    */
   async requestEnd(verifiedAddress: string): Promise<{ demoId: string }> {
     const address = parseVerifiedAddress(verifiedAddress);
@@ -224,7 +232,12 @@ export class ProspectDb {
         .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
         .limit(1);
       if (own === undefined) throw new NoDemoToEndError();
-      await tx.insert(demoEndRequest).values({ demoId: own.demoId }).onConflictDoNothing();
+      try {
+        await tx.insert(demoEndRequest).values({ demoId: own.demoId }).onConflictDoNothing();
+      } catch (error) {
+        if (isHeldRefusal(error)) throw new DemoEndHeldError();
+        throw error;
+      }
       return { demoId: own.demoId };
     });
   }

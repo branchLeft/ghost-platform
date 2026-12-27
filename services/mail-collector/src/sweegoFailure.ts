@@ -95,9 +95,9 @@ function field(value: unknown): string | undefined {
 /**
  * Names how a nodemailer error maps onto the design's outcomes. Conservative
  * by construction: anything that may have reached the relay's queue, and
- * anything unplaced, is `ambiguous` or `timeout`, which never falls back to
- * mx1 and so cannot duplicate a message. Only a definite non-acceptance is
- * `not-accepted`.
+ * anything unplaced, is `ambiguous` or `timeout`, which is never re-tried as
+ * if untaken, so it cannot duplicate a message. Only a definite non-acceptance
+ * is `not-accepted`.
  */
 export function classifySweegoError(error: unknown): SweegoSubmissionError {
   const shape: NodemailerErrorShape = typeof error === 'object' && error !== null ? error : {};

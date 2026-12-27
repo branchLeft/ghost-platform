@@ -3,6 +3,26 @@
 All notable changes to the broker release bundle (`broker-vX.Y.Z`, built from
 `services/broker`) are recorded here.
 
+## 0.2.4
+
+### Patch Changes
+
+- 5c07cf3: A newly built site's About page is titled "About" and reads "This site is new. This page has not been written yet." A publisher's own About page is never replaced.
+- 7b2fcab: The listed-image sender is one file in the broker release, so a host can install it by checksum.
+- a4f706f: `/status` on an unclaimed demo slot answers from a probe of what a claim would render, and fails closed when the probe cannot answer.
+- 3e34be4: A trial's arrival mail can go to the customer's own address, for the addresses the worker is told to accept; told nothing, no real address is mailed.
+- d80e72e: The lifecycle worker and the reaper give a cleared trial place to the longest-waiting request at once.
+
+## 0.2.3
+
+### Patch Changes
+
+- fb356ed: A newly built site's tagline and its X and Facebook links are set blank instead of Ghost's defaults. Existing sites are not changed.
+- 7ae09ce: The demo kill path writes its custody record before any reset: freeze, then custody, then reset. Nothing calls it yet.
+- 7ae09ce: The first trial slot is built with no member cap and no staff cap.
+- 7ae09ce: A demo slot whose freeze after a match did not take is never reset while that freeze is owed: the broker keeps a record of it on disk, refuses every reset while it stands, and retries the freeze on a fixed pause until a confirmed detach clears it.
+- df8560a: A new trial site's first build now deletes Ghost's "Coming soon" post and sets its About page to the owner's placeholders.
+
 ## 0.2.2
 
 **The demo gate can be delivered to a demo host and read what it needs there.**

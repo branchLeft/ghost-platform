@@ -75,6 +75,7 @@ beforeAll(async () => {
         listHealth: () => (failing ? Promise.reject(new Error('down')) : db.listHealth()),
         listSupportRequests: () => db.listSupportRequests(),
         listErasureRequests: () => db.listErasureRequests(),
+        erasuresWaiting: () => db.erasuresWaiting(),
         waitingCount: () => db.waitingCount(),
         countProfessionalEnquiries: () => db.countProfessionalEnquiries(),
         markSupportRequestDealtWith: (tenantId: string) => db.markSupportRequestDealtWith(tenantId),

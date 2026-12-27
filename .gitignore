@@ -27,6 +27,7 @@ package-lock.json
 portal/*/dist
 portal/*/coverage
 portal/apps/test/.mutants/
+portal/data/test/.mutants/
 services/provisioning-controller/test/.mutants/
 
 # Speckify build output (speckify build writes here by default)

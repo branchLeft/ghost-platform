@@ -5,7 +5,7 @@ const good = {
   adminUrl: 'https://gateway.example.invalid:8444',
   caFile: '/etc/provisioning/gateway-ca.pem',
   keyFile: '/etc/provisioning/controller-ed25519.pem',
-  uploadCeilingMib: 512,
+  uploadCeilingMib: 128,
 };
 
 function problemsOf(value: unknown): string[] {
@@ -43,6 +43,14 @@ describe('the storageGateway section', () => {
     expect(problems).toContain('storageGateway has unknown keys: extra');
     expect(problems).toContain('storageGateway.caFile is not an absolute path');
     expect(problems.some((p) => p.startsWith('storageGateway.uploadCeilingMib'))).toBe(true);
+  });
+
+  it('accepts a ceiling at the whole-file limit and refuses one above it, naming the constant', () => {
+    expect(problemsOf({ ...good, uploadCeilingMib: 128 })).toEqual([]);
+    const above = problemsOf({ ...good, uploadCeilingMib: 129 });
+    expect(above).toEqual([
+      'storageGateway.uploadCeilingMib is above DEFAULT_UPLOAD_CEILING_MIB: a site would split a file the gateway refuses',
+    ]);
   });
 
   it('is not an object when it is not one', () => {

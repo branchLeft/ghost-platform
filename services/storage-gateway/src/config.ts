@@ -49,6 +49,12 @@ export const ENV = {
   adminListenPort: 'STORAGE_GATEWAY_ADMIN_LISTEN_PORT',
   adminAllowNonLoopback: 'STORAGE_GATEWAY_ADMIN_ALLOW_NON_LOOPBACK',
   adminReplayWindowSeconds: 'STORAGE_GATEWAY_ADMIN_REPLAY_WINDOW_SECONDS',
+  adminErasureCallerAbsent: 'STORAGE_GATEWAY_ADMIN_ERASURE_CALLER_ABSENT',
+  pictureCheck: 'STORAGE_GATEWAY_PICTURE_CHECK',
+  localAnswerSocket: 'STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET',
+  localAnswerTimeoutMs: 'STORAGE_GATEWAY_LOCAL_ANSWER_TIMEOUT_MS',
+  pictureReaderSocket: 'STORAGE_GATEWAY_PICTURE_READER_SOCKET',
+  pictureDeadlineMs: 'STORAGE_GATEWAY_PICTURE_DEADLINE_MS',
 } as const;
 
 /**
@@ -92,6 +98,11 @@ export interface AdminConfig extends ListenConfig {
   /** A root-owned keys file whose digest is pinned beside it. */
   readonly keysFile: string;
   readonly replayWindowSeconds: number;
+  /**
+   * True when no erasure job exists: the keys file holds the controller's key
+   * alone, and every request naming the erasure job is refused and counted.
+   */
+  readonly erasureCallerAbsent: boolean;
 }
 
 export interface GatewayConfig {
@@ -133,6 +144,20 @@ export interface GatewayConfig {
   /** Where the write kill switches are kept across a restart. Absent: they start off and are forgotten. */
   readonly writeSwitchesFile?: string;
   readonly shutdownGraceMs: number;
+  /**
+   * Whether each upload is judged from its bytes before it is stored. Off by
+   * default, so a running gateway behaves as before until it is switched on.
+   * Media only: a state process holds no pictures.
+   */
+  readonly pictureCheck: boolean;
+  /**
+   * The safety service's socket and the time to wait for its answer. Present
+   * whenever the picture check is on: the check refuses to start without it.
+   */
+  readonly localAnswer?: { readonly socketPath: string; readonly timeoutMs: number };
+  /** The picture reader's socket, and one picture's whole check time limit in ms. Present only with the picture check on. */
+  readonly pictureReader?: { readonly socketPath: string };
+  readonly pictureDeadlineMs: number;
   /** Absent: the admin interface is not served at all. */
   readonly admin?: AdminConfig;
 }
@@ -246,6 +271,16 @@ export function loadConfig(env: Env): GatewayConfig {
   const thresholdRaw = text(env, ENV.spoolThresholdBytes);
 
   const keysFile = text(env, ENV.adminKeysFile);
+  const erasureAbsentRaw = text(env, ENV.adminErasureCallerAbsent);
+  if (erasureAbsentRaw !== undefined && erasureAbsentRaw !== TRUE && erasureAbsentRaw !== 'false') {
+    throw new ConfigError(`${ENV.adminErasureCallerAbsent} must be ${TRUE} or false`);
+  }
+  const erasureCallerAbsent = erasureAbsentRaw === TRUE;
+  if (erasureCallerAbsent && keysFile === undefined) {
+    throw new ConfigError(
+      `${ENV.adminErasureCallerAbsent}=${TRUE} needs ${ENV.adminKeysFile}: the admin keys file is where the controller's key is held`
+    );
+  }
   let admin: AdminConfig | undefined;
   if (keysFile !== undefined) {
     admin = {
@@ -257,6 +292,7 @@ export function loadConfig(env: Env): GatewayConfig {
         min: 1,
         max: 600,
       }),
+      erasureCallerAbsent,
     };
     checkTransport(ENV.adminListenHost, admin.host, tls, behindProxy);
     // The admin interface mints and revokes credentials: it leaves loopback only on an explicit say-so.
@@ -311,6 +347,46 @@ export function loadConfig(env: Env): GatewayConfig {
     min: 1,
     max: 1_000_000,
   });
+  const pictureCheckRaw = text(env, ENV.pictureCheck);
+  if (pictureCheckRaw !== undefined && pictureCheckRaw !== TRUE && pictureCheckRaw !== 'false') {
+    throw new ConfigError(`${ENV.pictureCheck} must be ${TRUE} or false`);
+  }
+  const pictureCheck = pictureCheckRaw === TRUE;
+  if (pictureCheck && profile === 'state') {
+    throw new ConfigError(`${ENV.pictureCheck} is only for ${ENV.profile}=media`);
+  }
+  const localAnswerSocket = text(env, ENV.localAnswerSocket);
+  if (pictureCheck && localAnswerSocket === undefined) {
+    throw new ConfigError(
+      `${ENV.pictureCheck}=${TRUE} needs ${ENV.localAnswerSocket}: the safety service's socket path`
+    );
+  }
+  const localAnswer =
+    localAnswerSocket === undefined
+      ? undefined
+      : {
+          socketPath: absolutePath(env, ENV.localAnswerSocket),
+          timeoutMs: whole(env, ENV.localAnswerTimeoutMs, {
+            fallback: 2000,
+            min: 100,
+            max: 60_000,
+          }),
+        };
+  const pictureReaderSocket = text(env, ENV.pictureReaderSocket);
+  if (pictureCheck && pictureReaderSocket === undefined) {
+    throw new ConfigError(
+      `${ENV.pictureCheck}=${TRUE} needs ${ENV.pictureReaderSocket}: the picture reader's socket path`
+    );
+  }
+  const pictureReader =
+    pictureCheck && pictureReaderSocket !== undefined
+      ? { socketPath: absolutePath(env, ENV.pictureReaderSocket) }
+      : undefined;
+  const pictureDeadlineMs = whole(env, ENV.pictureDeadlineMs, {
+    fallback: 60_000,
+    min: 1000,
+    max: 120_000,
+  });
   const writeSwitchesFile =
     text(env, ENV.writeSwitchesFile) === undefined
       ? undefined
@@ -363,6 +439,10 @@ export function loadConfig(env: Env): GatewayConfig {
       min: 0,
       max: 600_000,
     }),
+    pictureCheck,
+    ...(localAnswer === undefined ? {} : { localAnswer }),
+    ...(pictureReader === undefined ? {} : { pictureReader }),
+    pictureDeadlineMs,
     ...(admin === undefined ? {} : { admin }),
   };
 }

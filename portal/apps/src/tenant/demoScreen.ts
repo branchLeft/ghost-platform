@@ -123,7 +123,7 @@ export interface DemoRoutes {
 export function createDemoRoutes(settings: ProvisioningSettings | undefined): DemoRoutes {
   if (settings === undefined) return { nav: [], pages: {} };
   return {
-    nav: [{ label: 'NAV_DEMO', href: DEMO_PATH }],
+    nav: [{ label: 'Your trial', href: DEMO_PATH }],
     pages: { [DEMO_PATH]: async (scope) => renderDemo(await readOwnDemo(settings, scope)) },
   };
 }

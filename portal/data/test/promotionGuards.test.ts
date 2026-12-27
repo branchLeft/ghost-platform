@@ -106,7 +106,7 @@ async function seed(tx: Tx): Promise<Seeded> {
     verifiedAddress: `${demoId}@example.invalid`,
     publicationName: 'PUBLICATION_NAME',
     newToGhost: false,
-    outletType: 'outlet-type',
+    outletType: 'local-news',
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
   });
@@ -592,7 +592,7 @@ describe('every rule on the approvals and marks goes red without it', () => {
         verifiedAddress: `d-${randomUUID().slice(0, 8)}@example.invalid`,
         publicationName: 'PUBLICATION_NAME',
         newToGhost: false,
-        outletType: 'outlet-type',
+        outletType: 'local-news',
         consentWording: 'CONSENT_CONTACT_WORDING',
         explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
       });

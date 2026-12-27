@@ -77,6 +77,14 @@ export class SignupCapacityError extends Error {
   }
 }
 
+/** This identity has asked for its records to be erased, so it may not sign up again. Carries nothing of the sign-up. */
+export class SignupErasureOwedError extends Error {
+  constructor() {
+    super('this identity has asked for its records to be erased');
+    this.name = 'SignupErasureOwedError';
+  }
+}
+
 /** This identity already has an open sign-up under another name. Carries no name. */
 export class SignupAlreadyOpenError extends Error {
   constructor() {
@@ -103,6 +111,8 @@ export function signupRefusal(error: unknown): unknown {
       return new SignupCapacityError();
     case 'signup_already_open':
       return new SignupAlreadyOpenError();
+    case 'signup_erasure_owed':
+      return new SignupErasureOwedError();
     case 'signup_subject_known':
       return new InvalidSignupError();
     case 'tenant_register_tenant_name_unique':

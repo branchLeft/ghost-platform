@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 
+from sabotage_parallel import run_in_parallel, suite_passed
+
 HERE = pathlib.Path(__file__).parent
 PROGRAM = "branchleft_demo_isolation_probe.py"
 TEST = "test_branchleft_demo_isolation_probe.py"
@@ -124,12 +126,12 @@ SABOTAGES: list[tuple[str, list[tuple[str, str]]]] = [
 ]
 
 
-def run_suite(directory: pathlib.Path) -> int:
+def run_suite(directory: pathlib.Path) -> bool:
     result = subprocess.run(
         [sys.executable, "-m", "unittest", "-q", "test_branchleft_demo_isolation_probe"],
         cwd=directory, capture_output=True, text=True, timeout=300, check=False,
     )
-    return result.returncode
+    return suite_passed(result.returncode, "test_branchleft_demo_isolation_probe")
 
 
 def scratch_copy(root: pathlib.Path) -> pathlib.Path:
@@ -139,32 +141,36 @@ def scratch_copy(root: pathlib.Path) -> pathlib.Path:
     return root
 
 
+def prove_case(case: tuple[str, list[tuple[str, str]]]) -> tuple[str, bool]:
+    """One sabotage on its own scratch copy: (the output line, whether it is proven)."""
+    name, edits = case
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = scratch_copy(pathlib.Path(tmp) / "copy")
+        text = (copy / PROGRAM).read_text()
+        if any(text.count(old) != 1 for old, _ in edits):
+            return f"sabotage: '{name}' does not apply exactly once; the program changed under it", False
+        for old, new in edits:
+            text = text.replace(old, new)
+        (copy / PROGRAM).write_text(text)
+        if run_suite(copy):
+            return f"sabotage: '{name}' left the suite green; the suite misses it", False
+    return f"sabotage: '{name}' -> red (as required)", True
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         base = pathlib.Path(tmp)
 
         clean = scratch_copy(base / "clean")
-        if run_suite(clean) != 0:
+        if not run_suite(clean):
             print("sabotage: the untouched copy is not green; nothing else can be concluded")
             return 1
         print("sabotage: untouched copy green")
 
         failures = 0
-        for index, (name, edits) in enumerate(SABOTAGES):
-            copy = scratch_copy(base / f"s{index}")
-            text = (copy / PROGRAM).read_text()
-            if any(text.count(old) != 1 for old, _ in edits):
-                print(f"sabotage: '{name}' does not apply exactly once; the program changed under it")
-                failures += 1
-                continue
-            for old, new in edits:
-                text = text.replace(old, new)
-            (copy / PROGRAM).write_text(text)
-            if run_suite(copy) == 0:
-                print(f"sabotage: '{name}' left the suite green; the suite misses it")
-                failures += 1
-            else:
-                print(f"sabotage: '{name}' -> red (as required)")
+        for _case, (line, proven) in run_in_parallel(SABOTAGES, prove_case):
+            print(line)
+            failures += 0 if proven else 1
 
         if failures:
             print(f"sabotage: {failures} sabotage(s) not caught")

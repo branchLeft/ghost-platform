@@ -4,16 +4,54 @@ import {
   createSqliteStore,
   isLeaseId,
   TenantRegistrationRefused,
+  type KeyedRegistration,
   type ShimStore,
 } from './store.js';
 
 export interface CliIO {
   stdout: (line: string) => void;
   stderr: (line: string) => void;
+  /** Standard input, read only by `register --key-stdin`. */
+  stdin?: AsyncIterable<Buffer | string>;
 }
 
 export function generateApiKey(): string {
   return randomBytes(32).toString('base64url');
+}
+
+const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/**
+ * The shape `generateApiKey` makes, and the shape the platform's controller
+ * makes for GHOST_BULK_EMAIL_API_KEY (32 random bytes, base64url). Those 32
+ * bytes take 43 characters, and the last one carries only two bits of the
+ * key, so its two low bits are always zero.
+ */
+export function isKeyShape(key: string): boolean {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return false;
+  return BASE64URL_ALPHABET.indexOf(key.charAt(42)) % 4 === 0;
+}
+
+/** Longer than a key and its one newline, so a stream that never ends is stopped early. */
+const KEY_STDIN_LIMIT_BYTES = 128;
+
+/**
+ * Reads standard input up to the limit and stops there. Null when the input
+ * is longer than the limit or missing. Nothing read is ever echoed.
+ */
+async function readBoundedKey(
+  source: AsyncIterable<Buffer | string> | undefined
+): Promise<string | null> {
+  if (source === undefined) return null;
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of source) {
+    const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    total += bytes.length;
+    if (total > KEY_STDIN_LIMIT_BYTES) return null;
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 /**
@@ -62,6 +100,138 @@ function reportRefusal(err: unknown, io: CliIO): number {
 }
 
 /**
+ * Exit codes of `register --key-stdin`: a caller tells "refused" from "try again" by the
+ * number alone. See cli.md#exit-codes. The old form keeps exit 1 for its refusals.
+ */
+export const EXIT_WRITTEN_OR_UNCHANGED = 0;
+export const EXIT_FAILED_TRY_AGAIN = 1;
+export const EXIT_WRONG_CALL = 2;
+export const EXIT_REFUSED = 3;
+
+/**
+ * What may be printed of an unexpected error: the name and code of it and of its causes.
+ * Never a message: a database error's message can hold the values of the query.
+ * See cli.md#exit-codes.
+ */
+export function describeFailure(err: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = err;
+  while (current instanceof Error && parts.length < 5) {
+    const name = /^[A-Za-z]{1,64}$/.test(current.name) ? current.name : 'Error';
+    const code: unknown = 'code' in current ? current.code : undefined;
+    const known = typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code);
+    parts.push(known ? `${name} ${code}` : name);
+    current = current.cause;
+  }
+  return `Failed: ${parts.join(', caused by ') || 'unknown error'}.`;
+}
+
+const KEY_STDIN_VALUE_FLAGS = ['--sender-domain', '--sender-local-part', '--lease'];
+const KEY_STDIN_SWITCHES = ['--rotate', '--key-stdin'];
+
+/**
+ * `register NAME --sender-domain DOMAIN [...] --key-stdin`: the key comes on
+ * standard input, the caller already has it, and nothing here prints it. Only
+ * the words this form knows may appear, so a key typed as an argument (even
+ * after --key-stdin) is refused without being echoed.
+ */
+async function registerFromStdin(
+  rest: string[],
+  openStore: () => ShimStore,
+  io: CliIO
+): Promise<number> {
+  const usage =
+    'Usage: register <credential-domain> --sender-domain <domain> [--sender-local-part <local-part>] [--lease <lease-id>] [--rotate] --key-stdin';
+  const domain = rest[0];
+  for (let i = 1; i < rest.length;) {
+    const word = rest[i] ?? '';
+    if (KEY_STDIN_SWITCHES.includes(word)) {
+      i += 1;
+    } else if (KEY_STDIN_VALUE_FLAGS.includes(word)) {
+      i += 2;
+    } else {
+      io.stderr(
+        'Refused: an argument was not expected. A key is never an argument: pipe it on standard input.'
+      );
+      io.stderr(usage);
+      return EXIT_WRONG_CALL;
+    }
+  }
+  const senderDomainIndex = rest.indexOf('--sender-domain');
+  const senderDomain = senderDomainIndex !== -1 ? rest[senderDomainIndex + 1] : undefined;
+  const localPartIndex = rest.indexOf('--sender-local-part');
+  const senderLocalPart = localPartIndex !== -1 ? rest[localPartIndex + 1] : undefined;
+  const leaseIndex = rest.indexOf('--lease');
+  const lease = leaseIndex !== -1 ? rest[leaseIndex + 1] : undefined;
+  if (
+    !domain ||
+    !senderDomain ||
+    looksLikeFlag(domain) ||
+    looksLikeFlag(senderDomain) ||
+    !isPlainLowercaseHostname(domain) ||
+    !isPlainLowercaseHostname(senderDomain) ||
+    (localPartIndex !== -1 &&
+      (senderLocalPart === undefined ||
+        looksLikeFlag(senderLocalPart) ||
+        !isLocalPart(senderLocalPart))) ||
+    (leaseIndex !== -1 && (lease === undefined || !isLeaseId(lease)))
+  ) {
+    io.stderr(usage);
+    return EXIT_WRONG_CALL;
+  }
+  const rotate = rest.includes('--rotate');
+
+  const raw = await readBoundedKey(io.stdin);
+  // One trailing newline is allowed, nothing else around the key.
+  const key = raw === null ? null : raw.endsWith('\n') ? raw.slice(0, -1) : raw;
+  if (key === null || !isKeyShape(key)) {
+    io.stderr(
+      'Refused: standard input must hold one key of 43 URL-safe characters, then at most one newline. Nothing was registered.'
+    );
+    return EXIT_WRONG_CALL;
+  }
+
+  const store = openStore();
+  try {
+    let outcome: KeyedRegistration;
+    try {
+      outcome = store.registerTenantKeyed({
+        domain,
+        apiKey: key,
+        senderDomain,
+        senderLocalPart: senderLocalPart ?? null,
+        ...(lease === undefined ? {} : { leaseId: lease }),
+        rotate,
+      });
+    } catch (err) {
+      if (err instanceof TenantRegistrationRefused) {
+        io.stderr(`Refused: ${err.message} Nothing was changed.`);
+        return EXIT_REFUSED;
+      }
+      throw err;
+    }
+    if (outcome === 'different') {
+      io.stderr(
+        `Refused: ${domain} is already registered with a different key, sender or lease. Nothing was changed. Pass --rotate to replace it.`
+      );
+      return EXIT_REFUSED;
+    }
+    if (outcome === 'unchanged') {
+      io.stdout(
+        `Tenant ${domain} is already registered with this key, sender and lease. Nothing changed.`
+      );
+      return EXIT_WRITTEN_OR_UNCHANGED;
+    }
+    io.stdout(
+      `Registered ${domain} (sender: ${senderLocalPart ? `${senderLocalPart}@` : 'any local part at '}${senderDomain}).`
+    );
+    return EXIT_WRITTEN_OR_UNCHANGED;
+  } finally {
+    store.close();
+  }
+}
+
+/**
  * Opens the DB directly (WAL makes this safe alongside the running
  * service). Never routes through src/log.ts — a plaintext API key must
  * reach the operator's terminal exactly once and never through anything
@@ -76,6 +246,15 @@ export async function runCli(
 
   switch (command) {
     case 'register': {
+      // Any word that starts with --key, other than --key-stdin on its own, is a wrong call in
+      // either form: the old form would ignore it and print a key of its own. Never echoed.
+      if (rest.some((word) => word.startsWith('--key') && word !== '--key-stdin')) {
+        io.stderr(
+          'Refused: the key option is not in the form this command takes. Nothing was registered.'
+        );
+        return EXIT_WRONG_CALL;
+      }
+      if (rest.includes('--key-stdin')) return registerFromStdin(rest, openStore, io);
       const domain = rest[0];
       const senderDomainIndex = rest.indexOf('--sender-domain');
       const senderDomain = senderDomainIndex !== -1 ? rest[senderDomainIndex + 1] : undefined;
@@ -363,10 +542,17 @@ function main(): void {
   const io: CliIO = {
     stdout: (line) => process.stdout.write(line + '\n'),
     stderr: (line) => process.stderr.write(line + '\n'),
+    stdin: process.stdin,
   };
-  void runCli(process.argv.slice(2), () => createSqliteStore(dbPath), io).then((code) => {
-    process.exitCode = code;
-  });
+  void runCli(process.argv.slice(2), () => createSqliteStore(dbPath), io).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (err: unknown) => {
+      process.stderr.write(`${describeFailure(err)}\n`);
+      process.exitCode = EXIT_FAILED_TRY_AGAIN;
+    }
+  );
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

@@ -1,0 +1,209 @@
+import { describe, expect, it } from 'vitest';
+import { createOwnerMailer, type OwnerMailerOptions } from '../src/lifecycle/ownerMailer.js';
+import {
+  trialReadyEmail,
+  trialReminderEmail,
+  TrialEmailError,
+  type TrialEmail,
+} from '../src/lifecycle/trialEmails.js';
+import { FAKE_RECIPIENT, FAKE_SENDER } from './supportHarness.js';
+import { harnessOptions, mailerOptions, newCertificate } from './supportSmtpScenarios.js';
+import { startSmtpHarness } from './supportSmtpServer.js';
+
+const cert = newCertificate();
+const PASSPHRASE = 'amber-lantern-harbour-seven';
+const SITE = 'https://newsroom.trypublicpress.co.uk';
+const PORTAL = 'https://portal.publicpress.co.uk';
+const WINTER_END = new Date('2026-12-29T12:00:00Z');
+const SUMMER_END = new Date('2026-07-02T23:30:00Z'); // 00:30 on 3 July in London
+
+const READY_TEXT = [
+  'Your trial site is ready. It sits behind a passphrase, so only the people you give it to can see it.',
+  '',
+  `Address: ${SITE}`,
+  `Passphrase: ${PASSPHRASE}`,
+  `Start writing: ${SITE}/ghost`,
+  'Yours until: Tuesday 29 December 2026',
+  '',
+  'Keep it on our Essentials plan from your portal, or it is deleted after that date.',
+  `Your portal: ${PORTAL}`,
+  '',
+  'PublicPress, operated by BRANCHLEFT LTD',
+].join('\n');
+
+const REMINDER_TEXT = [
+  'Your trial site is yours for two more days. After that it is deleted.',
+  '',
+  `Address: ${SITE}`,
+  'Yours until: Tuesday 29 December 2026',
+  '',
+  'Keep it on our Essentials plan from your portal before that date.',
+  `Your portal: ${PORTAL}`,
+  '',
+  "If you don't need it any more, there is nothing to do.",
+  '',
+  'PublicPress, operated by BRANCHLEFT LTD',
+].join('\n');
+
+function ready(overrides: Partial<Parameters<typeof trialReadyEmail>[0]> = {}): TrialEmail {
+  return trialReadyEmail({
+    siteUrl: SITE,
+    passphrase: PASSPHRASE,
+    endsAt: WINTER_END,
+    portalUrl: PORTAL,
+    ...overrides,
+  });
+}
+
+function reminder(overrides: Partial<Parameters<typeof trialReminderEmail>[0]> = {}): TrialEmail {
+  return trialReminderEmail({
+    siteUrl: SITE,
+    endsAt: WINTER_END,
+    portalUrl: PORTAL,
+    totalDays: 7,
+    ...overrides,
+  });
+}
+
+function hrefs(html: string): string[] {
+  return [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1] ?? '');
+}
+
+function imageSources(html: string): string[] {
+  return [...html.matchAll(/<img[^>]*\ssrc="([^"]*)"/g)].map((m) => m[1] ?? '');
+}
+
+describe('the trial emails carry the approved words', () => {
+  it('the ready email has the subject and the exact plain text', () => {
+    const email = ready();
+    expect(email.subject).toBe('Your trial site is ready');
+    expect(email.text).toBe(READY_TEXT);
+  });
+
+  it('the reminder has the subject and the exact plain text', () => {
+    const email = reminder();
+    expect(email.subject).toBe('Two days left on your trial site');
+    expect(email.text).toBe(REMINDER_TEXT);
+  });
+
+  it('writes the date with no comma, in London time, in winter and in British Summer Time', () => {
+    expect(ready({ endsAt: WINTER_END }).text).toContain('Yours until: Tuesday 29 December 2026');
+    const summer = reminder({ endsAt: SUMMER_END });
+    expect(summer.text).toContain('Yours until: Friday 3 July 2026');
+    expect(summer.html).toContain('Friday 3 July 2026');
+    expect(summer.text).not.toMatch(/\d{4},|,\s*\d{1,2} /);
+  });
+});
+
+describe('the trial email links and pictures', () => {
+  it('every href is the site, the editor at /ghost, or the portal', () => {
+    const allowed = new Set([SITE, `${SITE}/ghost`, PORTAL]);
+    for (const email of [ready(), reminder()]) {
+      const links = hrefs(email.html);
+      expect(links.length).toBeGreaterThan(0);
+      for (const link of links) expect(allowed.has(link)).toBe(true);
+    }
+    expect(hrefs(ready().html)).toContain(`${SITE}/ghost`);
+  });
+
+  it('no image is fetched from a remote address; the picture is the inline content id', () => {
+    for (const email of [ready(), reminder()]) {
+      const sources = imageSources(email.html);
+      expect(sources).toEqual(['cid:publicpress-wordmark']);
+      expect(email.html).not.toMatch(/src="https?:/i);
+      expect(email.html).not.toMatch(/<script/i);
+      expect(email.html).not.toMatch(/url\(\s*['"]?https?:/i);
+    }
+  });
+
+  it('the inline picture is a PNG under the content id the HTML names', () => {
+    const [picture] = ready().attachments;
+    expect(picture?.contentId).toBe('publicpress-wordmark');
+    expect(picture?.contentType).toBe('image/png');
+    expect(picture?.content.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  });
+
+  it('the reminder draws one block per day, with the last two empty', () => {
+    const html = reminder({ totalDays: 9 }).html;
+    const table = html.slice(
+      html.indexOf('aria-hidden="true"'),
+      html.indexOf('</table>', html.indexOf('aria-hidden="true"'))
+    );
+    const colours = [...table.matchAll(/background:(#[0-9a-f]{6})/gi)].map((m) =>
+      m[1]?.toLowerCase()
+    );
+    expect(colours).toHaveLength(9);
+    expect(colours.slice(-2)).toEqual(['#ffffff', '#ffffff']);
+    expect(colours.slice(0, 7).every((c) => c === '#3255a4')).toBe(true);
+  });
+});
+
+describe('the trial emails escape what they show and keep the passphrase where it belongs', () => {
+  const TRICKY_PASSPHRASE = 'a<b&"c';
+  const TRICKY_SITE = 'https://example.org/<x>"&';
+
+  it('escapes a passphrase holding <, " and & in the HTML', () => {
+    const email = ready({ passphrase: TRICKY_PASSPHRASE });
+    expect(email.html).toContain('a&lt;b&amp;&quot;c');
+    expect(email.html).not.toContain(TRICKY_PASSPHRASE);
+    expect(email.subject).not.toContain(TRICKY_PASSPHRASE);
+  });
+
+  it('escapes a site address holding <, " and & in the HTML', () => {
+    const email = ready({ siteUrl: TRICKY_SITE });
+    expect(email.html).toContain('&lt;x&gt;&quot;&amp;');
+    expect(email.html).not.toContain('<x>"&');
+    expect(hrefs(email.html)).not.toContain(TRICKY_SITE);
+  });
+
+  it('the reminder never holds a passphrase', () => {
+    const email = reminder();
+    expect(email.text).not.toMatch(/passphrase/i);
+    expect(email.html).not.toMatch(/passphrase/i);
+    expect(email.subject).not.toMatch(/passphrase/i);
+  });
+
+  it('refuses a site or portal address that is not https, without echoing it', () => {
+    for (const bad of ['http://example.org', 'javascript:alert(1)', 'not a url']) {
+      let caught: unknown;
+      try {
+        ready({ siteUrl: bad });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(TrialEmailError);
+      expect((caught as Error).message).not.toContain(PASSPHRASE);
+    }
+    expect(() => ready({ portalUrl: 'http://portal.example.org' })).toThrow(TrialEmailError);
+    expect(() => reminder({ portalUrl: 'http://portal.example.org' })).toThrow(TrialEmailError);
+  });
+});
+
+describe('the trial emails go out through the owner mailer', () => {
+  it('a message with a text part, an HTML part and the inline picture is delivered', async () => {
+    const email = ready();
+    const server = await startSmtpHarness(harnessOptions(cert));
+    const options: OwnerMailerOptions = {
+      ...mailerOptions(server.port, cert),
+      sender: FAKE_SENDER,
+    };
+    try {
+      await createOwnerMailer(options).send({
+        to: FAKE_RECIPIENT,
+        subject: email.subject,
+        text: email.text,
+        html: email.html,
+        attachments: email.attachments,
+      });
+    } finally {
+      await server.close();
+    }
+    expect(server.delivered).toHaveLength(1);
+    const raw = server.delivered[0]?.raw ?? '';
+    expect(raw).toContain('multipart/');
+    expect(raw).toContain('text/plain');
+    expect(raw).toContain('text/html');
+    expect(raw).toMatch(/content-id: <publicpress-wordmark>/i);
+    expect(raw).toContain('image/png');
+  });
+});

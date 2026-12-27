@@ -237,7 +237,9 @@ the register already places on that slot. It has no other write.
 `/erasure` is the tenant's own request to erase its whole site, and it is not a
 member's data request: a member's request goes to the tenant, who is the
 controller, and is actioned in Ghost, never here. The page says so beside the
-one button. `POST /erasure/request` files the signed-in tenant's request: the
+one button. That button opens `/erasure/confirm` and records nothing: the second
+page says that the person will no longer be able to sign in, and carries the
+button that records. `POST /erasure/request` files the signed-in tenant's request: the
 handler reads no form field, so no tenant id and no text can travel with it,
 and it destroys nothing. Nothing under `portal/` can reach a host, so the key
 is destroyed where it lives, on the control host, by
@@ -287,7 +289,16 @@ The run log has one line: the slug and the outcome, never any of the text. A
 test reads the command's own source to hold the proof text to it, so a reworded
 command stops the recorder recording rather than recording on a line it no
 longer means. The owner console lists every erasure request, waiting ones first,
-with the recorded moment; it carries no button for it.
+with the recorded moment; it carries no button for it. Above the list it says how
+many erasures are still to be carried out and since when (`OwnerDb.erasuresWaiting`):
+the requests still waiting, and what is owed to customers who were never approved,
+whose sign-up is already gone (`portal/data/README.md`, "Expiry"). The count reads the
+records themselves, so an expiry run that was skipped or failed cannot hide one.
+
+`docker exec <console> node dist/erasure/waitingMain.js` prints the same two numbers for
+the control host's monitoring, as one line of JSON: `waiting`, and `oldest_requested_at`
+in seconds, which is left out when nothing waits. A failed read prints no line and
+exits 1.
 
 All wording is `ALL_CAPS` placeholder until the owner supplies it.
 
@@ -446,7 +457,7 @@ Two pages, each for one sort of tenant, read fresh from the register row.
 them a `REAL` tenant whose row names that trial (`TenantDb.ownTrial`), and the
 owner's Approve promotes it. `/professional` is for a **demo** tenant
 (`TenantDb.ownKind` is `DEMO`). Any other tenant, on `/essentials` a customer with
-no trial and a demo slot among them, sees the placeholder `NOT_FOR_THIS_TENANT`
+no trial and a demo slot among them, reads "This page is for trial sites."
 where the form would be, and a post is refused (`REFUSED`, the error name
 `PromotionError` logged, nothing sent or recorded).
 
@@ -458,11 +469,11 @@ The tenant comes from the `TenantScope` and from nothing the request carries: a
 query, a form field or a header that names another tenant is ignored. The answer
 decides where the tenant lands:
 
-| The API answers | Landing | Placeholder |
+| The API answers | Landing | Heading |
 |---|---|---|
-| 201, a pending `essentials` request for this tenant | `/essentials/sent` | `ESSENTIALS_REQUEST_PENDING` |
-| 409 `request-already-open` (the other tier is open) | `/essentials/open-request` | `ANOTHER_REQUEST_ALREADY_OPEN` |
-| 409 `demo-not-promotable`, or 404 | `/essentials/unavailable` | `ESSENTIALS_NOT_AVAILABLE_NOW` |
+| 201, a pending `essentials` request for this tenant | `/essentials/sent` | "Your request." |
+| 409 `request-already-open` (the other tier is open) | `/essentials/open-request` | "You already have a request open." |
+| 409 `demo-not-promotable`, or 404 | `/essentials/unavailable` | "Essentials isn't available for this site right now." |
 | 400, 401, 403, a server error, no answer, or anything the contract does not allow | the shell's 400 `REFUSED` | none; `PromotionError` is logged |
 
 A second submit while the first is pending is the contract's replay (the same
@@ -505,6 +516,15 @@ imported by tests only), never a hand-rolled fetch.
 
 ## Asking for an account
 
+`FRONTDOOR_AUDIENCE` sets who may reach the front door at all. Unset or `listed`:
+every route, `/account` included, answers a bare 404 unless the caller is signed in
+with a verified address that `FRONTDOOR_ACCOUNTS` accepts. `/healthz` and the
+sign-in start and return paths always answer. `public` serves the front door to
+anybody, as before. Any other value stops the process at start. The gate is
+`createRouter`'s `admits` option, set in `src/frontdoor/main.ts`; its test is
+`test/frontdoorAudienceRoutes.test.ts`, and `test/frontdoorAudienceSabotage.test.ts`
+removes the gate to show that test goes red.
+
 `/account` on the front door is for someone who is not signed in. It stores a
 request (`portal.account_request`) and makes no account: the front door holds no
 key to the sign-in service's management side. Whose request is stored is set by
@@ -514,12 +534,31 @@ key to the sign-in service's management side. Whose request is stored is set by
 | ----------------- | ---------------------------------------------------------------------------------- |
 | not set, or empty | nobody's                                                                           |
 | `listed`          | exactly the addresses in `FRONTDOOR_ACCOUNT_LIST_FILE`, one on each line           |
-| `everyone`        | anybody's; not before requests are limited for each source and each email domain   |
+| `everyone`        | anybody's                                                                          |
 
 Any other value stops the process at start. An address that is not accepted is
 never stored, logged or sent to the database. Every well-formed request gets the
 same page, no sooner than one second after it was sent, so the page tells nobody
 who is on the list or who already has an account.
+
+## Trial mail to a real prospect
+
+The lifecycle worker mails a trial site's passphrase to a real prospect address
+only when these are set. With none of them set the worker behaves as before, and
+a real address is refused.
+
+| Variable                           | Needed                          | Value                                                                                   |
+| ---------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------- |
+| `LIFECYCLE_ARRIVAL_ACCOUNTS`       | optional                        | not set or empty: nobody; `listed`: the addresses in the file below; `everyone`: anybody |
+| `LIFECYCLE_ARRIVAL_ACCOUNT_LIST_FILE` | only for `listed`            | an absolute path to a file of addresses, one on each line, read once at start           |
+| `LIFECYCLE_TRIAL_PAGE_URL`         | when the first is set           | an https address with no user name, password, query or fragment                         |
+
+A wrong or missing value stops the worker at start, and the error names the
+variable, never its value or the file path. The mail goes to the prospect's
+address alone; the owner still gets their own separate copy, with the
+passphrase. Addresses that are never mailed a
+trial site: any address on `.invalid` (held in the test sink), and any address
+the setting does not accept.
 
 ## Running
 
@@ -532,6 +571,7 @@ PORTAL_TRUSTED_PROXIES, CONSOLE_TRUSTED_PROXIES   optional: switch on the sign-i
 CONSOLE_PROVISIONING_URL, CONSOLE_PROVISIONING_CREDENTIAL_FILE   optional together: the request queue (below)
 CONSOLE_PLACEMENT_FILE   optional: the estate's placement settings; an approval then also places a new tenant (below)
 PORTAL_ALLOW_PLACEHOLDER_COPY   optional, 1 or 0: a ring under inspection may show unfilled copy (see "Why FirstPromoter and Transistor are off")
+FRONTDOOR_AUDIENCE   optional: `listed` (the default, also when unset) or `public`; see below
 ```
 
 `*_OUTPUTS_FILE` is the identity reconciler's `outputs.json`, read at start: the client
@@ -626,6 +666,11 @@ place the slots become markup, so no screen can show a slot by forgetting one. T
 screen around the block is unchanged. At start the process writes one stderr line,
 `portal.copy_withheld`, naming each withheld slot and no value.
 
+The front door applies the same variable (`PORTAL_ALLOW_PLACEHOLDER_COPY`, on the front
+door's process). Every page is checked as it leaves: one with an unfilled slot is refused
+(404, or 401 for a signed-out caller on a form), `/healthz` still answers 200, and the first
+refusal logs `frontdoor.copy_withheld` once with the slot names and no value.
+
 A ring under inspection can ask to see the placeholders: `PORTAL_ALLOW_PLACEHOLDER_COPY=1`
 (`0` or unset is off; any other value stops the process). Set it only where nobody
 who is paying signs in. The browser journey sets it, so its screenshots of
@@ -635,6 +680,40 @@ it out and shows that neither appears.
 `test/thirdPartyOff.test.ts` covers the guard, the two screens with and without
 the allowance, and filled copy. `test/thirdPartyOffSabotage.test.ts` removes each
 guard in turn and shows the placeholder reach a tenant.
+
+## Limiting requests on the front door
+
+In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit.ts`:
+
+| Counted by                         | Requests for an account | Sign-ups        |
+| ---------------------------------- | ----------------------- | --------------- |
+| the inbox asked for                | 3, then stored no more  | not counted     |
+| the visitor's place (/64 or IPv4)  | 20, then `429`          | 10, then `429`  |
+| their IPv6 /48                     | 200, then `429`         | 15, then `429`  |
+| the email domain they signed in by | not counted             | 10, then `429`  |
+
+- **An inbox past its limit gets the same page as any other**, so the page still tells
+  nobody anything. A `+` part, and the dots in a Gmail name, do not make a new inbox.
+- **A request for an account is not counted by email domain**, because anybody can type any
+  address: a few made-up ones would shut a whole newsroom out.
+- **A sign-up counts by domain because its address is confirmed.** Sub-domains count with
+  the domain they belong to. At a shared mail service (a list in the file) each inbox
+  counts on its own, `+` parts included in it.
+- **No one place, /48 or domain can take the 500 places.** A sign-up nobody approves waits
+  30 days, so the largest sign-up limit, 15 a day, holds 465 at most. A test reads both
+  numbers from the migrations and fails if a limit outgrows them.
+- **What this does not stop:** somebody with many places and a different inbox or domain
+  for each few sign-ups. Only a warning before the places run out shows that.
+- **A sign-up that took no place is given back**, so somebody can try names. So is an address's
+  try when its request could not be stored, because no link will come of it.
+- **The `429` page here is not the sign-in's.** That one says to wait a few minutes; this one
+  says 24 hours, the longest wait there can be. The `retry-after` header has the seconds left.
+
+`FRONTDOOR_TRUSTED_PROXIES` is required: the address the edge connects from, with the
+meaning `PORTAL_TRUSTED_PROXIES` has below. The front door's sign-in is limited by it too.
+The counts are in the process's memory: a restart starts them again, and a second process
+would count on its own. Addresses and domains are held only under a key made at start.
+Each count remembers 100,000 entries, then forgets the oldest and refuses nobody.
 
 ## Limiting sign-in per client
 
@@ -780,12 +859,17 @@ filled meanwhile, a payment marked back) sends the owner to
 `/requests/waiting/<reason>` (`APPROVAL_WAITING_*`: the approval is waiting and is
 tried again every pass with no further click; it names no setting or value) or,
 for a customer who has left, `/requests/return-refused` (`APPROVAL_RETURN_REFUSED`:
-not tried again). A tenant with no trial to promote, a demo slot among them, is refused
+not tried again), or, for a customer who asked for erasure after the API took it,
+`/requests/erasure-requested` (`APPROVAL_ERASURE_REQUESTED`: never recorded, not tried
+again). A tenant with no trial to promote, a demo slot among them, is refused
 at `/requests/blocked/no-trial` (`APPROVE_BLOCKED_NO_TRIAL`) before anything is sent or
 recorded. The approval and the move it starts are one database transaction, from the
 click and from the reconcile alike. The reconcile counts a waiting approval under its reason
 (`waiting`, never `failed`), tries it again at each pass, and goes on to the
-approvals after it; the queue says `APPROVALS_WAITING_*` with the count.
+approvals after it; the queue says `APPROVALS_WAITING_*` with the count. An approval it cannot
+write for any other reason is `failed`, reported once by its id, and tried again too. No
+approval left unwritten stops the expiry of sign-ups: the tenants of all of them are handed to
+the database, which keeps each one and lets the others go.
 
 When only payment stands in the way, the row carries one form, a post to
 `/requests/pay-and-approve` with the invoice reference. It checks the reference

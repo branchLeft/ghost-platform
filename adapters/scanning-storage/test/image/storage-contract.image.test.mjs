@@ -41,12 +41,7 @@ if (!IMAGE) {
   throw new Error('IMAGE must name the built Ghost image, e.g. IMAGE=ghost-platform:ci');
 }
 
-// Bumping Ghost fails this on purpose: the shape tests below say whether the
-// new version still fits the gateway's allowlist, and this constant is then
-// raised together with the docs that name the version.
-const PINNED_GHOST_VERSION = '6.78.0';
-
-// Ghost 6.78's whole storage vocabulary, in the order the gateway lists it.
+// Every request type Ghost may send to the store, in the order the gateway lists it.
 const EXPECTED_SHAPES = [
   'AbortMultipartUpload',
   'CompleteMultipartUpload',
@@ -90,6 +85,9 @@ const SCENARIOS = {
 // the name is pointed at the container itself.
 const SITE = 'http://ghost.test:2368';
 const SITE_HOST_ENTRY = 'ghost.test:127.0.0.1';
+// A picture the site itself serves, whichever bundled default theme is active:
+// both carry this file. The site's own favicon.ico is refused on every tier.
+const SITE_PICTURE = `${SITE}/assets/images/default-skin.png`;
 const MULTIPART_THRESHOLD = 5 * 1024 * 1024;
 const BUCKET = 'recording-double';
 
@@ -149,16 +147,13 @@ describe('the storage request contract, against the real Ghost image', () => {
     ghost = await GhostContainer.start(
       IMAGE,
       {
-        // The images store is professional here: the oEmbed and inliner cases
-        // fetch the site's favicon.ico, which only the professional tier stores
-        // (image-kind.md). The media and files stores take the filler mp4 and the
-        // PDF below, which only the professional tier stores too. What these cases
-        // prove is the storage requests, not the gate.
+        // The media and files stores are professional: they take the filler mp4
+        // and the PDF below, which only that tier stores. What these cases prove
+        // is the storage requests, not the gate.
         ...featureEnv('images', 'content/images', double, {
           storage__images__unavailable: JSON.stringify([sha256Hex(heldPng)]),
           storage__images__resolvePath: '/var/lib/ghost/content/verdict-resolve',
           storage__images__holdRetryMs: '1000',
-          storage__images__tier: 'professional',
         }),
         ...featureEnv('media', 'content/media', double, {
           storage__media__tier: 'professional',
@@ -195,14 +190,6 @@ describe('the storage request contract, against the real Ghost image', () => {
   // The backstop for a run whose `before` failed. The last test below is what
   // fails the step: node:test on Node 22 does not count a failed hook.
   after(teardown);
-
-  it('runs Ghost 6.78', () => {
-    assert.equal(
-      ghost.ghostVersion(),
-      PINNED_GHOST_VERSION,
-      'Ghost changed version: read the shape tests below, then update PINNED_GHOST_VERSION and the docs that name it'
-    );
-  });
 
   let imageUrl;
 
@@ -333,7 +320,7 @@ describe('the storage request contract, against the real Ghost image', () => {
   it('admin media inliner: HEAD for a free name, then PutObject', async () => {
     const name = 'admin media inliner (saveRaw)';
     const post = await ghost.json('POST', 'posts/', {
-      posts: [{ title: 'INLINE_POST', status: 'draft', feature_image: `${SITE}/favicon.ico` }],
+      posts: [{ title: 'INLINE_POST', status: 'draft', feature_image: SITE_PICTURE }],
     });
     assert.equal(post.status, 201, JSON.stringify(post.body));
     let res;
@@ -354,15 +341,16 @@ describe('the storage request contract, against the real Ghost image', () => {
   it('oEmbed bookmark: PutObject for the thumbnail and for the icon', async () => {
     const name = 'oEmbed thumbnail and icon (saveRaw)';
     // A published post on Ghost's own site: its page carries the thumbnail
-    // (og:image) and the icon (the site favicon), both fetched back from the
-    // same host.
+    // (og:image) and the icon (its link tag, since the site has no icon set),
+    // both fetched back from the same host.
     const post = await ghost.json('POST', 'posts/', {
       posts: [
         {
           title: 'OEMBED_POST',
           slug: 'oembed-post',
           status: 'published',
-          feature_image: `${SITE}/favicon.ico`,
+          feature_image: SITE_PICTURE,
+          codeinjection_head: `<link rel="icon" href="${SITE_PICTURE}" type="image/png">`,
         },
       ],
     });

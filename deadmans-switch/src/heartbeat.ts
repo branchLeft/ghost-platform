@@ -31,7 +31,17 @@ export interface DeadMansSwitchOptions {
    * its own share of it.
    */
   getExpectedTargetIds: () => readonly string[];
+  /**
+   * The least time between two pings, one minute unless set. Healthchecks takes at most
+   * five a minute for one check and may block the sender's address past that, and a busy
+   * worker completes many cycles a minute. 0 is for tests and proofs.
+   */
+  minIntervalMs?: number;
+  /** A clock that never goes back, in milliseconds. */
+  now?: () => number;
 }
+
+const DEFAULT_MIN_INTERVAL_MS = 60_000;
 
 export interface DeadMansSwitch {
   /**
@@ -45,8 +55,9 @@ export interface DeadMansSwitch {
 
 /**
  * Pings Healthchecks.io once per period in which every currently-expected
- * target has reported a completed cycle, never on its own timer -- any one
- * wedged or failing target withholds every subsequent ping (LLD-8 §10b).
+ * target has reported a completed cycle, at most once a minute and never on
+ * its own timer -- any one wedged or failing target withholds every
+ * subsequent ping (LLD-8 §10b).
  * Fire-and-forget: `onCycleComplete()` never returns a promise the caller
  * could accidentally await.
  * See services/mail-collector/README.md#heartbeat-createdeadmansswitch.
@@ -54,7 +65,10 @@ export interface DeadMansSwitch {
 export function createDeadMansSwitch(opts: DeadMansSwitchOptions): DeadMansSwitch {
   const doFetch = opts.fetchImpl ?? fetch;
   const shouldPing = opts.shouldPing ?? (() => true);
+  const minIntervalMs = opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
+  const now = opts.now ?? (() => performance.now());
   const completedSinceLastPing = new Set<string>();
+  let lastPingAt: number | undefined;
 
   return {
     onCycleComplete(targetId: string): void {
@@ -70,12 +84,17 @@ export function createDeadMansSwitch(opts: DeadMansSwitchOptions): DeadMansSwitc
       if (!expected.every((id) => completedSinceLastPing.has(id))) {
         return;
       }
+      // Too soon: keep what was reported, so the next cycle after the wait pings.
+      if (lastPingAt !== undefined && now() - lastPingAt < minIntervalMs) {
+        return;
+      }
       completedSinceLastPing.clear();
 
       if (!shouldPing()) {
         opts.log.warn('heartbeat_suppressed', {});
         return;
       }
+      lastPingAt = now();
       doFetch(opts.url, { method: 'GET' })
         .then((res) => {
           if (!res.ok) {

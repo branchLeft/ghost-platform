@@ -1422,29 +1422,33 @@ export const MISSING: readonly Tamper[] = [
   {
     id: 'M09',
     title: 'EXECUTE on the expiry function given to the prospect role',
-    apply: [[P, 'GRANT EXECUTE ON FUNCTION portal.expire_signups() TO portal_prospect']],
-    undo: [[P, 'REVOKE EXECUTE ON FUNCTION portal.expire_signups() FROM portal_prospect']],
-    expect: /extra M09: EXECUTE on function portal\.expire_signups\(\) to portal_prospect/,
+    apply: [[P, 'GRANT EXECUTE ON FUNCTION portal.expire_signups(uuid[]) TO portal_prospect']],
+    undo: [[P, 'REVOKE EXECUTE ON FUNCTION portal.expire_signups(uuid[]) FROM portal_prospect']],
+    expect:
+      /extra M09: EXECUTE on function portal\.expire_signups\(pg_catalog\.uuid\[\]\) to portal_prospect/,
   },
   {
     id: 'M09',
     title: 'EXECUTE on the expiry function given to the tenant role',
-    apply: [[P, 'GRANT EXECUTE ON FUNCTION portal.expire_signups() TO portal_tenant']],
-    undo: [[P, 'REVOKE EXECUTE ON FUNCTION portal.expire_signups() FROM portal_tenant']],
-    expect: /extra M09: EXECUTE on function portal\.expire_signups\(\) to portal_tenant/,
+    apply: [[P, 'GRANT EXECUTE ON FUNCTION portal.expire_signups(uuid[]) TO portal_tenant']],
+    undo: [[P, 'REVOKE EXECUTE ON FUNCTION portal.expire_signups(uuid[]) FROM portal_tenant']],
+    expect:
+      /extra M09: EXECUTE on function portal\.expire_signups\(pg_catalog\.uuid\[\]\) to portal_tenant/,
   },
   {
     id: 'M09',
     title: "the owner role's EXECUTE on the expiry function",
-    apply: [[P, 'REVOKE EXECUTE ON FUNCTION portal.expire_signups() FROM portal_owner']],
-    undo: [[P, 'GRANT EXECUTE ON FUNCTION portal.expire_signups() TO portal_owner']],
-    expect: /missing M09: EXECUTE on function portal\.expire_signups\(\) to portal_owner/,
+    apply: [[P, 'REVOKE EXECUTE ON FUNCTION portal.expire_signups(uuid[]) FROM portal_owner']],
+    undo: [[P, 'GRANT EXECUTE ON FUNCTION portal.expire_signups(uuid[]) TO portal_owner']],
+    expect:
+      /missing M09: EXECUTE on function portal\.expire_signups\(pg_catalog\.uuid\[\]\) to portal_owner/,
   },
   {
     id: 'M09',
     title: 'the expiry function changed to run with the caller’s rights',
-    apply: [[P, 'ALTER FUNCTION portal.expire_signups() SECURITY INVOKER']],
-    undo: [[P, 'ALTER FUNCTION portal.expire_signups() SECURITY DEFINER']],
-    expect: /extra M09: definition of portal\.expire_signups\(\): .*secdef=false/,
+    apply: [[P, 'ALTER FUNCTION portal.expire_signups(uuid[]) SECURITY INVOKER']],
+    undo: [[P, 'ALTER FUNCTION portal.expire_signups(uuid[]) SECURITY DEFINER']],
+    expect:
+      /extra M09: definition of portal\.expire_signups\(pg_catalog\.uuid\[\]\): .*secdef=false/,
   },
 ];

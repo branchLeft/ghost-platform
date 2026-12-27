@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createSqliteStore, type ShimStore } from '../../src/store.js';
 
 /**
- * What the mail collector's newsletter-lane caps rely on, recorded against the
- * real store: a drainer that leaves rows unacked (the collector does, for a
- * newsletter over its day's cap) is offered those same rows again once each
- * lease lapses, oldest batch first, so with a batch limit a held backlog fills
- * every claim and a later newsletter is not offered until the backlog is acked.
- * Sign-in mail is claimed ahead of all bulk and is not crowded out.
+ * A drainer that leaves rows unacked (the collector does, for a newsletter over
+ * its day's cap) is offered those rows again once each lease lapses. Within the
+ * newsletter class a row never offered before goes ahead of any row offered before,
+ * so a held backlog cannot crowd out a later newsletter: the later one is claimed
+ * first, and the backlog follows it, each row on a longer hold. Sign-in mail is
+ * claimed ahead of all bulk and is not crowded out.
  */
 
 const DOMAIN = 'tenant.example.com';
@@ -49,7 +49,7 @@ describe('unacked bulk rows and the drain batch limit', () => {
     store.close();
   });
 
-  it('re-offers a full batch of unacked older rows ahead of a later newsletter, every time', () => {
+  it('offers a later newsletter ahead of an unacked full batch, then the backlog follows it', () => {
     const backlog = Array.from({ length: BATCH_LIMIT }, (_, i) => `old${i}@example.com`);
     enqueue(store, 'older', 'email-older', backlog, 0);
     enqueue(store, 'later', 'email-later', ['later@example.com'], 10);
@@ -57,32 +57,21 @@ describe('unacked bulk rows and the drain batch limit', () => {
     const firstClaim = store.claimForDrain(100, LEASE_SECONDS, BATCH_LIMIT);
     expect(firstClaim.map((r) => r.recipient)).toEqual(backlog);
 
-    // Nothing acked. Each lease lapses and the same rows come back, ahead of the later batch.
-    for (let round = 1; round <= 3; round += 1) {
-      const claim = store.claimForDrain(100 + round * 31, LEASE_SECONDS, BATCH_LIMIT);
-      expect(claim.map((r) => r.recipient)).toEqual(backlog);
-      expect(claim.map((r) => r.drainCount)).toEqual(backlog.map(() => round + 1));
-    }
-
-    // Acked, the backlog gives way and the later newsletter is offered.
-    const claim = store.claimForDrain(300, LEASE_SECONDS, BATCH_LIMIT);
-    store.ackDrain(
-      claim.map((r) => ({ id: r.id, drainCount: r.drainCount })),
-      301
-    );
-    expect(store.claimForDrain(302, LEASE_SECONDS, BATCH_LIMIT).map((r) => r.recipient)).toEqual([
-      'later@example.com',
-    ]);
+    // Nothing acked. The later newsletter was never offered, so it is claimed first.
+    const claim = store.claimForDrain(131, LEASE_SECONDS, BATCH_LIMIT);
+    expect(claim[0]!.recipient).toBe('later@example.com');
+    expect(claim.slice(1).map((r) => r.recipient)).toEqual(backlog.slice(0, BATCH_LIMIT - 1));
   });
 
-  it('offers a fewer-than-limit held backlog beside the later newsletter', () => {
+  it('offers a fewer-than-limit held backlog after the later newsletter', () => {
     enqueue(store, 'older', 'email-older', ['old0@example.com', 'old1@example.com'], 0);
     enqueue(store, 'later', 'email-later', ['later@example.com'], 10);
-    store.claimForDrain(100, LEASE_SECONDS, BATCH_LIMIT);
+    // Only the backlog is offered at 100; the later newsletter has never been offered.
+    store.claimForDrain(100, LEASE_SECONDS, 2);
     expect(store.claimForDrain(131, LEASE_SECONDS, BATCH_LIMIT).map((r) => r.recipient)).toEqual([
+      'later@example.com',
       'old0@example.com',
       'old1@example.com',
-      'later@example.com',
     ]);
   });
 

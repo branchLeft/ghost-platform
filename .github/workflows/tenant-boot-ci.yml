@@ -27,14 +27,24 @@ concurrency:
 
 jobs:
   boot:
-    name: Boot the pinned tenant image under the rendered compose
+    name: Boot the pinned tenant image under the rendered compose (${{ matrix.image.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # One boot per image a site runs or is about to run. Each boots with a site's own
+    # limits: 640 MiB, a read-only root, a plain user, and MySQL as its database.
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - name: the blog's image
+            digest: sha256:6209d10360e108d143e2318350fda42ee44453f96108b1e8eaf572c47129db9e
+          - name: Ghost 6.85.0
+            digest: sha256:afbb44891f4168eb67ff4bb2c22b5a15a4100a266cb4f815461f26fa8cb5d224
     defaults:
       run:
         working-directory: render-core
     env:
-      TENANT_BOOT_IMAGE: ghcr.io/branchleft/ghost-tenant@sha256:6209d10360e108d143e2318350fda42ee44453f96108b1e8eaf572c47129db9e
+      TENANT_BOOT_IMAGE: ghcr.io/branchleft/ghost-tenant@${{ matrix.image.digest }}
 
     steps:
       - name: Checkout
