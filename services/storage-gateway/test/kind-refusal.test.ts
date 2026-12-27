@@ -126,11 +126,15 @@ describe('kindRefusal with the picture check off (svgOnly)', () => {
   });
 
   it('stores a gzip body named as an image, which only the picture check refuses', async () => {
-    expect(await kindRefusal(gzipSync('abc'), true, { name: 'x.png', ...SVG_ONLY })).toBeUndefined();
+    expect(
+      await kindRefusal(gzipSync('abc'), true, { name: 'x.png', ...SVG_ONLY })
+    ).toBeUndefined();
   });
 
   it('stores an image-named body too short to decide, which only the picture check leaves undecided', async () => {
-    expect(await kindRefusal(Buffer.from([0x01]), true, { name: 'x.png', ...SVG_ONLY })).toBeUndefined();
+    expect(
+      await kindRefusal(Buffer.from([0x01]), true, { name: 'x.png', ...SVG_ONLY })
+    ).toBeUndefined();
   });
 });
 
