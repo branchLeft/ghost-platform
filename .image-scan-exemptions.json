@@ -827,7 +827,8 @@
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "Unfixable: scan run 51774498735 (2026-12-25) reports CVE-2026-151128 in perl-base 5.40.1-6+deb13u1 for the db-recovery image pinned by this digest. The platform owner accepted it for 30 days (record: https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092). Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix.",
       "granted": "2026-12-27",
-      "expires": "2027-01-26"
+      "expires": "2027-01-26",
+      "approved-by": "https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092"
     },
     {
       "vulnerability": "CVE-2026-151129",
@@ -835,7 +836,8 @@
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "Unfixable: scan run 51774498735 (2026-12-25) reports CVE-2026-151129 in perl-base 5.40.1-6+deb13u1 for the db-recovery image pinned by this digest. The platform owner accepted it for 30 days (record: https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092). Same operator-run image as other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; programs: mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix.",
       "granted": "2026-12-27",
-      "expires": "2027-01-26"
+      "expires": "2027-01-26",
+      "approved-by": "https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092"
     }
   ]
 }
