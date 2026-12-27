@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { parseDsn } from '../../src/dsn.js';
+import { parseDsn, toOutcome } from '../../src/dsn.js';
 import { signOutcomeMessageId, verifyOutcomeMessageId } from '../../src/outcomeId.js';
 
 const fixture = (name: string): string =>
@@ -55,5 +55,111 @@ describe('parseDsn on a MIME report', () => {
 
   it('returns null for a report cut off before its closing boundary', () => {
     expect(parseDsn(fixture('cut-off.eml'))).toBeNull();
+  });
+});
+
+describe('parseDsn on folded, cut-off and unread parts', () => {
+  const plain = fixture('plain.eml');
+
+  it('reads a Message-ID folded onto the line after its name', () => {
+    const raw = plain.replace(`Message-ID: ${PLAIN_ID}`, `Message-ID:\n ${PLAIN_ID}`);
+    expect(parseDsn(raw)?.originalMessageId).toBe(PLAIN_ID);
+  });
+
+  it('reads the Message-ID when the returned headers are cut off mid-line', () => {
+    const raw = plain.replace(
+      `Message-ID: ${PLAIN_ID}\n\nHello there.\n`,
+      `Message-ID: ${PLAIN_ID}\nX-Some-Hea\n`
+    );
+    expect(parseDsn(raw)?.originalMessageId).toBe(PLAIN_ID);
+  });
+
+  it('reads the Message-ID when a line at the top of the quoted original is not a header', () => {
+    const raw = plain.replace(
+      'From: noreply@tenant.example\n',
+      'From someone\nFrom: noreply@tenant.example\n'
+    );
+    expect(parseDsn(raw)?.originalMessageId).toBe(PLAIN_ID);
+  });
+
+  it('returns null when the Message-ID itself is cut in half', () => {
+    const raw = plain.replace(
+      `Message-ID: ${PLAIN_ID}\n\nHello there.\n`,
+      'Message-ID: <4cfbf575-9efc-4508-bc4f-e0f9314e4844.1@746e61'
+    );
+    expect(parseDsn(raw)).toBeNull();
+  });
+
+  it('keeps a report whose text part has an encoding it does not read', () => {
+    expect(parseDsn(fixture('unneeded-part-encoding.eml'))).toMatchObject({
+      originalMessageId: PLAIN_ID,
+      action: 'failed',
+    });
+  });
+
+  it('reads a real Stalwart failure report: folded Message-ID, split again inside quoted-printable', () => {
+    const parsed = parseDsn(fixture('real-stalwart-failed-report.eml'));
+    expect(parsed).toMatchObject({
+      originalMessageId:
+        '<case-c-1cb7cc735d0b.1.59dc4297b1a958e61493457546784722@70726f6f662d73706f6f6c.outcomes.invalid>',
+      recipients: ['probe@refuse.receiver.test'],
+      action: 'failed',
+      status: '5.1.1',
+    });
+  });
+
+  it('reads a delivered 2.0.0 notification and makes it a delivered outcome', () => {
+    const parsed = parseDsn(fixture('delivered.eml'));
+    expect(parsed).toMatchObject({
+      originalMessageId: PLAIN_ID,
+      action: 'delivered',
+      status: '2.0.0',
+    });
+    expect(toOutcome(parsed!)).toEqual({ outcome: 'delivered' });
+  });
+});
+
+// Real reports from the pinned Stalwart in the delivery-notice proof (CRLF, test domains only). The proof
+// signs its ids with a key made at run time, so these tests check what the reader extracts, not the MAC.
+describe('parseDsn on reports the pinned Stalwart wrote', () => {
+  it('reads case a: delivered to a receiver without a DSN', () => {
+    const parsed = parseDsn(fixture('stalwart-case-a.eml'));
+    expect(parsed).toMatchObject({
+      originalMessageId:
+        '<case-a-a65a012b84d6.1.88ab0ea847f3c6bbfc6cbb277ca365d2@70726f6f662d73706f6f6c.outcomes.invalid>',
+      recipients: ['probe@plain.receiver.test'],
+      action: 'delivered',
+      status: '2.1.5',
+    });
+    expect(toOutcome(parsed!)).toEqual({ outcome: 'delivered' });
+  });
+
+  it('reads case b: delivered to a receiver with a DSN', () => {
+    const parsed = parseDsn(fixture('stalwart-case-b.eml'));
+    expect(parsed).toMatchObject({
+      originalMessageId:
+        '<case-b-c23fd4635601.1.5bdb0ca91331d26d42a9508fb8660637@70726f6f662d73706f6f6c.outcomes.invalid>',
+      recipients: ['probe@dsn.receiver.test'],
+      action: 'delivered',
+      status: '2.1.5',
+    });
+    expect(toOutcome(parsed!)).toEqual({ outcome: 'delivered' });
+  });
+
+  it('reads case c: refused with 5.1.1, its status part quoted-printable', () => {
+    const parsed = parseDsn(fixture('stalwart-case-c.eml'));
+    expect(parsed).toMatchObject({
+      originalMessageId:
+        '<case-c-ead2655796ee.1.e1ce2959eddbe5d134053c9fd41508ce@70726f6f662d73706f6f6c.outcomes.invalid>',
+      recipients: ['probe@refuse.receiver.test'],
+      action: 'failed',
+      status: '5.1.1',
+    });
+    expect(toOutcome(parsed!)).toEqual({
+      outcome: 'failed',
+      severity: 'permanent',
+      code: 550,
+      message: 'smtp;550 <probe@refuse.receiver.test>: Recipient address rejected: user unknown',
+    });
   });
 });

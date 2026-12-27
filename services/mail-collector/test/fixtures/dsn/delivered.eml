@@ -1,0 +1,41 @@
+From: MAILER-DAEMON@mx1.example.invalid
+To: bounce-return@returns.example
+Auto-Submitted: auto-replied
+Subject: Delivery Status Notification (Success)
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type="delivery-status"; 
+	boundary="report-boundary-x1"
+
+--report-boundary-x1
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+This is an automatically generated delivery status notification.
+
+Delivery to the following recipient failed permanently:
+
+    reader@inbox.example
+
+--report-boundary-x1
+Content-Type: message/delivery-status; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Reporting-MTA: dns; mx1.example.invalid
+Arrival-Date: Wed, 23 Dec 2026 10:00:00 +0000
+
+Final-Recipient: rfc822;reader@inbox.example
+Action: delivered
+Status: 2.0.0
+Remote-MTA: dns; inbox.example
+
+--report-boundary-x1
+Content-Type: message/rfc822; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+From: noreply@tenant.example
+To: reader@inbox.example
+Subject: Hello
+Message-ID: <4cfbf575-9efc-4508-bc4f-e0f9314e4844.1@746e616e742d61.outcomes.invalid>
+
+Hello there.
+--report-boundary-x1--
