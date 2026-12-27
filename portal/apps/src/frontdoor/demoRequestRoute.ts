@@ -4,6 +4,7 @@ import {
   type DemoRequestInput,
 } from 'ghost-platform-portal-data/prospect';
 import { checkLogo, LogoRefusedError, type LogoCheckOptions } from './logoCheck.js';
+import { SIGNED_OUT_LINKS } from './accountPage.js';
 import {
   DEMO_CONSENT_WORDING,
   DEMO_EXPLAINER_WORDING,
@@ -50,7 +51,8 @@ export interface DemoRequestDeps {
   readonly logo: LogoCheckOptions;
 }
 
-const SIGN_IN_REQUIRED = '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>';
+const SIGN_IN_REQUIRED =
+  '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>' + SIGNED_OUT_LINKS;
 const REQUEST_RECEIVED = '<h1>DEMO_REQUEST_RECEIVED_HEADING</h1><p>DEMO_REQUEST_RECEIVED_BODY</p>';
 const REQUEST_EXISTS = '<h1>DEMO_REQUEST_EXISTS_HEADING</h1><p>DEMO_REQUEST_EXISTS_BODY</p>';
 

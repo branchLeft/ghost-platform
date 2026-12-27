@@ -680,6 +680,7 @@ describe('--add-principals on a real server', () => {
           'applied migration 0034_signup_expiry_own_records',
           'applied migration 0035_signup_running_trial',
           'applied migration 0036_signup_site_words',
+          'applied migration 0037_account_request',
           'post-check passed: the server matches the manifest',
           'portal principals complete',
         ])
