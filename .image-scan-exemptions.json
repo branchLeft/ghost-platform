@@ -883,6 +883,38 @@
       "reason": "No fix: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-144714 in libkrb5support0 1.21.3-5+deb13u2 with no fixed version in the Debian trixie archive, for the db-recovery image pinned by this digest. Same operator-run image as the other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; the programs used are mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix.",
       "granted": "2026-12-27",
       "expires": "2027-01-26"
+    },
+    {
+      "vulnerability": "CVE-2026-151128",
+      "package": "perl-base",
+      "version": "5.40.1-6+deb13u1",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "digest": "sha256:a2824e98a6ad50928c94a03f53c0fa59050a054b5905c18067d57ebba8c753cb",
+      "severity": "critical",
+      "reason": "Unfixable: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-151128 in perl-base 5.40.1-6+deb13u1 for the db-recovery image pinned by this digest. The platform owner accepted it for 30 days (record: https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092). Same operator-run image as the other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; the programs used are mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26",
+      "approval": {
+        "by": "Rob",
+        "date": "2026-12-27",
+        "record": "https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092"
+      }
+    },
+    {
+      "vulnerability": "CVE-2026-151129",
+      "package": "perl-base",
+      "version": "5.40.1-6+deb13u1",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "digest": "sha256:a2824e98a6ad50928c94a03f53c0fa59050a054b5905c18067d57ebba8c753cb",
+      "severity": "critical",
+      "reason": "Unfixable: the image scan (run 51774498735 (2026-12-25)) reports CVE-2026-151129 in perl-base 5.40.1-6+deb13u1 for the db-recovery image pinned by this digest. The platform owner accepted it for 30 days (record: https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092). Same operator-run image as the other db-recovery entries: run by an operator on a decrypted dump, user 10001, command bash, no port, no service; the programs used are mysql, mysqldump, mysqlbinlog and age. Revisit when Debian ships a fix.",
+      "granted": "2026-12-27",
+      "expires": "2027-01-26",
+      "approval": {
+        "by": "Rob",
+        "date": "2026-12-27",
+        "record": "https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092"
+      }
     }
   ]
 }
