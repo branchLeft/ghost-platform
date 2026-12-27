@@ -22,9 +22,9 @@ const LICENCE = path.join(ROOT, 'services', 'activitypub', 'LICENSE');
 const REGISTER = path.join(ROOT, 'registers', 'packages.json');
 
 const IMAGE_SCAN =
-  'branchLeft/github-workflows/.github/workflows/image-scan.yml@a470586af6f978a45fa43e7c518820ccd520f86b';
+  'branchLeft/github-workflows/.github/workflows/image-scan.yml@66d81d6897e0e31755c6fe436a95cdba6198f7e2';
 const ATTEST =
-  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@a470586af6f978a45fa43e7c518820ccd520f86b';
+  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@66d81d6897e0e31755c6fe436a95cdba6198f7e2';
 const SIGNER = 'branchLeft/ghost-platform/.github/workflows/activitypub-image.yml';
 // The upstream Dockerfile's Node base at the pinned commit, and the 26.15.1 image
 // that replaces it at build time. Both are full references, digests included.
