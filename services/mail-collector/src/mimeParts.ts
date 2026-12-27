@@ -32,7 +32,8 @@ export function parseHeaders(raw: string, maxHeaders: number): Headers | null {
       last[1] = `${last[1]} ${line.trim()}`;
       continue;
     }
-    const match = /^([!-9;-~]+):[ \t]*(.*)$/.exec(line);
+    // The blanks are taken whole or not at all: giving them back one by one takes time squared when the line holds a character `.` does not match.
+    const match = /^([!-9;-~]+):[ \t]*(?![ \t])(.*)$/.exec(line);
     if (!match) {
       return null;
     }

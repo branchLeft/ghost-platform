@@ -128,7 +128,8 @@ function readOriginalMessageId(part: string): string | null {
       }
       continue;
     }
-    const match = /^([!-9;-~]+):[ \t]*(.*)$/.exec(line);
+    // The blanks are taken whole or not at all: giving them back one by one takes time squared when the line holds a character `.` does not match.
+    const match = /^([!-9;-~]+):[ \t]*(?![ \t])(.*)$/.exec(line);
     inMessageId = match !== null && match[1]!.toLowerCase() === 'message-id';
     if (match && inMessageId) {
       ids.push(match[2]!);
@@ -206,7 +207,12 @@ function decodeBase64(text: string): string | null {
   return Buffer.from(compact, 'base64').toString('utf8');
 }
 
+/** A part's text, its line ends made one kind: an encoded body keeps the CRLF it was sent with. */
 function decodeBody(body: string, encoding: string): string | null {
+  return decodeTransfer(body, encoding)?.replace(/\r\n/g, '\n') ?? null;
+}
+
+function decodeTransfer(body: string, encoding: string): string | null {
   switch (encoding) {
     case '7bit':
     case '8bit':
@@ -287,7 +293,7 @@ function parseMime(body: string, ct: ContentType): ParsedDsn | null {
 /** A notification with no MIME wrapper: the delivery-status block and the Message-ID after its boundary, as it has always been read. */
 function parseBare(text: string): ParsedDsn | null {
   const header =
-    /^content-type:\s*message\/delivery-status[^\r\n]*\r?\n(?:[ \t][^\r\n]*\r?\n)*\r?\n/im.exec(
+    /^content-type:\s*message\/delivery-status[^\r\n\u2028\u2029]*\r?\n(?:[ \t][^\r\n\u2028\u2029]*\r?\n)*\r?\n/im.exec(
       text
     );
   if (!header) {
@@ -298,7 +304,7 @@ function parseBare(text: string): ParsedDsn | null {
   const statusPart = boundary ? afterHeader.slice(0, boundary.index) : afterHeader;
   const rest = boundary ? afterHeader.slice(boundary.index) : '';
   const status = readStatus(statusPart);
-  const idMatch = /^message-id:\s*(<[^>\r\n]+>)/im.exec(rest);
+  const idMatch = /^message-id:\s*(<[^>\r\n\u2028\u2029]+>)/im.exec(rest);
   if (!status || !idMatch) {
     return null;
   }

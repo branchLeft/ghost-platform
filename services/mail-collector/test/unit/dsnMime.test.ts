@@ -48,6 +48,46 @@ describe('parseDsn on a MIME report', () => {
     expect(parsed?.originalMessageId).toBe(FULL_ID);
   });
 
+  it.each([
+    ['a header of the report itself', `X-Pad:${' '.repeat(200_000)}\rb\n`, 'From: MAILER-DAEMON'],
+    ['a header of the quoted original', `X-Pad:${' '.repeat(200_000)}=0Db\n`, 'MESSAGE-ID:'],
+  ])(
+    'answers at once on blanks that end in a bare carriage return, in %s',
+    (_where, line, before) => {
+      const report = fixture('qp-split-id.eml');
+      const at = report.lastIndexOf(before);
+      expect(at).toBeGreaterThanOrEqual(0);
+      const started = performance.now();
+      parseDsn(`${report.slice(0, at)}${line}${report.slice(at)}`);
+      expect(performance.now() - started).toBeLessThan(2_000);
+    }
+  );
+
+  it('answers at once on a bare notification that opens an id many times on one line', () => {
+    const opened = 'message-id: <\u2028'.repeat(40_000);
+    const bare = `content-type: message/delivery-status\n\nAction: failed\nStatus: 5.1.1\n\n--x\n${opened}`;
+    const started = performance.now();
+    expect(parseDsn(bare)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it.each(['base64', 'quoted-printable'])(
+    'reads an original sent as %s whose lines end in CRLF, as mail does',
+    (encoding) => {
+      const original = `From: noreply@tenant.example\r\nSubject: Hello\r\nMessage-ID: ${FULL_ID}\r\n\r\nHello.\r\n`;
+      const encoded =
+        encoding === 'base64'
+          ? Buffer.from(original).toString('base64')
+          : original.replace(/=/g, '=3D').replace(/\r\n/g, '=0D=0A');
+      const report = fixture('qp-split-id.eml');
+      const start = report.lastIndexOf('Content-Transfer-Encoding:');
+      const parsed = parseDsn(
+        `${report.slice(0, start)}Content-Transfer-Encoding: ${encoding}\n\n${encoded}\n--report-boundary-x1--\n`
+      );
+      expect(parsed).toMatchObject({ originalMessageId: FULL_ID, action: 'failed' });
+    }
+  );
+
   it('gives an id made by signOutcomeMessageId, which verifies for the recipient after the report is read', () => {
     const key = { id: '4cfbf575-9efc-4508-bc4f-e0f9314e4844', drainCount: 1, targetId: 'spool-a' };
     const signed = signOutcomeMessageId(key, 'reader@inbox.example', MAC_KEY);
