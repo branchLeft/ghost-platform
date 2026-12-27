@@ -2,6 +2,7 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import type { WireMessage } from './drainClient.js';
 import { laneReturnPath, type Mx1LaneReturnPaths } from './mx1Lane.js';
 import { signOutcomeMessageId } from './outcomeId.js';
+import { returnPathFor } from './outcomeReturnPaths.js';
 import { mailClassOf } from './sendingTarget.js';
 import { singleRecipientEnvelope } from './singleRecipient.js';
 
@@ -14,29 +15,34 @@ export interface DeliveryClientOptions {
   /**
    * The envelope sender of every submission, by lane (`mx1Lane`): mx1 chooses
    * the source IP by its domain. Independent of `outcomes`. Unset, the
-   * envelope sender is whatever `outcomes` says, else the From address.
+   * envelope sender is the row the outcome path chooses, else the From address.
    */
   lanes?: Mx1LaneReturnPaths;
   /**
    * Opt-in. When set, each submission carries a Message-ID that names the
    * message, its claim generation and its spool, and a DSN request for
-   * success, failure and delay. `returnPath` is the envelope sender (where mx1
-   * sends delivery status notifications), required without `lanes` and refused
-   * beside it: two settings must not name the one envelope sender. Unset, a
-   * submission has no such Message-ID and no DSN request. The Message-ID is
-   * signed with `messageIdKey` (HMAC, bound to the recipient), so a bounce that
-   * quotes it can be told from a forgery.
+   * success, failure and delay. `returnPaths` maps a checked domain to its
+   * envelope sender (where mx1 sends delivery status notifications): required
+   * without `lanes`, and refused beside them. Without lanes, a submission whose
+   * checked domain has no row keeps the From address as its envelope sender,
+   * and gets no notice request and no signed Message-ID: a notice would go to
+   * the sender's own address, so asking for one would fill a customer's inbox
+   * with a report for each reader. Unset, a submission has no such Message-ID
+   * and no DSN request. The Message-ID is signed with `messageIdKey` (HMAC,
+   * bound to the recipient), so a bounce that quotes it can be told from a forgery.
    */
-  outcomes?: { returnPath?: string; messageIdKey: string };
+  outcomes?: { returnPaths?: ReadonlyMap<string, string>; messageIdKey: string };
   transporterFactory?: (opts: DeliveryClientOptions) => Transporter;
 }
 
 export interface DeliveryClient {
   /**
    * `targetId` names the spool the message came from; only used when outcomes
-   * are on.
+   * are on. `context.checkedDomain` is the domain the header From check
+   * accepted; the outcome row is chosen by it, and never by reading the From
+   * line here. The lane follows the kind of mail only (see mx1Lane.ts).
    */
-  deliver(message: WireMessage, targetId?: string): Promise<void>;
+  deliver(message: WireMessage, targetId?: string, context?: { checkedDomain?: string }): Promise<void>;
   close(): void;
 }
 
@@ -50,27 +56,32 @@ export interface DeliveryClient {
  */
 export function createDeliveryClient(opts: DeliveryClientOptions): DeliveryClient {
   const makeTransporter = opts.transporterFactory ?? defaultTransporterFactory;
-  if (opts.lanes && opts.outcomes?.returnPath !== undefined) {
+  if (opts.lanes && opts.outcomes?.returnPaths !== undefined) {
     throw new Error(
-      'outcomes.returnPath cannot be set beside lanes: the lane return paths are the envelope sender'
+      'outcomes.returnPaths cannot be set beside lanes: the lane return paths are the envelope sender'
     );
   }
-  if (opts.outcomes && !opts.lanes && !opts.outcomes.returnPath) {
-    throw new Error('outcomes need a return path, or lane return paths to send from');
+  if (opts.outcomes && !opts.lanes && !opts.outcomes.returnPaths) {
+    throw new Error('outcomes need return paths, or lane return paths to send from');
   }
   const transporter = makeTransporter(opts);
 
-  async function deliver(message: WireMessage, targetId?: string): Promise<void> {
+  async function deliver(
+    message: WireMessage,
+    targetId?: string,
+    context?: { checkedDomain?: string }
+  ): Promise<void> {
     // The lane return path is the envelope sender of every submission, outcome
-    // path or not. Without lanes, the outcome path's single return path is
-    // used when a spool is named, as before.
+    // path or not. Without lanes, the row for the checked domain is the envelope
+    // sender, when a spool is named; with no row the envelope sender stays the
+    // From address, and nothing of the outcome path is requested or signed.
     const sender = opts.lanes
       ? laneReturnPath(opts.lanes, mailClassOf(message.emailId))
       : opts.outcomes && targetId !== undefined
-        ? opts.outcomes.returnPath
+        ? returnPathFor(context?.checkedDomain, opts.outcomes.returnPaths)
         : undefined;
     const outcomeFields =
-      opts.outcomes && targetId !== undefined
+      opts.outcomes && targetId !== undefined && sender !== undefined
         ? {
             messageId: signOutcomeMessageId(
               { targetId, id: message.id, drainCount: message.drainCount },

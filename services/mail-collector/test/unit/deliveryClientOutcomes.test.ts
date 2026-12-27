@@ -6,9 +6,14 @@ import {
   type DeliveryClientOptions,
 } from '../../src/deliveryClient.js';
 import { decodeOutcomeMessageId, verifyOutcomeMessageId } from '../../src/outcomeId.js';
+import { parseOutcomeReturnPaths } from '../../src/outcomeReturnPaths.js';
 import { startSmtpSink, type SmtpSink } from '../helpers/smtpSink.js';
 
 const KEY = randomBytes(32).toString('hex');
+
+const PATHS = parseOutcomeReturnPaths(
+  'tenant-a.example=outcomes@tenant-a.example,sites.example=outcomes@sites.example'
+)!;
 
 const MESSAGE = {
   id: '4cfbf575-9efc-4508-bc4f-e0f9314e4844',
@@ -62,10 +67,13 @@ describe('deliveryClient outcomes (opt-in)', () => {
     expect(decodeOutcomeMessageId(received!.parsed.messageId ?? '')).toBeNull();
   });
 
-  it('on: names the message, generation and spool in the Message-ID, and returns notifications to the return path', async () => {
-    await client({ returnPath: 'outcomes@collector.example' }).deliver(MESSAGE, 'tenant-a');
+  it('on, for a checked domain that matches: names the message, generation and spool, and returns notifications to that row', async () => {
+    await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
+      demo: false,
+      checkedDomain: 'tenant-a.example',
+    });
     const [received] = await sink.waitForCount(1);
-    expect(received!.envelopeFrom).toBe('outcomes@collector.example');
+    expect(received!.envelopeFrom).toBe('outcomes@tenant-a.example');
     expect(received!.envelopeTo).toEqual(['reader@example.com']);
     expect(decodeOutcomeMessageId(received!.parsed.messageId ?? '')).toEqual({
       targetId: 'tenant-a',
@@ -75,8 +83,21 @@ describe('deliveryClient outcomes (opt-in)', () => {
     expect(received!.dsnNotify).toEqual(expect.arrayContaining(['SUCCESS', 'FAILURE', 'DELAY']));
   });
 
-  it('on: signs the Message-ID for the recipient it goes to, so only that bounce verifies', async () => {
-    await client({ returnPath: 'outcomes@collector.example' }).deliver(MESSAGE, 'tenant-a');
+  it('on, a matching subdomain of a listed domain: the listed row serves it', async () => {
+    await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
+      demo: false,
+      checkedDomain: 'site-b.sites.example',
+    });
+    const [received] = await sink.waitForCount(1);
+    expect(received!.envelopeFrom).toBe('outcomes@sites.example');
+    expect(decodeOutcomeMessageId(received!.parsed.messageId ?? '')).not.toBeNull();
+  });
+
+  it('on, signs the Message-ID for the recipient it goes to, so only that bounce verifies', async () => {
+    await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
+      demo: false,
+      checkedDomain: 'tenant-a.example',
+    });
     const [received] = await sink.waitForCount(1);
     const id = received!.parsed.messageId ?? '';
     expect(verifyOutcomeMessageId(id, ['reader@example.com'], KEY)).toEqual({
@@ -90,8 +111,42 @@ describe('deliveryClient outcomes (opt-in)', () => {
     ).toBeNull();
   });
 
+  it('on, a checked domain with no listed row: submits exactly as with outcomes off', async () => {
+    await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
+      demo: false,
+      checkedDomain: 'other.example',
+    });
+    const [received] = await sink.waitForCount(1);
+    // No row: the envelope sender stays the From address, and no notice is asked for.
+    expect(received!.envelopeFrom).toBe('noreply@tenant-a.example');
+    expect(received!.dsnNotify).toBeUndefined();
+    expect(decodeOutcomeMessageId(received!.parsed.messageId ?? '')).toBeNull();
+  });
+
+  it('on, a look-alike of a listed domain: no match, so nothing of ours is sent', async () => {
+    await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a', {
+      demo: false,
+      checkedDomain: 'evilsites.example',
+    });
+    const [received] = await sink.waitForCount(1);
+    expect(received!.envelopeFrom).toBe('noreply@tenant-a.example');
+    expect(received!.dsnNotify).toBeUndefined();
+    expect(decodeOutcomeMessageId(received!.parsed.messageId ?? '')).toBeNull();
+  });
+
+  it('on, no checked domain given at all: submits exactly as with outcomes off', async () => {
+    await client({ returnPaths: PATHS }).deliver(MESSAGE, 'tenant-a');
+    const [received] = await sink.waitForCount(1);
+    expect(received!.envelopeFrom).toBe('noreply@tenant-a.example');
+    expect(received!.dsnNotify).toBeUndefined();
+    expect(decodeOutcomeMessageId(received!.parsed.messageId ?? '')).toBeNull();
+  });
+
   it('on, but no spool named: submits as before rather than minting an unroutable id', async () => {
-    await client({ returnPath: 'outcomes@collector.example' }).deliver(MESSAGE);
+    await client({ returnPaths: PATHS }).deliver(MESSAGE, undefined, {
+      demo: false,
+      checkedDomain: 'tenant-a.example',
+    });
     const [received] = await sink.waitForCount(1);
     expect(received!.envelopeFrom).toBe('noreply@tenant-a.example');
   });
@@ -120,7 +175,7 @@ describe('deliveryClient outcomes (opt-in)', () => {
       expect(received!.envelopeFrom).toBe(lanes.tx);
     });
 
-    it('keeps the correlation id and the DSN request when outcomes are on', async () => {
+    it('keeps the correlation id and the DSN request when outcomes are on, whatever the checked domain', async () => {
       await client({}, lanes).deliver(BULK, 'tenant-a');
       const [received] = await sink.waitForCount(1);
       expect(received!.envelopeFrom).toBe(lanes.nl);
@@ -132,11 +187,11 @@ describe('deliveryClient outcomes (opt-in)', () => {
       expect(received!.dsnNotify).toEqual(expect.arrayContaining(['SUCCESS', 'FAILURE', 'DELAY']));
     });
 
-    it('refuses to be built with the single outcome return path beside the lane paths', () => {
-      expect(() => client({ returnPath: 'outcomes@collector.example' }, lanes)).toThrow(/lane/);
+    it('refuses to be built with the return paths beside the lane paths', () => {
+      expect(() => client({ returnPaths: PATHS }, lanes)).toThrow(/lane/);
     });
 
-    it('refuses outcomes with neither a return path nor lane paths', () => {
+    it('refuses outcomes with neither return paths nor lane paths', () => {
       expect(() => client({})).toThrow(/return path/);
     });
   });
