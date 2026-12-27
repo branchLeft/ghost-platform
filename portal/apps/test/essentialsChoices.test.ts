@@ -68,7 +68,7 @@ describe('the Essentials choices', () => {
       renderNotForThisTenant(),
     ].join('');
     const approved = [
-      'Move to Essentials',
+      'Move to Essentials.',
       'How would you like to pay?',
       '£15 a month',
       '£150 a year, £30 less per year',

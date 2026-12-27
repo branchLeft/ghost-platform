@@ -20,7 +20,7 @@ export const askForEssentials: JourneyStep = {
     await pages.tenant.getByRole('link', { name: 'NAV_ESSENTIALS', exact: true }).click();
     await pages.tenant.waitForURL(/\/essentials$/);
   },
-  expect: ['Move to Essentials', 'THIRD_PARTY_OFF_ONBOARDING_LINE', 'Keep my site'],
+  expect: ['Move to Essentials.', 'THIRD_PARTY_OFF_ONBOARDING_LINE', 'Keep my site'],
   forbid: ['This page is for trial sites.'],
 };
 

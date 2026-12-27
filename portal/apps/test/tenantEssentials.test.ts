@@ -90,7 +90,7 @@ describe('Ask for Essentials: the page', () => {
     const browser = await signedIn(app.origin, ORG_B);
     const page = await browser.request('/essentials');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('Move to Essentials');
+    expect(page.body).toContain('Move to Essentials.');
     expect(page.body).toContain('NAV_ESSENTIALS');
     expect(page.body).toContain('action="/essentials/request"');
     expect(page.body).toContain('Keep my site');

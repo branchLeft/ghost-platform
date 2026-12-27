@@ -457,7 +457,7 @@ Two pages, each for one sort of tenant, read fresh from the register row.
 them a `REAL` tenant whose row names that trial (`TenantDb.ownTrial`), and the
 owner's Approve promotes it. `/professional` is for a **demo** tenant
 (`TenantDb.ownKind` is `DEMO`). Any other tenant, on `/essentials` a customer with
-no trial and a demo slot among them, sees the placeholder `NOT_FOR_THIS_TENANT`
+no trial and a demo slot among them, reads "This page is for trial sites."
 where the form would be, and a post is refused (`REFUSED`, the error name
 `PromotionError` logged, nothing sent or recorded).
 
@@ -469,11 +469,11 @@ The tenant comes from the `TenantScope` and from nothing the request carries: a
 query, a form field or a header that names another tenant is ignored. The answer
 decides where the tenant lands:
 
-| The API answers | Landing | Placeholder |
+| The API answers | Landing | Heading |
 |---|---|---|
-| 201, a pending `essentials` request for this tenant | `/essentials/sent` | `ESSENTIALS_REQUEST_PENDING` |
-| 409 `request-already-open` (the other tier is open) | `/essentials/open-request` | `ANOTHER_REQUEST_ALREADY_OPEN` |
-| 409 `demo-not-promotable`, or 404 | `/essentials/unavailable` | `ESSENTIALS_NOT_AVAILABLE_NOW` |
+| 201, a pending `essentials` request for this tenant | `/essentials/sent` | "Your request." |
+| 409 `request-already-open` (the other tier is open) | `/essentials/open-request` | "You already have a request open." |
+| 409 `demo-not-promotable`, or 404 | `/essentials/unavailable` | "Essentials isn't available for this site right now." |
 | 400, 401, 403, a server error, no answer, or anything the contract does not allow | the shell's 400 `REFUSED` | none; `PromotionError` is logged |
 
 A second submit while the first is pending is the contract's replay (the same

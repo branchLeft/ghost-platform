@@ -37,7 +37,7 @@ export const PROFESSIONAL_LIMITED_PATH = '/professional/limited';
  */
 export function renderEssentialsForm(wording: ConsentWording, thirdPartyOffLine = ''): string {
   return (
-    '<h1>Move to Essentials</h1>' +
+    '<h1>Move to Essentials.</h1>' +
     thirdPartyOffLine +
     `<form method="post" action="${escapeHtml(ESSENTIALS_SEND_PATH)}">` +
     `<p><label><input type="checkbox" name="consent" value="yes"> ${escapeHtml(wording.sentence)}</label></p>` +
