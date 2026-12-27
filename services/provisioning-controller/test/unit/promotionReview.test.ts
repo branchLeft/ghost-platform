@@ -24,13 +24,22 @@ const noHostCalls = (w: PromotionWorld): void => {
   expect(w.calls('edge:')).toEqual([]);
 };
 
+/** Passes until one completes: the release is sent on one pass and confirmed on a later one. */
+async function untilDone(w: PromotionWorld) {
+  let result = await w.run();
+  for (let pass = 1; pass < 4 && (result === 'died' || result.status !== 'complete'); pass += 1) {
+    result = await w.run();
+  }
+  return result;
+}
+
 describe('1. whether the demo is closed is asked again, and a failed run does not resume past the drain', () => {
   it('an unreadable status after the import fails the promotion; the next run drains and exports again or refuses, never both open', async () => {
     const w = new PromotionWorld();
     w.garbleStatusAfterImport = 'once';
     expect(await w.run()).toMatchObject({ status: 'stopped' });
     expect(w.demoOpen).toBe(true);
-    const second = await w.run();
+    const second = await untilDone(w);
     expect(w.invariants()).toEqual([]);
     expect(w.published && w.demoOpen).toBe(false);
     // The new attempt begins by asking the tenant host to empty the earlier import; it then imports once more and goes through.
@@ -54,7 +63,7 @@ describe('1. whether the demo is closed is asked again, and a failed run does no
     };
     expect(await w.run()).toMatchObject({ status: 'stopped' });
     w.onHostCall = undefined;
-    expect(await w.run()).toMatchObject({ status: 'complete' });
+    expect(await untilDone(w)).toMatchObject({ status: 'complete' });
     expect(w.calls('drain ').length).toBeGreaterThanOrEqual(2);
     expect(w.invariants()).toEqual([]);
     expect(w.promoted).toBe(true);
@@ -74,6 +83,11 @@ describe('2. a promotion needs a first backup, and nothing is undrained once pub
   it('a refused PROMOTED after publishing is never marked failed, leaves the demo drained, and the next pass can finish', async () => {
     const w = new PromotionWorld();
     w.markPromotedReply = 'refused';
+    // The release is sent on the first pass; the publish and the refused record come on the second.
+    expect(await w.run()).toMatchObject({
+      status: 'stopped',
+      stoppedAt: { key: `${TENANT_ID}/release-mail` },
+    });
     expect(await w.run()).toMatchObject({
       status: 'stopped',
       stoppedAt: { key: `${TENANT_ID}/record-promoted` },
@@ -117,7 +131,7 @@ describe('4. after a lost reply or a death the import status is asked first', ()
   it('an import that passed but whose reply was lost carries on and imports once', async () => {
     const w = new PromotionWorld();
     w.loseImportReply = true;
-    expect(await w.run()).toMatchObject({ status: 'complete' });
+    expect(await untilDone(w)).toMatchObject({ status: 'complete' });
     expect(w.importsRun).toBe(1);
     expect(w.streams).toEqual(['awaiting']);
     expect(w.promoted).toBe(true);
@@ -170,7 +184,7 @@ describe('5. the drain uses the demo’s own slot, the demo’s hostname and the
 describe('6 and 7. the documents are what the two host programs accept, with whole seconds', () => {
   it('a record approved by the real store (milliseconds) goes out as a document the demo host accepts', async () => {
     const w = new PromotionWorld();
-    expect(await w.run()).toMatchObject({ status: 'complete' });
+    expect(await untilDone(w)).toMatchObject({ status: 'complete' });
     expect(w.documents.length).toBeGreaterThan(0);
     for (const sent of w.documents) expect(sent.verdict).toBe('ok');
     const doc = JSON.parse(w.documents[0]?.raw ?? '{}') as Record<string, string>;
@@ -187,7 +201,7 @@ describe('medium findings', () => {
   it('one busy from the demo host is retried as a new attempt', async () => {
     const w = new PromotionWorld();
     w.busyExports = 1;
-    expect(await w.run()).toMatchObject({ status: 'complete' });
+    expect(await untilDone(w)).toMatchObject({ status: 'complete' });
     expect(w.attemptsUsed.size).toBe(2);
     expect(w.promoted).toBe(true);
   });
@@ -250,14 +264,14 @@ describe('the second verdict on d16db375…0b196592', () => {
     expect(w.demoOpen).toBe(true);
     expect(w.calls('undrain ').length).toBeGreaterThan(0);
     // A later run finds the demo open and carries on from the drain, or refuses; never closed for good.
-    await w.run();
+    await untilDone(w);
     expect(w.invariants()).toEqual([]);
     expect(w.published ? w.promoted : w.demoOpen).toBe(true);
   });
 
   it('a rerun after PROMOTED, once the slot is reset, leaves the promotion finished and asks nothing of any host', async () => {
     const w = new PromotionWorld();
-    expect(await w.run()).toMatchObject({ status: 'complete' });
+    expect(await untilDone(w)).toMatchObject({ status: 'complete' });
     expect(w.promoted).toBe(true);
     w.bindingGone = true;
     const before = w.log.length;

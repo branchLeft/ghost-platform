@@ -24,6 +24,7 @@ import {
   type SshEntryConfig,
 } from './sshEntryTransport.js';
 import type { HostPorts, StateStore } from './executePorts.js';
+import { StatusClaims } from './tenantEntryHost.js';
 import type { RegisterEntry, TenantRegisterReader } from './ports.js';
 import { guardPromotionRegister } from './promotionRegister.js';
 import type { PromotionConfig } from './promotionConfig.js';
@@ -54,21 +55,25 @@ export function sshPromotionTransports(
 ): PromotionTransports {
   const tenant = new SshEntryTransport(tenantSsh, env, [...SSH_ENTRY_VERBS, ...IMPORT_ENTRY_VERBS]);
   const demo = new SshEntryTransport(config.demoSsh, env, EXPORT_ENTRY_VERBS);
+  // Holds no answer: each `unitStateOf` call sends its own `status`.
+  const claims = new StatusClaims(tenant);
   return {
     tenant: createTenantImportTransport(tenant),
     demo: createDemoExportTransport(demo),
     transfer: createBundlePipe(demo, tenant),
     // A site made for a move has only just had its first deploy: it runs on colour `a`.
     colourOf: async () => 'a',
+    unitStateOf: async (slug) => (await claims.statusOf(slug)).unit,
   };
 }
 
-/** What the deployment supplies: the two transports and which colour a tenant's site is on. */
+/** What the deployment supplies: the two transports, which colour a tenant's site is on, and the unit's state. */
 export interface PromotionTransports {
   readonly tenant: TenantImportTransport;
   readonly demo: DemoExportTransport;
   readonly transfer: BundlePipe;
   colourOf(slug: string): Promise<'a' | 'b'>;
+  unitStateOf(slug: string): Promise<string | null>;
 }
 
 /**
@@ -203,6 +208,7 @@ export function openPromotion(
         ),
     },
     colourOf: transports.colourOf,
+    unitStateOf: transports.unitStateOf,
     now,
     ...(options.newAttemptId !== undefined && { newAttemptId: options.newAttemptId }),
     alert:

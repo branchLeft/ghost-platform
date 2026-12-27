@@ -70,6 +70,8 @@ describe('2. an approval other than the request’s live one never starts or car
         });
       }
     };
+    // The release is sent on the first pass; the publish, which swaps the record, is on the second.
+    await late.run();
     await late.run();
     expect(late.promoted).toBe(true);
   });
