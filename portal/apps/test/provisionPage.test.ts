@@ -127,7 +127,14 @@ describe('renderProvisioningPage: the other states', () => {
     expect(page.body).toContain('DEMO_READY_HEADING');
     expect(page.body).toContain('href="https://k7m.demo.example.test/"');
     expect(page.refreshSeconds).toBeNull();
-    expect(renderProvisioningPage('LIVE', CONTACT, null)!.body).toContain('DEMO_NO_ADDRESS_YET');
+  });
+
+  it('never shows the ready page without an address, and keeps asking', () => {
+    const page = renderProvisioningPage('LIVE', CONTACT, null)!;
+    expect(page.body).not.toContain('DEMO_READY_HEADING');
+    expect(page.body).toContain('PROVISIONING_BODY');
+    expect(page.body).toContain('data-step="ACTIVE">STEP_CHECKING_LABEL');
+    expect(page.refreshSeconds).toBe(PROGRESS_REFRESH_SECONDS);
   });
 
   it('does not speak to a state it does not own', () => {
