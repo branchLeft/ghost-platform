@@ -64,8 +64,14 @@ const ESTATE: DemoEstate = {
   caps: { cpus: '1.0', cpuShares: 512, pidsLimit: 256, nofile: 4096 },
 };
 
+// The same estate with no member or staff cap, as the control plane's estate
+// config ships it. A trial slot rendered from it has neither cap key.
+const ESTATE_UNCAPPED: DemoEstate = { ...ESTATE, limits: { membersCap: null, staffCap: null } };
+const UNCAPPED_ROOT = join(HERE, '../../../../demo-host/provision/slot-files.uncapped');
+const UNCAPPED_DIR = 'demo-1';
+
 /** The two artefacts this test pins, rendered for one directory name. */
-async function renderFor(dir: string): Promise<Record<string, string>> {
+async function renderFor(dir: string, estate: DemoEstate = ESTATE): Promise<Record<string, string>> {
   const descriptor =
     dir === SLOT0_DIR
       ? renderSlot0Descriptor({
@@ -84,7 +90,7 @@ async function renderFor(dir: string): Promise<Record<string, string>> {
             expiresAt: new Date(EXPIRES_AT),
             argon2idHash: HASH,
           },
-          ESTATE
+          estate
         );
   const artefacts = await rendererPlugin.render(descriptor);
   const out: Record<string, string> = {};
@@ -118,6 +124,10 @@ beforeAll(async () => {
         writeFileSync(join(GOLDEN_ROOT, dir, name), rendered[name] ?? '');
       }
     }
+    const uncapped = await renderFor(UNCAPPED_DIR, ESTATE_UNCAPPED);
+    rmSync(UNCAPPED_ROOT, { recursive: true, force: true });
+    mkdirSync(join(UNCAPPED_ROOT, UNCAPPED_DIR), { recursive: true });
+    writeFileSync(join(UNCAPPED_ROOT, UNCAPPED_DIR, 'compose.yml'), uncapped['compose.yml'] ?? '');
   }
 });
 
@@ -142,6 +152,14 @@ describe('the demo slot files, pinned to demo-host/provision/slot-files.golden',
     for (const name of EXPECTED_FILES) {
       expect(rendered[name], `${dir}/${name}`).toBe(readFileSync(goldenPath(dir, name), 'utf8'));
     }
+  });
+
+  it('a trial slot on an estate with no caps renders the uncapped fixture, with neither cap key', async () => {
+    const rendered = await renderFor(UNCAPPED_DIR, ESTATE_UNCAPPED);
+    const pinned = readFileSync(join(UNCAPPED_ROOT, UNCAPPED_DIR, 'compose.yml'), 'utf8');
+    expect(rendered['compose.yml']).toBe(pinned);
+    expect(pinned).not.toContain('hostSettings__limits__members__max');
+    expect(pinned).not.toContain('hostSettings__limits__staff__max');
   });
 
   it('slot-0 renders the same compose.yml and image.env as the fixture', async () => {

@@ -4,7 +4,10 @@
 The broker can write the slot directory, so root treats both files as
 untrusted input. Each must be exactly the shape render-core writes for that
 slot; every other shape is refused, one test per refused case. The accepted
-shape is the golden slot-0 pair in slot-files.golden/demo-0.
+shapes are the demo golden pair in slot-files.golden/demo-0, the same with
+no member or staff cap (slot-files.uncapped/demo-1, what a trial slot renders
+on an estate with no caps), and for slot 0 the first lease's shape
+(slot-files.golden/slot-0).
 """
 
 from __future__ import annotations
@@ -22,6 +25,17 @@ import demo_sidecar
 GOLDEN_DIR = Path(__file__).resolve().parent / "slot-files.golden" / "demo-0"
 GOLDEN_COMPOSE = (GOLDEN_DIR / "compose.yml").read_text()
 GOLDEN_IMAGE = (GOLDEN_DIR / "image.env").read_text()
+# What render-core writes for a trial slot whose estate has no member or staff
+# cap (`hostLimitsEnvironment` omits both keys): slot-files.uncapped/demo-1, the
+# demo-1 golden with those two lines removed. Pinned by the broker's golden test.
+UNCAPPED_COMPOSE = (
+    Path(__file__).resolve().parent / "slot-files.uncapped" / "demo-1" / "compose.yml"
+).read_text()
+# What the owner's first lease renders (renderSlot0Descriptor: mail off, slot-0
+# folder). Pinned by the same golden test as the demo golden.
+SLOT_ZERO_COMPOSE = (
+    Path(__file__).resolve().parent / "slot-files.golden" / "slot-0" / "compose.yml"
+).read_text()
 DIGEST = "sha256:" + "a" * 64
 URL = "https://k7mvalebrightq2w3e4r5.trypublicpress.co.uk"
 
@@ -60,11 +74,57 @@ class AcceptsTheRenderedShapeTests(unittest.TestCase):
     def test_accepts_the_golden_image_file(self) -> None:
         self.assertEqual(bs.check_slot_image(GOLDEN_IMAGE), f"IMAGE={bs.TENANT_IMAGE_REPOSITORY}@{DIGEST}")
 
+    def test_accepts_the_uncapped_compose_a_trial_slot_renders(self) -> None:
+        text = bs.check_slot_compose(UNCAPPED_COMPOSE, "1")
+        self.assertIn("name: demo-1\n", text)
+        self.assertNotIn("hostSettings__limits__members__max", text)
+
+    def test_accepts_the_compose_the_first_lease_renders_for_slot_zero(self) -> None:
+        text = bs.check_slot_compose(SLOT_ZERO_COMPOSE, "0")
+        self.assertIn("name: slot-0\n", text)
+        self.assertNotIn("mail__transport", text)
+
 
 class RefusedComposeTests(unittest.TestCase):
     def assertRefusedCompose(self, text: str, slot: str = "0") -> None:
         with self.assertRaises(bs.RefusedSlotFile):
             bs.check_slot_compose(text, slot)
+
+    def test_refuses_a_member_cap_without_a_staff_cap_on_the_uncapped_shape(self) -> None:
+        self.assertRefusedCompose(
+            _replace_once(UNCAPPED_COMPOSE, "      BRANCHLEFT_ALLOW_LOCAL_STORAGE: true\n",
+                          "      BRANCHLEFT_ALLOW_LOCAL_STORAGE: true\n"
+                          "      hostSettings__limits__members__max: 50\n"),
+            slot="1",
+        )
+
+    def test_refuses_a_staff_cap_without_a_member_cap_on_the_uncapped_shape(self) -> None:
+        self.assertRefusedCompose(
+            _replace_once(UNCAPPED_COMPOSE, "      BRANCHLEFT_ALLOW_LOCAL_STORAGE: true\n",
+                          "      BRANCHLEFT_ALLOW_LOCAL_STORAGE: true\n"
+                          "      hostSettings__limits__staff__max: 1\n"),
+            slot="1",
+        )
+
+    def test_refuses_an_uncapped_compose_under_another_slot(self) -> None:
+        self.assertRefusedCompose(UNCAPPED_COMPOSE, slot="2")
+
+    def test_refuses_mail_enabled_on_the_slot_zero_shape(self) -> None:
+        self.assertRefusedCompose(
+            _replace_once(SLOT_ZERO_COMPOSE, "      mail__from: 'demo-0@trypublicpress.co.uk'\n",
+                          "      mail__from: 'demo-0@trypublicpress.co.uk'\n"
+                          "      mail__transport: 'SMTP'\n"),
+        )
+
+    def test_refuses_a_member_cap_on_the_slot_zero_shape(self) -> None:
+        self.assertRefusedCompose(
+            _replace_once(SLOT_ZERO_COMPOSE, "      mail__from: 'demo-0@trypublicpress.co.uk'\n",
+                          "      mail__from: 'demo-0@trypublicpress.co.uk'\n"
+                          "      hostSettings__limits__members__max: 50\n"),
+        )
+
+    def test_refuses_the_slot_zero_shape_under_another_slot(self) -> None:
+        self.assertRefusedCompose(SLOT_ZERO_COMPOSE, slot="1")
 
     def test_refuses_privileged(self) -> None:
         self.assertRefusedCompose(
