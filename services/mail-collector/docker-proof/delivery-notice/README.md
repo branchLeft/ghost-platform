@@ -34,12 +34,15 @@ send to notice, and what `toOutcome` returned.
 
 ## What it asserts
 
-Only the isolation and the control. These are the assertions the first run
-makes:
+The isolation, the control and the three reports:
 
 - The Stalwart submission port and the stand-in answer from the runner.
 - The runner's route table (`/proc/net/route`) has no default route.
 - The control send is accepted, and no message arrives in the control window.
+- Case `a` gives a report whose action is `delivered` or `relayed`. The action
+  is read from the report's own text, not by the collector's reader.
+- In case `b` the NOTIFY parameter the stand-in was sent includes `SUCCESS`.
+- Case `c` gives a report whose action is `failed`.
 
 The "no default route" answer is checked against a positive control. Before the
 internal network exists, the same pinned image runs on Docker's default bridge
@@ -47,9 +50,15 @@ and must report a default route. Without a route out, a dead network and a
 working one would look the same, so the control shows the other answer is
 reachable. Both sides use one function, in `network.ts`.
 
-Cases `a` to `c` are printed, not asserted. After the first run the printed
-values can be turned into assertions, so that a later Stalwart version which
-changes the behaviour turns the job red.
+## The setting success reports depend on
+
+Stalwart offers the DSN extension only to a session that has logged in, unless
+it is told otherwise. The collector's SMTP library reads what a server offers
+from its greeting, before it logs in, and leaves the NOTIFY request out when DSN
+was not offered. No error is raised: failure reports still come, because a
+server sends those unasked, and success reports never do. So the proof sets
+`x:MtaExtensions` to offer DSN on the submission port (`DSN_ON_SUBMISSION` in
+`stalwart.ts`). A mail server the collector sends through needs the same setting.
 
 ## What it does not prove
 
