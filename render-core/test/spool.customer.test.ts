@@ -210,15 +210,16 @@ describe("the posture check on the customers' form", () => {
     refuse(document, /must carry SHIM_DRAIN_TOKEN_SHA256 as/);
   });
 
-  it('refuses the hash form on the demo host, which did not ask for it', () => {
+  it('takes the hash on the demo host too, and refuses the plain token there', () => {
     const document = structuredClone(
       mailSpoolDocument({ image: goldenImage(), uids: ALL_UIDS.slice(0, 7), drainPort: DRAIN_PORT })
     ) as Doc;
     const environment = spoolEnvironment(document);
-    environment.SHIM_DRAIN_TOKEN_SHA256 = '${SHIM_DRAIN_TOKEN_SHA256:?set SHIM_DRAIN_TOKEN_SHA256}';
-    delete environment.SHIM_DRAIN_TOKEN;
+    expect(environment.SHIM_DRAIN_TOKEN_SHA256).toMatch(/^\$\{SHIM_DRAIN_TOKEN_SHA256:\?/);
+    expect(() => assertSpoolPosture(document, DRAIN_PORT)).not.toThrow();
+    environment.SHIM_DRAIN_TOKEN = '${SHIM_DRAIN_TOKEN:?set SHIM_DRAIN_TOKEN}';
     expect(() => assertSpoolPosture(document, DRAIN_PORT)).toThrow(
-      /must carry SHIM_DRAIN_TOKEN as/
+      /must not carry SHIM_DRAIN_TOKEN:/
     );
   });
 

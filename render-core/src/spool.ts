@@ -116,8 +116,9 @@ function secretsPathOf(form: MailSpoolHostForm): string {
 /** The one secret the spool's Compose file references, never carries. */
 export const MAIL_SPOOL_DRAIN_TOKEN_KEY = 'SHIM_DRAIN_TOKEN';
 
-/** The customers' host's drain token, held as its SHA-256 hash instead. The
- * demo host never carries it. See spool.md#the-two-host-forms. */
+/** The drain token, held on both forms as its SHA-256 hash instead: the
+ * shim accepts exactly one of the two variables, so the plain one is refused
+ * on either form. See spool.md#the-two-host-forms. */
 export const MAIL_SPOOL_DRAIN_TOKEN_SHA256_KEY = 'SHIM_DRAIN_TOKEN_SHA256';
 
 /** Which of the two spool files a host gets. `demo` is the demo host's file,
@@ -248,7 +249,7 @@ function healthcheck(): Record<string, YamlValue> {
 /** The spool stack as a document, before the posture check and the header. */
 export function mailSpoolDocument(args: MailSpoolStackArgs): Record<string, YamlValue> {
   const form = args.form ?? 'demo';
-  const tokenKey = tokenKeyOf(form);
+  const tokenKey = MAIL_SPOOL_DRAIN_TOKEN_SHA256_KEY;
   const uids = [...new Set(args.uids)].sort((a, b) => a - b);
 
   const networks: Record<string, YamlValue> = {
@@ -328,14 +329,8 @@ export function mailSpoolDocument(args: MailSpoolStackArgs): Record<string, Yaml
   };
 }
 
-/** The one drain-token variable a host's form takes, and the other one it
- * must not carry. */
-function tokenKeyOf(form: MailSpoolHostForm): string {
-  return form === 'customer' ? MAIL_SPOOL_DRAIN_TOKEN_SHA256_KEY : MAIL_SPOOL_DRAIN_TOKEN_KEY;
-}
-
 function header(form: MailSpoolHostForm): string {
-  const tokenKey = tokenKeyOf(form);
+  const tokenKey = MAIL_SPOOL_DRAIN_TOKEN_SHA256_KEY;
   const stack = stackNameOf(form);
   const secretsPath = secretsPathOf(form);
   const secretLines =
@@ -346,7 +341,7 @@ function header(form: MailSpoolHostForm): string {
           '# is never on this host.',
         ]
       : [
-          `# \`\${${tokenKey}}\` comes from ${secretsPath},`,
+          `# \`\${${tokenKey}}\` is the SHA-256 of the drain token, comes from ${secretsPath},`,
           '# root-owned 0600 and written by an operator alone.',
         ];
   return [
@@ -599,11 +594,10 @@ function checkDrainOutcomes(
 
 function checkDrainToken(
   environment: Record<string, YamlValue>,
-  form: MailSpoolHostForm,
   at: (message: string) => void
 ): void {
-  const key = tokenKeyOf(form);
-  const otherKey = tokenKeyOf(form === 'customer' ? 'demo' : 'customer');
+  const key = MAIL_SPOOL_DRAIN_TOKEN_SHA256_KEY;
+  const otherKey = MAIL_SPOOL_DRAIN_TOKEN_KEY;
   const token = environment[key];
   if (
     typeof token !== 'string' ||
@@ -623,15 +617,14 @@ function checkDrainToken(
 function checkEnvironment(
   service: Record<string, YamlValue>,
   expectOutcomes: boolean | undefined,
-  at: (message: string) => void,
-  form: MailSpoolHostForm
+  at: (message: string) => void
 ): void {
   const environment = asRecord(service.environment);
   if (!environment) {
     at('must declare an `environment` map');
     return;
   }
-  checkDrainToken(environment, form, at);
+  checkDrainToken(environment, at);
   if (
     environment.PORT !== MAIL_SPOOL_HTTP_PORT ||
     environment.SHIM_DRAIN_PORT !== MAIL_SPOOL_DRAIN_CONTAINER_PORT
@@ -816,7 +809,7 @@ export function assertSpoolPosture(
 
     checkNetworks(service, topLevelNetworks, at);
     checkPorts(service, drainPort, at);
-    checkEnvironment(service, expectOutcomes, at, form);
+    checkEnvironment(service, expectOutcomes, at);
   }
 
   if (problems.length > 0) {
