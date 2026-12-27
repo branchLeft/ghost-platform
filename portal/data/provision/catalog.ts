@@ -26,6 +26,29 @@ import {
   KNOWN_SHDEPEND_DEPTYPES,
 } from './catalogSnapshot.js';
 
+/**
+ * The read-only login the host's database look connects as. It is not a
+ * principal the manifest makes. Its three grants in `lookGrants` are allowed,
+ * not required: it may hold any subset of them, and nothing else: no attribute
+ * beyond a plain login, no membership, and no other privilege on any object.
+ * When it is absent the check expects nothing of it.
+ */
+export const LOOK_LOGIN = 'look';
+
+interface LookGrant {
+  kind: 'database' | 'schema' | 'table';
+  identity: string;
+  privilege: string;
+}
+
+function lookGrants(database: string): readonly LookGrant[] {
+  return [
+    { kind: 'database', identity: database, privilege: 'CONNECT' },
+    { kind: 'schema', identity: 'drizzle', privilege: 'USAGE' },
+    { kind: 'table', identity: 'drizzle.__drizzle_migrations', privilege: 'SELECT' },
+  ];
+}
+
 // The closed-world enumeration. Each mechanism yields the tuples the server
 // actually holds and the tuples the manifest expects at this checkpoint; any
 // tuple in one and not the other is a difference, and any difference refuses.
@@ -186,6 +209,8 @@ interface Scope {
   publicOwner: string | null;
   ownerDefaults: Record<string, string[]>;
   databaseOid: number | null;
+  /** Whether the look login exists; when it does it is in scope like a principal. */
+  lookExists: boolean;
 }
 
 const ACL_GRANTEE = "CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END";
@@ -209,7 +234,16 @@ async function rows<T>(client: ClientBase, text: string, values: unknown[] = [])
 }
 
 async function scopeOf(client: ClientBase, checkpoint: Checkpoint): Promise<Scope> {
-  const names = PRINCIPALS.map((p) => checkpoint.names[p]);
+  const lookRows = await rows<{ oid: number }>(
+    client,
+    'SELECT oid::int AS oid FROM pg_roles WHERE rolname = $1',
+    [LOOK_LOGIN]
+  );
+  const lookExists = lookRows.length > 0;
+  const names = [
+    ...PRINCIPALS.map((p) => checkpoint.names[p]),
+    ...(lookExists ? [LOOK_LOGIN] : []),
+  ];
   const reach = await rows<{ oid: number; rolname: string }>(
     client,
     `SELECT r.oid::int AS oid, r.rolname FROM pg_roles r
@@ -283,6 +317,7 @@ async function scopeOf(client: ClientBase, checkpoint: Checkpoint): Promise<Scop
     publicOwner: publicSchema[0]?.owner ?? null,
     ownerDefaults,
     databaseOid: database[0]?.oid ?? null,
+    lookExists,
   };
 }
 
@@ -401,10 +436,25 @@ async function manifestAcls(
       checkpoint.databaseState === 'created-empty' && object.since === INIT
         ? createdEmptyGrants(object, checkpoint.major)
         : grantsAt(object, checkpoint.applied);
+    // The look grants are allowed, not required: a login that exists with none is accepted.
+    const lookLines =
+      wanted && scope.lookExists
+        ? lookGrants(checkpoint.database)
+            .filter((g) => g.kind === object.kind && g.identity === object.identity)
+            .map((g) =>
+              aclText(object.kind, object.identity, {
+                grantor: ownerOf(object, scope, checkpoint),
+                grantee: LOOK_LOGIN,
+                privilege: g.privilege,
+                grantable: false,
+              })
+            )
+            .filter((line) => actual.includes(line))
+        : [];
     out.push({
       mechanism: ACL_MECHANISM[object.kind]!,
       actual,
-      expected: wanted ? expectedAcl(object, checkpoint, scope, grants) : [],
+      expected: [...(wanted ? expectedAcl(object, checkpoint, scope, grants) : []), ...lookLines],
     });
   }
   return out;
@@ -431,7 +481,7 @@ async function roleAttributes(
                 : 'NULL::text'
             } AS password
        FROM ${passwords ? 'pg_authid' : 'pg_roles'} WHERE rolname = ANY($1) ORDER BY rolname`,
-    [PRINCIPALS.map((p) => checkpoint.names[p])]
+    [[...PRINCIPALS.map((p) => checkpoint.names[p]), ...(scope.lookExists ? [LOOK_LOGIN] : [])]]
   );
   const text = (r: Record<string, unknown>): string =>
     `role ${String(r['rolname'])}: superuser=${String(r['rolsuper'])} inherit=${String(r['rolinherit'])} ` +
@@ -456,6 +506,24 @@ async function roleAttributes(
       password: want.canLogin ? 'scram' : 'none',
     });
   });
+  // The look login is the module's own: a plain login, no inherit, no connection limit.
+  if (scope.lookExists) {
+    expected.push(
+      text({
+        rolname: LOOK_LOGIN,
+        rolsuper: false,
+        rolinherit: false,
+        rolcreaterole: false,
+        rolcreatedb: false,
+        rolcanlogin: true,
+        rolreplication: false,
+        rolbypassrls: false,
+        rolconnlimit: -1,
+        validuntil: null,
+        password: 'scram',
+      })
+    );
+  }
   return { mechanism: 'M01', actual: found.map(text), expected };
 }
 
@@ -777,6 +845,17 @@ async function mentions(
           `r policy ${policy.name} on ${policy.table} -> ${checkpoint.names[policy.role]}`
         );
       }
+    }
+  }
+  if (scope.lookExists) {
+    // Allowed, not required: a dependency on the look login is expected only where the server holds one.
+    const held = new Set(found.map((row) => row.text));
+    const objects = expectedObjects(checkpoint);
+    for (const grant of lookGrants(checkpoint.database)) {
+      if (grant.kind !== 'database' && !inDatabase) continue;
+      if (!objects.some((o) => o.kind === grant.kind && o.identity === grant.identity)) continue;
+      const line = `a ${grant.kind} ${grant.identity} -> ${LOOK_LOGIN}`;
+      if (held.has(line)) expected.push(line);
     }
   }
   return [
@@ -1302,6 +1381,8 @@ async function baselineDrift(
     );
     actual.push(...found.map((r) => r.text));
   }
+  // The baseline reads only system objects (OID below 16384); the look login's grants are on
+  // portal objects, which it never reports.
   return { mechanism: only === 'pg_language' ? 'M12' : 'M29', actual, expected: [] };
 }
 
