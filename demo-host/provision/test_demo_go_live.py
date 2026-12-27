@@ -803,6 +803,21 @@ class OwnTrialRoutesTests(unittest.TestCase):
                     fetch=serve(), clock=lambda: True)
         self.assertEqual(self.dest.read_text(encoding="utf-8"), text)
 
+    def test_the_installed_live_caddyfile_is_world_readable(self):
+        self.src.write_text(RENDERED, encoding="utf-8")
+        dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                    fetch=serve(), clock=lambda: True)
+        self.assertEqual(stat.S_IMODE(os.stat(self.dest).st_mode), 0o644)
+
+    def test_a_redir_line_in_the_front_door_is_accepted(self):
+        text = front_door_caddyfile().replace(
+            "handle {\nrespond 403", "redir https://start.example/ 302\nhandle {\nrespond 403", 1)
+        self.assertIn("redir https://start.example/ 302", text)
+        self.src.write_text(text, encoding="utf-8")
+        dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                    fetch=serve(), clock=lambda: True, own_trial=())
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), text)
+
 
 if __name__ == "__main__":
     unittest.main()
