@@ -2,6 +2,12 @@ import { randomBytes } from 'node:crypto';
 import type { Transporter } from 'nodemailer';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createCollectorRuntime } from '../../src/collectorLoop.js';
+import { createDemoCeilings } from '../../src/demoCeilings.js';
+import {
+  createDemoContainment,
+  descriptorOwnerRecipients,
+  type DemoContainment,
+} from '../../src/demoContainment.js';
 import { createSubmittedTracker } from '../../src/dedupe.js';
 import type { DrainTarget } from '../../src/descriptorTargets.js';
 import { createDeliveryClient } from '../../src/deliveryClient.js';
@@ -10,6 +16,7 @@ import { createHealthState } from '../../src/health.js';
 import { decodeOutcomeMessageId } from '../../src/outcomeId.js';
 import { parseOutcomeReturnPaths } from '../../src/outcomeReturnPaths.js';
 import { createLogger } from '../../src/log.js';
+import type { MailClass } from '../../src/sendingTarget.js';
 import { createFailureCounter } from '../../src/submissionFailures.js';
 import { FakeShimServer, type QueuedMessage } from '../helpers/fakeShimServer.js';
 import { createFakeTargetStore } from '../helpers/fakeTargetStore.js';
@@ -30,12 +37,17 @@ const UNLISTED = 'unlisted.example';
 
 // Two sites on one host share the parent's row; one site on its own domain has
 // its own row; an unlisted domain has none.
+const TRIALS = 'trials.example';
 const PATHS = parseOutcomeReturnPaths(
-  [`${SHARED_PARENT}=outcomes@${SHARED_PARENT}`, `${OWN}=outcomes@${OWN}`].join(',')
+  [
+    `${SHARED_PARENT}=outcomes@${SHARED_PARENT}`,
+    `${OWN}=outcomes@${OWN}`,
+    `${TRIALS}=outcomes@${TRIALS}`,
+  ].join(',')
 );
 
 interface Sent {
-  envelope?: { from: string; to: string | string[] };
+  envelope?: { from: string; to: unknown };
   messageId?: string;
   dsn?: unknown;
   from: string;
@@ -74,7 +86,7 @@ describe('the return path, through the real collector loop', () => {
     await shimOwn.close();
   });
 
-  function start(targets: DrainTarget[]) {
+  function start(targets: DrainTarget[], demoContainment?: DemoContainment) {
     // The real delivery client; only the SMTP transport is a recorder.
     const transporter = {
       sendMail: async (options: Sent) => {
@@ -99,6 +111,7 @@ describe('the return path, through the real collector loop', () => {
       sweegoQuota: QUOTA_FREE,
       sweegoFailures: createFailureCounter(),
       enforceHeaderFrom: true,
+      ...(demoContainment ? { demoContainment } : {}),
       throttle: countingThrottle(),
       dedupe: createSubmittedTracker(60_000),
       health: createHealthState(),
@@ -145,13 +158,66 @@ describe('the return path, through the real collector loop', () => {
     });
   });
 
-  it('a domain with no row is submitted with no envelope of ours, no notice request and no signed id', async () => {
+  it('a domain with no row keeps the From address as its envelope sender, with no notice request and no signed id', async () => {
     shimOwn.enqueue(withDomain('plain-1', UNLISTED, `hello@${UNLISTED}`));
     start([{ id: 'plain-host', baseUrl: urlOwn, route: 'mx1', sendingDomain: UNLISTED }]);
     await until(() => sent.length === 1, 'one submission');
     const s = sentFor('plain-1');
-    expect(s.envelope).toBeUndefined();
+    expect(s.envelope?.from).toBe(`hello@${UNLISTED}`);
     expect(s.dsn).toBeUndefined();
     expect(s.messageId).toBeUndefined();
+  });
+
+  it('a site on a customer domain gets no row, even when its message names a site under the listed parent', async () => {
+    // The host's own domain is what the From check accepted; the message's domain is not trusted to pick a row.
+    shimOwn.enqueue(withDomain('cust-1', `x.${SHARED_PARENT}`, `hello@${UNLISTED}`));
+    start([{ id: 'customer-host', baseUrl: urlOwn, route: 'mx1', sendingDomain: UNLISTED }]);
+    await until(() => sent.length === 1, 'one submission');
+    const s = sentFor('cust-1');
+    expect(s.envelope?.from).toBe(`hello@${UNLISTED}`);
+    expect(s.dsn).toBeUndefined();
+    expect(s.messageId).toBeUndefined();
+  });
+
+  it('a trial slot, to its verified recipient only: it gets the trials row, the notice request and a signed id, with one recipient', async () => {
+    const OWNER = 'prospect@example.com';
+    const bothClasses = (n: number): Record<MailClass, number> => ({ transactional: n, bulk: n });
+    const containment = createDemoContainment({
+      recipients: descriptorOwnerRecipients,
+      ceilings: createDemoCeilings({
+        estateCeiling: bothClasses(1000),
+        defaultSlotCeiling: bothClasses(1000),
+        windowMs: 24 * 60 * 60 * 1000,
+      }),
+    });
+    // A message to an address that is not the owner's, then the owner's own.
+    shimOwn.enqueue({
+      ...withDomain('trial-1', TRIALS, `admin@${TRIALS}`),
+      to: 'stranger@example.net',
+    });
+    shimOwn.enqueue({ ...withDomain('trial-2', TRIALS, `admin@${TRIALS}`), to: OWNER });
+    start(
+      [
+        {
+          id: 'trial-slot',
+          baseUrl: urlOwn,
+          route: 'mx1',
+          demo: true,
+          sendingDomain: TRIALS,
+          senderLocalPart: 'trial-own',
+          ownerEmail: OWNER,
+        },
+      ],
+      containment
+    );
+    await until(() => sent.length === 1, 'the verified owner gets one submission');
+    const s = sent[0]!;
+    expect(s.envelope?.from).toBe(`outcomes@${TRIALS}`);
+    expect(s.dsn).toBeDefined();
+    expect(decodeOutcomeMessageId(s.messageId ?? '')).toMatchObject({
+      targetId: 'trial-slot',
+      id: 'trial-2',
+    });
+    expect(s.envelope?.to).toEqual({ name: '', address: OWNER });
   });
 });

@@ -117,7 +117,7 @@ describe('deliveryClient outcomes (opt-in)', () => {
       checkedDomain: 'other.example',
     });
     const [received] = await sink.waitForCount(1);
-    // No envelope of ours, so no notice would be sent to the sender's own address.
+    // No row: the envelope sender stays the From address, and no notice is asked for.
     expect(received!.envelopeFrom).toBe('noreply@tenant-a.example');
     expect(received!.dsnNotify).toBeUndefined();
     expect(decodeOutcomeMessageId(received!.parsed.messageId ?? '')).toBeNull();
