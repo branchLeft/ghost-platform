@@ -21,7 +21,7 @@ export const customerHome: JourneyStep = {
     await pages.tenant.getByRole('button', { name: 'SIGN_IN_AS_CUSTOMER_ADMIN' }).click();
     await pages.tenant.waitForURL(`${portalOrigin}/`);
   },
-  expect: ['LANDING_PLACEHOLDER', 'YOUR_TENANT_ID', 'NAV_HOME', 'NAV_DEMO', 'NAV_ESSENTIALS'],
+  expect: ['Home.', 'Your site\'s reference:', 'Home', 'Your trial', 'Essentials'],
 };
 
 /** The tenant app's home, after the demo tenant's administrator signs in. */
@@ -32,5 +32,5 @@ export const tenantHome: JourneyStep = {
     await pages.tenant.getByRole('button', { name: 'SIGN_IN_AS_DEMO_ADMIN' }).click();
     await pages.tenant.waitForURL(`${portalOrigin}/`);
   },
-  expect: ['LANDING_PLACEHOLDER', 'YOUR_TENANT_ID', 'NAV_HOME', 'NAV_DEMO', 'NAV_ESSENTIALS'],
+  expect: ['Home.', 'Your site\'s reference:', 'Home', 'Your trial', 'Essentials'],
 };

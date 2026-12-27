@@ -91,7 +91,7 @@ describe('Ask for Essentials: the page', () => {
     const page = await browser.request('/essentials');
     expect(page.status).toBe(200);
     expect(page.body).toContain('ESSENTIALS_TITLE');
-    expect(page.body).toContain('NAV_ESSENTIALS');
+    expect(page.body).toContain('>Essentials</a>');
     expect(page.body).toContain('action="/essentials/request"');
     expect(page.body).toContain('REQUEST_ESSENTIALS');
     expect(page.body).toContain('UPGRADE_CONSENT_SENTENCE');
@@ -104,7 +104,7 @@ describe('Ask for Essentials: the page', () => {
       '<input type="radio" name="mail" value="sweego" required>',
       '<input type="radio" name="mail" value="mailgun" required>',
     ]);
-    expect((await browser.request('/')).body).toContain('NAV_ESSENTIALS');
+    expect((await browser.request('/')).body).toContain('>Essentials</a>');
   });
 
   it.each([
@@ -340,7 +340,7 @@ describe('Ask for Essentials: without the provisioning API configured', () => {
         expect((await browser.request(path)).status).toBe(404);
       }
       expect((await postForm(browser, bare.origin, '/essentials/request')).status).toBe(404);
-      expect((await browser.request('/')).body).not.toContain('NAV_ESSENTIALS');
+      expect((await browser.request('/')).body).not.toContain('>Essentials</a>');
     } finally {
       await bare.close();
     }

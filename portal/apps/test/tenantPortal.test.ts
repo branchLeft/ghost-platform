@@ -347,8 +347,8 @@ describe('the tenant portal surface', () => {
     const page = await browser.request('/');
     expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
     expect(page.headers.get('cache-control')).toBe('no-store');
-    expect(page.body).toContain('LANDING_PLACEHOLDER');
-    expect(page.body).toContain('TENANT_PORTAL');
+    expect(page.body).toContain('Home.');
+    expect(page.body).toContain('PublicPress');
   });
 });
 
@@ -373,7 +373,7 @@ describe('the tenant moderation page, through the route', () => {
     const browser = new Browser(app.origin);
     await signIn(browser, tenantToken(ORG_A));
     const landing = await browser.request('/');
-    expect(landing.body).toContain('NAV_MODERATION');
+    expect(landing.body).toContain('>Moderation</a>');
     expect(landing.body).toContain('href="/moderation"');
   });
 

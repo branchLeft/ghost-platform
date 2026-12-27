@@ -67,7 +67,7 @@ export async function seedDocumentSet(rig: Rig): Promise<void> {
 
 /** The documents page of a signed-in tenant, from the navigation. */
 const openDocuments = async ({ pages }: JourneyContext): Promise<void> => {
-  await pages.tenant.getByRole('link', { name: 'NAV_DOCUMENTS', exact: true }).click();
+  await pages.tenant.getByRole('link', { name: 'Documents', exact: true }).click();
   await pages.tenant.waitForURL(/\/documents$/);
 };
 
@@ -75,7 +75,7 @@ const openDocuments = async ({ pages }: JourneyContext): Promise<void> => {
 export const homeAwaitsAcceptance: JourneyStep = {
   ...tenantHome,
   id: 'tenant-home-notice',
-  expect: [...tenantHome.expect, 'DOCUMENTS_AWAIT_ACCEPTANCE'],
+  expect: [...tenantHome.expect, 'There are documents for you to read and accept'],
 };
 
 /**
@@ -106,7 +106,7 @@ export const documentsShown: JourneyStep = {
     'JOURNEY_PROCESSOR_THREE',
     'NOTHING_ACCEPTED_YET',
   ],
-  forbid: ['NO_DOCUMENTS_IN_FORCE'],
+  forbid: ['No documents are in force yet.'],
   verify: async ({ pages }) => {
     // One accept form: the terms in force. Neither list has one.
     const forms = await pages.tenant.locator('form[action="/documents/accept"]').count();
@@ -140,7 +140,7 @@ export const consoleHome: JourneyStep = {
     await pages.owner.getByRole('button', { name: 'SIGN_IN_AS_OWNER' }).click();
     await pages.owner.waitForURL(`${consoleOrigin}/`);
   },
-  expect: ['LANDING_PLACEHOLDER', 'NAV_DOCUMENTS'],
+  expect: ['Home.', 'Documents'],
 };
 
 /** The console's document form, from the navigation. */
@@ -148,7 +148,7 @@ export const ownerDocumentsForm: JourneyStep = {
   id: 'owner-documents-form',
   actor: 'owner',
   go: async ({ pages }) => {
-    await pages.owner.getByRole('link', { name: 'NAV_DOCUMENTS', exact: true }).click();
+    await pages.owner.getByRole('link', { name: 'Documents', exact: true }).click();
     await pages.owner.waitForURL(/\/documents$/);
   },
   expect: [
@@ -192,7 +192,7 @@ export const tenantSeesPublished: JourneyStep = {
     OWNER_EFFECTIVE_DATE,
     'ACCEPT_THIS_VERSION',
   ],
-  forbid: ['NO_DOCUMENTS_IN_FORCE'],
+  forbid: ['No documents are in force yet.'],
 };
 
 /**
@@ -229,7 +229,7 @@ export const siteStillDemo: JourneyStep = {
   id: 'site-still-demo',
   actor: 'tenant',
   go: async ({ pages }) => {
-    await pages.tenant.getByRole('link', { name: 'NAV_SITE', exact: true }).click();
+    await pages.tenant.getByRole('link', { name: 'Your site', exact: true }).click();
     await pages.tenant.waitForURL(/\/site$/);
   },
   expect: ['SITE_NOT_PROMOTED'],
@@ -241,7 +241,7 @@ export const documentsToAccept: JourneyStep = {
   id: 'documents-to-accept',
   actor: 'tenant',
   go: async ({ pages }) => {
-    await pages.tenant.getByRole('link', { name: 'NAV_DOCUMENTS', exact: true }).click();
+    await pages.tenant.getByRole('link', { name: 'Documents', exact: true }).click();
     await pages.tenant.waitForURL(/\/documents$/);
   },
   expect: [
@@ -251,7 +251,7 @@ export const documentsToAccept: JourneyStep = {
     'ACCEPT_THIS_VERSION',
     'NOTHING_ACCEPTED_YET',
   ],
-  forbid: ['NO_DOCUMENTS_IN_FORCE'],
+  forbid: ['No documents are in force yet.'],
 };
 
 /** The tenant accepts each document in force; nothing is left to accept and both are on record. */

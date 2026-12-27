@@ -27,7 +27,7 @@ export const realHome: JourneyStep = {
     await pages.realTenant.getByRole('button', { name: 'SIGN_IN_AS_REAL_ADMIN' }).click();
     await pages.realTenant.waitForURL(`${portalOrigin}/`);
   },
-  expect: ['LANDING_PLACEHOLDER', 'YOUR_TENANT_ID', 'NAV_MODERATION'],
+  expect: ['Home.', 'Your site\'s reference:', 'Moderation'],
   verify: async ({ pages, realTenantId }) =>
     (await pages.realTenant.locator('body').innerText()).includes(realTenantId)
       ? []
@@ -48,7 +48,7 @@ export const moderationForRealTenant: JourneyStep = {
   id: 'moderation-settings',
   actor: 'realTenant',
   go: async ({ pages }) => {
-    await pages.realTenant.getByRole('link', { name: 'NAV_MODERATION', exact: true }).click();
+    await pages.realTenant.getByRole('link', { name: 'Moderation', exact: true }).click();
     await pages.realTenant.waitForURL(/\/moderation$/);
   },
   expect: [

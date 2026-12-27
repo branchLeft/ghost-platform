@@ -301,7 +301,7 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
   it('fails a step whose screen shows text it must not', async () => {
     const context = await journeyContext();
     const sabotaged: JourneyStep[] = JOURNEY.map((step) =>
-      step.id === 'tenant-home' ? { ...step, forbid: ['LANDING_PLACEHOLDER'] } : step
+      step.id === 'tenant-home' ? { ...step, forbid: ['Home.'] } : step
     );
     const failure = await walk(sabotaged, context, `${OUT}/control-forbidden-text`).catch(
       (e: unknown) => e

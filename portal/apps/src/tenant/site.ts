@@ -143,7 +143,7 @@ export function createSiteRoutes(
 ): SiteRoutes {
   if (settings === undefined) return OFF;
   return {
-    nav: [{ label: 'NAV_SITE', href: SITE_PATH }],
+    nav: [{ label: 'Your site', href: SITE_PATH }],
     pages: {
       [SITE_PATH]: async (scope) =>
         renderSite(

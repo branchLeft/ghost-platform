@@ -117,7 +117,7 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
           const browser = await signedIn(app.origin, ORG_A);
           const page = await browser.request(path);
           expect(page.status).toBe(200);
-          expect(page.body).toContain('NAV_SUPPORT');
+          expect(page.body).toContain('>Support</a>');
           expect(page.body).toContain('href="/support"');
           expect(page.body).toContain(`href="${link}"`);
           expect(page.body).toContain('SUPPORT_LINK');
@@ -130,7 +130,7 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
           const browser = await signedIn(app.origin, ORG_A);
           const page = await browser.request(path);
           expect(page.status).toBe(200);
-          expect(page.body).toContain('NAV_SUPPORT');
+          expect(page.body).toContain('>Support</a>');
           const controls = [...page.body.matchAll(/<(input|textarea|select)\b[^>]*>/g)].map(
             (match) => match[0]
           );
@@ -482,7 +482,7 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
           const browser = await signedIn(plain.origin, ORG_A);
           const page = await browser.request(path);
           expect(page.status).toBe(200);
-          expect(page.body).not.toContain('NAV_SUPPORT');
+          expect(page.body).not.toContain('>Support</a>');
           expect(page.body).not.toContain('SUPPORT_LINK');
           expect(page.body).not.toContain('/support');
         }

@@ -180,5 +180,5 @@ export function createEssentialsRoutes(
       return LANDING[outcome];
     },
   };
-  return { nav: [{ label: 'NAV_ESSENTIALS', href: ESSENTIALS_PATH }], pages, actions };
+  return { nav: [{ label: 'Essentials', href: ESSENTIALS_PATH }], pages, actions };
 }
