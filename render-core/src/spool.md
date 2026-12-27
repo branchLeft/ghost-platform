@@ -48,7 +48,7 @@ bytes. The demo host's file is `render-core/test/golden/mail-spool-compose.demo1
 - **`demo`** (the demo host). Each slot's network is `internal: true` and takes
   its addresses from Docker's own pools. The drain token is
   `SHIM_DRAIN_TOKEN_SHA256`: the SHA-256 of the token, written into
-  `/etc/branchleft/mail-spool.env` by an operator alone.
+  `/etc/branchleft/mail-spool.env` by that host's delivery.
 - **`customer`** (the customers' host, `render-core/test/golden/mail-spool-compose.appt1.yml`).
   Its stack is `mail-spool-for-all-tenant-sites`: the Compose project name, the directory, the
   `branchleft-compose@` unit and the env file all take that name, because the
