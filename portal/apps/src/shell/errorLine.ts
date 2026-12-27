@@ -26,3 +26,11 @@ function sqlState(error: unknown): string | undefined {
   const code = (error as { code?: unknown }).code;
   return typeof code === 'string' && SQLSTATE.test(code) ? code : undefined;
 }
+
+/**
+ * The one line the portal writes when a sign-in is refused: the reason code, never a
+ * token, a claim value, an address or a subject.
+ */
+export function signInRefusedLine(reason: string): string {
+  return JSON.stringify({ event: 'portal.signin_refused', reason });
+}
