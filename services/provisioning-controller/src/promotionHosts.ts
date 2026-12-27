@@ -733,7 +733,15 @@ async function serve(
     case 'release-mail': {
       // Held mail is released only on a verified import, with the demo closed, and before publishing.
       await closeDemo(deps, request, id);
-      await requirePassedImport(deps, request, id);
+      // Once the host was told of publishing it no longer reports `passed`, and the import was verified before that.
+      if (!hasStep(await deps.ledger.history(promotionId), 'publishing-told')) {
+        await requirePassedImport(deps, request, id);
+      }
+      // Recorded before the release is sent: from here the move is committed, so a lost reply or a stop after
+      // the release is carried on by the next pass and never reopens the demo, as a refused publish is not.
+      if (!hasStep(await deps.ledger.history(promotionId), 'publish-attempt')) {
+        await deps.ledger.append({ promotionId, step: 'publish-attempt', at: at() });
+      }
       await delegate.run(request);
       return;
     }

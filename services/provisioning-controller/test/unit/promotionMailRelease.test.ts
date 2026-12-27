@@ -13,6 +13,7 @@ import {
   ENTRY_VERBS,
   TenantEntryHost,
   type EntryClaim,
+  type EntryClock,
   type EntryReply,
   type EntryTransport,
   type EntryVerb,
@@ -84,6 +85,12 @@ class Host implements EntryTransport {
   stack: Env | undefined;
   enabled = false;
   refuse: Partial<Record<EntryVerb, string>> = {};
+  /** The unit's state on every status read, once `unitSequence` is used up; null omits the line (an older host). */
+  unit: string | null = 'active';
+  /** Unit states answered to the next status reads, in order, before `unit` applies. */
+  readonly unitSequence: string[] = [];
+  /** The text `restack` answers with. */
+  restackReply = 'compose.yml replaced\n';
 
   /** The verbs sent, without status reads. */
   get verbs(): EntryVerb[] {
@@ -103,6 +110,7 @@ class Host implements EntryTransport {
     const ok = (stdout = ''): EntryReply => ({ code: ENTRY_EXIT.done, stdout, stderr: '' });
     if (verb === 'status') {
       const yn = (b: boolean): string => (b ? 'yes' : 'no');
+      const unit = this.unitSequence.shift() ?? this.unit;
       return ok(
         [
           `claimed-here=${yn(this.claimed)}`,
@@ -115,6 +123,7 @@ class Host implements EntryTransport {
           `stack=${yn(this.stack !== undefined)}`,
           `enabled=${yn(this.enabled)}`,
           'slot=no',
+          ...(unit === null ? [] : [`unit=${unit}`]),
         ].join('\n') + '\n'
       );
     }
@@ -141,7 +150,7 @@ class Host implements EntryTransport {
     }
     if (verb === 'restack') {
       this.stack = payload as Env;
-      return ok('compose.yml replaced\n');
+      return ok(this.restackReply);
     }
     return ok();
   }
@@ -157,11 +166,30 @@ function providerFor(holder: { params: StackParameters }): TenantEntryInputs {
   };
 }
 
-const adapterFor = (host: Host, holder: { params: StackParameters }): TenantEntryHost =>
+/** A clock that only moves when it is slept on: a test never waits for real, and can read how long was asked. */
+function fakeClock(): EntryClock & { waits: number[] } {
+  let at = 0;
+  const waits: number[] = [];
+  return {
+    waits,
+    now: () => at,
+    sleep: async (ms: number) => {
+      waits.push(ms);
+      at += ms;
+    },
+  };
+}
+
+const adapterFor = (
+  host: Host,
+  holder: { params: StackParameters },
+  clock: EntryClock = fakeClock()
+): TenantEntryHost =>
   new TenantEntryHost({
     transport: host,
     inputs: providerFor(holder),
     fallback: { run: async () => undefined },
+    clock,
   });
 
 const step = (id: StepId, extra: Record<string, string> = {}): StepRequest => ({
@@ -325,6 +353,94 @@ describe('release-mail: restack with the provider’s own transport, and nothing
   });
 });
 
+describe('release-mail waits until the restarted unit is active, and sends restack once', () => {
+  /** A promoted site, enabled, its stack in place; the unit states are then set for the release's own reads. */
+  async function readyToRelease(host: Host, clock: ReturnType<typeof fakeClock>) {
+    const adapter = adapterFor(host, { params: PARAMS }, clock);
+    await adapter.run(step('render-host-secrets'));
+    await adapter.run(step('render-compose-file', { promotion_id: PROMO }));
+    host.enabled = true;
+    return adapter;
+  }
+  const releaseStep = (): StepRequest => step('release-mail', { promotion_id: PROMO });
+  const restacks = (host: Host): number => host.verbs.filter((v) => v === 'restack').length;
+
+  it('waits one interval, reads until the unit is active, and sends restack once', async () => {
+    const host = new Host();
+    const clock = fakeClock();
+    const adapter = await readyToRelease(host, clock);
+    // The first read is the release's own check before the restart; then the restart is still starting, then active.
+    host.unitSequence.push('active', 'activating', 'active');
+    await adapter.run(releaseStep());
+    expect(clock.waits).toEqual([30_000, 30_000]);
+    expect(restacks(host)).toBe(1);
+  });
+
+  it('a failed unit throws a plain error, which is tried again, and no second restack is sent in the same run', async () => {
+    const host = new Host();
+    const clock = fakeClock();
+    const adapter = await readyToRelease(host, clock);
+    host.unitSequence.push('active', 'failed');
+    const attempt = adapter.run(releaseStep());
+    await expect(attempt).rejects.toThrow(/failed/);
+    await expect(attempt).rejects.not.toBeInstanceOf(PermanentStepError);
+    expect(restacks(host)).toBe(1);
+  });
+
+  it('a unit that is never active throws at the time limit, reading once per interval', async () => {
+    const host = new Host();
+    const clock = fakeClock();
+    const adapter = await readyToRelease(host, clock);
+    host.unitSequence.push('active');
+    host.unit = 'activating';
+    const attempt = adapter.run(releaseStep());
+    await expect(attempt).rejects.toThrow(/limit/);
+    await expect(attempt).rejects.not.toBeInstanceOf(PermanentStepError);
+    expect(clock.waits.every((ms) => ms === 30_000)).toBe(true);
+    const total = clock.waits.reduce((sum, ms) => sum + ms, 0);
+    expect(total).toBeGreaterThanOrEqual(3_600_000);
+    expect(total).toBeLessThan(3_600_000 + 2 * 30_000);
+    expect(restacks(host)).toBe(1);
+  });
+
+  it('an older host that prints no unit line is refused before anything is sent, and nothing is waited for', async () => {
+    const host = new Host();
+    const clock = fakeClock();
+    const adapter = await readyToRelease(host, clock);
+    host.unit = null;
+    const attempt = adapter.run(releaseStep());
+    await expect(attempt).rejects.toBeInstanceOf(PermanentStepError);
+    await expect(attempt).rejects.toThrow(/unit state/);
+    expect(restacks(host)).toBe(0);
+    expect(clock.waits).toEqual([]);
+  });
+
+  it('a restack that says the unit is not running is refused without a wait', async () => {
+    const host = new Host();
+    const clock = fakeClock();
+    const adapter = await readyToRelease(host, clock);
+    host.restackReply =
+      'compose.yml replaced\nnot restarted: not running, the file is read at its next start\n';
+    const attempt = adapter.run(releaseStep());
+    await expect(attempt).rejects.toBeInstanceOf(PermanentStepError);
+    await expect(attempt).rejects.toThrow(/not running/);
+    expect(clock.waits).toEqual([]);
+  });
+
+  it('a promotion with mail off is not held: its stack is a direct sign-up’s, on the provider’s own transport', async () => {
+    const run = async (promoted: boolean): Promise<Env> => {
+      const host = new Host();
+      const adapter = adapterFor(host, { params: { ...PARAMS, mail: false } });
+      await adapter.run(step('render-host-secrets'));
+      await adapter.run(step('render-compose-file', promoted ? { promotion_id: PROMO } : {}));
+      return host.payloadOf('stack') as Env;
+    };
+    const held = await run(true);
+    expect(held).toEqual(await run(false));
+    expect((held['environment'] as Env)['mail__transport']).toBe('SMTP');
+  });
+});
+
 describe('the plan: release-mail after the first dump, before publishing', () => {
   const promoted = (over: Partial<RegisterEntry> = {}): RegisterEntry => ({
     ...ROW,
@@ -358,6 +474,11 @@ describe('the plan: release-mail after the first dump, before publishing', () =>
     expect(orderSteps(steps).map((s) => s.id)).toContain('publish-hostnames');
   });
 
+  it('a promotion with mail on and no hostname still releases its mail: only mail off is not applicable', () => {
+    const steps = buildSteps(promoted({ hostnames: [] }));
+    expect(byId(steps, 'release-mail').notApplicable).toBeUndefined();
+  });
+
   it('a direct sign-up has no release-mail step, and the step is a promotion-only step', () => {
     const steps = buildSteps({ ...ROW });
     expect(steps.map((s) => s.id)).not.toContain('release-mail');
@@ -385,15 +506,30 @@ describe('through the whole move, with the held mail released before the site is
     expect(at('release-mail')).toBeLessThan(at('publish-hostnames'));
   });
 
-  it('a refused release stops before publishing, and the demo is reopened', async () => {
+  it('a refused release stops before publishing, and the demo stays drained: the next pass carries the move on', async () => {
     const world = new PromotionWorld();
     world.refuseRelease = true;
     expect(await world.runWith(wiredPorts(world, configIn(dir)))).toMatchObject({
       status: 'stopped',
     });
     expect(world.published).toBe(false);
-    expect(world.demoOpen).toBe(true);
-    expect(world.failedMarks[0]?.[1]).toMatch(/^release-mail:/);
+    expect(world.demoOpen).toBe(false);
+    expect(world.failedMarks).toEqual([]);
+    world.refuseRelease = false;
+    expect(await world.runWith(wiredPorts(world, configIn(dir)))).toMatchObject({
+      status: 'complete',
+    });
+    expect(world.published).toBe(true);
+    expect(world.invariants()).toEqual([]);
+  });
+
+  it('a refused release is alerted after three stops, as a refused publish is', async () => {
+    const world = new PromotionWorld();
+    world.refuseRelease = true;
+    for (let i = 0; i < 3; i += 1) await world.runWith(wiredPorts(world, configIn(dir)));
+    expect(world.alerts.some((a) => /publishing was attempted/.test(a))).toBe(true);
+    expect(world.published).toBe(false);
+    expect(world.demoOpen).toBe(false);
   });
 
   it('a mail-off promotion still publishes, with no release sent', async () => {
@@ -405,5 +541,117 @@ describe('through the whole move, with the held mail released before the site is
     expect(world.published).toBe(true);
     expect(world.released).toBe(false);
     expect(world.invariants()).toEqual([]);
+  });
+});
+
+/** The number of the first write with this label, as the world counts its writes in a run that completes. */
+async function writeNumberOf(label: string): Promise<number> {
+  const world = new PromotionWorld();
+  expect(await world.run()).toMatchObject({ status: 'complete' });
+  return world.log.filter((l) => l.startsWith('write:')).indexOf(`write:${label}`) + 1;
+}
+
+/** One run after another, each a pass of the controller, as a scheduler would make them. */
+async function passes(world: PromotionWorld, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) await world.run().catch(() => undefined);
+}
+
+describe('a release that committed the move is never reopened, and no new import is sent', () => {
+  /** Nothing is imported again, and the invariants hold: the one import of the move is the only one. */
+  const neverReimported = (world: PromotionWorld): void => {
+    expect(world.resets).toBe(0);
+    expect(world.importsRun).toBe(1);
+    expect(world.invariants()).toEqual([]);
+  };
+  /** The move stops after the release and before the edge publishes: the failure is in publish-hostnames. */
+  const failBeforePublishing = (world: PromotionWorld): void => {
+    world.onHostCall = (label) => {
+      if (label === 'publish-hostnames') throw new Error('the host is away');
+    };
+  };
+
+  it('a release that succeeds, then a failure before publishing, then a new approval: no import-reset and no import is sent', async () => {
+    const world = new PromotionWorld();
+    failBeforePublishing(world);
+    await passes(world, 6);
+    expect(world.released).toBe(true);
+    expect(world.published).toBe(false);
+    world.onHostCall = undefined;
+    world.freshApproval();
+    await passes(world, 6);
+    neverReimported(world);
+    expect(world.published).toBe(true);
+  });
+
+  it('the same when the reply to restack is lost', async () => {
+    const world = new PromotionWorld();
+    world.loseReleaseReply = true;
+    failBeforePublishing(world);
+    await passes(world, 6);
+    expect(world.released).toBe(true);
+    world.onHostCall = undefined;
+    world.freshApproval();
+    await passes(world, 6);
+    neverReimported(world);
+    expect(world.published).toBe(true);
+  });
+
+  it('killed straight after the publish attempt is appended, then a new approval: no import-reset and no import is sent', async () => {
+    const world = new PromotionWorld();
+    world.deathAt = await writeNumberOf('ledger:publish-attempt');
+    await world.run();
+    world.revive();
+    world.freshApproval();
+    await passes(world, 6);
+    neverReimported(world);
+    expect(world.published).toBe(true);
+  });
+
+  it('killed straight after restack, then a new approval: no import-reset and no import is sent', async () => {
+    const world = new PromotionWorld();
+    world.deathAt = await writeNumberOf('mail-released');
+    await world.run();
+    world.revive();
+    world.freshApproval();
+    await passes(world, 6);
+    neverReimported(world);
+    expect(world.published).toBe(true);
+  });
+});
+
+describe('the release is held to the same checks as the steps around it', () => {
+  it('the release checks the import has passed at its own drain: a host that no longer reports it stops the release', async () => {
+    const world = new PromotionWorld();
+    // Armed by the first dump, the tenant record moves back to `awaiting` at the release's own drain.
+    let armed = false;
+    world.onHostCall = (label) => {
+      if (label === 'enrol-backups') armed = true;
+      else if (label === 'drain' && armed) {
+        armed = false;
+        world.tenantRecord = 'awaiting';
+      }
+    };
+    await world.run();
+    expect(world.released).toBe(false);
+    expect(world.violations).toEqual([]);
+    expect(world.published).toBe(false);
+    expect(world.demoOpen).toBe(true);
+  });
+
+  it('the release drains the demo itself, and does not rely on the step before it', async () => {
+    const world = new PromotionWorld();
+    world.onHostCall = (label) => {
+      if (label === 'enrol-backups') world.demoOpen = true;
+    };
+    await world.run();
+    expect(world.released).toBe(true);
+    expect(world.violations).toEqual([]);
+  });
+
+  it('the release is one of the steps record-promoted requires: a site whose release is not recorded is not promoted', async () => {
+    const world = new PromotionWorld();
+    world.hideReleaseRecord = true;
+    await world.run();
+    expect(world.promoted).toBe(false);
   });
 });
