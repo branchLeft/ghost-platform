@@ -85,8 +85,9 @@ because whether such an address answers is not something the proof controls.
 
 ## Certificates
 
-Stalwart presents a certificate the proof did not issue. The proof reads it
-once, over a single connection, and pins its exact bytes. Every later
+Stalwart presents a certificate the proof did not issue, and makes a new one at
+each start. After the last restart the host runner reads it with
+`openssl s_client`, and the proof pins its exact bytes. Every later
 connection, to submission and to IMAP, accepts only that certificate. No file
 under `src/` changes how certificates are checked.
 

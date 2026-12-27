@@ -41,7 +41,12 @@ export async function jmap(url: string, login: Login, calls: Call[]): Promise<Ar
 }
 
 /** Polls until the API answers a read. Stalwart takes a few seconds to start. */
-export async function waitForApi(url: string, login: Login, method: string, args: Args): Promise<void> {
+export async function waitForApi(
+  url: string,
+  login: Login,
+  method: string,
+  args: Args
+): Promise<void> {
   const deadline = Date.now() + 90_000;
   let last = '';
   while (Date.now() < deadline) {
@@ -74,7 +79,9 @@ export const DEFAULT_IS_SENDER_ALLOWED =
 
 export function collectorSenderExpression(address: string, domain: string): Args {
   return {
-    match: { '0': { if: `authenticated_as == '${address}'`, then: `sender_domain == '${domain}'` } },
+    match: {
+      '0': { if: `authenticated_as == '${address}'`, then: `sender_domain == '${domain}'` },
+    },
     else: DEFAULT_IS_SENDER_ALLOWED,
   };
 }
@@ -123,4 +130,13 @@ export const STDOUT_TRACER: Args = {
   lossy: false,
   events: {},
   eventsPolicy: 'exclude',
+};
+
+/** The STARTTLS submission listener, as configure_stalwart.py creates it. */
+export const SUBMISSION_LISTENER: Args = {
+  name: 'submission',
+  bind: { '[::]:587': true },
+  protocol: 'smtp',
+  useTls: true,
+  tlsImplicit: false,
 };
