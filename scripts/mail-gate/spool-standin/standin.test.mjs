@@ -210,6 +210,7 @@ test('the stand-in refuses to start with both drain-token forms set', async () =
       ...env,
       PORT: String(await freePort()),
       SHIM_DRAIN_PORT: String(await freePort()),
+      SHIM_DRAIN_HOST: '127.0.0.1',
       SMTP_LISTEN_PORT: String(await freePort()),
       SHIM_DRAIN_TOKEN: TOKEN,
       SHIM_DRAIN_TOKEN_SHA256: TOKEN_SHA256,
