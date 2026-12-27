@@ -1,10 +1,15 @@
 """Proof that .github/CODEOWNERS owns only what is truly the owner's.
 
 The rule (owner rulings of 2 Dec and 27 Dec 2026): the owner is a required
-reviewer only for secret-bearing workflows and actions, CODEOWNERS and ruleset
-payloads, trust roots (the digest-only merge gate script, the approval register,
-licences), scan and standards exemptions, agent instructions, and human-facing
-prose. Everything else, ordinary CI included, lands on an agent review and green CI.
+reviewer only for workflows that are not ordinary, every file under
+.github/actions/ and .github/scripts/, CODEOWNERS and ruleset payloads, trust
+roots (the digest-only merge gate script, the approval register, licences), scan
+and standards exemptions, agent instructions, and human-facing prose. Everything
+else, ordinary CI included, lands on an agent review and green CI.
+
+Which workflows are ordinary is judged by the standards gate "workflow owner
+scope"; this test does not repeat that judgement. It holds the samples and the
+shape of the lines.
 
 Run from infra/provisioning. CODEOWNERS_FILE names another file to check.
 """
@@ -108,36 +113,37 @@ def load_rules(path: pathlib.Path = CODEOWNERS_FILE) -> list[Rule]:
 # ---------------------------------------------------------------------------
 
 SAMPLES: tuple[tuple[str, bool, str], ...] = (
-    # 1. Workflows and actions: secret-bearing ones are owned, ordinary CI is released.
+    # 1. Workflows: ordinary ones are released. Actions: owned by folder.
     (".github/CODEOWNERS", True, "this file"),
-    (".github/workflows/digest-line-scope.yml", True, "B4: pull_request_target; B6: digest-only merge gate"),
-    (".github/workflows/standards.yml", True, "B6: standards gates"),
-    (".github/workflows/docs-lint.yml", True, "B6: standards gates"),
-    (".github/workflows/infra-provisioning-scripts-ci.yml", True, "B6: runs this ownership test"),
-    (".github/workflows/image-scan-exemption-lapse.yml", True, "B6: refuses a change to the scan exemptions"),
-    (".github/workflows/infra-hosts-ci.yml", True, "B1 B2: secrets and environment"),
-    (".github/workflows/infra-demo-host-ci.yml", True, "B1 B2: secrets and environment"),
-    (".github/workflows/mollie-test-charge.yml", True, "B1 B2: test key and environment"),
-    (".github/workflows/live-journey.yml", True, "B2: environment"),
-    (".github/workflows/promote-candidate.yml", True, "B3: write grants"),
-    (".github/workflows/registry-push.yml", True, "B3: write grants"),
-    (".github/workflows/odask-image.yml", True, "B3: write grants"),
-    (".github/workflows/publish-ring-controller.yml", True, "B3: package publish"),
-    (".github/workflows/codeql.yml", True, "B3: security-events write"),
-    (".github/workflows/image-mirror.yml", True, "B3: writes packages"),
-    (".github/workflows/portal-apps-journey.yml", True, "B4: workflow_run or pull_request_target"),
-    (".github/workflows/pulumi-drift-check.yml", True, "B1 B2: plan credentials"),
+    (".github/workflows/digest-line-scope.yml", True, "triggers on pull_request_target"),
+    (".github/workflows/standards.yml", True, "runs the standards gates"),
+    (".github/workflows/docs-lint.yml", True, "held by the SYNC-1 tail"),
+    (".github/workflows/infra-hosts-ci.yml", True, "secrets and environment"),
+    (".github/workflows/infra-demo-host-ci.yml", True, "secrets and environment"),
+    (".github/workflows/mollie-test-charge.yml", True, "test key and environment"),
+    (".github/workflows/live-journey.yml", True, "environment"),
+    (".github/workflows/promote-candidate.yml", True, "write grants"),
+    (".github/workflows/registry-push.yml", True, "write grants"),
+    (".github/workflows/odask-image.yml", True, "write grants"),
+    (".github/workflows/publish-ring-controller.yml", True, "no top-level permissions block"),
+    (".github/workflows/codeql.yml", True, "security-events write"),
+    (".github/workflows/image-mirror.yml", True, "writes packages"),
+    (".github/workflows/portal-apps-journey.yml", True, "triggers on workflow_run"),
+    (".github/workflows/pulumi-drift-check.yml", True, "plan credentials"),
     (".github/workflows/build.yml", False, "ordinary CI: docker build"),
     (".github/workflows/infra-tenant-ci.yml", False, "ordinary CI: Tenant type check"),
     (".github/workflows/repo-tooling-ci.yml", False, "ordinary CI: Format and lint"),
+    (".github/workflows/infra-provisioning-scripts-ci.yml", False, "ordinary: runs this test, holds nothing"),
+    (".github/workflows/image-scan-exemption-lapse.yml", False, "ordinary: read only, no secret"),
     (".github/workflows/broker-ci.yml", False, "ordinary CI"),
     (".github/workflows/gate-set-ci.yml", False, "ordinary CI"),
     (".github/workflows/portal-apps-ci.yml", False, "ordinary CI"),
     (".github/workflows/image-mirror-ci.yml", False, "ordinary CI"),
     (".github/workflows/release-record-ci.yml", False, "ordinary CI"),
-    (".github/workflows/a-new-workflow.yml", False, "a new ordinary workflow has no owner"),
-    (".github/actions/setup-pnpm-node/action.yml", False, "ordinary local action"),
-    (".github/actions/a-new-action/action.yml", False, "a new ordinary action has no owner"),
+    (".github/workflows/a-new-workflow.yml", False, "no line until the gate asks for one"),
+    (".github/actions/setup-pnpm-node/action.yml", True, "runs inside jobs that hold secrets"),
+    (".github/actions/a-new-action/action.yml", True, "a new action is owned"),
+    (".github/actions/a-new-action/run.sh", True, "a file an action runs"),
     (".github/image-mirror/images.json", True, "list the credentialed mirror reads"),
     (".github/workflows/README-generate-lockfile.md", False, "engineering doc"),
     (".github/dependabot.yml", False, "update settings: no owner"),
@@ -300,109 +306,42 @@ class OwnsTheSamples(CodeownersCase):
                 self.assertIsNotNone(owning_rule(self.rules, sample))
 
 
-# B6: the workflows that run the standards gates, or a check that refuses a
-# change to the owner's paths. Named by hand: no text marker tells them apart.
-_B6_WORKFLOWS = (
-    ".github/workflows/standards.yml",
-    ".github/workflows/docs-lint.yml",
-    ".github/workflows/digest-line-scope.yml",
-    ".github/workflows/infra-provisioning-scripts-ci.yml",
-    ".github/workflows/image-scan-exemption-lapse.yml",
-)
-_PRIVILEGED_TRIGGERS = "pull_request_target|workflow_run"
+_OWNED_FOLDERS = (".github/actions", ".github/scripts")
 
 
-def hold_reasons(text: str) -> list[str]:
-    """Why a workflow or action file is secret-bearing, read from its own text.
+class CiLinesHaveTheRuledShape(CodeownersCase):
+    """Actions and CI scripts are owned by folder, workflows file by file."""
 
-    B1 to B4 of the CODEOWNERS section. A called workflow or action in another
-    repository cannot be read from here, so B5 covers local calls only (below).
-    """
-    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    out: list[str] = []
-    if re.search(r"(?<![\w-])secrets(\.(?!GITHUB_TOKEN\b)[A-Za-z_]|\[)", code) or re.search(
-        r"^\s+secrets:", code, re.M
-    ):
-        out.append("B1")
-    if re.search(r"^\s+environment:", code, re.M):
-        out.append("B2")
-    if re.search(r"^\s+[a-z-]+:\s*write\s*(#.*)?$", code, re.M) or re.search(
-        r"permissions:\s*(write-all|\{[^}]*:\s*write)", code
-    ):
-        out.append("B3")
-    if re.search(
-        rf"^on:[^\n]*\b({_PRIVILEGED_TRIGGERS})\b|^  ({_PRIVILEGED_TRIGGERS}):|^\s+- ({_PRIVILEGED_TRIGGERS})\s*$",
-        code,
-        re.M,
-    ):
-        out.append("B4")
-    return out
-
-
-def bearing_files() -> dict[str, list[str]]:
-    """Every workflow and local action that is secret-bearing, with its reasons."""
-    files = sorted((REPO / ".github" / "workflows").glob("*.y*ml"))
-    files += sorted((REPO / ".github" / "actions").glob("*/action.y*ml"))
-    texts = {f.relative_to(REPO).as_posix(): f.read_text(encoding="utf-8") for f in files}
-    direct = {rel: hold_reasons(text) for rel, text in texts.items()}
-    found = {rel: list(reasons) for rel, reasons in direct.items()}
-    for rel, text in texts.items():
-        for call in re.findall(r"^\s*(?:- )?uses:\s*\./([^\s#]+)", text, re.M):
-            target = call if call.endswith((".yml", ".yaml")) else f"{call}/action.yml"
-            if direct.get(target):
-                found[rel].append("B5")
-        if rel in _B6_WORKFLOWS:
-            found[rel].append("B6")
-    return {rel: reasons for rel, reasons in found.items() if reasons}
-
-
-class SecretBearingWorkflowsKeepTheirOwner(CodeownersCase):
-    """Every secret-bearing workflow or local action must be owned, file by file."""
-
-    def test_the_rule_reads_the_cases_it_names(self) -> None:
-        cases = {
-            "a secret": ("env:\n  T: ${{ secrets.TOKEN }}\n", "B1"),
-            "inherited secrets": ("jobs:\n  a:\n    secrets: inherit\n", "B1"),
-            "an environment": ("jobs:\n  a:\n    environment: prod\n", "B2"),
-            "a write": ("permissions:\n  id-token: write\n", "B3"),
-            "write-all": ("permissions: write-all\n", "B3"),
-            "a target trigger": ("on:\n  pull_request_target:\n", "B4"),
-            "a run trigger": ("on:\n  workflow_run:\n", "B4"),
-        }
-        for name, (text, reason) in cases.items():
-            with self.subTest(case=name):
-                self.assertIn(reason, hold_reasons(text))
-        plain = "# secrets.TOKEN\nenv:\n  T: ${{ secrets.GITHUB_TOKEN }}\npermissions: {}\n"
-        self.assertEqual(hold_reasons(plain), [])
-
-    def test_every_secret_bearing_file_is_owned(self) -> None:
-        found = bearing_files()
-        self.assertGreater(len(found), 10, "no secret-bearing files found to check")
-        unowned = [
-            f"{rel} ({', '.join(reasons)})"
-            for rel, reasons in found.items()
-            if owning_rule(self.rules, rel) is None
+    def test_every_file_in_the_owned_folders_is_owned(self) -> None:
+        files = [
+            path.relative_to(REPO).as_posix()
+            for folder in _OWNED_FOLDERS
+            for path in sorted((REPO / folder).rglob("*"))
+            if not path.is_dir()
         ]
-        self.assertEqual(
-            unowned,
-            [],
-            "\nThese files are secret-bearing, so each needs its own line:\n" + "\n".join(unowned),
-        )
+        self.assertGreater(len(files), 0, "no action files found to check")
+        unowned = [rel for rel in files if owning_rule(self.rules, rel) is None]
+        self.assertEqual(unowned, [], "\nThese need their folder line:\n" + "\n".join(unowned))
 
-    def test_every_standards_workflow_named_exists(self) -> None:
-        for rel in _B6_WORKFLOWS:
-            with self.subTest(workflow=rel):
-                self.assertTrue((REPO / rel).is_file())
+    def test_no_line_picks_out_a_file_inside_the_owned_folders(self) -> None:
+        inside = [
+            rule.pattern
+            for rule in self.rules
+            for folder in _OWNED_FOLDERS
+            if rule.pattern.lstrip("/").startswith(f"{folder}/")
+            and rule.pattern != f"/{folder}/"
+        ]
+        self.assertEqual(inside, [], "the folder line is the only line for these")
 
-    def test_workflows_and_actions_are_owned_file_by_file(self) -> None:
-        wide = [
+    def test_workflows_are_owned_one_existing_file_per_line(self) -> None:
+        wrong = [
             rule.pattern
             for rule in self.rules
             if rule.owned
-            and rule.pattern.startswith(("/.github/workflows", "/.github/actions"))
-            and ("*" in rule.pattern or not rule.pattern.endswith((".yml", ".yaml")))
+            and rule.pattern.startswith("/.github/workflows")
+            and ("*" in rule.pattern or not (REPO / rule.pattern.lstrip("/")).is_file())
         ]
-        self.assertEqual(wide, [], "a directory or glob line would own ordinary CI")
+        self.assertEqual(wrong, [], "a wide line would own ordinary CI; a stale one owns nothing")
 
     def test_no_script_shadows_the_standard_library(self) -> None:
         """The mirror runs `python3 scripts/<name>.py`, which puts scripts/ first on

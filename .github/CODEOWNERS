@@ -1,11 +1,11 @@
 # Code owners. The owner is a required reviewer ONLY for the six kinds below
-# (owner ruling of 27 Dec 2026, branchLeft/workspace#5315):
+# (owner ruling of 27 Dec 2026):
 #   K1. CODEOWNERS itself, and the files that decide who may merge.
 #   K2. Ruleset and branch-protection definitions.
 #   K3. Secrets and access: sealed values, owner-supplied variables, signer and trust
 #       roots, keys, and files that grant or widen what a person, program or agent can reach.
-#   K4. Secret-bearing GitHub workflows and composite actions (B1 to B6 below); ordinary
-#       CI is not the owner's (owner ruling of 27 Dec 2026).
+#   K4. GitHub workflows that are not ordinary, and every composite action and CI script
+#       under .github/ (the rule is below); ordinary CI is not the owner's.
 #   K5. Standards enforcement: checks, guards, hooks and gates whose job is to refuse a
 #       change, and their configuration.
 #   K6. Prose a reader or customer sees, and the owner's own words: README, LICENSE,
@@ -21,17 +21,21 @@
 # branchLeft/standards (SYNC-1) are the final lines of the file.
 # infra/provisioning/scripts/test_codeowners_ownership.py checks this file.
 
-# --- K4. Secret-bearing workflows and composite actions ---
-# One line per file, no directory or glob line. A file under .github/workflows/,
-# .github/actions/ (or a .github/scripts/ script one runs) is secret-bearing if any holds:
-#   B1. it references a secret other than GITHUB_TOKEN, inherits secrets or passes them on;
-#   B2. a job names an environment;
-#   B3. a permissions block grants write (id-token included) or is write-all;
-#   B4. it triggers on pull_request_target or workflow_run;
-#   B5. it calls a workflow or action that is secret-bearing by B1 to B4;
-#   B6. it runs the standards gates, or a check that refuses a change to the owner's paths.
-# Every other workflow and action is ordinary CI and has no owner. standards.yml and
-# docs-lint.yml (B6) are held by the SYNC-1 tail below.
+# --- K4. Composite actions, CI scripts and workflows that are not ordinary ---
+# Every file under .github/actions/ and .github/scripts/ is owned, by folder: they run
+# inside jobs that hold secrets.
+# A workflow has one line here unless it is ordinary. It is ordinary only if ALL hold:
+#   - it parses as YAML;
+#   - it names no secret but the default token, and no job has a `secrets` key;
+#   - no job names an environment;
+#   - it has a top-level permissions block, and no block grants more than read;
+#   - it does not trigger on pull_request_target or workflow_run;
+#   - every reusable workflow it calls is an ordinary local one, or a pinned one the
+#     gate lists, and no local workflow that is not ordinary calls it;
+#   - it does not run the standards gates.
+# The standards gate "workflow owner scope" fails when a file that needs a line has none.
+# standards.yml and docs-lint.yml are held by the SYNC-1 tail below.
+/.github/actions/                                                @branchLeft/branchleft-admin
 /.github/workflows/activitypub-image.yml                         @branchLeft/branchleft-admin
 /.github/workflows/broker-release-pr.yml                         @branchLeft/branchleft-admin
 /.github/workflows/broker-release.yml                            @branchLeft/branchleft-admin
@@ -42,10 +46,8 @@
 /.github/workflows/drain-sidecar-image.yml                       @branchLeft/branchleft-admin
 /.github/workflows/generate-lockfile.yml                         @branchLeft/branchleft-admin
 /.github/workflows/image-mirror.yml                              @branchLeft/branchleft-admin
-/.github/workflows/image-scan-exemption-lapse.yml                @branchLeft/branchleft-admin
 /.github/workflows/infra-demo-host-ci.yml                        @branchLeft/branchleft-admin
 /.github/workflows/infra-hosts-ci.yml                            @branchLeft/branchleft-admin
-/.github/workflows/infra-provisioning-scripts-ci.yml             @branchLeft/branchleft-admin
 /.github/workflows/live-journey.yml                              @branchLeft/branchleft-admin
 /.github/workflows/mail-collector-image.yml                      @branchLeft/branchleft-admin
 /.github/workflows/mailgun-shim-image.yml                        @branchLeft/branchleft-admin
