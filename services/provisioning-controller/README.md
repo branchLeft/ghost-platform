@@ -538,7 +538,17 @@ the service is.
   `closed`; from `closed` to `open`; never back to `new`, and a move to the state a ticket is
   in is refused. Any refused move is 409 `illegal-transition` and changes nothing. A tenant
   may hold 50 tickets that are not closed (409 `ticket-limit`). Approving a request does not
-  move its ticket: the owner does.
+  move its ticket: the owner does. With the tenants read from the portal database, the
+  tickets of a customer the register has no row for (a sign-up that lapsed or was erased) are
+  deleted, in any state: they hold the address and the words the person typed. It happens at the
+  first call that carries a credential after every whole read of the register has lacked the
+  customer for 24 hours; `missing-tenants.json` beside the state holds since when, as ids and
+  moments. The day is for a register that is wrong for a while. **After the portal database is
+  restored from a backup, a customer newer than that backup has no row: re-enter them within the
+  day, or stop this service until they are back, or their tickets are deleted.** A register that
+  cannot be read, or that has no row at all (a demo slot is a row), changes nothing. A write that
+  fails deletes nothing and is logged as `tickets-not-forgotten`. The mail that was sent, and the
+  requests and approvals of that customer (ids, dates and a wording version), are not deleted here.
 - **A departure's approval and progress.** The owner console's one approval for a tenant's
   departure is `approveDeparture`: it records one approval with the scope `departure` and no
   other, writes it to `approvals.json` beside the onboarding ones (so `planDeparture` reads it),

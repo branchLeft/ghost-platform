@@ -650,6 +650,31 @@ export class ProvisioningStore {
     return { kind: 'recorded', ticket };
   }
 
+  /** Every tenant that holds a ticket, whatever the ticket's state. */
+  ticketHolders(): Set<string> {
+    return new Set([...this.tickets.values()].map((ticket) => ticket.tenant_id));
+  }
+
+  /**
+   * Deletes every ticket of these tenants, whatever its state, and returns how many: a
+   * ticket holds the address and the words a person typed, and they go with the customer.
+   * Which tenants are gone is not decided here (see `goneTenants.ts`).
+   */
+  forgetTickets(gone: ReadonlySet<string>): number {
+    const before = [...this.tickets];
+    for (const [id, ticket] of before) if (gone.has(ticket.tenant_id)) this.tickets.delete(id);
+    const count = before.length - this.tickets.size;
+    if (count === 0) return 0;
+    try {
+      this.persist();
+    } catch (error) {
+      this.tickets.clear();
+      for (const [id, ticket] of before) this.tickets.set(id, ticket);
+      throw error;
+    }
+    return count;
+  }
+
   /**
    * Moves a ticket to another state if the lifecycle allows it, and records the
    * move in its history. A move the lifecycle refuses, to the state the ticket

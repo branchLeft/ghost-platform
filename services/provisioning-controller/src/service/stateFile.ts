@@ -67,6 +67,13 @@ const zState = z.strictObject({
   promoted: z.array(z.string().min(1)).optional(),
 });
 
+/** Since when the register has had no row for a tenant that holds a ticket (`goneTenants.ts`). */
+export const MISSING_FILE = 'missing-tenants.json';
+
+const zMissing = z.strictObject({
+  missing: z.array(z.strictObject({ tenant_id: z.uuid(), since: z.iso.datetime() })),
+});
+
 export class StateFileError extends Error {
   constructor(
     readonly path: string,
@@ -140,6 +147,34 @@ function writeWhole(path: string, text: string): void {
     rmSync(temporary, { force: true });
     throw error;
   }
+}
+
+/**
+ * The missing tenants written down last, or none. A file that cannot be read or is not one reads
+ * as none too, and never stops the service: the wait starts afresh, so it can only delete later.
+ */
+export function readMissing(dir: string): Map<string, number> {
+  try {
+    const fd = openSync(join(dir, MISSING_FILE), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const { missing } = zMissing.parse(JSON.parse(readFileSync(fd, 'utf8')));
+      return new Map(missing.map((entry) => [entry.tenant_id, Date.parse(entry.since)]));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return new Map();
+  }
+}
+
+/** Writes the missing tenants whole. A failure throws. */
+export function writeMissing(dir: string, missing: ReadonlyMap<string, number>): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const entries = [...missing].map(([id, since]) => ({
+    tenant_id: id,
+    since: new Date(since).toISOString(),
+  }));
+  writeWhole(join(dir, MISSING_FILE), `${JSON.stringify({ missing: entries })}\n`);
 }
 
 /** Writes the state. A failure throws, and the caller refuses the change. */

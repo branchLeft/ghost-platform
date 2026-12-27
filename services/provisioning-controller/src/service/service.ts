@@ -15,6 +15,7 @@ import type { DocumentsGate } from './documentsGate.js';
 import { DemoRegisterError, readDemoRegister } from './demoRegister.js';
 import { readSeed } from './seedFile.js';
 import { ProvisioningStore } from './store.js';
+import { GoneTenants } from './goneTenants.js';
 import {
   readOwners,
   readState,
@@ -274,6 +275,7 @@ export function createService(options: ServiceOptions): Service {
       ...(options.onError === undefined ? {} : { onError: options.onError }),
     }
   );
+  const gone = new GoneTenants(config.stateDir, options.now ?? (() => new Date()));
   const serveFromRegister = async (
     request: IncomingMessage,
     response: ServerResponse,
@@ -293,6 +295,14 @@ export function createService(options: ServiceOptions): Service {
     }
     scope.run(snapshot, () => {
       for (const row of servedRows()) store.seedKnownTenant(row.tenantId, row.demoId);
+      try {
+        // Every row counts here, served or not: only a tenant with no row at all is gone.
+        const registered = new Set(snapshot.rows.map((row) => row.tenantId));
+        store.forgetTickets(gone.after(registered, store.ticketHolders()));
+      } catch {
+        // Nothing was deleted and the next call tries again: the call itself is still answered.
+        report('tickets-not-forgotten');
+      }
       contract(request, response);
     });
   };
