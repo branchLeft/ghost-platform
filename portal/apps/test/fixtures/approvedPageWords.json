@@ -66,5 +66,6 @@
   "trial-owed.1": "You asked us to erase your data.",
   "trial-owed.2": "We have not finished yet. Until we have, you cannot start a trial with this log-in.",
   "bad-address.1": "We could not read that address.",
-  "bad-address.2": "Check it for a typing mistake, then try again."
+  "bad-address.2": "Check it for a typing mistake, then try again.",
+  "trial-received.1": "Your trial site will be ready within minutes, or as soon as a place is free if they are all taken. We will email you the link."
 }

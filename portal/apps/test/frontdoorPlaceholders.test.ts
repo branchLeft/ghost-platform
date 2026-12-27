@@ -7,6 +7,7 @@ import {
   type FrontDoorSession,
 } from '../src/frontdoor/app.js';
 import { parseAllowPlaceholderCopy } from '../src/frontdoor/config.js';
+import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { unfilledSlots } from '../src/frontdoor/placeholderGuard.js';
 import {
   FORM_PATHS,
@@ -144,15 +145,12 @@ describe('the placeholder gate', () => {
     }
   });
 
-  it('refuses / and /request while the trial request result page is unfilled', () => {
-    // The trial request form is `/` and `/request`: each shows the page after a request, which is
-    // unfilled, so each is closed on GET and on POST. A signed-out caller keeps the 401.
-    expect(find(refused, '/', true).status).toBe(404);
-    expect(find(refused, '/', false).status).toBe(401);
-    expect(find(refused, '/request', true).status).toBe(404);
-    expect(find(refused, '/request', false).status).toBe(401);
-    expect(find(shown, '/', true).status).toBe(200);
-    expect(find(shown, '/request', true).status).toBe(200);
+  it('serves / and /request now that the trial request page is approved', () => {
+    // Both show the page after a request, whose words are approved, so neither is closed.
+    for (const path of ['/', '/request']) {
+      expect(find(refused, path, true).status, path).toBe(200);
+      expect(find(shown, path, true).status, path).toBe(200);
+    }
   });
 
   it('serves /end, /signup and /account, and refuses /provision, as their copy is', () => {
@@ -218,10 +216,11 @@ describe('the placeholder gate with logos on', () => {
 });
 
 describe('the copy registry closes forms before any body is read', () => {
-  it('names the slots each form route is closed by, and leaves /signup with none', () => {
+  it('names the slots /provision is closed by, and leaves the other routes with none', () => {
     expect(unfilledInCopy(LOGO_COPY)).toEqual(['LOGO_CHOSEN', 'LOGO_REFUSED']);
-    expect(unfilledInCopy(ROUTE_COPY['/'])).toEqual(['DEMO_REQUEST_RECEIVED_BODY']);
-    expect(unfilledInCopy(ROUTE_COPY['/request'])).toEqual(['DEMO_REQUEST_RECEIVED_BODY']);
+    expect(unfilledInCopy(ROUTE_COPY['/'])).toEqual([]);
+    expect(unfilledInCopy(ROUTE_COPY['/request'])).toEqual([]);
+    expect(unfilledInCopy(ROUTE_COPY['/provision']).length).toBeGreaterThan(0);
     expect(unfilledInCopy(ROUTE_COPY['/signup'])).toEqual([]);
     expect(unfilledInCopy(ROUTE_COPY['/end'])).toEqual([]);
     expect(unfilledInCopy(ROUTE_COPY['/account'])).toEqual([]);
@@ -358,7 +357,8 @@ const COVERAGE: Probe[] = [
 describe('every slot a form route renders is in the copy the gate scans', () => {
   it('lists, for each route and state, every slot the page shows', async () => {
     const served = await serve(COVERAGE, true);
-    expect(served.some((page) => unfilledSlots(page.body).length > 0)).toBe(true);
+    // No probe renders an unfilled slot now that the request forms are approved; the registry test
+    // already shows /provision holds unfilled copy, so the per-page check below still covers it.
     for (const page of served) {
       const listed = unfilledInCopy(ROUTE_COPY[page.probe.path]);
       for (const slot of unfilledSlots(page.body)) {
@@ -490,27 +490,43 @@ describe('the gate on every form path, signed in', () => {
     expect(served[1]?.calls).toEqual(['signUp']);
   });
 
-  it('closes / and /request on GET and POST with default settings', async () => {
+  it('serves / and /request on GET and POST, and the sent page carries the approved sentence', async () => {
     const served = await serve(
       [
         { path: '/', method: 'GET', signedIn: true },
-        { path: '/', method: 'POST', signedIn: true, body: DEMO_INVALID },
+        { path: '/', method: 'POST', signedIn: true, body: DEMO_VALID },
         { path: '/request', method: 'GET', signedIn: true },
-        { path: '/request', method: 'POST', signedIn: true, body: DEMO_INVALID },
+        { path: '/request', method: 'POST', signedIn: true, body: DEMO_VALID },
       ],
       false
     );
-    for (const page of served)
-      expect(gated(page), `${page.probe.method} ${page.probe.path}`).toBe(true);
+    for (const page of served) {
+      expect(gated(page), `${page.probe.method} ${page.probe.path}`).toBe(false);
+      expect(page.status, `${page.probe.method} ${page.probe.path}`).toBe(200);
+    }
+    for (const page of served.filter((x) => x.probe.method === 'POST')) {
+      expect(page.body, page.probe.path).toContain(words['trial-received.1']);
+    }
+  });
+
+  it('still refuses /provision, which has unfilled copy, on GET and POST', async () => {
+    const served = await serve(
+      [
+        { path: '/provision', method: 'GET', signedIn: true },
+        { path: '/provision', method: 'POST', signedIn: true, body: '' },
+      ],
+      false
+    );
+    for (const page of served) expect(gated(page), page.probe.method).toBe(true);
   });
 });
 
 describe('a valid POST reaches its side-effect port only when the copy is shown', () => {
-  // `closed`: the route refuses this POST while its copy has an unfilled slot. `/` and `/request`
-  // can end on the received page, which is unfilled, so a sent request is refused, not taken.
+  // `closed`: the route refuses this POST while its copy has an unfilled slot. The request form's
+  // received page is approved, so a sent request is served.
   const EFFECTS: ReadonlyArray<readonly [FormPath, string, string, boolean]> = [
-    ['/', 'submit', DEMO_VALID, true],
-    ['/request', 'submit', DEMO_VALID, true],
+    ['/', 'submit', DEMO_VALID, false],
+    ['/request', 'submit', DEMO_VALID, false],
     ['/signup', 'signUp', SIGNUP_VALID, false],
     ['/end', 'requestEnd', '', false],
   ];
