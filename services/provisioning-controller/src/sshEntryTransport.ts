@@ -20,6 +20,8 @@ export const SSH_ENTRY_VERBS = [
   'owner',
   'prefetch',
   'await-import',
+  // A promotion's site only: its held mail is released by a restack (tenantEntryHost `release-mail`).
+  'restack',
 ] as const;
 
 /** The verbs the tenant host's promotion import adds (shared-infra#1661). `import` takes a header line then the bundle. */
