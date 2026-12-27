@@ -1,0 +1,66 @@
+name: Mail delivery notice proof
+
+# Sends a message through the mail collector's real delivery client into a pinned
+# Stalwart, on a Docker network with no route out, and reads back what comes
+# to the return-path mailbox. The proof is services/mail-collector/docker-proof/delivery-notice/.
+
+on:
+  pull_request:
+    paths:
+      - 'services/mail-collector/docker-proof/delivery-notice/**'
+      - 'services/mail-collector/src/deliveryClient.ts'
+      - 'services/mail-collector/src/dsn.ts'
+      - 'services/mail-collector/src/outcomeId.ts'
+      # Runtime imports of the delivery client, so a change there reaches the proof.
+      - 'services/mail-collector/src/mx1Lane.ts'
+      - 'services/mail-collector/src/sendingTarget.ts'
+      - '.github/workflows/mail-delivery-notice-proof.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# `packages: read` because the service's dev dependencies include
+# `@branchleft/tsconfig`, hosted on GitHub Packages.
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  delivery-notice:
+    name: Delivery notice proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/mail-collector
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: services/mail-collector/.nvmrc
+          cache-dependency-path: services/mail-collector/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compile the proof
+        run: pnpm exec tsc -p docker-proof/delivery-notice/tsconfig.json
+
+      - name: Run the proof
+        run: node dist/delivery-notice/docker-proof/delivery-notice/run.js
+
+      - name: Remove the proof containers and network
+        if: always()
+        run: |
+          docker rm -f dn-proof-control dn-proof-stalwart dn-proof-runner-bootstrap dn-proof-runner-provision dn-proof-runner-run >/dev/null 2>&1 || true
+          docker network rm dn-proof-net >/dev/null 2>&1 || true
