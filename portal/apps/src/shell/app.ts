@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TokenVerifier } from 'ghost-platform-identity/dist/index.js';
 import { createClientLimit, type ClientLimitOptions } from './clientLimit.js';
 import { assertCookiePrefix, cookieName, parseCookies, setCookie } from './cookies.js';
-import { portalErrorLine, type PortalErrorStep } from './errorLine.js';
+import { portalErrorLine, signInRefusedLine, type PortalErrorStep } from './errorLine.js';
 import { escapeHtml, renderPage, STYLESHEET, type NavItem } from './html.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
 import { authorizeUrl, expiryOf, exchangeCode, newPkce, type OidcClient } from './oidc.js';
@@ -186,6 +186,23 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     }
   }
 
+  /** A refused sign-in: one log line with its reason code, then the refusal page. */
+  const refuseSignIn = (
+    response: ServerResponse,
+    status: number,
+    reason: string,
+    extra = {}
+  ): void => {
+    if (options.onError !== undefined) {
+      try {
+        options.onError(signInRefusedLine(reason));
+      } catch {
+        // Nowhere left to report to.
+      }
+    }
+    refuse(response, status, 'SIGN_IN_REFUSED', extra);
+  };
+
   async function signIn(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? '/', options.publicOrigin);
     const state = url.searchParams.get('state') ?? '';
@@ -194,11 +211,11 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     const clearLogin = setCookie(loginName, '', { maxAge: 0, secure });
     const pending = logins.open(cookies.get(loginName), clock());
     if (!pending || state === '' || pending.state !== state || code === '') {
-      return refuse(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+      return refuseSignIn(response, 400, 'login-missing', { 'set-cookie': clearLogin });
     }
     // A pending sign-in that already opened a session is refused before the token endpoint.
     if (spent.has(pending.state)) {
-      return refuse(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+      return refuseSignIn(response, 400, 'login-spent', { 'set-cookie': clearLogin });
     }
     const token = await exchangeCode(
       options,
@@ -208,13 +225,19 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       TOKEN_EXCHANGE_TIMEOUT_MS
     );
     const verdict = token === null ? null : await options.verifier.verify(token);
-    if (token === null || verdict === null || !verdict.ok) {
-      return refuse(response, 403, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+    if (token === null) {
+      return refuseSignIn(response, 403, 'token-not-exchanged', { 'set-cookie': clearLogin });
+    }
+    if (verdict === null) {
+      return refuseSignIn(response, 403, 'token-not-verified', { 'set-cookie': clearLogin });
+    }
+    if (!verdict.ok) {
+      return refuseSignIn(response, 403, verdict.reason, { 'set-cookie': clearLogin });
     }
     // Taken only once the token is verified, so only a real sign-in can spend one.
     const claim = spent.claim(pending.state, pending.expiresAt);
     if (claim === 'spent') {
-      return refuse(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+      return refuseSignIn(response, 400, 'login-spent-late', { 'set-cookie': clearLogin });
     }
     if (claim === 'full') return refuse(response, 503, 'UNAVAILABLE', { 'set-cookie': clearLogin });
     const identity: Signed = {
@@ -231,7 +254,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       return refuse(response, 503, 'UNAVAILABLE', { 'set-cookie': clearLogin });
     }
     if (bound === null)
-      return refuse(response, 403, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+      return refuseSignIn(response, 403, 'bind-refused', { 'set-cookie': clearLogin });
     const now = clock();
     const tokenExpiry = expiryOf(token) ?? now;
     const expiresAt = Math.min(now + sessionSeconds, tokenExpiry);

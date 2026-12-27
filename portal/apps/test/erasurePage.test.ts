@@ -79,7 +79,7 @@ describe('the erasure page', () => {
 
   it('is in the navigation', async () => {
     const page = await (await signedIn(ORG_A)).request('/');
-    expect(page.body).toContain('NAV_ERASURE');
+    expect(page.body).toContain('>Erase your site</a>');
     expect(page.body).toContain('href="/erasure"');
   });
 

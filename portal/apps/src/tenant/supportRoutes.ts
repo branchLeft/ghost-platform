@@ -77,7 +77,7 @@ export function createSupportRoutes(
     actions[entry.sendPath] = (scope, _identity, form) => submitter.submit(screen, scope, form);
   }
   return {
-    nav: [{ label: 'NAV_SUPPORT', href: entryFor('SUPPORT').pagePath }],
+    nav: [{ label: 'Support', href: entryFor('SUPPORT').pagePath }],
     pages,
     actions,
     linkFrom: (screen) => renderSupportLink(entryFor(screen).pagePath),

@@ -6,7 +6,7 @@ export const professionalForm: JourneyStep = {
   id: 'professional-enquiry',
   actor: 'tenant',
   go: async ({ pages }) => {
-    await pages.tenant.getByRole('link', { name: 'NAV_PROFESSIONAL', exact: true }).click();
+    await pages.tenant.getByRole('link', { name: 'Professional', exact: true }).click();
     await pages.tenant.waitForURL(/\/professional$/);
   },
   expect: ['PROFESSIONAL_ENQUIRY_TITLE', 'CONTACT_ADDRESS', 'ENQUIRY_MESSAGE', 'SEND_ENQUIRY'],

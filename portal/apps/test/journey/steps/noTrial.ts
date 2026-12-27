@@ -7,7 +7,7 @@ export const noTrialPage: JourneyStep = {
   id: 'no-trial-essentials-page',
   actor: 'tenant',
   go: async ({ pages }) => {
-    await pages.tenant.getByRole('link', { name: 'NAV_ESSENTIALS', exact: true }).click();
+    await pages.tenant.getByRole('link', { name: 'Essentials', exact: true }).click();
     await pages.tenant.waitForURL(/\/essentials$/);
   },
   expect: ['This page is for trial sites.'],

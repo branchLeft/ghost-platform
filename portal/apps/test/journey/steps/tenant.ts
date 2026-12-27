@@ -5,7 +5,7 @@ export const seeMyDemo: JourneyStep = {
   id: 'see-my-demo',
   actor: 'tenant',
   go: async ({ pages }) => {
-    await pages.tenant.getByRole('link', { name: 'NAV_DEMO', exact: true }).click();
+    await pages.tenant.getByRole('link', { name: 'Your trial', exact: true }).click();
     await pages.tenant.waitForURL(/\/demo$/);
   },
   expect: ['SEE_MY_DEMO_HEADING', 'DEMO_ADDRESS', 'DEMO_STATE_LIVE', 'DEMO_EXPIRES'],
@@ -17,7 +17,7 @@ export const askForEssentials: JourneyStep = {
   id: 'ask-for-essentials',
   actor: 'tenant',
   go: async ({ pages }) => {
-    await pages.tenant.getByRole('link', { name: 'NAV_ESSENTIALS', exact: true }).click();
+    await pages.tenant.getByRole('link', { name: 'Essentials', exact: true }).click();
     await pages.tenant.waitForURL(/\/essentials$/);
   },
   expect: ['Move to Essentials.', 'THIRD_PARTY_OFF_ONBOARDING_LINE', 'Keep my site'],
@@ -49,7 +49,7 @@ export const essentialsSite: JourneyStep = {
   id: 'essentials-site',
   actor: 'tenant',
   go: async ({ pages }) => {
-    await pages.tenant.getByRole('link', { name: 'NAV_SITE', exact: true }).click();
+    await pages.tenant.getByRole('link', { name: 'Your site', exact: true }).click();
     await pages.tenant.waitForURL(/\/site$/);
   },
   expect: [

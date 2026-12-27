@@ -36,7 +36,7 @@ export const faqPage: JourneyStep = {
   id: 'faq',
   actor: 'realTenant',
   go: async ({ pages }) => {
-    await pages.realTenant.getByRole('link', { name: 'NAV_HOME', exact: true }).click();
+    await pages.realTenant.getByRole('link', { name: 'Home', exact: true }).click();
     await pages.realTenant.waitForURL(/\/$/);
     await pages.realTenant.getByRole('link', { name: 'FAQ_LINK', exact: true }).click();
     await pages.realTenant.waitForURL(/\/faq$/);
