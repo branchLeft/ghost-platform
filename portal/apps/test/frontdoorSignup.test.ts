@@ -1,12 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   InvalidSignupError,
+  InvalidSiteWordsError,
   InvalidTenantNameError,
   SignupAlreadyOpenError,
   SignupCapacityError,
   TenantNameLookalikeError,
   TenantNameReservedError,
   TenantNameTakenError,
+  type SiteWordsInput,
 } from 'ghost-platform-portal-data/prospect';
 import * as signup from '../src/frontdoor/signupRoute.js';
 import { handleSignup, type SignupDeps } from '../src/frontdoor/signupRoute.js';
@@ -18,21 +20,29 @@ const SOURCE = 'frontdoor/signupRoute.ts';
 const SIGNED_OUT_REFUSAL = `  if (verifiedSubject === undefined || verifiedAddress === undefined) {
     return { status: 401, body: SIGN_IN_REQUIRED };
   }`;
-const SUBJECT_FROM_SESSION = 'await deps.ports.signUp(verifiedSubject, name);';
+const SUBJECT_FROM_SESSION = 'await deps.ports.signUp(verifiedSubject, name, site);';
 const SUBJECT = 'subject-of-a-visitor';
 const ADDRESS = 'visitor@example.test';
 const SIGNED_IN = { verifiedSubject: SUBJECT, verifiedAddress: ADDRESS };
 
+interface Asked {
+  subject: string;
+  name: string;
+  site: SiteWordsInput;
+}
+/** What the port is asked when the form carried a site name and neither of the words. */
+const NO_WORDS = { publicationName: '', tagline: undefined };
+
 /** A port that records what it was asked and answers, or refuses with, `outcome`. */
 function deps(outcome: 'created' | 'repeat' | Error = 'created'): SignupDeps & {
-  asked: { subject: string; name: string }[];
+  asked: Asked[];
 } {
-  const asked: { subject: string; name: string }[] = [];
+  const asked: Asked[] = [];
   return {
     asked,
     ports: {
-      signUp: (subject: string, name: string) => {
-        asked.push({ subject, name });
+      signUp: (subject, name, site) => {
+        asked.push({ subject, name, site });
         return typeof outcome === 'string' ? Promise.resolve(outcome) : Promise.reject(outcome);
       },
     },
@@ -59,27 +69,38 @@ describe('the sign-up route', () => {
     }
   });
 
-  it('shows a signed-in visitor a form with one input, and records nothing on a GET', async () => {
+  it('shows a signed-in visitor a form of three inputs, only the tagline optional, and records nothing on a GET', async () => {
     const d = deps();
     const response = await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, d);
     expect(response.status).toBe(200);
     expect(response.body).toContain('action="/signup"');
-    expect(response.body.match(/<input /g)).toHaveLength(1);
+    const inputs = (response.body.match(/<input [^>]*>/g) ?? []).map((input) => [
+      /name="([^"]*)"/.exec(input)?.[1],
+      /maxlength="([^"]*)"/.exec(input)?.[1],
+      input.includes(' required'),
+    ]);
+    expect(inputs).toEqual([
+      ['name', '64', true],
+      ['publicationName', '100', true],
+      ['tagline', '200', false],
+    ]);
     expect(d.asked).toEqual([]);
   });
 
-  it('sends the session subject and the name, and says it was received', async () => {
+  it('sends the session subject, the name and the words as typed, and says it was received', async () => {
     const d = deps();
+    const site = { publicationName: 'PLACEHOLDER & Söhne', tagline: '<PLACEHOLDER> tagline' };
     const response = await handleSignup(
-      { method: 'POST', ...SIGNED_IN, fields: { name: 'Nice-Name' } },
+      { method: 'POST', ...SIGNED_IN, fields: { name: 'Nice-Name', ...site } },
       d
     );
     expect(response.status).toBe(200);
     expect(response.body).toContain('SIGNUP_RECEIVED_BODY');
-    expect(d.asked).toEqual([{ subject: SUBJECT, name: 'Nice-Name' }]);
+    expect(d.asked).toEqual([{ subject: SUBJECT, name: 'Nice-Name', site }]);
+    expect(response.body).not.toContain('PLACEHOLDER');
   });
 
-  it('sends nothing but the name from the form, whatever else it carries', async () => {
+  it('sends nothing but the name and the words from the form, whatever else it carries', async () => {
     const d = deps();
     await handleSignup(
       {
@@ -99,8 +120,8 @@ describe('the sign-up route', () => {
       },
       d
     );
-    expect(d.asked).toEqual([{ subject: SUBJECT, name: 'nice-name' }]);
-    expect(Object.keys(d.asked[0] ?? {})).toEqual(['subject', 'name']);
+    expect(d.asked).toEqual([{ subject: SUBJECT, name: 'nice-name', site: NO_WORDS }]);
+    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'tagline']);
   });
 
   it('answers a repeat exactly as the first sign-up', async () => {
@@ -132,6 +153,23 @@ describe('the sign-up route', () => {
     expect(response.status).toBe(422);
     expect(response.body).toContain('SIGNUP_NAME_INVALID');
     expect(response.body).not.toContain('not a slug');
+  });
+
+  it('answers a refused publication name or tagline with 422 and the form, and never echoes it', async () => {
+    const fields = { name: 'nice-name', publicationName: 'refused-word', tagline: 'refused-word' };
+    for (const [field, message] of [
+      ['publicationName', 'SIGNUP_PUBLICATION_NAME_INVALID'],
+      ['tagline', 'SIGNUP_TAGLINE_INVALID'],
+    ] as const) {
+      const response = await handleSignup(
+        { method: 'POST', ...SIGNED_IN, fields },
+        deps(new InvalidSiteWordsError(field))
+      );
+      expect(response.status).toBe(422);
+      expect(response.body).toContain(message);
+      expect(response.body).toContain('action="/signup"');
+      expect(response.body).not.toContain('refused-word');
+    }
   });
 
   it('answers a taken, a reserved and a look-alike name with the same page', async () => {
@@ -210,6 +248,14 @@ describe('the sign-up route', () => {
       ),
       await handleSignup(
         { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
+        deps(new InvalidSiteWordsError('publicationName'))
+      ),
+      await handleSignup(
+        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
+        deps(new InvalidSiteWordsError('tagline'))
+      ),
+      await handleSignup(
+        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
         deps(new TenantNameTakenError())
       ),
       await handleSignup(
@@ -267,7 +313,7 @@ describe('sabotage: the sign-up route', () => {
     const mutant = await importSabotaged<SignupModule>(
       'signup-form-subject',
       SUBJECT_FROM_SESSION,
-      "await deps.ports.signUp(request.fields['subject'] ?? verifiedSubject, name);",
+      "await deps.ports.signUp(request.fields['subject'] ?? verifiedSubject, name, site);",
       SOURCE
     );
     const d = deps();
@@ -279,6 +325,6 @@ describe('sabotage: the sign-up route', () => {
       },
       d
     );
-    expect(d.asked).toEqual([{ subject: 'another-subject', name: 'nice-name' }]);
+    expect(d.asked).toEqual([{ subject: 'another-subject', name: 'nice-name', site: NO_WORDS }]);
   });
 });

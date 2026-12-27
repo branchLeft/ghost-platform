@@ -4,6 +4,8 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
+import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from '../src/siteWords.js';
+
 /** The fifteen principals, by the part each plays. */
 export type Principal =
   | 'tenantRole'
@@ -257,6 +259,10 @@ const SIGNUP_RUNNING_TRIAL = '0035_signup_running_trial';
  */
 const CONTROLLER_FACT_FIRST = '0031_controller_fact';
 const CONTROLLER_FACT = '0032_controller_fact';
+/** The customer's own words for their site, from the sign-up: its name and tagline. */
+const SITE_WORDS = '0036_signup_site_words';
+const ACCEPT_SIGNUP_WITH_WORDS =
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -440,6 +446,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: TENANT_SIGNUP,
       grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
+    // The same sign-up with the customer's words for their site; it calls the one above.
+    {
+      kind: 'function',
+      identity: ACCEPT_SIGNUP_WITH_WORDS,
+      since: SITE_WORDS,
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
+    },
     // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
     // console timer calls it; it takes no argument, so no caller can shorten the term.
     {
@@ -507,6 +520,23 @@ export function manifest(major: number, database: string): readonly ManifestObje
               grantee: 'provisioningApiRole',
               privileges: ['SELECT'],
               columns: [...CONTROLLER_REGISTER_COLUMNS],
+            },
+          ],
+        },
+        // The words the controller titles the site with; the provisioning API's role
+        // reads what the controller reads.
+        {
+          since: SITE_WORDS,
+          grants: [
+            {
+              grantee: 'controllerRole',
+              privileges: ['SELECT'],
+              columns: ['publication_name', 'tagline'],
+            },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['publication_name', 'tagline'],
             },
           ],
         },
@@ -1247,6 +1277,12 @@ export const FUNCTIONS: Record<
           'src=6c0278a1e473843a724357438e7f1d7762d3626603ea82c9e622df0fe358d139 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: SITE_WORDS,
+        fingerprint:
+          'src=1461f1f2886a1d6f51ac75a5e495559558a6e37c51eb4219204d7bcf94d37be6 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   'portal.name_skeleton(pg_catalog.text)': {
@@ -1269,6 +1305,13 @@ export const FUNCTIONS: Record<
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
     ],
+  },
+  [ACCEPT_SIGNUP_WITH_WORDS]: {
+    since: SITE_WORDS,
+    definer: true,
+    fingerprint:
+      'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.expire_signups()': {
     since: SIGNUP_EXPIRY,
@@ -1829,6 +1872,18 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'constraint tenant_register_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) REFERENCES portal.demo_request(demo_id)',
           'trigger tenant_register_demo_link CREATE TRIGGER tenant_register_demo_link BEFORE INSERT ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_demo_link()',
           'trigger tenant_register_promotion_guard CREATE TRIGGER tenant_register_promotion_guard BEFORE UPDATE OF promotion_id ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_promotion_guard()',
+        ],
+      },
+      // The customer's own words for their site: null for a tenant made without them.
+      {
+        since: SITE_WORDS,
+        lines: [
+          `column publication_name text notnull=false ${PLAIN}`,
+          `column tagline text notnull=false ${PLAIN}`,
+          'constraint tenant_register_publication_name_shape CHECK (((char_length(publication_name) ' +
+            `<= ${String(PUBLICATION_NAME_MAX)}) AND (publication_name ~ '${SITE_WORDS_PATTERN}'::text)))`,
+          'constraint tenant_register_tagline_shape CHECK (((char_length(tagline) ' +
+            `<= ${String(TAGLINE_MAX)}) AND (tagline ~ '${SITE_WORDS_PATTERN}'::text)))`,
         ],
       },
       // The federation switch: off by default, and never on for a demo slot.

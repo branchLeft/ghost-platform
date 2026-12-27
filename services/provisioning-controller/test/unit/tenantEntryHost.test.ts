@@ -189,11 +189,8 @@ class FakeEntryPoint implements EntryTransport {
     }
     if (!this.enabled.has(slug)) return refuse('enable-first');
     if (verb === 'owner') {
-      if (
-        Object.keys(payload ?? {})
-          .sort()
-          .join() !== 'colour,name,site_title,site_url'
-      ) {
+      const keys = Object.keys(payload ?? {}).filter((k) => k !== 'tagline');
+      if (keys.sort().join() !== 'colour,name,site_title,site_url') {
         return refuse('payload-keys');
       }
       if (this.sent.filter((s) => s.verb === 'owner').length <= this.notRunningFirst) {
@@ -698,6 +695,12 @@ describe('TenantEntryHost: create-owner-account through the host’s owner verb'
       [{ name: 'x'.repeat(65) }, 'name'],
       [{ siteTitle: 'a\nb' }, 'site title'],
       [{ siteTitle: 't'.repeat(121) }, 'site title'],
+      [{ siteTitle: 'half\ud800' }, 'site title'],
+      [{ siteTitle: 'a\u202eb' }, 'site title'],
+      [{ tagline: '' }, 'tagline'],
+      [{ tagline: '--container=x' }, 'tagline'],
+      [{ tagline: 'a\u2028b' }, 'tagline'],
+      [{ tagline: 't'.repeat(201) }, 'tagline'],
       [{ siteUrl: 'http://demo.example.invalid' }, 'site address'],
       [{ siteUrl: 'https://Demo.example.invalid/path' }, 'site address'],
       [{ colour: 'c' as 'a' }, 'colour'],
@@ -718,6 +721,35 @@ describe('TenantEntryHost: create-owner-account through the host’s owner verb'
       );
       expect(ownerCalls(entry)).toHaveLength(0);
     }
+  });
+
+  it('sends the title and tagline in any script, counted in characters, unchanged', async () => {
+    const { entry, inputs, ports } = rig();
+    const words = { siteTitle: '📰'.repeat(120), tagline: 'It’s “100%” <ñ> & $HOME \\' };
+    inputs.ownerParameters = { ...OWNER, ...words };
+    const result = await executeOnboarding(DEMO_APPROVAL.approvalId, ports);
+    expect(result.status).toBe('complete');
+    expect(ownerCalls(entry)[0]?.payload).toMatchObject({
+      site_title: words.siteTitle,
+      tagline: words.tagline,
+    });
+  });
+
+  it('keeps the customer’s words out of the run’s record when the host repeats them', async () => {
+    const { world, entry, inputs, ports } = rig();
+    // The tagline holds the title and an address: neither may leave a part of it behind.
+    const siteTitle = 'Title-canary';
+    const tagline = 'Title-canary, more-canary: write to news@example.invalid today-canary';
+    inputs.ownerParameters = { ...OWNER, siteTitle, tagline };
+    entry.forced.set(
+      'owner',
+      reply(ENTRY_EXIT.refused, '', `refused: field-name\n${siteTitle} and ${tagline}\n`)
+    );
+    const result = await executeOnboarding(DEMO_APPROVAL.approvalId, ports);
+    expect(result.status).toBe('stopped');
+    const recorded = JSON.stringify([world.state.records, world.events]);
+    expect(recorded).toContain('[withheld]');
+    expect(recorded).not.toContain('canary');
   });
 
   it('sends exactly colour, name, site_url and site_title, whatever a provider returns beside them', async () => {

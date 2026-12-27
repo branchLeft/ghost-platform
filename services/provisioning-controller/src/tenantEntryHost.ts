@@ -17,8 +17,8 @@ import type { StepId } from './plan.js';
  *   `branchleft-deploy`, after it has verified the image's attestation, in the
  *   plan's `first-deploy` step.
  * - `create-app-host-slot`: `enable`, then `key`.
- * - `create-owner-account`: `owner`, once the unit is enabled: display name, site title and
- *   address, and colour, never the owner's address (the host's script reads that from the secrets
+ * - `create-owner-account`: `owner`, once the unit is enabled: display name, site title,
+ *   tagline and address, and colour, never the owner's address (the host's script reads that from the secrets
  *   file; see the README, "The owner"). A run again is answered as already set up.
  *
  * Every step first asks the host how far the slug has got (`status`) and sends only what is
@@ -88,7 +88,10 @@ export interface StackParameters {
   readonly environment: Readonly<Record<string, EnvironmentValue>>;
 }
 
-/** What an `owner` request may carry, and all of it: the host refuses any other key. */
+/**
+ * What an `owner` request may carry, and all of it: the host refuses any other key. The title
+ * and tagline are the customer's own words, in any script.
+ */
 export interface OwnerParameters {
   /** Which running colour to ask; the owner lives in the tenant's one database, so either does. */
   readonly colour: 'a' | 'b';
@@ -97,13 +100,20 @@ export interface OwnerParameters {
   /** The address Ghost is configured with (`https://` and a host name), as the host's pattern. */
   readonly siteUrl: string;
   readonly siteTitle: string;
+  /** Absent when the customer gave none: the host then opens the site with an empty one. */
+  readonly tagline?: string;
 }
 
-// The host's own patterns (`branchleft_tenant_entry.py`): printable ASCII, not starting with a dash.
+// The host's own patterns (`branchleft_tenant_entry.py`). The owner's display name is printable
+// ASCII, not starting with a dash. The site's words are one line in any script, not starting
+// with a dash: no control or half character, line separator or change of text direction. The
+// sign-up form's rule is the same or stricter, so a value it took is never refused here.
 const OWNER_TEXT = /^(?!-)[ -~]+$/;
+const SITE_WORDS = /^(?!-)[^\p{Cc}\p{Cs}\u2028\u2029\u202a-\u202e\u2066-\u2069]+$/u;
 const SITE_URL = /^https:\/\/[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
 const OWNER_NAME_LIMIT = 64;
-const OWNER_TITLE_LIMIT = 120;
+const SITE_TITLE_LIMIT = 120;
+const TAGLINE_LIMIT = 200;
 
 /**
  * What the verbs need that the plan's inputs, which carry names and register
@@ -116,7 +126,8 @@ const OWNER_TITLE_LIMIT = 120;
 export interface TenantEntryInputs {
   /**
    * What the `owner` verb needs besides the secrets file: the site's address (the one Ghost is
-   * configured with), the owner's display name and the site's title. Never the owner's address.
+   * configured with), the owner's display name and the site's title and tagline. Never the owner's
+   * address.
    */
   owner(request: StepRequest): Promise<OwnerParameters>;
   secrets(request: StepRequest): Promise<{
@@ -164,12 +175,17 @@ const RETRIED_REFUSALS: ReadonlySet<string> = new Set(['container-not-running'])
 const DETAIL_LIMIT = 150;
 const WORD = /^[a-z][a-z-]{0,40}$/;
 
+/** Whether the host takes a site title or tagline: its characters, and their number, not UTF-16 units. */
+const isSiteWords = (text: string, limit: number): boolean =>
+  SITE_WORDS.test(text) && [...text].length <= limit;
+
 /** Names what is wrong with the owner parameters, or undefined: the host's own limits, kept here so a bad value stops before it is sent. */
 function ownerProblem(owner: OwnerParameters): string | undefined {
   if (owner.colour !== 'a' && owner.colour !== 'b') return 'colour';
   if (!OWNER_TEXT.test(owner.name) || owner.name.length > OWNER_NAME_LIMIT) return 'name';
-  if (!OWNER_TEXT.test(owner.siteTitle) || owner.siteTitle.length > OWNER_TITLE_LIMIT) {
-    return 'site title';
+  if (!isSiteWords(owner.siteTitle, SITE_TITLE_LIMIT)) return 'site title';
+  if (owner.tagline !== undefined && !isSiteWords(owner.tagline, TAGLINE_LIMIT)) {
+    return 'tagline';
   }
   if (!SITE_URL.test(owner.siteUrl)) return 'site address';
   return undefined;
@@ -246,12 +262,14 @@ export class StatusClaims {
 
 /** A line of the host's message with no control characters and none of the values the request carried. */
 function clean(text: string, withheld: readonly string[]): string {
-  // An address in a message is withheld whoever's it is: the owner's is never the adapter's to repeat.
-  let out = text.replace(/\p{Cc}+/gu, ' ').replace(/[^\s@]+@[^\s@]+/g, '[address]');
-  for (const value of withheld) {
+  let out = text.replace(/\p{Cc}+/gu, ' ');
+  // Longest first, and before the addresses: a value that holds another one, or an address, must
+  // still be found whole.
+  for (const value of [...withheld].sort((a, b) => b.length - a.length)) {
     if (value.length > 0) out = out.split(value).join('[withheld]');
   }
-  return out.slice(0, DETAIL_LIMIT);
+  // An address in a message is withheld whoever's it is: the owner's is never the adapter's to repeat.
+  return out.replace(/[^\s@]+@[^\s@]+/g, '[address]').slice(0, DETAIL_LIMIT);
 }
 
 export class TenantEntryHost implements HostEntryPoint {
@@ -340,14 +358,22 @@ export class TenantEntryHost implements HostEntryPoint {
     const owner = await this.options.inputs.owner(request);
     const problem = ownerProblem(owner);
     if (problem !== undefined) throw new PermanentStepError(`the owner's ${problem} is not usable`);
-    // Exactly the four fields, picked here. The owner's address is the host script's to read from
+    // Exactly these fields, picked here; a tagline only when there is one, since a host program
+    // older than the field refuses a key it does not know. The owner's address is the host script's to read from
     // the tenant's secrets file; this step has no input, field or log line for it.
-    await this.call('owner', slug, {
-      colour: owner.colour,
-      name: owner.name,
-      site_url: owner.siteUrl,
-      site_title: owner.siteTitle,
-    });
+    const words = [owner.siteTitle, ...(owner.tagline === undefined ? [] : [owner.tagline])];
+    await this.call(
+      'owner',
+      slug,
+      {
+        colour: owner.colour,
+        name: owner.name,
+        site_url: owner.siteUrl,
+        site_title: owner.siteTitle,
+        ...(owner.tagline !== undefined && { tagline: owner.tagline }),
+      },
+      words
+    );
   }
 
   /**
