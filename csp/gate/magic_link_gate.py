@@ -20,6 +20,7 @@ for what this does NOT prove.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import secrets
@@ -324,7 +325,8 @@ class Gate:
             f"SHIM_DRAIN_HOST={SPOOL_ADDRESS}",
             f"SMTP_LISTEN_PORT={SMTP_PORT}",
             "SHIM_DB_PATH=/data/spool.sqlite",
-            f"SHIM_DRAIN_TOKEN={drain_token}",
+            # The spool takes the token as its SHA-256; the plain token stays here as the bearer.
+            f"SHIM_DRAIN_TOKEN_SHA256={hashlib.sha256(drain_token.encode()).hexdigest()}",
             "SHIM_MESSAGES_PER_HOUR=3600",
         ]
         self.docker(

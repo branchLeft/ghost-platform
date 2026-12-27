@@ -7,6 +7,7 @@ fake. The last class mutates the real source and requires these same tests to go
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import re
@@ -254,7 +255,8 @@ class GateTests:
         self.assertIn("10.231.203.2", spool.argv)
         self.assertIn("SHIM_DRAIN_HOST=10.231.203.2", spool.argv)
         self.assertIn("mail-spool", spool.argv)
-        self.assertIn(f"SHIM_DRAIN_TOKEN={DRAIN_TOKEN}", spool.argv)
+        self.assertIn(f"SHIM_DRAIN_TOKEN_SHA256={hashlib.sha256(DRAIN_TOKEN.encode()).hexdigest()}", spool.argv)
+        self.assertNotIn(f"SHIM_DRAIN_TOKEN={DRAIN_TOKEN}", spool.argv)
 
     def test_the_spools_drain_is_published_on_loopback_only(self) -> None:
         harness = self.harness(environ={"CSP_MAGIC_LINK_DRAIN_PORT": "5555"})

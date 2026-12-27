@@ -1,6 +1,7 @@
-// Run inside the spool's container: `node - COUNT < drainack.js`. Drains the
-// spool with its own token (read from its environment, never printed) and
-// acks what it is handed, so the messages leave the queue without being
+// Run inside the spool's container: `docker exec -e DRAIN_BEARER=... node - COUNT
+// < drainack.js`. Drains the spool with the bearer token the caller passes in that
+// exec's environment (never the container's own, which holds only the token's
+// hash, and never printed) and acks what it is handed, so the messages leave the queue without being
 // delivered anywhere. Prints each subject as `drained:` before acking it, so
 // a caller can check what was handed over. Exits 0 only once COUNT messages
 // have been acked. The spool's throttle hands over one message at a time at
@@ -10,7 +11,8 @@ const want = Number(process.argv[2]);
 // address on its drain network), never loopback, so the probe reads it from the
 // container's own environment.
 const base = `http://${process.env.SHIM_DRAIN_HOST}:${process.env.SHIM_DRAIN_PORT ?? 8081}`;
-const auth = { Authorization: `Bearer ${process.env.SHIM_DRAIN_TOKEN}` };
+if (!process.env.DRAIN_BEARER) throw new Error('DRAIN_BEARER is not set in the exec environment');
+const auth = { Authorization: `Bearer ${process.env.DRAIN_BEARER}` };
 
 async function main() {
   let acked = 0;

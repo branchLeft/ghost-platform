@@ -8,6 +8,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -20,6 +21,8 @@ let SERVER;
 let CLI;
 const DOMAIN = 'gate-slot0.example.com';
 const TOKEN = 'drain-token-for-the-standin-test';
+// The shim's env takes the drain token as its SHA-256; the bearer stays TOKEN.
+const TOKEN_SHA256 = crypto.createHash('sha256').update(TOKEN).digest('hex');
 
 let dir;
 let server;
@@ -58,7 +61,7 @@ before(async () => {
       SHIM_DRAIN_PORT: String(ports.drain),
       SHIM_DRAIN_HOST: '127.0.0.1',
       SMTP_LISTEN_PORT: String(ports.smtp),
-      SHIM_DRAIN_TOKEN: TOKEN,
+      SHIM_DRAIN_TOKEN_SHA256: TOKEN_SHA256,
     },
     stdio: 'ignore',
   });
@@ -192,13 +195,30 @@ test('the stand-in refuses to start with a drain port and no drain host', async 
       PORT: String(await freePort()),
       SHIM_DRAIN_PORT: String(await freePort()),
       SMTP_LISTEN_PORT: String(await freePort()),
-      SHIM_DRAIN_TOKEN: TOKEN,
+      SHIM_DRAIN_TOKEN_SHA256: TOKEN_SHA256,
     },
     encoding: 'utf8',
     timeout: 5000,
   });
   assert.equal(r.status, 1, `expected exit 1, got ${r.status} ${r.signal ?? ''}: ${r.stderr}`);
   assert.match(r.stderr, /SHIM_DRAIN_HOST is required when SHIM_DRAIN_PORT is set/);
+});
+
+test('the stand-in refuses to start with both drain-token forms set', async () => {
+  const r = spawnSync(process.execPath, [SERVER], {
+    env: {
+      ...env,
+      PORT: String(await freePort()),
+      SHIM_DRAIN_PORT: String(await freePort()),
+      SMTP_LISTEN_PORT: String(await freePort()),
+      SHIM_DRAIN_TOKEN: TOKEN,
+      SHIM_DRAIN_TOKEN_SHA256: TOKEN_SHA256,
+    },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(r.status, 1, `expected exit 1, got ${r.status} ${r.signal ?? ''}: ${r.stderr}`);
+  assert.match(r.stderr, /Set exactly one of SHIM_DRAIN_TOKEN and SHIM_DRAIN_TOKEN_SHA256/);
 });
 
 // The drain listener is bound to the one host it was given, so an address the

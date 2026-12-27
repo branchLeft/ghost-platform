@@ -282,7 +282,7 @@ if [ "$(queued)" = 2 ]; then pass "after down and hung, the queue still holds ex
 
 echo "== the probe mail is drained and acked the way the delivery runbook does it; what is drained is what was sent"
 DRAIN_RC=0
-DRAIN_OUT="$(on_host "docker exec -i $SPOOL_C node - 2 < /work/drainack.js" 2>&1)" || DRAIN_RC=$?
+DRAIN_OUT="$(on_host "docker exec -i -e DRAIN_BEARER=$DRAIN_TOKEN $SPOOL_C node - 2 < /work/drainack.js" 2>&1)" || DRAIN_RC=$?
 # drainack.js prints each subject as it is drained, before it acks that message.
 GOT="$(echo "$DRAIN_OUT" | sed -n 's/^drained: //p' | sort)"
 WANT="$(printf 'magic link %s\nnewsletter %s\n' "$SMTP_MARK" "$HTTP_MARK" | sort)"
