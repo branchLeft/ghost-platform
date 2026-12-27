@@ -2,7 +2,10 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { demoBindingsDocument, writeDemoBindings } from '../src/lifecycle/demoBindingsFile.js';
+import {
+  demoBindingsDocument,
+  writeDemoBindings,
+} from '../src/lifecycle/demoBindingsFile.js';
 
 const DEMO_A = '11111111-1111-4111-8111-111111111111';
 const DEMO_B = '22222222-2222-4222-8222-222222222222';
