@@ -2,7 +2,7 @@
 """The magic-link half of the content-policy gate, live.
 
 Usage:
-    magic_link_gate.py [--sabotage=MODE] [--help] [IMAGE]
+    magic_link_gate.py [--sabotage=MODE] [--policy=customer] [--help] [IMAGE]
 
 A disposable tenant on Docker: the pinned Ghost under the strict policy
 render-core renders, a mail spool in place of any real mail path (the tenant's
@@ -13,6 +13,11 @@ content-policy violations (magic_link_verdict.py). The exit code is the verdict
 (0 green, 1 red); 2 is a refusal before or during setup, and a setup command that
 fails ends the run with its own exit code.
 
+--policy=customer serves the one customer content policy, the `policy` value of
+csp/customer-policy/customer-policy.json, instead of a policy derived from the
+tenant. After the sign-up round trip it checks a customer's own site under that
+policy (csp/proof/capture-customer-site.ts, judged by customer_site_verdict.py).
+
 Each --sabotage mode breaks one thing the page needs and must exit 1, so a pass is
 known to be able to fail. See csp/gate/csp-magic-link-gate.md for the modes and
 for what this does NOT prove.
@@ -20,14 +25,17 @@ for what this does NOT prove.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
 import shlex
+import shutil
 import signal
 import string
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -46,7 +54,23 @@ EXIT_TERMINATED = 143
 SABOTAGE_NO_INLINE_STYLE = "no-inline-style"
 SABOTAGE_NO_SELF_SCRIPT = "no-self-script"
 SABOTAGE_PORTAL_ON_CDN = "portal-on-cdn"
-SABOTAGES = (SABOTAGE_NO_INLINE_STYLE, SABOTAGE_NO_SELF_SCRIPT, SABOTAGE_PORTAL_ON_CDN)
+# Customer mode only: takes one theme's hash out of the customer policy. Not Source's,
+# the theme the sign-up runs on: only the site checks can see this one go.
+SABOTAGE_NO_THEME_HASH = "no-theme-hash"
+SABOTAGES = (
+    SABOTAGE_NO_INLINE_STYLE,
+    SABOTAGE_NO_SELF_SCRIPT,
+    SABOTAGE_PORTAL_ON_CDN,
+    SABOTAGE_NO_THEME_HASH,
+)
+POLICY_RENDERED = "rendered"
+POLICY_CUSTOMER = "customer"
+POLICIES = (POLICY_RENDERED, POLICY_CUSTOMER)
+CUSTOMER_POLICY_FILE = "csp/customer-policy/customer-policy.json"
+SABOTAGED_THEME_SCRIPT = "edition/default.hbs"
+CUSTOMER_SITE_CAPTURE = "proof/capture-customer-site.ts"
+CUSTOMER_SITE_VERDICT = "csp/gate/customer_site_verdict.py"
+MEMBER_STATE_FILE = "member-state.json"
 
 DEFAULT_GHOST_IMAGE = "csp-magic-link-ghost:local"
 ORIGIN_IMAGE = "csp-magic-link-origin:local"
@@ -109,6 +133,15 @@ class Options:
     sabotage: str
     image: str
     help: bool = False
+    policy: str = POLICY_RENDERED
+
+
+@dataclass(frozen=True)
+class CustomerPolicy:
+    """The customer policy's `policy` value, and the hash the no-theme-hash sabotage removes."""
+
+    value: str
+    theme_hash: str | None
 
 
 @dataclass
@@ -165,17 +198,56 @@ def parse_args(argv: Sequence[str]) -> Options:
     sabotage = ""
     image = ""
     help_requested = False
+    policy = POLICY_RENDERED
     for arg in argv:
         if arg.startswith("--sabotage="):
             mode = arg.removeprefix("--sabotage=")
             if mode not in SABOTAGES:
                 raise GateError(EXIT_REFUSED, f"unknown sabotage: {arg} (one of {', '.join(SABOTAGES)})")
             sabotage = mode
+        elif arg.startswith("--policy="):
+            name = arg.removeprefix("--policy=")
+            if name not in POLICIES:
+                raise GateError(EXIT_REFUSED, f"unknown policy: {arg} (one of {', '.join(POLICIES)})")
+            policy = name
         elif arg in ("--help", "-h"):
             help_requested = True
         else:
             image = arg
-    return Options(sabotage=sabotage, image=image, help=help_requested)
+    return Options(sabotage=sabotage, image=image, help=help_requested, policy=policy)
+
+
+def read_customer_policy(repo_root: Path) -> CustomerPolicy:
+    """The `policy` value of the customer policy file, read and never derived.
+
+    Raises:
+        GateError: the file is missing, is not a JSON object, or has no policy
+            value (exit 2).
+    """
+    path = repo_root / CUSTOMER_POLICY_FILE
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as problem:
+        raise GateError(EXIT_REFUSED, f"FAILED: {CUSTOMER_POLICY_FILE} is missing or unreadable") from problem
+    try:
+        data: object = json.loads(text)
+    except json.JSONDecodeError as problem:
+        raise GateError(EXIT_REFUSED, f"FAILED: {CUSTOMER_POLICY_FILE} is not JSON: {problem}") from problem
+    if not isinstance(data, dict):
+        raise GateError(EXIT_REFUSED, f"FAILED: {CUSTOMER_POLICY_FILE} is not a JSON object")
+    value = data.get("policy")
+    if not isinstance(value, str) or not value.strip():
+        raise GateError(EXIT_REFUSED, f"FAILED: {CUSTOMER_POLICY_FILE} has no policy value")
+    theme_hash: str | None = None
+    scripts = data.get("scripts")
+    if isinstance(scripts, list):
+        for script in scripts:
+            if not isinstance(script, dict) or script.get("from") != SABOTAGED_THEME_SCRIPT:
+                continue
+            sha = script.get("sha256")
+            if isinstance(sha, str):
+                theme_hash = sha
+    return CustomerPolicy(value=value, theme_hash=theme_hash)
 
 
 def cut_field(text: str, number: int) -> str:
@@ -209,8 +281,8 @@ def env_flags(settings: Sequence[str]) -> list[str]:
     return [part for setting in settings for part in ("-e", setting)]
 
 
-def sabotage_policy(policy: str, mode: str) -> str:
-    """The rendered policy with one source the page needs taken out.
+def sabotage_policy(policy: str, mode: str, theme_hash: str | None = None) -> str:
+    """The policy with one source the page needs taken out.
 
     Raises:
         GateError: the policy has no such source to take out (exit 2), so a
@@ -220,9 +292,14 @@ def sabotage_policy(policy: str, mode: str) -> str:
         broken = re.sub(r"(style-src[^;]*?)\s*'unsafe-inline'", r"\1", policy)
     elif mode == SABOTAGE_NO_SELF_SCRIPT:
         broken = re.sub(r"(script-src)\s+'self'", r"\1", policy)
+    elif mode == SABOTAGE_NO_THEME_HASH:
+        if theme_hash is None:
+            raise GateError(EXIT_REFUSED, f"FAILED: {CUSTOMER_POLICY_FILE} has no hash for {SABOTAGED_THEME_SCRIPT}")
+        broken = policy.replace(f" '{theme_hash}'", "")
     else:
         broken = policy
-    if broken == policy and mode in (SABOTAGE_NO_INLINE_STYLE, SABOTAGE_NO_SELF_SCRIPT):
+    unchanged = broken == policy
+    if unchanged and mode in (SABOTAGE_NO_INLINE_STYLE, SABOTAGE_NO_SELF_SCRIPT, SABOTAGE_NO_THEME_HASH):
         raise GateError(EXIT_REFUSED, f"FAILED: sabotage {mode} found nothing to remove from the policy")
     return broken
 
@@ -241,6 +318,7 @@ class Gate:
         self.origin = f"http://localhost:{self.host_port}"
         self.drain_url = f"http://127.0.0.1:{self.drain_port}"
         self.drain_token = ""
+        self.customer: CustomerPolicy | None = None
 
     def run(self) -> int:
         """Refuse what cannot run, then run the gate and always clean up.
@@ -257,6 +335,10 @@ class Gate:
                 "render-core is not built: the policy and the widget addresses are rendered "
                 "through its built output (cd render-core && pnpm run build)",
             )
+        if self.options.policy == POLICY_CUSTOMER:
+            self.customer = read_customer_policy(self.deps.repo_root)
+        if self.options.sabotage == SABOTAGE_NO_THEME_HASH and self.customer is None:
+            raise GateError(EXIT_REFUSED, f"FAILED: --sabotage={SABOTAGE_NO_THEME_HASH} needs --policy=customer")
         try:
             return self.gate()
         finally:
@@ -431,30 +513,62 @@ class Gate:
         # failure here shows as the next step failing.
         content_run = self.deps.run(self.node("proof/setup-content.mjs", {"PROOF_ORIGIN": self.origin}))
         content = parse_assignments(content_run.stdout)
+        if self.customer is not None and not content.get("SESSION_COOKIE"):
+            raise GateError(EXIT_REFUSED, "FAILED: setup-content printed no owner session for the customer site")
 
-        # The theme's own script hashes, from the CLEAN pages of the tenant.
-        paths = ",".join(
-            [
-                "/",
-                f"/{content.get('POST_SLUG', '')}/",
-                f"/tag/{content.get('TAG_SLUG', '')}/",
-                f"/author/{content.get('AUTHOR_SLUG', '')}/",
-            ]
-        )
-        hashes_env = {"GHOST_ORIGIN": self.origin, "CSP_DERIVE_PATHS": paths}
-        hashes = self.check(self.node("derive/derive-script-hashes.mjs", hashes_env))
-        rendering = self.check(self.node("proof/render-header.mjs", {}, stdin=hashes.stdout))
-        rendered = rendering.stdout.rstrip("\n")
-        if cut_field(rendered, 1) != "enforcing":
-            raise GateError(
-                EXIT_REFUSED,
-                "FAILED: the policy under test is not enforcing (no theme hashes derived?)",
+        customer = self.customer
+        if customer is None:
+            # The theme's own script hashes, from the CLEAN pages of the tenant.
+            paths = ",".join(
+                [
+                    "/",
+                    f"/{content.get('POST_SLUG', '')}/",
+                    f"/tag/{content.get('TAG_SLUG', '')}/",
+                    f"/author/{content.get('AUTHOR_SLUG', '')}/",
+                ]
             )
-        policy = sabotage_policy(cut_field(rendered, 2), self.options.sabotage)
-        self.say(f"POLICY {self.options.sabotage or 'rendered'}: {policy}")
+            hashes_env = {"GHOST_ORIGIN": self.origin, "CSP_DERIVE_PATHS": paths}
+            hashes = self.check(self.node("derive/derive-script-hashes.mjs", hashes_env))
+            rendering = self.check(self.node("proof/render-header.mjs", {}, stdin=hashes.stdout))
+            rendered = rendering.stdout.rstrip("\n")
+            if cut_field(rendered, 1) != "enforcing":
+                raise GateError(
+                    EXIT_REFUSED,
+                    "FAILED: the policy under test is not enforcing (no theme hashes derived?)",
+                )
+            policy = sabotage_policy(cut_field(rendered, 2), self.options.sabotage)
+            label = self.options.sabotage or "rendered"
+        else:
+            # The customer policy is the file's value, never derived or rendered here.
+            policy = sabotage_policy(
+                customer.value, self.options.sabotage, customer.theme_hash
+            )
+            label = self.options.sabotage or POLICY_CUSTOMER
+        self.say(f"POLICY {label}: {policy}")
 
         started = self.deps.now()
         self.start_origin(ENFORCING_HEADER, policy)
+        # The member's signed-in state lives in a temporary directory the gate always
+        # removes, whatever the outcome.
+        state_dir = Path(tempfile.mkdtemp(prefix="csp-customer-")) if customer is not None else None
+        try:
+            status = self.capture_and_judge(content, state_dir)
+        finally:
+            if state_dir is not None:
+                shutil.rmtree(state_dir, ignore_errors=True)
+        elapsed = self.deps.now() - started
+        self.say(
+            f"GATE_TIMING seconds={elapsed} sabotage={self.options.sabotage or 'none'} exit={status}"
+        )
+        return status
+
+    def capture_and_judge(self, content: Mapping[str, str], state_dir: Path | None) -> int:
+        """The sign-up round trip, then in customer mode the customer-site checks.
+
+        Both are always judged, and a red from either is red. Under a sabotage the site
+        checks alone decide, so a red sign-up can never stand in for a check that cannot
+        fail. Nothing here removes state_dir.
+        """
         capture_env = {
             "PROOF_ORIGIN": self.origin,
             "PROOF_LABEL": f"magic-link-{self.options.sabotage}" if self.options.sabotage else "magic-link",
@@ -462,19 +576,36 @@ class Gate:
             "PROOF_DRAIN_URL": self.drain_url,
             "PROOF_DRAIN_TOKEN": self.drain_token,
         }
+        if state_dir is not None:
+            capture_env["PROOF_STORAGE_STATE"] = str(state_dir / MEMBER_STATE_FILE)
         run_json = self.check(self.node("proof/capture-magic-link.ts", capture_env)).stdout.rstrip("\n")
         self.say(run_json)
         status = self.judge(run_json)
-        elapsed = self.deps.now() - started
-        self.say(
-            f"GATE_TIMING seconds={elapsed} sabotage={self.options.sabotage or 'none'} exit={status}"
-        )
-        return status
+        if state_dir is None:
+            return status
+        customer_env = {
+            "PROOF_ORIGIN": self.origin,
+            "PROOF_POST_SLUG": content.get("POST_SLUG", ""),
+            "PROOF_SESSION_COOKIE": content.get("SESSION_COOKIE", ""),
+            "PROOF_STORAGE_STATE": str(state_dir / MEMBER_STATE_FILE),
+        }
+        site_json = self.check(self.node(CUSTOMER_SITE_CAPTURE, customer_env)).stdout.rstrip("\n")
+        self.say(site_json)
+        site_status = self.judge_customer(site_json)
+        return site_status if self.options.sabotage else status or site_status
 
     def judge(self, run_json: str) -> int:
         verdict = Command(
             (sys.executable, "csp/gate/magic_link_verdict.py", self.origin),
             stdin=run_json,
+            stdout="inherit",
+        )
+        return self.deps.run(verdict).returncode
+
+    def judge_customer(self, site_json: str) -> int:
+        verdict = Command(
+            (sys.executable, CUSTOMER_SITE_VERDICT, self.origin),
+            stdin=site_json,
             stdout="inherit",
         )
         return self.deps.run(verdict).returncode
