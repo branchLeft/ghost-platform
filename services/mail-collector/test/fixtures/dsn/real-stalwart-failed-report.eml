@@ -1,0 +1,68 @@
+Delivered-To: outcomes@send.proof.test
+X-Spam-Status: No
+DKIM-Signature: v=1; a=ed25519-sha256; s=v1-ed25519-20261223; d=proof.test; c=relaxed/relaxed; r=y;
+	h=Date:Subject:Message-ID:To:From; t=1797999294; bh=dQeHlXKwUF9Rg9USxlWxeNy
+	crjte4rCghBimk/R3Esw=; b=8lAVIqrfh/2BiTk4lsd899dlBaejn66eoWDoeF8x6HoqGHK0b+
+	Umm7Y6EemghVBwABlqh4IQ1HMkj5QO/pgcAw==;
+DKIM-Signature: v=1; a=rsa-sha256; s=v1-rsa-20261223; d=proof.test; c=relaxed/relaxed; r=y;
+	h=Date:Subject:Message-ID:To:From; t=1797999294; bh=dQeHlXKwUF9Rg9USxlWxeNy
+	crjte4rCghBimk/R3Esw=; b=XwCSwPKxPfiXr0iPG9GjOBtOZdU3RhZcU10eZ+dqDLoIpEupwo
+	SK6pq0QBzM9dYIdIMB9C3FTfZAvRgrFbXWAj1vb0NROp9oQ8N08yGzcmqwN8WemAYJK1BF6y8DA
+	5rXohyIejKm38PaXmz8ERkrZ0d7sicKViWx1qpLdD5pwZihd9tA0RORdGy4wbsHcAAy9SEL80KQ
+	UX8RPwVNljL9XnHcpf75WXHot7laLFWTdzO0s+y9L3CbgjTg6wQhDN0O4X2y2L2FgiTCFkAgUgK
+	4+8jzXIKlyrVbR/JHAyZMIM6wg0f6620Oz9mjGFBRtW4+WDY1Kkqf/o4Gt8hKSvdLEA==;
+From: "Mail Delivery Subsystem" <MAILER-DAEMON@proof.test>
+To: outcomes@send.proof.test
+Auto-Submitted: auto-generated
+Message-ID: <<18f3c6d50456ed55.d6cf2a46c5f247e9.4aa8a099b517cd85@mx1.proof.test>>
+Subject: Failed to deliver message
+Date: Wed, 23 Dec 2026 04:14:54 +0000
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type="delivery-status"; 
+	boundary="18f3c6d50457222c_d09de6f7f3e54b3a_fcbca7d7f1e3fad1"
+
+
+--18f3c6d50457222c_d09de6f7f3e54b3a_fcbca7d7f1e3fad1
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Your message could not be delivered to the following recipients:
+
+<probe@refuse.receiver.test> (host '172.30.250.20' rejected command 'RCPT TO=
+:<probe@refuse.receiver.test>' with code 550 (5.1.1) '<probe@refuse.receiver=
+.test>: Recipient address rejected: user unknown')
+
+
+--18f3c6d50457222c_d09de6f7f3e54b3a_fcbca7d7f1e3fad1
+Content-Type: message/delivery-status; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Reporting-MTA: dns;mx1.proof.test
+Arrival-Date: Wed, 23 Dec 2026 04:14:54 +0000
+
+Final-Recipient: rfc822;probe@refuse.receiver.test
+Action: failed
+Status: 5.1.1
+Diagnostic-Code: smtp;550 <probe@refuse.receiver.test>: Recipient address re=
+jected: user unknown
+Remote-MTA: dns;172.30.250.20
+
+
+--18f3c6d50457222c_d09de6f7f3e54b3a_fcbca7d7f1e3fad1
+Content-Type: message/rfc822; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+From: noreply@send.proof.test
+To: probe@refuse.receiver.test
+Subject: delivery notice proof case-c-1cb7cc735d0b
+Message-ID:
+ <case-c-1cb7cc735d0b.1.59dc4297b1a958e61493457546784722@70726f6f662d73706f6=
+f6c.outcomes.invalid>
+Date: Wed, 23 Dec 2026 04:14:54 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary=3D"--_NmP-f497f657705cfe2a-Part_1"
+
+
+--18f3c6d50457222c_d09de6f7f3e54b3a_fcbca7d7f1e3fad1--
+

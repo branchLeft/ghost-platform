@@ -48,8 +48,10 @@ const MAX_PARTS = 6;
 /** The part types that quote the original message: its top headers carry the Message-ID. */
 const ORIGINAL_TYPES = new Set(['message/rfc822', 'message/rfc822-headers', 'text/rfc822-headers']);
 
+/** A MIME part as sent: its type and encoding, with the body still encoded. Only the parts the reader needs are decoded. */
 interface Part {
   type: string;
+  encoding: string;
   body: string;
 }
 
@@ -92,8 +94,9 @@ function readStatus(body: string): Omit<ParsedDsn, 'originalMessageId'> | null {
       status = fields.get('status');
       diagnostic = fields.get('diagnostic-code') ?? null;
       for (const name of ['original-recipient', 'final-recipient']) {
+        // A report often names the same address as both Original- and Final-Recipient: list it once.
         const address = recipientAddress(fields.get(name));
-        if (address !== null) {
+        if (address !== null && !recipients.includes(address)) {
           recipients.push(address);
         }
       }
@@ -106,17 +109,36 @@ function readStatus(body: string): Omit<ParsedDsn, 'originalMessageId'> | null {
   return { recipients, action, status, diagnostic };
 }
 
-/** The one Message-ID in the top headers of a quoted original, or null. Its body is never read. */
+/**
+ * The one Message-ID in the header block of a quoted original, or null. The
+ * sender may return only the first bytes of the original's headers, so this
+ * reads leniently: a line that is not a header is skipped, a folded value is
+ * joined and trimmed, and the block may end mid-line. The Message-ID must
+ * still be a whole `<...>` with no space or angle bracket inside, so an id cut
+ * in half is null. The body is never read.
+ */
 function readOriginalMessageId(part: string): string | null {
-  const headers = parseHeaders(splitBlock(part).head, MAX_HEADERS);
-  if (!headers) {
-    return null;
+  const ids: string[] = [];
+  // Whether the header being read is a Message-ID, so its folded lines join it.
+  let inMessageId = false;
+  for (const line of splitBlock(part).head.split('\n')) {
+    if (/^[ \t]/.test(line)) {
+      if (inMessageId) {
+        ids[ids.length - 1] = `${ids[ids.length - 1]} ${line.trim()}`;
+      }
+      continue;
+    }
+    const match = /^([!-9;-~]+):[ \t]*(.*)$/.exec(line);
+    inMessageId = match !== null && match[1]!.toLowerCase() === 'message-id';
+    if (match && inMessageId) {
+      ids.push(match[2]!);
+    }
   }
-  const ids = values(headers, 'message-id');
   if (ids.length !== 1) {
     return null;
   }
-  return /^<[^\s<>]+>$/.test(ids[0]!) ? ids[0]! : null;
+  const id = ids[0]!.trim();
+  return /^<[^\s<>]+>$/.test(id) ? id : null;
 }
 
 const hexValue = (byte: number | undefined): number | null => {
@@ -198,7 +220,7 @@ function decodeBody(body: string, encoding: string): string | null {
   }
 }
 
-/** One MIME part with its body decoded. Null on a repeated or unreadable Content-Type or encoding. */
+/** One MIME part, its body still encoded. Null on a repeated or unreadable Content-Type, or a repeated Content-Transfer-Encoding. */
 function readPart(text: string): Part | null {
   const { head, body } = splitBlock(text);
   const headers: Headers | null = parseHeaders(head, MAX_HEADERS);
@@ -219,8 +241,7 @@ function readPart(text: string): Part | null {
   if (encodings.length > 1) {
     return null;
   }
-  const decoded = decodeBody(body, (encodings[0] ?? '7bit').trim().toLowerCase());
-  return decoded === null ? null : { type: ct.type, body: decoded };
+  return { type: ct.type, encoding: (encodings[0] ?? '7bit').trim().toLowerCase(), body };
 }
 
 function parseMime(body: string, ct: ContentType): ParsedDsn | null {
@@ -248,8 +269,14 @@ function parseMime(body: string, ct: ContentType): ParsedDsn | null {
   if (statuses.length !== 1 || originals.length !== 1) {
     return null;
   }
-  const status = readStatus(statuses[0]!.body);
-  const originalMessageId = readOriginalMessageId(originals[0]!.body);
+  // Only the two parts that are read are decoded: a part of another type with an encoding we do not read is not a reason to lose the report.
+  const statusBody = decodeBody(statuses[0]!.body, statuses[0]!.encoding);
+  const originalBody = decodeBody(originals[0]!.body, originals[0]!.encoding);
+  if (statusBody === null || originalBody === null) {
+    return null;
+  }
+  const status = readStatus(statusBody);
+  const originalMessageId = readOriginalMessageId(originalBody);
   if (!status || !originalMessageId) {
     return null;
   }
