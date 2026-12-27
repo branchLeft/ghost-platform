@@ -10,6 +10,8 @@ import { refusalPage } from './refusalPage.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 import type { RequestLimits } from './requestLimit.js';
+import { unfilledSlots } from './placeholderGuard.js';
+import { FORM_PATHS, ROUTE_COPY, unfilledInCopy, type FormPath } from './copyRegistry.js';
 
 /**
  * The front door's HTTP surface: six paths, one origin check on every post,
@@ -40,6 +42,11 @@ export interface FrontDoorOptions {
   readonly wait?: AccountDeps['wait'] | undefined;
   readonly choices: DemoRequestChoices;
   readonly logo: LogoCheckOptions;
+  /**
+   * Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`, for a ring under inspection. Otherwise a page
+   * with an unfilled placeholder is never sent: it is refused, and the slot names are logged once.
+   */
+  readonly allowPlaceholderCopy?: boolean;
   /** Receives one line per swallowed error: the step and the error's name only. */
   readonly onError?: (line: string) => void;
 }
@@ -95,6 +102,20 @@ export function createFrontDoor(options: FrontDoorOptions) {
     }
   };
 
+  // The slot names are logged once per process, and only the names.
+  let loggedWithheld = false;
+  const withheld = (slots: readonly string[]): void => {
+    if (loggedWithheld || options.onError === undefined) return;
+    loggedWithheld = true;
+    options.onError(JSON.stringify({ event: 'frontdoor.copy_withheld', slots }));
+  };
+
+  // A form is closed when any copy module it can render from holds an unfilled slot. Decided
+  // once, at start, from the copy itself: no handler runs to find out.
+  const closedPaths = new Set<string>(
+    FORM_PATHS.filter((path) => unfilledInCopy(ROUTE_COPY[path]).length > 0)
+  );
+
   return async function frontDoor(
     request: IncomingMessage,
     response: ServerResponse
@@ -139,6 +160,15 @@ export function createFrontDoor(options: FrontDoorOptions) {
     } catch (error) {
       report('session', error);
       return refuse(response, 503, 'UNAVAILABLE');
+    }
+
+    // A closed form is refused before its body is read and before any handler acts. The session
+    // was read above, so a signed-out caller on a closed form still gets 401.
+    if (closedPaths.has(path) && options.allowPlaceholderCopy !== true) {
+      withheld(unfilledInCopy(ROUTE_COPY[path as FormPath]));
+      return session === undefined && !isAccount
+        ? send(response, 401, 'UNAUTHORIZED')
+        : send(response, 404, 'NOT_FOUND');
     }
 
     try {
@@ -195,9 +225,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
         response.setHeader('retry-after', String(result.retryAfterSeconds));
         return refuse(response, result.status, 'TOO_MANY_TODAY');
       }
-      return send(
-        response,
-        result.status,
+      const page =
         result.body === ''
           ? ''
           : renderPage({
@@ -205,8 +233,16 @@ export function createFrontDoor(options: FrontDoorOptions) {
               nav: [],
               signOutLabel: 'Log out',
               body: result.body,
-            })
-      );
+            });
+      const slots = unfilledSlots(page);
+      if (slots.length > 0 && options.allowPlaceholderCopy !== true) {
+        withheld(slots);
+        // A signed-out caller keeps its 401; every other refusal is a 404, never a 5xx.
+        return result.status === 401
+          ? send(response, 401, 'UNAUTHORIZED')
+          : send(response, 404, 'NOT_FOUND');
+      }
+      return send(response, result.status, page);
     } catch (error) {
       report('route', error);
       return refuse(response, 500, 'FAILED');

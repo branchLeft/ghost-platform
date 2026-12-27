@@ -43,6 +43,7 @@ const frontDoor = createFrontDoor({
   session,
   demo: prospect,
   acceptsAccount: config.acceptsAccount,
+  allowPlaceholderCopy: config.allowPlaceholderCopy,
   choices: {
     themes: CURATED_THEMES,
     fonts: CURATED_FONTS,

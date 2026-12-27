@@ -38,6 +38,7 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
         trustedProxies: parseTrustedProxies('192.0.2.250'),
         audience: 'public',
         accountsEveryone: false,
+        allowPlaceholderCopy: true,
         port: 0,
       },
       { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }
