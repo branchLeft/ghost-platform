@@ -318,7 +318,7 @@ test('the checker reports each way the workflow can drift', () => {
     ],
     [
       real.replace(
-        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v2\.5\.0\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
+        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v2\.6\.0\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
         'run: echo none'
       ),
       'does not scan the pushed migrate image',
