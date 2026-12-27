@@ -2,10 +2,7 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  demoBindingsDocument,
-  writeDemoBindings,
-} from '../src/lifecycle/demoBindingsFile.js';
+import { demoBindingsDocument, writeDemoBindings } from '../src/lifecycle/demoBindingsFile.js';
 
 const DEMO_A = '11111111-1111-4111-8111-111111111111';
 const DEMO_B = '22222222-2222-4222-8222-222222222222';
@@ -37,9 +34,7 @@ describe('demo bindings file', () => {
   });
 
   it('refuses an empty demo id', () => {
-    expect(() => demoBindingsDocument([{ demoId: '', slot: 1 }])).toThrow(
-      'a demo id is empty'
-    );
+    expect(() => demoBindingsDocument([{ demoId: '', slot: 1 }])).toThrow('a demo id is empty');
   });
 
   it('replaces the file in one step, readable by its group and others but writable by its owner only', () => {
