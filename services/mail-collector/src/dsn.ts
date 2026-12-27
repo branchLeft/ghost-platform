@@ -163,12 +163,13 @@ function decodeQuotedPrintable(text: string): string | null {
       while (j < bytes.length && isBlank(bytes[j])) {
         j += 1;
       }
-      if (j === bytes.length || bytes[j] === 0x0a) {
-        i = j;
-        continue;
+      if (j !== bytes.length && bytes[j] !== 0x0a) {
+        for (let k = i; k < j; k += 1) {
+          out.push(bytes[k]!);
+        }
       }
-      out.push(c);
-      i += 1;
+      // The whole run is passed at once: reading it again from each blank would take time squared.
+      i = j;
     } else if (c === 0x3d) {
       let j = i + 1;
       while (j < bytes.length && isBlank(bytes[j])) {

@@ -35,6 +35,19 @@ describe('parseDsn on a MIME report', () => {
     expect(parsed?.status).toBe('5.1.1');
   });
 
+  it('reads a long run of blanks in a quoted-printable part once, so one message cannot stall the collector', () => {
+    const report = fixture('qp-split-id.eml');
+    const marker = 'MESSAGE-ID:';
+    const at = report.lastIndexOf(marker);
+    expect(at).toBeGreaterThan(0);
+    // Blanks in the middle of a line, well inside the size the reader accepts.
+    const padded = `${report.slice(0, at)}X-Pad: a${' '.repeat(200_000)}b\n${report.slice(at)}`;
+    const started = performance.now();
+    const parsed = parseDsn(padded);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(parsed?.originalMessageId).toBe(FULL_ID);
+  });
+
   it('gives an id made by signOutcomeMessageId, which verifies for the recipient after the report is read', () => {
     const key = { id: '4cfbf575-9efc-4508-bc4f-e0f9314e4844', drainCount: 1, targetId: 'spool-a' };
     const signed = signOutcomeMessageId(key, 'reader@inbox.example', MAC_KEY);
