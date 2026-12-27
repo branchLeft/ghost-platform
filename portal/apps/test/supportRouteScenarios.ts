@@ -163,7 +163,9 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
         const page = await browser.request(path);
         // The text between a tag's end and the next tag's start: attributes are never in it,
         // and the stylesheet is a separate route, so none is in the document.
-        const words = [...page.body.matchAll(/>([^<]*)</g)].flatMap((match) =>
+        // The title and the shell header (approved wording) are not placeholders; the body is.
+        const body = page.body.replace(/<title>[^<]*<\/title>|<header>[\s\S]*?<\/header>/g, '');
+        const words = [...body.matchAll(/>([^<]*)</g)].flatMap((match) =>
           (match[1] ?? '').split(/\s+/).filter((word) => word !== '')
         );
         expect(words).toContain(heading);

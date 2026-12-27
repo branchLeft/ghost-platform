@@ -201,7 +201,9 @@ export function createTenantPortal(options: TenantPortalOptions) {
       const health = await options.db.ownHealth(scope);
       const pending = await options.db.pendingAcceptances(scope, now());
       const notice =
-        pending.length === 0 ? '' : '<p><a href="/documents">There are documents for you to read and accept</a></p>';
+        pending.length === 0
+          ? ''
+          : '<p><a href="/documents">There are documents for you to read and accept</a></p>';
       const explainer = explainerLinks(await options.db.ownKind(scope));
       return `<h1>Home.</h1><p>Your site's reference: <code>${id}</code></p>${notice}${explainer}${renderHealth(health)}${support.linkFrom('HOME')}`;
     },

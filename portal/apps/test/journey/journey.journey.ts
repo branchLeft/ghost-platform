@@ -306,7 +306,7 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     const failure = await walk(sabotaged, context, `${OUT}/control-forbidden-text`).catch(
       (e: unknown) => e
     );
-    expect((failure as StepFailure).problems).toEqual(['shows LANDING_PLACEHOLDER']);
+    expect((failure as StepFailure).problems).toEqual(['shows Home.']);
   });
 });
 

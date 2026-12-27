@@ -27,7 +27,7 @@ export const realHome: JourneyStep = {
     await pages.realTenant.getByRole('button', { name: 'SIGN_IN_AS_REAL_ADMIN' }).click();
     await pages.realTenant.waitForURL(`${portalOrigin}/`);
   },
-  expect: ['Home.', 'Your site\'s reference:', 'Moderation'],
+  expect: ['Home.', "Your site's reference:", 'Moderation'],
   verify: async ({ pages, realTenantId }) =>
     (await pages.realTenant.locator('body').innerText()).includes(realTenantId)
       ? []

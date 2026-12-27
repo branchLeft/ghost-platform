@@ -124,7 +124,9 @@ describe('the Professional enquiry page', () => {
   ])('renders only ALL_CAPS placeholders as the visible text of %s', async (path, heading) => {
     const browser = await signedIn(app.origin, ORG_B);
     const page = await browser.request(path);
-    const words = [...page.body.matchAll(/>([^<]*)</g)].flatMap((match) =>
+    // The title and the shell header (approved wording) are not placeholders; the body is.
+    const body = page.body.replace(/<title>[^<]*<\/title>|<header>[\s\S]*?<\/header>/g, '');
+    const words = [...body.matchAll(/>([^<]*)</g)].flatMap((match) =>
       (match[1] ?? '').split(/\s+/).filter((word) => word !== '')
     );
     expect(words).toContain(heading);
