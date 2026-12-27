@@ -139,7 +139,9 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     # 3. Trust roots.
     ("scripts/digest-line-scope.js", True, "the script behind the digest-only merge gate"),
     ("scripts/pulumi_drift_verdict.py", True, "decides each stack's drift verdict in credentialed jobs"),
-    ("scripts/release_commit.py", True, "commits the release with the release App key"),
+    ("scripts/release_commit.py", False, "release bookkeeping script"),
+    ("services/broker/src/controlPlaneDemoOwnerCopy.ts", True, "sends the viewing passphrase to the owner"),
+    ("services/broker/src/controlPlaneDemoOwnerCopy.md", False, "engineering doc"),
     ("scripts/pulumi_drift_verdict.md", False, "engineering doc"),
     ("registers/private-tenant-plan.json", True, "owner's approval register"),
     ("LICENSE", True, "legal text"),

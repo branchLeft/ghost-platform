@@ -47,9 +47,6 @@
 # K3: the nightly Pulumi drift check runs this script in jobs that hold the plan
 # environments' credentials, and it decides each stack's red or green.
 /scripts/pulumi_drift_verdict.py                 @branchLeft/branchleft-admin
-# K3: commits the release bump with the release App key: it decides what the release
-# branch receives.
-/scripts/release_commit.py                       @branchLeft/branchleft-admin
 # K3: the owner's approval register for paid CI runners: its gate trusts what it says.
 /registers/private-tenant-plan.*                 @branchLeft/branchleft-admin
 # Released: the register's engineering document.
@@ -89,11 +86,13 @@
 /portal/apps/src/tenant/thirdPartyOff.ts         @branchLeft/branchleft-admin
 /portal/apps/src/tenant/trialGuide.ts          @branchLeft/branchleft-admin
 /services/demo-gate/src/page.ts                  @branchLeft/branchleft-admin
-# Reader-facing copy: the footer credit template the themes ship, the
-# control-plane demo owner copy, and the email templates (.hbs, .mjml).
-# Whole themes/ is not owned: its manifest, verifier and patches are released.
+# Reader-facing copy: the footer credit template the themes ship, and the
+# email templates (.hbs, .mjml). Whole themes/ is not owned: its manifest,
+# verifier and patches are released.
+# K3: the demo owner copy sends the owner the viewing passphrase, so the .ts is
+# held by exact path. Its engineering document (controlPlaneDemoOwnerCopy.md) is released.
+/services/broker/src/controlPlaneDemoOwnerCopy.ts @branchLeft/branchleft-admin
 /themes/footer-credit/*.hbs                      @branchLeft/branchleft-admin
-/services/broker/src/*Copy*                      @branchLeft/branchleft-admin
 **/*.mjml                                        @branchLeft/branchleft-admin
 **/*.hbs                                         @branchLeft/branchleft-admin
 
