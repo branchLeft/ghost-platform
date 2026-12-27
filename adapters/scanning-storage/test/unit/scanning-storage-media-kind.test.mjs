@@ -472,6 +472,19 @@ describe('a file that is not an image, on every tier and feature', () => {
     ['a zip', () => bytes.zipBytes()],
     ['plain text', () => bytes.textBytes()],
     ['bytes no detector recognises', () => Buffer.from('not-any-known-container-0123456789')],
+    // The site favicon (an ICO) and an SVG logo: the inliner and oEmbed paths
+    // reach the storage through saveRaw with these, so a demo refuses them there.
+    [
+      'an ICO icon',
+      () =>
+        Buffer.from([
+          0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0, 4, 0, 0, 0, 22, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+    ],
+    [
+      'an SVG logo',
+      () => Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"></svg>'),
+    ],
   ];
 
   describe.each(REFUSING_TIER_CLASSES)('%s refuses it', (_tierName, allowVideoAudio) => {
