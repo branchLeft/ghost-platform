@@ -28,6 +28,7 @@ READY_NAME = "Check the free apply environment is gated"
 ROUTE_NAME = "Choose the apply environment"
 SPEND_NAME = "Decide whether the plan could cost money"
 GATE_NAME = "Refuse to apply through an ungated environment"
+DEPLOY_ORDER_NAME = "Refuse to deploy over a newer commit"
 REGATE_NAME = "Refuse a plan that could cost money on the free environment"
 
 
@@ -328,7 +329,10 @@ class RouteStructureChecks(StackChecks):
         self.assertNotIn("required_reviewers", body)
 
     def test_the_ungated_environment_refusal_still_opens_the_apply_after_checkout(self):
-        self.assertEqual(step_names(self.apply_block)[:2], ["Checkout", GATE_NAME])
+        # The deploy-order step comes before checkout. It reads no environment
+        # secret (only github.token), so the gate still precedes every step that
+        # does. Both checks hold: the gate is the first credentialed-path step.
+        self.assertEqual(step_names(self.apply_block)[:3], [DEPLOY_ORDER_NAME, "Checkout", GATE_NAME])
 
     def test_the_no_op_gate_is_untouched(self):
         self.assertEqual(
