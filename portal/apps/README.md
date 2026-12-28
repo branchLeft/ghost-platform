@@ -521,6 +521,28 @@ never stored, logged or sent to the database. Every well-formed request gets the
 same page, no sooner than one second after it was sent, so the page tells nobody
 who is on the list or who already has an account.
 
+### Making the account
+
+`node dist/accounts/main.js` is the program that handles the requests: one pass per
+run, started by a timer, with no port. For each request, oldest first, it makes the
+account, sends the invitation and deletes the request. In the same pass it removes the
+accounts nobody finished within 7 days. Runs must not overlap.
+
+| The address                                 | What happens                                            |
+| ------------------------------------------- | ------------------------------------------------------- |
+| has no account                              | an account and one email                                |
+| has one that can be signed in to            | nothing is sent                                         |
+| was sent a link in the last 10 minutes      | nothing is sent                                         |
+| was sent one before that and did not use it | a new account and one email; the old link stops working |
+| is one the sign-in service will not have    | nothing is sent                                         |
+
+A request that fails waits for the next pass, and is deleted once it has failed for a
+day. Settings, all required: `ACCOUNTS_ISSUER_URL`, `ACCOUNTS_OUTPUTS_FILE`,
+`ACCOUNTS_DATABASE_URL_FILE` (the `portal_account_maker_login`) and
+`ACCOUNTS_TOKEN_FILE` (its key to the sign-in service, read for each call). Exit status:
+0 every step went through, 1 one failed, 2 a setting is unusable. The log has counts and
+the names of errors, never an address, a name or an id.
+
 ## Running
 
 Each application reads its own variables; secrets are read from files.

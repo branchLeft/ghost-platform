@@ -6,7 +6,7 @@
 
 import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from '../src/siteWords.js';
 
-/** The fifteen principals, by the part each plays. */
+/** The seventeen principals, by the part each plays. */
 export type Principal =
   | 'tenantRole'
   | 'ownerRole'
@@ -15,6 +15,7 @@ export type Principal =
   | 'controllerRole'
   | 'provisioningApiRole'
   | 'documentsReaderRole'
+  | 'accountMakerRole'
   | 'tenantLogin'
   | 'ownerLogin'
   | 'provisionerLogin'
@@ -22,6 +23,7 @@ export type Principal =
   | 'controllerLogin'
   | 'documentsReaderLogin'
   | 'provisioningApiLogin'
+  | 'accountMakerLogin'
   | 'migratorLogin';
 export type Grantee = Principal | 'PUBLIC';
 
@@ -31,6 +33,8 @@ export const PROVISIONER_ROLE = 'portal_provisioner';
 export const PROSPECT_ROLE = 'portal_prospect';
 export const CONTROLLER_ROLE = 'portal_controller';
 export const DOCUMENTS_READER_ROLE = 'portal_documents_reader';
+/** The role that reads and deletes the account requests a stranger has made, and nothing else. */
+export const ACCOUNT_MAKER_ROLE = 'portal_account_maker';
 /** The provisioning API's read-only role: the controller's reads, and no write. */
 export const PROVISIONING_API_ROLE = 'portal_provisioning_api';
 
@@ -42,6 +46,7 @@ export interface Names {
   controllerRole: string;
   provisioningApiRole: string;
   documentsReaderRole: string;
+  accountMakerRole: string;
   tenantLogin: string;
   ownerLogin: string;
   provisionerLogin: string;
@@ -49,6 +54,7 @@ export interface Names {
   controllerLogin: string;
   documentsReaderLogin: string;
   provisioningApiLogin: string;
+  accountMakerLogin: string;
   migratorLogin: string;
 }
 
@@ -60,6 +66,7 @@ export function principalNames(
   controllerLogin: string,
   documentsReaderLogin: string,
   provisioningApiLogin: string,
+  accountMakerLogin: string,
   migratorLogin: string
 ): Names {
   return {
@@ -70,6 +77,7 @@ export function principalNames(
     controllerRole: CONTROLLER_ROLE,
     provisioningApiRole: PROVISIONING_API_ROLE,
     documentsReaderRole: DOCUMENTS_READER_ROLE,
+    accountMakerRole: ACCOUNT_MAKER_ROLE,
     tenantLogin,
     ownerLogin,
     provisionerLogin,
@@ -77,6 +85,7 @@ export function principalNames(
     controllerLogin,
     documentsReaderLogin,
     provisioningApiLogin,
+    accountMakerLogin,
     migratorLogin,
   };
 }
@@ -104,6 +113,8 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   // The provisioning service's documents gate on ops1: reads the published
   // documents and which versions each tenant accepted, and writes nothing.
   documentsReaderRole: { canLogin: false, bypassRls: false },
+  // The account maker's role: reads and deletes the account requests, and nothing else.
+  accountMakerRole: { canLogin: false, bypassRls: false },
   tenantLogin: { canLogin: true, bypassRls: false },
   ownerLogin: { canLogin: true, bypassRls: false },
   provisionerLogin: { canLogin: true, bypassRls: false },
@@ -114,6 +125,8 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   // controller's, and no write, under a name of its own so the API can be told apart and cut off
   // without touching the controller's.
   provisioningApiLogin: { canLogin: true, bypassRls: false },
+  // Its login, a member of the account maker's role alone.
+  accountMakerLogin: { canLogin: true, bypassRls: false },
   // Owns the portal database and everything the migrations create, and applies
   // them. A login like the others: no superuser, no BYPASSRLS, no CREATEROLE,
   // no CREATEDB, no REPLICATION, and a member of no role. The database's
@@ -133,6 +146,7 @@ export const MEMBERSHIPS: readonly (readonly [Principal, Principal])[] = [
   ['controllerLogin', 'controllerRole'],
   ['documentsReaderLogin', 'documentsReaderRole'],
   ['provisioningApiLogin', 'provisioningApiRole'],
+  ['accountMakerLogin', 'accountMakerRole'],
 ];
 
 export type ObjectKind = 'database' | 'schema' | 'table' | 'sequence' | 'function';
@@ -253,7 +267,8 @@ const SIGNUP_EXPIRY_OWN_RECORDS = '0034_signup_expiry_own_records';
 /** The tie from a sign-up to its trial again, for every trial still running and not only a LIVE one. */
 const SIGNUP_RUNNING_TRIAL = '0035_signup_running_trial';
 /** A stranger's request for an account, which waits here until it is handled. */
-const ACCOUNT_REQUEST = '0037_account_request';
+export const ACCOUNT_REQUEST_MIGRATION = '0037_account_request';
+const ACCOUNT_REQUEST = ACCOUNT_REQUEST_MIGRATION;
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -334,6 +349,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'controllerLogin', privileges: ['CONNECT'] },
         { grantee: 'documentsReaderLogin', privileges: ['CONNECT'] },
         { grantee: 'provisioningApiLogin', privileges: ['CONNECT'] },
+        { grantee: 'accountMakerLogin', privileges: ['CONNECT'] },
       ],
     },
     publicSchema(major),
@@ -474,6 +490,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'prospectRole', privileges: ['USAGE'] },
         { grantee: 'controllerRole', privileges: ['USAGE'] },
         { grantee: 'documentsReaderRole', privileges: ['USAGE'] },
+        { grantee: 'accountMakerRole', privileges: ['USAGE'] },
       ],
       added: [
         {
@@ -1124,12 +1141,16 @@ export function manifest(major: number, database: string): readonly ManifestObje
       ],
     },
     // ProspectDb.requestAccount inserts and can read nothing back, so the front
-    // door cannot be made to say who has asked. No other role holds anything on it.
+    // door cannot be made to say who has asked. The account maker reads and
+    // deletes requests once they are handled; it never writes one.
     {
       kind: 'table',
       identity: 'portal.account_request',
       since: ACCOUNT_REQUEST,
-      grants: [{ grantee: 'prospectRole', privileges: ['INSERT'] }],
+      grants: [
+        { grantee: 'prospectRole', privileges: ['INSERT'] },
+        { grantee: 'accountMakerRole', privileges: ['SELECT', 'DELETE'] },
+      ],
     },
   ];
 }

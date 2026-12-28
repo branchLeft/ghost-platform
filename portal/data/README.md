@@ -904,16 +904,18 @@ first waits changes nothing.
 
 **Who writes and reads it.** `portal_prospect` can `INSERT`
 (`ProspectDb.requestAccount`) and nothing else, so the front door cannot be made
-to say who has asked. No other role holds anything on it yet: the program that
-makes the account, and deletes the row, brings its own role. Until it does,
-`FRONTDOOR_ACCOUNTS` stays unset and the front door stores nothing.
+to say who has asked. `portal_account_maker` can `SELECT` and `DELETE`
+(`AccountMakerDb`) and holds nothing on any other table: it is the role of the
+program that makes the accounts, which deletes each request it has handled. Until
+that program runs, `FRONTDOOR_ACCOUNTS` stays unset and the front door stores nothing.
 
 `requestAccount` is also called with nothing to store, for an address the setting
 does not accept: it still goes to the database, so an outage answers both alike.
 
 Control cases (`test/accountRequest.test.ts`): the row as stored; a second request
 keeping the first row; nothing stored for nothing; the front door's read, update
-and delete refused with `42501`; each check refused by the table on its own.
+and delete refused with `42501`; each check refused by the table on its own. The
+program's role: `test/accountMakerRole.test.ts`.
 
 ## The demo end request
 
@@ -1090,6 +1092,7 @@ the variable itself is refused.
 | `PORTAL_CONTROLLER_PASSWORD_FILE`       | password for the controller login (printable ASCII)                            |
 | `PORTAL_DOCUMENTS_READER_PASSWORD_FILE` | optional: password for the documents reader login (printable ASCII); see below |
 | `PORTAL_PROVISIONING_API_PASSWORD_FILE` | optional: password for the provisioning API login (printable ASCII), as the documents reader's |
+| `PORTAL_ACCOUNT_MAKER_PASSWORD_FILE`    | optional: password for the account maker login (printable ASCII), as the documents reader's    |
 | `PORTAL_MIGRATOR_PASSWORD_FILE`         | password for the migrator login (printable ASCII)                              |
 | `PORTAL_MIGRATOR_URL_FILE`              | `--migrate-only` only: the migrator login's connection URL, password included  |
 | `PORTAL_DATABASE_NAME`                  | optional, default `portal`                                                     |
@@ -1100,9 +1103,10 @@ the variable itself is refused.
 | `PORTAL_CONTROLLER_LOGIN`               | optional, default `portal_controller_login`                                    |
 | `PORTAL_DOCUMENTS_READER_LOGIN`         | optional, default `portal_documents_reader_login`                              |
 | `PORTAL_PROVISIONING_API_LOGIN`         | optional, default `portal_provisioning_api_login`                              |
+| `PORTAL_ACCOUNT_MAKER_LOGIN`            | optional, default `portal_account_maker_login`                                 |
 | `PORTAL_MIGRATOR_LOGIN`                 | optional, default `portal_migrator_login`                                      |
 
-The seven logins must differ. A full run needs the tenant, owner, provisioner,
+The nine logins must differ. A full run needs the tenant, owner, provisioner,
 controller and migrator password files: a run without one is refused rather than
 provisioning the others alone. The prospect and documents reader password files
 are the optional ones: the front door that will use the prospect login is not
@@ -1119,10 +1123,11 @@ it: the full run creates the role and login, gives them what the manifest grants
 on what is already there, and applies the pending migrations.
 
 The command creates what is absent, checks everything, and repairs nothing.
-`provision/manifest.ts` is the closed manifest: the six roles and seven logins
+`provision/manifest.ts` is the closed manifest: the eight roles and nine logins
 with their exact attributes (all `NOINHERIT`; the apps always `SET LOCAL
 ROLE`), one membership per login but the migrator's, and every grant, each
-justified by a call site. No role may `DELETE`, the owner role may not
+justified by a call site. No role may `DELETE` but the account maker's, on
+`portal.account_request` alone; the owner role may not
 `UPDATE` the tenant register, the provisioner role may not `UPDATE`
 anything, and the prospect role may do nothing but `INSERT` a request.
 
@@ -1220,12 +1225,13 @@ node dist/provision/provisionMain.js --add-principals
 ```
 
 For a database provisioned by an older image that lacks principals this image's
-manifest names (the provisioner, prospect, controller or documents reader role and login), with no
+manifest names (the provisioner, prospect, controller, documents reader or account maker role and login), with no
 password to hand for the logins that exist. Reads `PORTAL_ADMIN_URL_FILE` and
 `PORTAL_MIGRATOR_URL_FILE` (and the optional name variables). It reads no
-password file but four optional ones, `PORTAL_PROVISIONER_PASSWORD_FILE`,
-`PORTAL_PROSPECT_PASSWORD_FILE`, `PORTAL_CONTROLLER_PASSWORD_FILE` and
-`PORTAL_DOCUMENTS_READER_PASSWORD_FILE`, the passwords to create those logins
+password file but five optional ones, `PORTAL_PROVISIONER_PASSWORD_FILE`,
+`PORTAL_PROSPECT_PASSWORD_FILE`, `PORTAL_CONTROLLER_PASSWORD_FILE`,
+`PORTAL_DOCUMENTS_READER_PASSWORD_FILE` and
+`PORTAL_ACCOUNT_MAKER_PASSWORD_FILE`, the passwords to create those logins
 with. A database provisioned before the controller or documents reader role
 existed needs this run before `--migrate-only`: the migrations
 name the role in their policies, and `--migrate-only` refuses while it is absent.

@@ -8,6 +8,7 @@ import {
   CONTROLLER,
   DOCUMENTS_READER,
   PROVISIONING_API,
+  ACCOUNT_MAKER,
   MIGRATOR,
   OWNER,
   TENANT,
@@ -59,6 +60,7 @@ function withoutVerifiers(lines: string[]): string[] {
     CONTROLLER,
     DOCUMENTS_READER,
     PROVISIONING_API,
+    ACCOUNT_MAKER,
     MIGRATOR,
   ];
   return lines

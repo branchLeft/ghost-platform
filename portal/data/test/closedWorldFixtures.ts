@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_MAKER,
   CONTROLLER,
   DOCUMENTS_READER,
   MIGRATOR,
@@ -1159,6 +1160,29 @@ $$`,
     undo: [[P, 'DROP POLICY documents_reader_register ON portal.tenant_register']],
     expect: /extra M20: policy documents_reader_register on portal.tenant_register/,
   },
+  // The account maker reads and deletes the requests and writes nothing else: each extra
+  // privilege below is what the grant test must refuse.
+  {
+    id: 'M06',
+    title: 'INSERT on the account requests given to the account maker role',
+    apply: [[P, 'GRANT INSERT ON portal.account_request TO portal_account_maker']],
+    undo: [[P, 'REVOKE INSERT ON portal.account_request FROM portal_account_maker']],
+    expect: /extra M06: INSERT on table portal.account_request to portal_account_maker/,
+  },
+  {
+    id: 'M06',
+    title: 'UPDATE on the account requests given to the account maker role',
+    apply: [[P, 'GRANT UPDATE ON portal.account_request TO portal_account_maker']],
+    undo: [[P, 'REVOKE UPDATE ON portal.account_request FROM portal_account_maker']],
+    expect: /extra M06: UPDATE on table portal.account_request to portal_account_maker/,
+  },
+  {
+    id: 'M06',
+    title: 'SELECT on the accounts given to the account maker role',
+    apply: [[P, 'GRANT SELECT ON portal.account TO portal_account_maker']],
+    undo: [[P, 'REVOKE SELECT ON portal.account FROM portal_account_maker']],
+    expect: /extra M06: SELECT on table portal.account to portal_account_maker/,
+  },
 ];
 
 /** One per ACL family: a manifest grant taken away. */
@@ -1417,6 +1441,41 @@ export const MISSING: readonly Tamper[] = [
       ],
     ],
     expect: /missing M20: policy documents_reader_read on portal.document_acceptance: cmd=r/,
+  },
+  {
+    id: 'M06',
+    title: "the account maker role's SELECT on the account requests",
+    apply: [[P, 'REVOKE SELECT ON portal.account_request FROM portal_account_maker']],
+    undo: [[P, 'GRANT SELECT ON portal.account_request TO portal_account_maker']],
+    expect: /missing M06: SELECT on table portal.account_request to portal_account_maker/,
+  },
+  {
+    id: 'M06',
+    title: "the account maker role's DELETE on the account requests",
+    apply: [[P, 'REVOKE DELETE ON portal.account_request FROM portal_account_maker']],
+    undo: [[P, 'GRANT DELETE ON portal.account_request TO portal_account_maker']],
+    expect: /missing M06: DELETE on table portal.account_request to portal_account_maker/,
+  },
+  {
+    id: 'M05',
+    title: "the account maker role's USAGE on schema portal",
+    apply: [[P, 'REVOKE USAGE ON SCHEMA portal FROM portal_account_maker']],
+    undo: [[P, 'GRANT USAGE ON SCHEMA portal TO portal_account_maker']],
+    expect: /missing M05: USAGE on schema portal to portal_account_maker/,
+  },
+  {
+    id: 'M04',
+    title: "the account maker login's CONNECT",
+    apply: [[PG, `REVOKE CONNECT ON DATABASE ${P} FROM ${ACCOUNT_MAKER}`]],
+    undo: [[PG, `GRANT CONNECT ON DATABASE ${P} TO ${ACCOUNT_MAKER}`]],
+    expect: new RegExp(`missing M04: CONNECT on database ${P} to ${ACCOUNT_MAKER}`),
+  },
+  {
+    id: 'M02',
+    title: "the account maker login's membership",
+    apply: [[PG, `REVOKE portal_account_maker FROM ${ACCOUNT_MAKER}`]],
+    undo: [[PG, `GRANT portal_account_maker TO ${ACCOUNT_MAKER}`]],
+    expect: new RegExp(`missing M02: ${ACCOUNT_MAKER} is a member of portal_account_maker`),
   },
   // The expiry function frees abandoned sign-ups and is the owner role's alone.
   {

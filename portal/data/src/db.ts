@@ -17,7 +17,8 @@ export type PortalRole =
   | 'portal_prospect'
   | 'portal_controller'
   | 'portal_provisioning_api'
-  | 'portal_documents_reader';
+  | 'portal_documents_reader'
+  | 'portal_account_maker';
 
 /**
  * Drops the transaction to one of the portal roles. The role is local to

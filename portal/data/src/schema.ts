@@ -1338,8 +1338,8 @@ export const demoEndRequest = portal
  * A stranger's request for an account: the address they typed, which nobody has
  * proved is theirs, and their name. The front door may add a row and nothing
  * else. A row is one waiting request, keyed on the address: asking again while it
- * waits changes nothing. No role can read or delete a row until the program that
- * makes the account is added, so nothing may be let in before that.
+ * waits changes nothing. Only the program that makes the accounts can read or delete
+ * a row, and it deletes each one it has handled.
  */
 export const accountRequest = portal.table(
   'account_request',

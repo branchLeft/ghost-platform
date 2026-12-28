@@ -12,3 +12,5 @@ export type {
 export type { Verdict } from './tokens.js';
 export { CLAIM_PROJECT_ROLES, CLAIM_RESOURCE_OWNER } from './tokens.js';
 export { CALLBACK_PATH, ROLE_OWNER, ROLE_PROSPECT, ROLE_TENANT_ADMIN } from './desired.js';
+export { accountsClient } from './accounts.js';
+export type { Account, AccountsClient, AccountsOptions, NewAccount } from './accounts.js';

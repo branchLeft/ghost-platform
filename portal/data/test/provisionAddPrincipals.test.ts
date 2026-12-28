@@ -17,6 +17,7 @@ import {
   CONTROLLER,
   DOCUMENTS_READER,
   PROVISIONING_API,
+  ACCOUNT_MAKER,
   PROV_DB,
   PROVISIONER,
   TENANT,
@@ -48,6 +49,7 @@ const ENV = {
   PORTAL_CONTROLLER_LOGIN: CONTROLLER,
   PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
   PORTAL_PROVISIONING_API_LOGIN: PROVISIONING_API,
+  PORTAL_ACCOUNT_MAKER_LOGIN: ACCOUNT_MAKER,
   PORTAL_MIGRATOR_LOGIN: MIGRATOR,
 };
 
@@ -139,15 +141,17 @@ describe('--add-principals without a server', () => {
     expect(config.prospectPassword).toBe('');
     expect(config.controllerPassword).toBe('');
     expect(config.documentsReaderPassword).toBe('');
+    expect(config.accountMakerPassword).toBe('');
   });
 
-  it('reads a password file for the provisioner, prospect and documents reader logins when one is named, and no other', () => {
+  it('reads a password file for the provisioner, prospect, documents reader and account maker logins when one is named, and no other', () => {
     const files: Record<string, string> = {
       admin: testUrl('postgres'),
       'migrator-url': migratorUrl(),
       'provisioner-pw': 'provisioner-secret-7d3f9a1b5c2e\n',
       'prospect-pw': 'prospect-secret-4b8e2d6f0a13',
       'reader-pw': 'reader-secret-8c1f5a3e7b92',
+      'account-maker-pw': 'account-maker-secret-3e7a0c9d51b4',
     };
     const asked: string[] = [];
     const config = loadConfig(
@@ -156,6 +160,7 @@ describe('--add-principals without a server', () => {
         PORTAL_PROVISIONER_PASSWORD_FILE: 'provisioner-pw',
         PORTAL_PROSPECT_PASSWORD_FILE: 'prospect-pw',
         PORTAL_DOCUMENTS_READER_PASSWORD_FILE: 'reader-pw',
+        PORTAL_ACCOUNT_MAKER_PASSWORD_FILE: 'account-maker-pw',
         PORTAL_TENANT_PASSWORD_FILE: 'tenant-pw',
       },
       [],
@@ -169,6 +174,7 @@ describe('--add-principals without a server', () => {
     expect(config.provisionerPassword).toBe('provisioner-secret-7d3f9a1b5c2e');
     expect(config.prospectPassword).toBe('prospect-secret-4b8e2d6f0a13');
     expect(config.documentsReaderPassword).toBe('reader-secret-8c1f5a3e7b92');
+    expect(config.accountMakerPassword).toBe('account-maker-secret-3e7a0c9d51b4');
     expect(config.tenantPassword).toBe('');
     expect(asked).not.toContain('tenant-pw');
     // A named file that is empty is refused, naming the variable and not the content.
@@ -252,6 +258,7 @@ describe('--add-principals on a real server', () => {
     prospectPassword: '',
     controllerPassword: '',
     documentsReaderPassword: '',
+    accountMakerPassword: '',
   });
 
   async function migrateOnly(): Promise<number> {
@@ -489,6 +496,54 @@ describe('--add-principals on a real server', () => {
     expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
   });
 
+  it('creates the account maker on a server provisioned before migration 0034, with the password it is given, then grants it what the migration names', async () => {
+    const older = await run({
+      migrations: readMigrations().filter((m) => m.tag < '0034_account_request'),
+    });
+    expect(older.err).toEqual([]);
+    expect(older.code).toBe(0);
+    // The server as it was before the account maker: no role, no login, nothing granted to it.
+    await admin(PROV_DB, 'DROP OWNED BY portal_account_maker');
+    await admin(
+      'postgres',
+      `REVOKE CONNECT ON DATABASE ${PROV_DB} FROM ${ACCOUNT_MAKER}`,
+      `DROP ROLE ${ACCOUNT_MAKER}`,
+      'DROP ROLE portal_account_maker'
+    );
+    expect(await exists('portal_account_maker', ACCOUNT_MAKER)).toBe(0);
+    const given = 'given-account-maker-4d7c1e9b20f3';
+    const result = await addPrincipals(
+      { ...ENV, PORTAL_ACCOUNT_MAKER_PASSWORD_FILE: 'account-maker-pw' },
+      [ADD_PRINCIPALS],
+      { 'account-maker-pw': `${given}\n` }
+    );
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.out).toEqual(
+      expect.arrayContaining([
+        `created portal_account_maker, ${ACCOUNT_MAKER}`,
+        `${ACCOUNT_MAKER} created with the password it was given`,
+        'applied migration 0034_account_request',
+        'post-check passed: the server matches the manifest',
+        'portal principals complete',
+      ])
+    );
+    expect([...result.out, ...result.err].join('\n')).not.toContain(given);
+    expect(await exists('portal_account_maker', ACCOUNT_MAKER)).toBe(2);
+    await connectAs(ACCOUNT_MAKER, given);
+    // The migration ran after the role existed, so its grants on the requests are in place.
+    const [held] = await admin(
+      PROV_DB,
+      `SELECT has_table_privilege('portal_account_maker', 'portal.account_request', 'SELECT') AS reads,
+              has_table_privilege('portal_account_maker', 'portal.account_request', 'DELETE') AS deletes,
+              has_table_privilege('portal_account_maker', 'portal.account_request', 'INSERT') AS writes`
+    );
+    expect(held!.rows[0]).toEqual({ reads: true, deletes: true, writes: false });
+    // A second run finds nothing to do.
+    const second = await addPrincipals();
+    expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
+  });
+
   it('is a no-op on a server that lacks nothing, even one with migrations pending', async () => {
     const older = await run({ migrations: readMigrations().slice(0, 4) });
     expect(older.code).toBe(0);
@@ -556,6 +611,7 @@ describe('--add-principals on a real server', () => {
           prospectPassword: '',
           controllerPassword: '',
           documentsReaderPassword: '',
+          accountMakerPassword: '',
         },
         () => undefined,
         { migrations: [...all.slice(0, 4), rogue] }

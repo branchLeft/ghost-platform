@@ -25,6 +25,7 @@ import {
   CONTROLLER,
   DOCUMENTS_READER,
   PROVISIONING_API,
+  ACCOUNT_MAKER,
   TENANT,
   TENANT_PW,
   MIGRATOR_PW,
@@ -54,6 +55,7 @@ const ENV = {
   PORTAL_CONTROLLER_LOGIN: CONTROLLER,
   PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
   PORTAL_PROVISIONING_API_LOGIN: PROVISIONING_API,
+  PORTAL_ACCOUNT_MAKER_LOGIN: ACCOUNT_MAKER,
   PORTAL_MIGRATOR_LOGIN: MIGRATOR,
 };
 
@@ -180,8 +182,8 @@ describe('--migrate-only on a real server', () => {
   it('applies the pending migration with its grants and changes no password or role', async () => {
     await provisionedBeforeDocuments();
     const before = await logins();
-    // Fifteen principals: the fourteen logins and roles, and the provisioning API's read-only role.
-    expect(before).toHaveLength(15);
+    // Seventeen principals: nine logins, and the eight roles all but the migrator's is a member of.
+    expect(before).toHaveLength(17);
     const result = await migrate();
     expect(result.err).toEqual([]);
     expect(result.code).toBe(0);
@@ -679,6 +681,7 @@ describe('--migrate-only on a real server', () => {
           PORTAL_CONTROLLER_LOGIN: CONTROLLER,
           PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
           PORTAL_PROVISIONING_API_LOGIN: PROVISIONING_API,
+          PORTAL_ACCOUNT_MAKER_LOGIN: ACCOUNT_MAKER,
           PORTAL_MIGRATOR_LOGIN: MIGRATOR,
         },
         encoding: 'utf8',
@@ -762,6 +765,7 @@ describe('the migrator login is held to the manifest', () => {
         CONTROLLER,
         DOCUMENTS_READER,
         PROVISIONING_API,
+        ACCOUNT_MAKER,
         MIGRATOR
       ),
       readMigrations()
