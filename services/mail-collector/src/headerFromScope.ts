@@ -169,6 +169,11 @@ function foldHeaderKey(name: string): string {
   return folded.toLowerCase();
 }
 
+/** The domain a message is held to, or why it has none. */
+export type ScopeVerdict =
+  | { readonly ok: true; readonly scope: string }
+  | { readonly ok: false; readonly reason: 'credential-out-of-scope' | 'from-scope-unknown' };
+
 /**
  * The scope a message's header From must be in, for a target, or the refusal
  * that ends the message. A host that holds many sites (`sitesParent`) scopes
@@ -179,10 +184,6 @@ function foldHeaderKey(name: string): string {
  * other host scopes to its `sendingDomain`, and has no scope (held as
  * `from-scope-unknown`) when it has none.
  */
-export type ScopeVerdict =
-  | { readonly ok: true; readonly scope: string }
-  | { readonly ok: false; readonly reason: 'credential-out-of-scope' | 'from-scope-unknown' };
-
 export function scopeOf(
   target: { readonly sendingDomain?: string; readonly sitesParent?: string },
   message: { readonly domain?: unknown }
