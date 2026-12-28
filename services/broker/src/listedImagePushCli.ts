@@ -45,7 +45,7 @@ export interface ListedCliResult {
   readonly lines: readonly string[];
 }
 
-function required(env: NodeJS.ProcessEnv, name: string): string {
+function required(env: Record<string, string | undefined>, name: string): string {
   const value = env[name];
   if (value === undefined || value === '') throw new Error(`${name} is not set`);
   return value;
@@ -56,7 +56,7 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
  * empty list touches neither. Exit 1 when any image was refused; a refusal does not stop the rest.
  */
 export async function runListedPush(
-  env: NodeJS.ProcessEnv,
+  env: Record<string, string | undefined>,
   deps: ListedCliDeps = realCliDeps
 ): Promise<ListedCliResult> {
   const images = listedImages(JSON.parse(deps.readListFile(required(env, 'LISTED_IMAGES_FILE'))));

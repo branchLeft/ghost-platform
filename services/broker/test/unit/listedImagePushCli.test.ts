@@ -27,7 +27,7 @@ const EMPTY = JSON.stringify({
   ],
 });
 
-const ENV: NodeJS.ProcessEnv = {
+const ENV: Record<string, string | undefined> = {
   LISTED_IMAGES_FILE: '/lists/carried.json',
   PUSH_BASE_URL: 'https://demo1.example.test',
   PUSH_KEY_PATH: '/keys/push.key',
@@ -98,7 +98,7 @@ describe('runListedPush (the listed-image CLI)', () => {
   it.each(Object.keys(ENV))(
     'refuses to run with %s unset, once something is listed',
     async (name) => {
-      const env: NodeJS.ProcessEnv = { ...ENV, [name]: undefined };
+      const env: Record<string, string | undefined> = { ...ENV, [name]: undefined };
       const { cli } = fakeDeps(LIST, []);
       await expect(runListedPush(env, cli)).rejects.toThrow(`${name} is not set`);
     }
