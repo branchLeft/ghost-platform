@@ -13,6 +13,7 @@ export const ENTRY_POINTS = [
 ] as const;
 export type EntryPoint = (typeof ENTRY_POINTS)[number];
 
+/** The steps a direct sign-up runs, in order: main's plan. */
 export const STEP_IDS = [
   'confirm-register-assignment',
   'create-database',
@@ -24,19 +25,24 @@ export const STEP_IDS = [
   'publish-mail-dns',
   'first-deploy',
   'create-owner-account',
+  'publish-hostnames',
+  'enrol-backups',
+] as const;
+
+/** The steps that exist only in a promoted site's plan (workspace#5355), in order. */
+export const PROMOTION_ONLY_STEP_IDS = [
   'import-key',
   'drain-demo',
   'export-demo',
   'import-promotion',
   'confirm-import-status',
   'take-first-dump',
-  'publish-hostnames',
   'record-promoted',
   'retire-demo-name',
   'reset-demo-slot',
-  'enrol-backups',
 ] as const;
-export type OnboardingStepId = (typeof STEP_IDS)[number];
+
+export type OnboardingStepId = (typeof STEP_IDS)[number] | (typeof PROMOTION_ONLY_STEP_IDS)[number];
 
 /**
  * A tenant's departure, in the order it runs. The order is the reverse of onboarding with the
@@ -70,7 +76,6 @@ export const NOT_APPLICABLE_REASONS = [
   'mail-off',
   's3-media',
   'backups-off',
-  'direct-sign-up',
 ] as const;
 export type NotApplicableReason = (typeof NOT_APPLICABLE_REASONS)[number];
 
@@ -139,15 +144,17 @@ export interface StepSpec {
    * had them; it exists so a run recorded then is still recognised, and changes no input.
    */
   readonly formerly?: readonly ('port' | 'uid')[];
+  /**
+   * Only for a promotion: the step is not in a direct sign-up's plan at all, so that plan, its
+   * requests and its order are exactly the plan without the promotion.
+   */
+  readonly promotionOnly?: true;
 }
 
 export const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.hostnames.length === 0 ? 'no-hostnames' : undefined;
 export const s3Media = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.mediaMode === 's3' ? 's3-media' : undefined;
-/** A site not made for a promotion has no import to run: the import steps do not apply. */
-export const directSignUp = (e: RegisterEntry): NotApplicableReason | undefined =>
-  e.promotionId === undefined ? 'direct-sign-up' : undefined;
 /** The promotion's id, carried by the steps that import it; absent for a direct sign-up. */
 export const promotionOf = (e: RegisterEntry): StepInputs =>
   e.promotionId === undefined ? {} : { promotion_id: e.promotionId };
@@ -259,7 +266,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'first-deploy',
     dependsOn: ['create-owner-account'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
-    notApplicable: directSignUp,
+    promotionOnly: true,
   },
   {
     // The approval document is built from the approved promotion's row in the adapter, never here;
@@ -269,7 +276,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'first-deploy',
     dependsOn: ['import-key'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
-    notApplicable: directSignUp,
+    promotionOnly: true,
   },
   {
     // The demo host refuses to export a demo that is not drained; the drain stays until the
@@ -279,7 +286,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'first-deploy',
     dependsOn: ['drain-demo'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
-    notApplicable: directSignUp,
+    promotionOnly: true,
   },
   {
     id: 'import-promotion',
@@ -287,7 +294,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'first-deploy',
     dependsOn: ['export-demo'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
-    notApplicable: directSignUp,
+    promotionOnly: true,
   },
   {
     // Publication waits for this: the tenant host's answer must be `passed` for a promotion, or
@@ -297,6 +304,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'first-deploy',
     dependsOn: ['import-promotion'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    promotionOnly: true,
   },
   {
     id: 'take-first-dump',
@@ -304,7 +312,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'first-deploy',
     dependsOn: ['confirm-import-status'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
-    notApplicable: directSignUp,
+    promotionOnly: true,
   },
   {
     // The edge is what makes the site reachable, and a Ghost with no owner is
@@ -331,7 +339,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'first-deploy',
     dependsOn: ['publish-hostnames'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
-    notApplicable: directSignUp,
+    promotionOnly: true,
   },
   {
     id: 'retire-demo-name',
@@ -339,7 +347,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'web-address',
     dependsOn: ['record-promoted'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
-    notApplicable: directSignUp,
+    promotionOnly: true,
   },
   {
     id: 'reset-demo-slot',
@@ -347,7 +355,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'first-deploy',
     dependsOn: ['retire-demo-name'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
-    notApplicable: directSignUp,
+    promotionOnly: true,
   },
   {
     id: 'enrol-backups',
@@ -371,7 +379,11 @@ export function buildSteps(entry: RegisterEntry): PlannedStep[] {
 }
 
 /** The one place a step's key, order, reason and digest are made, for any list of specs. */
-export function buildFromSpecs(entry: RegisterEntry, specs: readonly StepSpec[]): PlannedStep[] {
+export function buildFromSpecs(entry: RegisterEntry, all: readonly StepSpec[]): PlannedStep[] {
+  // A direct sign-up has no promotion: its steps are the others, with their dependencies on the
+  // promotion's steps dropped, so its plan, requests and order are the plan without the promotion.
+  const specs = all.filter((spec) => spec.promotionOnly !== true || entry.promotionId !== undefined);
+  const present = new Set<StepId>(specs.map((spec) => spec.id));
   return specs.map((spec, index) => {
     const reason = spec.notApplicable?.(entry);
     const inputs: StepInputs = {
@@ -387,7 +399,7 @@ export function buildFromSpecs(entry: RegisterEntry, specs: readonly StepSpec[])
       order: index + 1,
       entryPoint: spec.entryPoint,
       scope: spec.scope,
-      dependsOn: spec.dependsOn,
+      dependsOn: spec.dependsOn.filter((dep) => present.has(dep)),
       inputs,
       ...(reason !== undefined && { notApplicable: reason }),
       inputDigest: digestOf(inputs),
