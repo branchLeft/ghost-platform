@@ -254,13 +254,25 @@ invitation email, follow it to set a password, and sign in to the portal as that
 login. Their sign-up login is not a way into the portal. They now hold two
 passwords for the same address.
 
-**Registration policy.** Zitadel's default login policy has self-registration on
-for every organisation (read on v4.19.4). Pinning it (off at the instance default,
-on only in `branchleft-prospects`) is not done here: it is a read-modify-write of
-the whole instance policy through the admin API plus a custom policy for the
-prospect organisation, both accepted by v4.19.4, and whether the sign-in page then
-shows or hides registration cannot be checked without the sign-in service's own
-pages.
+**Sign-up forms are off.** The reconciler sets two things before it makes any
+organisation or user: the default login policy's `allowRegister` is false, and the
+instance restriction `disallowPublicOrgRegistration` is true. Accounts and
+organisations are made by the portal through the management interface, never by the
+sign-in service's own sign-up forms.
+
+- **The login policy write replaces the whole policy.** The reconciler reads it and
+  sends back every request field exactly as read (the list is typed over every
+  field of the policy), changing only `allowRegister`. Fields the read carries that
+  the request does not take (details, isDefault, the second and multi factors, the
+  identity providers) are not sent.
+- **The restriction write sends only its flag.** An absent allowed-languages list
+  leaves the languages as they are (v4.19.4 `language_converter.go`).
+- **No organisation has a login policy of its own.** Neither the reconciler nor
+  `attach` creates one, so every organisation follows the default.
+- **The prospect organisation follows the default too.** `branchleft-prospects` has
+  no policy of its own, so with the default closed, self-registration into it is
+  closed as well. Whether the front door needs that is not decided here.
+- The check reports each setting as `differs` until it is set, and writes nothing.
 
 ## Outbound mail
 

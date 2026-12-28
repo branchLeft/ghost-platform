@@ -5,7 +5,9 @@ import type {
   ExistingSmtp,
   ExistingUser,
   ExistingUserGrant,
+  LoginPolicyFields,
   PersonContact,
+  Restrictions,
   ZitadelClient,
 } from './client.js';
 import type { DesiredApplication } from './desired.js';
@@ -97,6 +99,68 @@ function asStringArray(value: unknown): string[] {
 }
 
 const INVITE_TEXT_PATH = '/admin/v1/text/message/invite_user/en';
+const LOGIN_POLICY_PATH = '/admin/v1/policies/login';
+const RESTRICTIONS_PATH = '/admin/v1/restrictions';
+
+type LoginPolicyKind = 'boolean' | 'text' | 'duration' | 'passwordless';
+
+/** The request fields of the default login policy, and how each is carried.
+ * Typed over every key of LoginPolicyFields, so a field added there must be
+ * listed here too; the one table drives both the read and the write. */
+const LOGIN_POLICY_REQUEST: { readonly [K in keyof LoginPolicyFields]: LoginPolicyKind } = {
+  allowUsernamePassword: 'boolean',
+  allowRegister: 'boolean',
+  allowExternalIdp: 'boolean',
+  forceMfa: 'boolean',
+  passwordlessType: 'passwordless',
+  hidePasswordReset: 'boolean',
+  ignoreUnknownUsernames: 'boolean',
+  defaultRedirectUri: 'text',
+  passwordCheckLifetime: 'duration',
+  externalLoginCheckLifetime: 'duration',
+  mfaInitSkipLifetime: 'duration',
+  secondFactorCheckLifetime: 'duration',
+  multiFactorCheckLifetime: 'duration',
+  allowDomainDiscovery: 'boolean',
+  disableLoginWithEmail: 'boolean',
+  disableLoginWithPhone: 'boolean',
+  forceMfaLocalOnly: 'boolean',
+};
+
+/** What an absent field means. The proto3 JSON leaves out a value at its default. */
+const LOGIN_POLICY_ABSENT: Readonly<Record<LoginPolicyKind, boolean | string>> = {
+  boolean: false,
+  text: '',
+  duration: '0s',
+  passwordless: 'PASSWORDLESS_TYPE_NOT_ALLOWED',
+};
+
+/** Only the request fields are read: details, isDefault, the factors and the
+ * identity providers are not carried, and any field added later is ignored. */
+function readLoginPolicy(policy: Json, path: string): LoginPolicyFields {
+  const read: Record<string, boolean | string> = {};
+  for (const key of Object.keys(LOGIN_POLICY_REQUEST) as (keyof LoginPolicyFields)[]) {
+    const kind = LOGIN_POLICY_REQUEST[key];
+    const value = policy[key];
+    if (value === undefined) {
+      read[key] = LOGIN_POLICY_ABSENT[kind];
+      continue;
+    }
+    const valid = kind === 'boolean' ? typeof value === 'boolean' : typeof value === 'string';
+    if (!valid) throw new ZitadelShapeError(path, key);
+    read[key] = value as boolean | string;
+  }
+  return read as unknown as LoginPolicyFields;
+}
+
+/** The whole request body: every request field, each as the caller holds it. */
+function loginPolicyBody(policy: LoginPolicyFields): Record<string, boolean | string> {
+  const body: Record<string, boolean | string> = {};
+  for (const key of Object.keys(LOGIN_POLICY_REQUEST) as (keyof LoginPolicyFields)[]) {
+    body[key] = policy[key];
+  }
+  return body;
+}
 
 function results(body: Json, path: string): Json[] {
   const list = body['result'];
@@ -487,6 +551,28 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         `/management/v1/users/${encodeURIComponent(userId)}/grants`,
         { projectId, projectGrantId, roleKeys },
         orgId
+      );
+    },
+    async getLoginPolicy() {
+      const path = LOGIN_POLICY_PATH;
+      const policy = asRecord((await call(path, undefined, undefined, 'GET'))['policy']);
+      if (!policy) throw new ZitadelShapeError(path, 'a policy');
+      return readLoginPolicy(policy, path);
+    },
+    async setLoginPolicy(policy) {
+      await call(LOGIN_POLICY_PATH, loginPolicyBody(policy), undefined, 'PUT');
+    },
+    async getRestrictions(): Promise<Restrictions> {
+      const body = await call(RESTRICTIONS_PATH, undefined, undefined, 'GET');
+      return { disallowPublicOrgRegistration: body['disallowPublicOrgRegistration'] === true };
+    },
+    async setRestrictions(restrictions) {
+      // Only the flag is sent: an absent allowed-languages list leaves them as they are.
+      await call(
+        RESTRICTIONS_PATH,
+        { disallowPublicOrgRegistration: restrictions.disallowPublicOrgRegistration },
+        undefined,
+        'PUT'
       );
     },
   };
