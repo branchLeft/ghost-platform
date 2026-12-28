@@ -271,7 +271,7 @@ id file disagree, another token is held, so the next run renews and removes the 
 Nothing removes the token the key file holds at any point. Every write beside the key
 uses one fixed temporary name, `<file>.tmp`; a leftover of it from a killed run is removed
 before the next write. A token is asked for only once that file exists, so an unwritable
-directory makes no token. A removal the service answers with 404 counts as done.
+directory makes no token, and a token whose file could not be written is removed again. A removal the service answers with 404 counts as done.
 
 **Mount the directory, not the file.** The key is replaced by a rename, and a rename over
 a single mounted file fails. Mount the directory that holds the key file into the program
@@ -280,6 +280,13 @@ that reads it.
 **A key is renewed only when this program runs.** Nothing renews it on a timer. Something
 must run the program at least once in the last 30 days of a key's life, or the key expires
 unrenewed.
+
+**One run at a time.** Two runs share the temporary name, and in one order the key file
+would hold a token that the other run has removed. What starts the program must not start
+it twice at once. The way out is to delete the key file and run it again.
+
+**When the mark is lost.** If somebody edits the user's description, every run reports
+drift. Put the description back to `branchleft-managed`, or delete the user and run again.
 
 ## Outbound mail
 

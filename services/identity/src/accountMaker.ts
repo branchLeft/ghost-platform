@@ -137,7 +137,14 @@ async function ensureKey(
     throw error;
   }
   // The key file and then the id file are replaced; only after that may a token go.
-  commitWrite(files, path, path, `${made.token}\n`);
+  try {
+    commitWrite(files, path, path, `${made.token}\n`);
+  } catch (error) {
+    // The key file still holds the old token, so the new one is of no use to anybody.
+    // If this removal fails too, the next good run removes it.
+    await client.deletePat(orgId, userId, made.tokenId).catch(() => undefined);
+    throw error;
+  }
   beginWrite(files, path);
   commitWrite(files, path, idPathOf(path), `${made.tokenId}\n`);
   for (const stale of await client.listPats(orgId, userId)) {

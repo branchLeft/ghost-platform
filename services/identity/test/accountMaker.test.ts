@@ -302,6 +302,15 @@ describe('the program user, its role and its key', () => {
     expect(fake.pats.size).toBe(0);
   });
 
+  it('removes the token it made when the key file cannot be written, and keeps the old one', async () => {
+    const { fake, files, options, clock } = harness();
+    await reconcile(fake, desired(), {}, withKey(options));
+    clock.now = new Date(NOW.getTime() + 60 * DAY);
+    files.refuseWrite = true;
+    await expect(reconcile(fake, desired(), {}, withKey(options))).rejects.toThrow('full');
+    assertKeyMatchesService(fake, files);
+  });
+
   /** Renews a key whose one stale token is answered by a removal that fails with `status`. */
   async function renewWithDeleteAnswered(status: number) {
     const { fake, files, options, clock } = harness();

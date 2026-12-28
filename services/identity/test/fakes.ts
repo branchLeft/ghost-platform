@@ -34,6 +34,8 @@ export class FakeKeyFiles implements KeyFiles {
   writes = 0;
   /** When set, creating a file is refused, as a directory the process cannot write to would. */
   refuseCreate = false;
+  /** When set, writing into a file is refused, as a full disk would. */
+  refuseWrite = false;
   readonly ledger: Ledger;
   constructor(ledger: Ledger = new Ledger()) {
     this.ledger = ledger;
@@ -56,6 +58,7 @@ export class FakeKeyFiles implements KeyFiles {
   }
   writeSynced(path: string, text: string): void {
     this.ledger.tick();
+    if (this.refuseWrite) throw Object.assign(new Error('full'), { code: 'ENOSPC' });
     const file = this.files.get(path);
     if (!file) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
     this.writes += 1;
