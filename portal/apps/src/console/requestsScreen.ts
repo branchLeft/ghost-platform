@@ -502,7 +502,6 @@ const PAYMENT_LABEL: Readonly<Record<ApprovalReadiness['payment'], string>> = {
 };
 const SIGN_IN_LABEL: Readonly<Record<ApprovalReadiness['signIn'], string>> = {
   ready: 'SIGN_IN_READY',
-  'after-approval': 'SIGN_IN_AFTER_APPROVAL',
   refused: 'SIGN_IN_REFUSED',
   exempt: 'SIGN_IN_EXEMPT',
 };

@@ -35,7 +35,6 @@ const UNPAID: ApprovalReadiness = {
   ...READY,
   payment: 'unpaid',
   billingReference: null,
-  signIn: 'after-approval',
   blockers: ['not-paid'],
 };
 
@@ -66,7 +65,7 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
   it('shows an unpaid customer: Approve off with the reason, and the one click that pays and approves', async () => {
     const r = await start(UNPAID);
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    for (const word of ['PAYMENT_UNPAID', 'SIGN_IN_AFTER_APPROVAL', 'PLACE_FREE']) {
+    for (const word of ['PAYMENT_UNPAID', 'SIGN_IN_READY', 'PLACE_FREE']) {
       expect(page).toContain(word);
     }
     expect(page).toContain(button('APPROVE', true));

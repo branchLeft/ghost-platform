@@ -17,24 +17,20 @@ import {
 } from '../src/prospect/index.js';
 import { createFixture, type Fixture } from './helpers.js';
 
-// The known answers the identity command is held to too: one JSON file, read
-// here as JSON so this package's CI needs no tsconfig from the identity service.
+// Known answers for the key, each made with `shasum -a 256` on the exact bytes.
 interface SignupKeyVector {
   readonly name: string;
   readonly subject: string;
   readonly key: string;
 }
 const SIGNUP_KEY_VECTORS: readonly SignupKeyVector[] = JSON.parse(
-  readFileSync(
-    new URL('../../../services/identity/test/signupKeyVectors.json', import.meta.url),
-    'utf8'
-  )
+  readFileSync(new URL('./signupKeyVectors.json', import.meta.url), 'utf8')
 );
 
-// `account.signup_key` is what holds an identity to one open sign-up after a later job
-// replaces the `pending:` placeholder with the real organisation id. It holds the SHA-256
-// of the subject and nothing else of the visitor, and tenant erasure nulls it. Another
-// program recomputes the placeholder, so its exact format is pinned here.
+// `account.signup_key` is what holds an identity to one open sign-up, whatever the
+// row's identity organisation says. It holds the SHA-256
+// of the subject and nothing else of the visitor, and tenant erasure nulls it. The
+// tenant portal recomputes the placeholder, so its exact format is pinned here.
 
 let fx: Fixture;
 let prospect: ProspectDb;
@@ -78,7 +74,7 @@ async function storedFor(name: string): Promise<Stored> {
   return result.rows[0] as Stored;
 }
 
-/** What the later job does: replace the placeholder by a real organisation id on both rows. */
+/** Puts a real organisation id in place of the sign-up's mark on both rows, so only the key is left to find it by. */
 async function attach(stored: Stored, organisation: string): Promise<void> {
   await fx.admin.query(
     'UPDATE portal.tenant_register SET zitadel_org_id = $1 WHERE tenant_id = $2',

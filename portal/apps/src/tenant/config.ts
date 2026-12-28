@@ -15,6 +15,8 @@ export interface TenantPortalConfig {
   readonly issuer: string;
   readonly clientId: string;
   readonly projectId: string;
+  /** The organisation customers sign up into; absent until the sign-in service has one. */
+  readonly prospectOrgId?: string;
   readonly publicOrigin: string;
   readonly secureCookies: boolean;
   readonly databaseUrl: string;
@@ -52,6 +54,7 @@ export function loadTenantConfig(
     issuer: requireEnv(env, 'PORTAL_ISSUER_URL'),
     clientId: outputs.clientIds.portal,
     projectId: outputs.projectId,
+    ...(outputs.prospectOrgId === undefined ? {} : { prospectOrgId: outputs.prospectOrgId }),
     publicOrigin: origin.origin,
     secureCookies: origin.secureCookies,
     databaseUrl: read(requireEnv(env, 'PORTAL_DATABASE_URL_FILE')).trim(),

@@ -131,8 +131,8 @@ export interface InvitableUser {
   readonly email: string;
 }
 
-/** What the `attach` command needs: the reconciler's own organisation, project
- * and grant calls, and the reads and writes on people. It holds no call that
+/** The calls a program that makes a person their login needs: the reconciler's own
+ * organisation, project and grant calls, and the reads and writes on people. It holds no call that
  * deletes or changes an existing user. */
 export interface AttachClient extends Pick<
   ZitadelClient,

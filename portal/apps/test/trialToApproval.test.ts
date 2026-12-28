@@ -1,12 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
-import {
-  attachOrganisation,
-  createFixture,
-  signUpFromTrial,
-  type Fixture,
-} from '../../data/test/helpers.js';
+import { createFixture, signUpFromTrial, type Fixture } from '../../data/test/helpers.js';
 import { moveApproval } from '../../data/src/schema.js';
 import {
   PortalDbReader,
@@ -25,14 +20,13 @@ import {
 } from '../../../services/provisioning-controller/test/support/serviceHarness.js';
 import { serve, type Running } from './browser.js';
 import { startRig, type Rig } from './ownerRequestsRig.js';
-import { portalOn, postForm, signedIn } from './promotionRig.js';
+import { portalOn, postForm, signedInAsCustomer } from './promotionRig.js';
 
 // Trial, sign-up, request, approval, with every part the real one: the customer is made by the
 // product's own writers, the provisioning API is the service itself reading its tenants from the
-// register as its own login, and the tenant portal and the console write as theirs. Stood in for:
-// the job that makes the customer's identity organisation, and the invoice being paid.
+// register as its own login, and the tenant portal and the console write as theirs. The customer
+// signs in as the same person who signed up. Stood in for: the invoice being paid.
 
-const ORG = 'org-from-trial';
 const ESTATE: EstateSettings = {
   hosts: ['app-t1'],
   perHostLimit: 5,
@@ -86,44 +80,63 @@ afterEach(async () => {
 });
 
 describe('a customer who signed up from a trial', () => {
-  it('asks on the Essentials page and is approved, placed and moved from that same trial', async () => {
-    const { tenantId, demoId } = await signUpFromTrial(fx, 1, 'from-trial');
-    await attachOrganisation(fx, tenantId, ORG);
-    await owner.markPaid(tenantId, 'INV-1');
+  it.each([
+    ['running its first week', 'LIVE'],
+    ['extended', 'EXTENDED'],
+  ] as const)(
+    'with the trial %s, signs in before any approval, asks on the Essentials page, and one Approve places them from that same trial',
+    async (_trial, state) => {
+      const { tenantId, demoId, subject } = await signUpFromTrial(
+        fx,
+        1,
+        'from-trial',
+        undefined,
+        state
+      );
+      const customer = await signedInAsCustomer(portal.origin, subject);
+      expect(await owner.approvalsOf(tenantId)).toEqual([]);
+      expect((await customer.request('/essentials')).body).toContain('REQUEST_ESSENTIALS');
+      // Before approval there is no site to show, only the way to ask for one.
+      const before = (await customer.request('/site')).body;
+      expect(before).toContain('SITE_NOT_PROMOTED');
+      expect(before).not.toContain('SITE_HOSTNAMES_LABEL');
+      const asked = await postForm(customer, portal.origin, '/essentials/request', {
+        consent: 'yes',
+      });
+      expect(asked.location).toBe('/essentials/sent');
+      const [request] = api.service.store.listRequests('pending');
+      expect(request).toMatchObject({ tenant_id: tenantId, demo_id: demoId });
+      await owner.markPaid(tenantId, 'INV-1');
 
-    const customer = await signedIn(portal.origin, ORG);
-    expect((await customer.request('/essentials')).body).toContain('REQUEST_ESSENTIALS');
-    const asked = await postForm(customer, portal.origin, '/essentials/request', {
-      consent: 'yes',
-    });
-    expect(asked.location).toBe('/essentials/sent');
-    const [request] = api.service.store.listRequests('pending');
-    expect(request).toMatchObject({ tenant_id: tenantId, demo_id: demoId });
-
-    const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {
-      request_id: request?.request_id ?? '',
-    });
-    expect(reply.location).toBe('/requests');
-    const [approval] = await owner.approvalsOf(tenantId);
-    expect((await owner.settingsOf(tenantId))?.placement.host).toBe('app-t1');
-    expect(await fx.adminDb.select().from(moveApproval)).toMatchObject([
-      {
-        approvalId: approval?.approvalId,
-        requestId: request?.request_id,
-        tenantId,
-        demoId,
-        state: 'live',
-      },
-    ]);
-    // The address the owner's approval sent is the one the trial was verified with.
-    const trial = await owner.demoRequest(demoId);
-    expect(readOwners(files.files.state)).toEqual([{ tenantId, address: trial?.verifiedAddress }]);
-  });
+      const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {
+        request_id: request?.request_id ?? '',
+      });
+      expect(reply.location).toBe('/requests');
+      const [approval] = await owner.approvalsOf(tenantId);
+      expect((await owner.settingsOf(tenantId))?.placement.host).toBe('app-t1');
+      expect(await fx.adminDb.select().from(moveApproval)).toMatchObject([
+        {
+          approvalId: approval?.approvalId,
+          requestId: request?.request_id,
+          tenantId,
+          demoId,
+          state: 'live',
+        },
+      ]);
+      // The address the owner's approval sent is the one the trial was verified with.
+      const trial = await owner.demoRequest(demoId);
+      expect(readOwners(files.files.state)).toEqual([
+        { tenantId, address: trial?.verifiedAddress },
+      ]);
+      // The same login still opens the same tenant once the site is approved and placed.
+      const later = await signedInAsCustomer(portal.origin, subject);
+      expect((await later.request('/')).body).toContain(tenantId);
+    }
+  );
 
   it('is refused while unpaid, and neither side records an approval', async () => {
-    const { tenantId } = await signUpFromTrial(fx, 1, 'unpaid');
-    await attachOrganisation(fx, tenantId, ORG);
-    const customer = await signedIn(portal.origin, ORG);
+    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'unpaid');
+    const customer = await signedInAsCustomer(portal.origin, subject);
     await postForm(customer, portal.origin, '/essentials/request', { consent: 'yes' });
     const [request] = api.service.store.listRequests('pending');
     const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {

@@ -16,8 +16,9 @@ export const ROLE_OWNER = 'owner';
 export const ROLE_TENANT_ADMIN = 'tenant-admin';
 
 /** The prospect role: a visitor to the front door who signed in with a verified
- * address. Granted to the prospect organisation only, never to a tenant or the
- * owner, so a prospect's token cannot be used in the console or the portal. */
+ * address, and the customer they become by signing up. Granted to the prospect
+ * organisation only, never to a tenant or the owner, so it opens nothing in the
+ * console, and in the portal only the tenant that person signed up. */
 export const ROLE_PROSPECT = 'prospect';
 /** The organisation prospects sign up into: neither the owner's nor a tenant's. */
 export const PROSPECT_ORG_NAME = 'branchleft-prospects';

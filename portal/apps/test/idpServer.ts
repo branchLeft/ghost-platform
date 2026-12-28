@@ -44,7 +44,8 @@ export interface TestUser {
   /** The organisation the token carries as its resource owner. */
   readonly org: string;
   readonly role: string;
-  /** The address the provider holds, and whether it is confirmed. */
+  /** The address the provider holds, and whether it is confirmed. As Zitadel does, it is
+   * answered only for a sign-in that asked for the `email` scope. */
   readonly email?: string;
   readonly emailVerified?: boolean;
 }
@@ -75,6 +76,7 @@ interface Pending {
   readonly redirectUri: string;
   readonly challenge: string;
   readonly state: string;
+  readonly scopes: readonly string[];
   readonly expiresAt: number;
 }
 
@@ -166,7 +168,7 @@ export async function startTestIdp(options: TestIdpOptions): Promise<TestIdp> {
         id_token_signing_alg_values_supported: ['RS256'],
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: ['none'],
-        scopes_supported: ['openid'],
+        scopes_supported: ['openid', 'email'],
       });
     }
     if (method === 'GET' && path === KEYS_PATH) return json(response, 200, { keys: jwks });
@@ -200,6 +202,7 @@ export async function startTestIdp(options: TestIdpOptions): Promise<TestIdp> {
         redirectUri,
         challenge,
         state,
+        scopes: (query.get('scope') ?? '').split(' '),
         expiresAt: clock() + CODE_SECONDS,
       });
       const buttons = [...users.values()]
@@ -262,7 +265,7 @@ export async function startTestIdp(options: TestIdpOptions): Promise<TestIdp> {
         client: issued.clientId,
         role: issued.user.role,
         subject: issued.user.subject,
-        ...(issued.user.email === undefined
+        ...(issued.user.email === undefined || !issued.scopes.includes('email')
           ? {}
           : { email: issued.user.email, emailVerified: issued.user.emailVerified }),
         exp: now + TOKEN_SECONDS,

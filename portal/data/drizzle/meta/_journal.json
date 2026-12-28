@@ -239,6 +239,20 @@
       "when": 1797970692345,
       "tag": "0033_signup_reserved_name",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797984463991,
+      "tag": "0034_signup_expiry_own_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797984464991,
+      "tag": "0035_signup_running_trial",
+      "breakpoints": true
     }
   ]
 }
