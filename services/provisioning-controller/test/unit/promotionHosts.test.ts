@@ -5,9 +5,11 @@ import { ImportRefusal, type PromotionRecord } from '../../src/promotionImport.j
 import {
   promotionHostPorts,
   type AttemptEvent,
+  type DemoDrainClient,
   type DemoExportReply,
   type PromotionDeps,
 } from '../../src/promotionHosts.js';
+import { PermanentStepError } from '../../src/errors.js';
 
 const KEY = `age1${'q'.repeat(58)}`;
 const BUNDLE = new TextEncoder().encode('ENCRYPTED-BUNDLE-BYTES');
@@ -32,6 +34,12 @@ interface Overrides {
   keyReply?: string;
   demo?: DemoExportReply;
   statusReply?: string;
+  /** Step keys recorded complete, for record-promoted. */
+  completed?: string[];
+  /** Whether a drain client is passed at all. */
+  drainClient?: boolean;
+  drainFails?: boolean;
+  undrainFails?: boolean;
 }
 
 function fakes(overrides: Overrides = {}) {
@@ -40,6 +48,19 @@ function fakes(overrides: Overrides = {}) {
   const docs: string[] = [];
   const spool = new Map<string, Uint8Array>();
   const failed: Array<[string, string]> = [];
+  const promoted: string[] = [];
+  const drained: string[] = [];
+  const completed = new Set(overrides.completed ?? []);
+  const drain: DemoDrainClient = {
+    drain: async (slot, demo, promotion) => {
+      if (overrides.drainFails) throw new Error('BROKER_DOWN_PLACEHOLDER');
+      drained.push(`drain ${slot} ${demo} ${promotion}`);
+    },
+    undrain: async (slot, demo, promotion) => {
+      if (overrides.undrainFails) throw new Error('BROKER_DOWN_PLACEHOLDER');
+      drained.push(`undrain ${slot} ${demo} ${promotion}`);
+    },
+  };
   const ledgerHadExportAtSend: boolean[] = [];
   let counter = 0;
   const deps: PromotionDeps = {
@@ -73,7 +94,12 @@ function fakes(overrides: Overrides = {}) {
       markFailed: async (promotionId, step) => {
         failed.push([promotionId, step]);
       },
+      markPromoted: async (promotionId) => {
+        promoted.push(promotionId);
+      },
     },
+    steps: { isComplete: async (key) => completed.has(key) },
+    ...(overrides.drainClient === false ? {} : { drain }),
     tenant: {
       send: async (verb, slug) => {
         sent.push(`${verb} ${slug}`);
@@ -100,7 +126,7 @@ function fakes(overrides: Overrides = {}) {
     now: () => NOW,
     newAttemptId: () => `123e4567-e89b-42d3-a456-42661417400${counter++}`,
   };
-  return { deps, events, sent, docs, spool, failed, ledgerHadExportAtSend };
+  return { deps, events, sent, docs, spool, failed, promoted, drained, ledgerHadExportAtSend };
 }
 
 function ports(deps?: PromotionDeps): { host: HostPorts; calls: string[] } {
@@ -218,12 +244,67 @@ describe('promotion steps', () => {
     await expect(run(host, req('export-demo', P))).rejects.toThrow(/not-enabled/);
   });
 
-  it('the steps with no host yet refuse with their name', async () => {
+  it('drain-demo refuses not-built by name until a drain client is passed', async () => {
+    const f = fakes({ drainClient: false });
+    const { host } = ports(f.deps);
+    await expect(run(host, req('drain-demo', P))).rejects.toThrow(/not-built/);
+    expect(f.drained).toEqual([]);
+  });
+
+  it('drain-demo drains the demo for its slot, demo and promotion, and nothing else', async () => {
     const f = fakes();
     const { host } = ports(f.deps);
-    for (const id of ['drain-demo', 'take-first-dump', 'record-promoted', 'retire-demo-name', 'reset-demo-slot'] as const) {
-      await expect(run(host, req(id, P))).rejects.toThrow(new RegExp(id));
-    }
+    await run(host, req('drain-demo', P));
+    expect(f.drained).toEqual(['drain t1 demo-uuid-1 promo-1']);
+  });
+
+  it('record-promoted marks PROMOTED only when the import, the first dump and the publish are recorded', async () => {
+    const f = fakes({ completed: ['t-1/confirm-import-status', 't-1/enrol-backups'] });
+    const { host } = ports(f.deps);
+    await expect(run(host, req('record-promoted', P))).rejects.toThrow(/step-not-recorded \(publish-hostnames\)/);
+    expect(f.promoted).toEqual([]);
+    expect(f.failed).toEqual([['promo-1', 'record-promoted']]);
+  });
+
+  it('record-promoted refuses when the first dump is missing', async () => {
+    const f = fakes({ completed: ['t-1/confirm-import-status', 't-1/publish-hostnames'] });
+    const { host } = ports(f.deps);
+    await expect(run(host, req('record-promoted', P))).rejects.toThrow(/enrol-backups/);
+    expect(f.promoted).toEqual([]);
+  });
+
+  it('record-promoted marks the promotion once all three are recorded', async () => {
+    const f = fakes({
+      completed: ['t-1/confirm-import-status', 't-1/enrol-backups', 't-1/publish-hostnames'],
+    });
+    const { host } = ports(f.deps);
+    await run(host, req('record-promoted', P));
+    expect(f.promoted).toEqual(['promo-1']);
+  });
+
+  it('a permanent refusal before PROMOTED undrains the demo, after marking it failed', async () => {
+    const f = fakes({ statusReply: 'slug=t1\npromotion=promo-1\nstate=failed\n' });
+    const { host } = ports(f.deps);
+    await expect(run(host, req('confirm-import-status', P))).rejects.toThrow(/import-not-passed/);
+    expect(f.failed).toEqual([['promo-1', 'confirm-import-status']]);
+    expect(f.drained).toEqual(['undrain t1 demo-uuid-1 promo-1']);
+  });
+
+  it('a failed undrain is named and the demo is not left looking undrained', async () => {
+    const f = fakes({ statusReply: 'slug=t1\npromotion=promo-1\nstate=failed\n', undrainFails: true });
+    const { host } = ports(f.deps);
+    const failure = run(host, req('confirm-import-status', P));
+    await expect(failure).rejects.toThrow(PermanentStepError);
+    await expect(run(host, req('confirm-import-status', P))).rejects.toThrow(/may still be drained/);
+  });
+
+  it('a transient failure is retried by the executor and does not undrain', async () => {
+    const f = fakes({ demo: { code: 4, stdout: '', stderr: '' } });
+    const { host } = ports(f.deps);
+    await run(host, req('import-key', P));
+    await expect(run(host, req('export-demo', P))).rejects.toThrow(/busy/);
+    expect(f.drained).toEqual([]);
+    expect(f.failed).toEqual([]);
   });
 
   it('a step outside the promotion goes to the entry point it had', async () => {
