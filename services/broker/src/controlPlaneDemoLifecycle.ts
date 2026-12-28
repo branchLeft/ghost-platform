@@ -9,6 +9,7 @@ import { open, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
+import type { KeyCheckReply } from './controlPlaneDemoBroker.js';
 import {
   DemoNotClaimedError,
   DemoRecordMissingError,
@@ -88,6 +89,20 @@ function nameOf(error: unknown): string {
   return error instanceof Error ? error.name : 'non-error';
 }
 
+/** One log line for the key check's answer: a reason and a status number, never a body or an address. */
+function keyCheckLine(reply: KeyCheckReply): string {
+  switch (reply.kind) {
+    case 'accepted':
+      return 'lifecycle: demo host accepts the key';
+    case 'refused':
+      return 'lifecycle: demo host refuses the key';
+    case 'unanswered':
+      return 'lifecycle: demo host does not answer';
+    case 'other':
+      return `lifecycle: demo host answered the key check with ${reply.status}`;
+  }
+}
+
 /** The lowest candidate slot that no demo holds, or undefined when there is none. */
 export function lowestFreeSlot(
   candidates: readonly number[],
@@ -153,6 +168,8 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
     atSeconds: Math.floor(deps.nowMs() / 1000),
     demosHandled: report.live + report.failed,
   });
+  // After the heartbeat, and never a reason to change the report or the exit.
+  log(keyCheckLine(await deps.provision.broker.checkKey()));
   return report;
 }
 

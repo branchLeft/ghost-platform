@@ -76,6 +76,9 @@ export function scripted(
     async demoUndrain() {
       return 'released' as const;
     },
+    async checkKey() {
+      return { kind: 'accepted' } as const;
+    },
   };
   return broker;
 }

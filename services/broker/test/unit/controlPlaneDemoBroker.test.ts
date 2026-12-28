@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { signRequest } from '../../src/signing.js';
 import {
   TunnelAddressError,
   createTunnelBroker,
@@ -205,5 +208,120 @@ describe('createTunnelBroker', () => {
     expect(await tunnel.reset(SLOT)).toBe('locked');
     release();
     expect(await first).toEqual({ kind: 'running', slot: SLOT, colour: 'a' });
+  });
+});
+
+/** Every file under a directory, by its path and its text. A missing directory is empty. */
+async function filesUnder(dir: string): Promise<Record<string, string>> {
+  const names = await readdir(dir, { recursive: true }).catch(() => [] as string[]);
+  const out: Record<string, string> = {};
+  for (const name of names) {
+    const path = join(dir, name);
+    if ((await stat(path)).isFile()) out[name] = await readFile(path, 'utf8');
+  }
+  return out;
+}
+
+/** Everything a key check could change on the broker: state, leases, drain flags, the slot file, the wrapper's log and the side effects. */
+async function brokerSnapshot(b: TestBroker): Promise<unknown> {
+  return {
+    state: await filesUnder(b.stateDir),
+    lease: await filesUnder(b.leaseDir),
+    drainFlags: await filesUnder(b.drainFlagDir),
+    slots: await readFile(b.slotsPath, 'utf8').catch(() => null),
+    wrapper: await readFile(b.wrapperLogPath, 'utf8').catch(() => null),
+    renders: b.renderer.calls.length,
+    adminCalls: b.adminApi.calls.length,
+    imageLoads: b.imageLoader.calls.length,
+  };
+}
+
+describe('checkKey', () => {
+  it('posts the body {} to /reconcile, signed over exactly those bytes', async () => {
+    const key = generateTestKeyPair();
+    const sent: { url: string; init: RequestInit }[] = [];
+    const tunnel = createTunnelBroker({
+      baseUrl: 'http://127.0.0.1:8090',
+      privateKeyRaw: key.privateKeyRaw,
+      nowSeconds: () => 1_700_000_000,
+      nonce: () => 'nonce-1',
+      fetch: async (url, init) => {
+        sent.push({ url: String(url), init: init ?? {} });
+        return new Response('{}', { status: 422 });
+      },
+    });
+    await tunnel.checkKey();
+    expect(sent).toHaveLength(1);
+    const [call] = sent;
+    expect(call?.url).toBe('http://127.0.0.1:8090/reconcile');
+    expect(call?.init.method).toBe('POST');
+    expect((call?.init.body as Buffer).toString('utf8')).toBe('{}');
+    const headers = call?.init.headers as Record<string, string>;
+    expect(headers['X-Broker-Timestamp']).toBe('1700000000');
+    expect(headers['X-Broker-Nonce']).toBe('nonce-1');
+    // Ed25519 signing is deterministic: the signature over these exact bytes is this one.
+    expect(headers['X-Broker-Signature']).toBe(
+      signRequest(key.privateKeyRaw, 'POST', '/reconcile', '1700000000', 'nonce-1', Buffer.from('{}'))
+    );
+  });
+
+  it.each([
+    [422, { kind: 'accepted' }],
+    [401, { kind: 'refused' }],
+    [200, { kind: 'other', status: 200 }],
+    [404, { kind: 'other', status: 404 }],
+  ])('answers %i as %j', async (status, expected) => {
+    const tunnel = createTunnelBroker({
+      baseUrl: 'http://127.0.0.1:8090',
+      privateKeyRaw: generateTestKeyPair().privateKeyRaw,
+      fetch: async () => new Response('{}', { status }),
+    });
+    expect(await tunnel.checkKey()).toEqual(expected);
+  });
+
+  it('a throw from fetch is unanswered, and never a throw out of checkKey', async () => {
+    const tunnel = createTunnelBroker({
+      baseUrl: 'http://127.0.0.1:8090',
+      privateKeyRaw: generateTestKeyPair().privateKeyRaw,
+      fetch: async () => {
+        throw new Error('connect ECONNREFUSED');
+      },
+    });
+    expect(await tunnel.checkKey()).toEqual({ kind: 'unanswered' });
+  });
+
+  it('a call that outlives its deadline is unanswered', async () => {
+    const tunnel = createTunnelBroker({
+      baseUrl: 'http://127.0.0.1:8090',
+      privateKeyRaw: generateTestKeyPair().privateKeyRaw,
+      timeoutMs: 50,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    });
+    expect(await tunnel.checkKey()).toEqual({ kind: 'unanswered' });
+  });
+});
+
+describe('checkKey against the real broker', () => {
+  it('the right key is accepted, and nothing in the broker changes', async () => {
+    const { broker: b, tunnel } = await started();
+    const before = await brokerSnapshot(b);
+    expect(await tunnel.checkKey()).toEqual({ kind: 'accepted' });
+    expect(await brokerSnapshot(b)).toEqual(before);
+    expect(await tunnel.status(SLOT)).toEqual({ phase: 'free', healthy: false });
+  });
+
+  it('another key is refused, and nothing in the broker changes', async () => {
+    const { broker: b } = await started();
+    const stranger = createTunnelBroker({
+      baseUrl: b.baseUrl,
+      privateKeyRaw: generateTestKeyPair().privateKeyRaw,
+      nowSeconds: () => Math.floor(b.nowMs() / 1000),
+    });
+    const before = await brokerSnapshot(b);
+    expect(await stranger.checkKey()).toEqual({ kind: 'refused' });
+    expect(await brokerSnapshot(b)).toEqual(before);
   });
 });

@@ -1,5 +1,5 @@
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
-import type { DemoBroker } from '../../src/controlPlaneDemoBroker.js';
+import type { DemoBroker, KeyCheckReply } from '../../src/controlPlaneDemoBroker.js';
 import type {
   Heartbeat,
   LifecycleDeps,
@@ -11,12 +11,23 @@ import { ESTATE, LEASE_MS, countingGate, virtualClock } from './demoProvisionRig
 /** A broker that answers every reconcile `running` on the slot sent, healthy at once, and remembers each slot. */
 export interface SlotRecordingBroker extends DemoBroker {
   readonly reconciled: string[];
+  /** The key check: the answer it gives, and how many times it was asked. */
+  readonly keyCheck: { answer: KeyCheckReply; checks: number };
 }
 
 export function slotRecordingBroker(): SlotRecordingBroker {
   const reconciled: string[] = [];
+  const keyCheck: { answer: KeyCheckReply; checks: number } = {
+    answer: { kind: 'accepted' },
+    checks: 0,
+  };
   return {
     reconciled,
+    keyCheck,
+    async checkKey() {
+      keyCheck.checks += 1;
+      return keyCheck.answer;
+    },
     async reconcile(slot: SlotName) {
       reconciled.push(slot);
       return { kind: 'running', slot, colour: 'a' };

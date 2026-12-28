@@ -29,4 +29,12 @@ The replies are closed sets, not response bodies:
 - `status`: the phase and the per-colour health answer, or `undefined` when the
   host gave no usable answer. `GET /status` is unauthenticated by design.
 
+`checkKey` asks whether the broker holds this key, and changes nothing. It sends
+the body `{}` to `/reconcile`, signed like every other call. The broker checks the
+signature before anything else (401 for a key it does not hold), then the slot
+(422 for a body with no slot), and the body has no slot, descriptor or id, so no
+handler is reached and no slot, lease, state file or wrapper is touched. A 422 is
+`accepted`, a 401 `refused`, no answer `unanswered`, and any other answer, 200
+included, `other` with its status. It never throws, and it reads a 10 s deadline.
+
 A host's words never reach a prospect: nothing here returns an error message.

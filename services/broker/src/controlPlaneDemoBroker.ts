@@ -29,6 +29,20 @@ export type ReconcileReply =
   /** No answer inside the deadline: the request may or may not have run. Sending it again is safe. */
   | { readonly kind: 'unanswered' };
 
+/**
+ * What the key check said. The check sends a body with no slot, so the broker
+ * answers after its signature check and before any slot or handler is reached:
+ * - `accepted`: 422, the signature verified and the body has no slot.
+ * - `refused`: 401, the broker does not hold this key.
+ * - `unanswered`: no answer inside the deadline, or no connection at all.
+ * - `other`: any other answer, 200 included, with its status.
+ */
+export type KeyCheckReply =
+  | { readonly kind: 'accepted' }
+  | { readonly kind: 'refused' }
+  | { readonly kind: 'unanswered' }
+  | { readonly kind: 'other'; readonly status: number };
+
 /** What `/reset` said. `locked` (409, reason `locked`) is a reconcile still running: retry later. */
 export type ResetReply = 'free' | 'refused' | 'locked' | 'unanswered';
 
@@ -98,6 +112,8 @@ export interface DemoBroker {
   demoDrain(slot: SlotName, hostname: string, promotionId: string): Promise<DemoDrainReply>;
   /** Reopens the demo only if the same promotion made the drain; never a reset or held demo. */
   demoUndrain(slot: SlotName, hostname: string, promotionId: string): Promise<DemoUndrainReply>;
+  /** Asks whether the broker accepts this key, and changes nothing. Never throws. */
+  checkKey(): Promise<KeyCheckReply>;
 }
 
 export interface TunnelBrokerOptions {
@@ -183,8 +199,15 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
   const newNonce = options.nonce ?? (() => randomBytes(16).toString('hex'));
   const timeoutMs = options.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
 
-  /** One signed POST. A fresh nonce every call, so a resend is never taken for a replay. Never throws. */
-  async function signedPost(path: string, payload: unknown): Promise<Response | undefined> {
+  /**
+   * One signed POST. A fresh nonce every call, so a resend is never taken for a replay.
+   * `deadlineMs` defaults to the call timeout. Never throws.
+   */
+  async function signedPost(
+    path: string,
+    payload: unknown,
+    deadlineMs = timeoutMs
+  ): Promise<Response | undefined> {
     const rawBody = Buffer.from(JSON.stringify(payload), 'utf8');
     const timestamp = String(nowSeconds());
     const nonce = newNonce();
@@ -201,7 +224,7 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
         body: rawBody,
         // A 3xx would turn the signed POST into something else: it is a refusal.
         redirect: 'manual',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(deadlineMs),
       });
     } catch {
       return undefined;
@@ -209,6 +232,20 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
   }
 
   return {
+    // The body is `{}`: no slot, no descriptor, no id. The broker checks the
+    // signature first and then the slot, so this is refused at the slot check
+    // (422) before any handler runs. It can never start, stop, reset or change
+    // anything, and the broker's own state is not read or written. See
+    // controlPlaneDemoBroker.md.
+    async checkKey() {
+      const response = await signedPost('/reconcile', {}, Math.min(timeoutMs, STATUS_TIMEOUT_MS));
+      if (response === undefined) return { kind: 'unanswered' };
+      await readJson(response);
+      if (response.status === 422) return { kind: 'accepted' };
+      if (response.status === 401) return { kind: 'refused' };
+      return { kind: 'other', status: response.status };
+    },
+
     async reconcile(slot, descriptor, demoId) {
       const response = await signedPost('/reconcile', { slot, descriptor, demoId });
       if (response === undefined) return { kind: 'unanswered' };

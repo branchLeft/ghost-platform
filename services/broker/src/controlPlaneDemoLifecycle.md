@@ -30,6 +30,11 @@ decide; it picks the order and the slot. In order:
    fails the pass: `runLifecyclePass` rejects, the caller exits non-zero, and no
    heartbeat is written, so a monitor sees a worker that is not finishing. A
    heartbeat that cannot be written also fails the pass.
+6. After the heartbeat is written, one key check (`checkKey`, see
+   controlPlaneDemoBroker.md) runs and logs exactly one line: `accepts the key`,
+   `refuses the key`, `does not answer`, or `answered the key check with STATUS`.
+   It never changes the report, the heartbeat or the exit. A skipped pass makes no
+   check.
 
 `LifecycleWorkerStore` is `LifecycleStore` plus the four methods above; the portal
 data layer's `ProvisionerDb` has them with these shapes and is passed in as it is

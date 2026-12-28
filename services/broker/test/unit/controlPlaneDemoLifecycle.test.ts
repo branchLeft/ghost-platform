@@ -9,11 +9,13 @@ import {
   renderHeartbeat,
   runLifecyclePass,
   writeHeartbeat,
+  type LifecycleDeps,
 } from '../../src/controlPlaneDemoLifecycle.js';
 import {
   DemoNotClaimedError,
   DemoRecordMissingError,
 } from '../../src/controlPlaneDemoProvision.js';
+import type { KeyCheckReply } from '../../src/controlPlaneDemoBroker.js';
 import { lifecycleRig } from '../helpers/lifecycleRig.js';
 
 const D1 = 'demo-1';
@@ -291,5 +293,72 @@ describe('the heartbeat file', () => {
     await expect(writeHeartbeat(missing, { atSeconds: 1, demosHandled: 0 })).rejects.toThrow();
     await mkdir(missing);
     expect(await readdir(missing)).toEqual([]);
+  });
+});
+
+describe('the key check after a completed pass', () => {
+  it.each<[KeyCheckReply, string]>([
+    [{ kind: 'accepted' }, 'lifecycle: demo host accepts the key'],
+    [{ kind: 'refused' }, 'lifecycle: demo host refuses the key'],
+    [{ kind: 'unanswered' }, 'lifecycle: demo host does not answer'],
+    [{ kind: 'other', status: 200 }, 'lifecycle: demo host answered the key check with 200'],
+    [{ kind: 'other', status: 503 }, 'lifecycle: demo host answered the key check with 503'],
+  ])('answers %j with exactly one line: %s', async (answer, line) => {
+    const rig = lifecycleRig([D1]);
+    rig.broker.keyCheck.answer = answer;
+    await runLifecyclePass(rig.deps);
+    expect(rig.broker.keyCheck.checks).toBe(1);
+    expect(rig.logs.filter((entry) => entry.includes('demo host'))).toEqual([line]);
+  });
+
+  it('makes no check on a pass that another pass holds the guard against', async () => {
+    const rig = lifecycleRig([D1]);
+    let release: () => void = () => undefined;
+    rig.store.sweepGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = runLifecyclePass(rig.deps);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(await runLifecyclePass(rig.deps)).toEqual({ skipped: true });
+    expect(rig.broker.keyCheck.checks).toBe(0);
+    release();
+    await first;
+    expect(rig.broker.keyCheck.checks).toBe(1);
+  });
+
+  it('writes the heartbeat before the key check', async () => {
+    const rig = lifecycleRig([D1]);
+    const order: string[] = [];
+    rig.broker.checkKey = async () => {
+      order.push('check');
+      return { kind: 'accepted' };
+    };
+    const deps: LifecycleDeps = {
+      ...rig.deps,
+      writeHeartbeat: async (heartbeat) => {
+        order.push('heartbeat');
+        rig.heartbeats.push(heartbeat);
+      },
+    };
+    await runLifecyclePass(deps);
+    expect(order).toEqual(['heartbeat', 'check']);
+  });
+
+  it('a refused check leaves the report and the heartbeat as a pass that got no answer would', async () => {
+    const rig = lifecycleRig([D1, D2]);
+    rig.broker.keyCheck.answer = { kind: 'refused' };
+    const report = await runLifecyclePass(rig.deps);
+    expect(report).toEqual({
+      skipped: false,
+      swept: 0,
+      live: 2,
+      failed: 0,
+      left: 0,
+      errored: 0,
+      noFreeSlot: false,
+    });
+    expect(rig.heartbeats).toHaveLength(1);
+    expect(rig.heartbeats[0]?.demosHandled).toBe(2);
   });
 });
