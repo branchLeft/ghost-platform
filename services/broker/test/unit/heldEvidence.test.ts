@@ -34,17 +34,19 @@ async function wrapperInvocations(broker: TestBroker): Promise<string[][]> {
 
 describe('resetRefusal', () => {
   it('refuses a detaching slot', () => {
-    expect(resetRefusal({ phase: 'detaching' }, SLOT)).toContain('detaching');
+    expect(resetRefusal({ phase: 'detaching' }, SLOT, false)).toContain('detaching');
   });
 
   it('refuses a detaching slot even when its evidence is already marked detached', () => {
-    expect(resetRefusal({ phase: 'detaching', evidence: 'detached' }, SLOT)).toContain('detaching');
+    expect(resetRefusal({ phase: 'detaching', evidence: 'detached' }, SLOT, false)).toContain(
+      'detaching'
+    );
   });
 
   it.each(['free', 'running', 'error', 'preparing', 'stopping'] as const)(
     'refuses a "%s" slot whose freeze is not yet confirmed detached',
     (phase) => {
-      const refusal = resetRefusal({ phase, evidence: 'frozen' }, SLOT);
+      const refusal = resetRefusal({ phase, evidence: 'frozen' }, SLOT, false);
       expect(refusal).toContain('frozen evidence');
       expect(refusal).toContain(`"${phase}"`);
     }
@@ -52,19 +54,19 @@ describe('resetRefusal', () => {
 
   it.each(['FROZEN', 'true', 'maybe', ''])('refuses an unrecognised marker value %j', (value) => {
     const state = { phase: 'error', evidence: value } as unknown as SlotState;
-    expect(resetRefusal(state, SLOT)).toContain('frozen evidence');
+    expect(resetRefusal(state, SLOT, false)).toContain('frozen evidence');
   });
 
   it('refuses a non-string marker value', () => {
     const state = { phase: 'error', evidence: true } as unknown as SlotState;
-    expect(resetRefusal(state, SLOT)).toContain('frozen evidence');
+    expect(resetRefusal(state, SLOT, false)).toContain('frozen evidence');
   });
 
   it.each(['free', 'running', 'error'] as const)(
     'allows a "%s" slot with no evidence marker or a confirmed detach',
     (phase) => {
-      expect(resetRefusal({ phase }, SLOT)).toBeUndefined();
-      expect(resetRefusal({ phase, evidence: 'detached' }, SLOT)).toBeUndefined();
+      expect(resetRefusal({ phase }, SLOT, false)).toBeUndefined();
+      expect(resetRefusal({ phase, evidence: 'detached' }, SLOT, false)).toBeUndefined();
     }
   );
 });
@@ -397,7 +399,7 @@ describe('boot recovery and held evidence', () => {
 
       const after = await readSlotState(dir, SLOT);
       expect(after).toEqual({ phase: 'error', lastHashId: 'h', evidence: 'frozen' });
-      expect(resetRefusal(after, SLOT)).toBeDefined();
+      expect(resetRefusal(after, SLOT, false)).toBeDefined();
     }
   );
 
