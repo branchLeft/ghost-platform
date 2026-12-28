@@ -24,6 +24,7 @@ const NAMES = principalNames(
   'portal_controller_login',
   'portal_documents_reader_login',
   'portal_provisioning_api_login',
+  'portal_account_maker_login',
   'portal_migrator_login'
 );
 
@@ -75,6 +76,7 @@ describe('the sign-up function grant', () => {
       'provisionerRole',
       'controllerRole',
       'documentsReaderRole',
+      'accountMakerRole',
     ]);
     expect(catchUpGrantStatements(acceptSignup(), [MIGRATION], created, NAMES)).toEqual([]);
   });

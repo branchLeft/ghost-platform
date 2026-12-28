@@ -175,6 +175,12 @@ portal/data/test/tenantHistoryBackfill.test.ts
 # statement is the thing being proven.
 portal/data/test/documentsReaderRole.test.ts
 
+# Test of the account maker role's boundary: as an administrator it seeds a request and
+# gives the role one extra grant inside a rolled-back transaction to prove the grant check
+# goes red, and as the account maker login it attempts every read and write the grants must
+# refuse, and the one read and delete they allow. Every statement is the thing being proven.
+portal/data/test/accountMakerRole.test.ts
+
 # Test of the prospect role's boundary: as an administrator it tampers with
 # the request table's checks and grants inside a rolled-back transaction to
 # prove each control fails closed, and reads the role's catalog facts back.

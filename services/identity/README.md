@@ -212,6 +212,23 @@ edit there.
   closed as well. Whether the front door needs that is not decided here.
 - The check reports each setting as `differs` until it is set, and writes nothing.
 
+## Accounts for strangers
+
+`accountsClient` (`src/accounts.ts`) is what the program that makes accounts may ask of
+the sign-in service (`portal/apps/README.md`, "Asking for an account"). It works in the
+prospect organisation only:
+
+- An account is made **unconfirmed**, with no password, marked as made by this program,
+  given `prospect`, and sent one invitation. Choosing a password from its link confirms
+  the address.
+- An account is removed only when it carries the mark, its address is not confirmed and
+  the service says there is no way to sign in to it. An answer that does not say is an
+  error, and nothing is removed.
+
+The program's own user needs the manager role `ORG_USER_MANAGER` in that organisation and
+no other. That role can also set any customer's password, so its key belongs to a program
+with no public address.
+
 ## Outbound mail
 
 The sign-in service sends every verification code, initialisation code,
@@ -290,6 +307,12 @@ in any cloud. CI runs it in the `real-zitadel` job of `identity-ci.yml`.
 
 `pnpm run test:unit`; `pnpm run coverage` enforces the thresholds in
 `vitest.config.ts`.
+
+It also makes a stranger's account with the one role that program holds, and proves: one
+email goes out; nothing opens before its link is followed, and the front door does after;
+an unfinished account is removed and its address is free again; a finished one, or one
+made some other way, is left; and the role is refused the settings, the applications and
+the other organisations.
 
 It also starts a small SMTP sink standing in for the mail host (`local/sink.mjs`)
 and proves: the provider is configured and a second run writes nothing; a

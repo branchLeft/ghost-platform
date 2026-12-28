@@ -18,8 +18,10 @@ import {
   CONTROLLER_PW,
   DOCUMENTS_READER,
   PROVISIONING_API,
+  ACCOUNT_MAKER,
   DOCUMENTS_READER_PW,
   PROVISIONING_API_PW,
+  ACCOUNT_MAKER_PW,
   MIGRATOR,
   MIGRATOR_PW,
   OWNER,
@@ -91,7 +93,7 @@ describe('the provisioning lifecycle', () => {
     expect(result.code).toBe(0);
     expect(result.out).toEqual([
       'pre-check passed: no difference from the manifest',
-      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_provisioning_api, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${MIGRATOR}`,
+      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_provisioning_api, portal_documents_reader, portal_account_maker, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${ACCOUNT_MAKER}, ${MIGRATOR}`,
       `created database ${PROV_DB}`,
       'applied migration 0000_binding_functions',
       'applied migration 0001_tenant_register',
@@ -298,6 +300,7 @@ describe('the provisioning lifecycle', () => {
         prospect: 'rotated-prospect-1',
         controller: 'rotated-controller-1',
         documentsReader: 'rotated-reader-1',
+        accountMaker: 'rotated-account-maker-1',
         migrator: 'rotated-migrator-1',
       }
     );
@@ -317,6 +320,7 @@ describe('the provisioning lifecycle', () => {
             CONTROLLER,
             DOCUMENTS_READER,
             PROVISIONING_API,
+            ACCOUNT_MAKER,
             MIGRATOR,
           ].some((login) => line.startsWith(`${login} `))
       );
@@ -328,6 +332,8 @@ describe('the provisioning lifecycle', () => {
     await expect(connectAs(CONTROLLER, CONTROLLER_PW)).rejects.toThrow();
     await connectAs(DOCUMENTS_READER, 'rotated-reader-1');
     await expect(connectAs(DOCUMENTS_READER, DOCUMENTS_READER_PW)).rejects.toThrow();
+    await connectAs(ACCOUNT_MAKER, 'rotated-account-maker-1');
+    await expect(connectAs(ACCOUNT_MAKER, ACCOUNT_MAKER_PW)).rejects.toThrow();
     await connectAs(MIGRATOR, 'rotated-migrator-1');
     await expect(connectAs(MIGRATOR, MIGRATOR_PW)).rejects.toThrow();
   });
@@ -380,6 +386,7 @@ describe('the provisioning lifecycle', () => {
             CONTROLLER,
             DOCUMENTS_READER,
             PROVISIONING_API,
+            ACCOUNT_MAKER,
             MIGRATOR,
           ].some((login) => line.startsWith(`${login} `))
       );
@@ -445,6 +452,66 @@ describe('the provisioning lifecycle', () => {
         },
       },
       { documentsReader: null }
+    );
+    expect(result.code).toBe(0);
+    expect(seen.length).toBeGreaterThan(0);
+    const output = [...result.out, ...result.err].join('\n');
+    for (const password of seen) expect(output).not.toContain(password);
+  });
+
+  async function accountMakerVerifier(): Promise<string> {
+    const [result] = await admin(
+      'postgres',
+      `SELECT coalesce(rolpassword, '-') AS v FROM pg_authid WHERE rolname = '${ACCOUNT_MAKER}'`
+    );
+    return result!.rows[0].v as string;
+  }
+
+  it('needs no account maker password file: it creates the login with a password no one holds, leaves it on a second run, and sets it when the file is named', async () => {
+    const first = await run({}, { accountMaker: null });
+    expect(first.err).toEqual([]);
+    expect(first.code).toBe(0);
+    expect(first.out).toContain(
+      `${ACCOUNT_MAKER} created with a password no one holds: PORTAL_ACCOUNT_MAKER_PASSWORD_FILE was not named; the delivery that keeps the login's password file makes the login itself`
+    );
+    // The run held the password it made, so the boundary test covered the login.
+    expect(first.out).not.toContain(
+      'account maker login not smoke-tested: this run holds no password for it'
+    );
+    expect(first.out).toContain('boundary verified');
+    const made = await accountMakerVerifier();
+    expect(made).toMatch(/^SCRAM-SHA-256\$/);
+    await expect(connectAs(ACCOUNT_MAKER, ACCOUNT_MAKER_PW)).rejects.toThrow();
+    await expect(connectAs(ACCOUNT_MAKER, '')).rejects.toThrow();
+
+    const second = await run({}, { accountMaker: null });
+    expect(second.err).toEqual([]);
+    expect(second.code).toBe(0);
+    expect(second.out).toContain(
+      `${ACCOUNT_MAKER} password left as it is: PORTAL_ACCOUNT_MAKER_PASSWORD_FILE was not named`
+    );
+    expect(second.out).toContain(
+      'account maker login not smoke-tested: this run holds no password for it'
+    );
+    expect(await accountMakerVerifier()).toBe(made);
+
+    const third = await run();
+    expect(third.err).toEqual([]);
+    expect(third.code).toBe(0);
+    expect(await accountMakerVerifier()).not.toBe(made);
+    await connectAs(ACCOUNT_MAKER, ACCOUNT_MAKER_PW);
+  });
+
+  it('never prints the password it makes for a new account maker login', async () => {
+    const seen: string[] = [];
+    const result = await run(
+      {
+        attempt: async (_database, login, password) => {
+          if (login === ACCOUNT_MAKER) seen.push(password);
+          return '28000';
+        },
+      },
+      { accountMaker: null }
     );
     expect(result.code).toBe(0);
     expect(seen.length).toBeGreaterThan(0);
@@ -620,8 +687,8 @@ describe('the provisioning lifecycle', () => {
     );
     const major = await serverMajor();
     expect(result.err.at(-1)).toBe(
-      'provision failed: refused: 16 difference(s) from the manifest; already done by this run: ' +
-        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_provisioning_api, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${MIGRATOR}; ` +
+      'provision failed: refused: 18 difference(s) from the manifest; already done by this run: ' +
+        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_provisioning_api, portal_documents_reader, portal_account_maker, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${ACCOUNT_MAKER}, ${MIGRATOR}; ` +
         `created database ${PROV_DB} (empty)` +
         (major < 15 ? `; handed schema public of ${PROV_DB} to ${MIGRATOR}` : '')
     );
@@ -837,7 +904,8 @@ describe("the replay of drizzle's migrator", () => {
       'CREATE ROLE portal_prospect NOLOGIN',
       'CREATE ROLE portal_controller NOLOGIN',
       'CREATE ROLE portal_provisioning_api NOLOGIN',
-      'CREATE ROLE portal_documents_reader NOLOGIN'
+      'CREATE ROLE portal_documents_reader NOLOGIN',
+      'CREATE ROLE portal_account_maker NOLOGIN'
     );
   }, 60000);
 
@@ -896,7 +964,8 @@ describe('the compiled command', () => {
     ownerPassword: string,
     provisionerPassword = 'prov-pw',
     prospectPassword = 'prospect-pw',
-    documentsReaderPassword = 'reader-pw'
+    documentsReaderPassword = 'reader-pw',
+    accountMakerPassword = 'account-maker-pw'
   ) {
     if (!existsSync(dist))
       throw new Error('run `pnpm run build` first: the compiled command is missing');
@@ -910,6 +979,7 @@ describe('the compiled command', () => {
       PORTAL_PROSPECT_PASSWORD_FILE: prospectPassword,
       PORTAL_CONTROLLER_PASSWORD_FILE: 'controller-pw',
       PORTAL_DOCUMENTS_READER_PASSWORD_FILE: documentsReaderPassword,
+      PORTAL_ACCOUNT_MAKER_PASSWORD_FILE: accountMakerPassword,
       PORTAL_MIGRATOR_PASSWORD_FILE: MIGRATOR_PW,
     })) {
       env[name] = join(dir, name);
@@ -928,6 +998,7 @@ describe('the compiled command', () => {
           PORTAL_CONTROLLER_LOGIN: CONTROLLER,
           PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
           PORTAL_PROVISIONING_API_LOGIN: PROVISIONING_API,
+          PORTAL_ACCOUNT_MAKER_LOGIN: ACCOUNT_MAKER,
           PORTAL_MIGRATOR_LOGIN: MIGRATOR,
         },
         encoding: 'utf8',
@@ -946,7 +1017,8 @@ describe('the compiled command', () => {
         `${password}-owner`,
         'prov-pw',
         `${password}-prospect`,
-        `${password}-reader`
+        `${password}-reader`,
+        `${password}-account-maker`
       );
       expect(result.stderr).toBe('');
       expect(result.status).toBe(0);
@@ -956,6 +1028,7 @@ describe('the compiled command', () => {
       await connectAs(OWNER, `${password}-owner`);
       await connectAs(PROSPECT, `${password}-prospect`);
       await connectAs(DOCUMENTS_READER, `${password}-reader`);
+      await connectAs(ACCOUNT_MAKER, `${password}-account-maker`);
     },
     60000
   );

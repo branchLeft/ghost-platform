@@ -14,7 +14,8 @@
     "coverage": "vitest run --coverage",
     "start:tenant": "node dist/tenant/main.js",
     "start:console": "node dist/console/main.js",
-    "start:lifecycle": "node dist/lifecycle/main.js"
+    "start:lifecycle": "node dist/lifecycle/main.js",
+    "start:accounts": "node dist/accounts/main.js"
   },
   "dependencies": {
     "ghost-platform-broker": "link:../../services/broker",

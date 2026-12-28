@@ -210,6 +210,7 @@ describe('the provisioning API login reads what the register source takes, and w
       'portal_provisioner',
       'portal_prospect',
       'portal_documents_reader',
+      'portal_account_maker',
     ]) {
       const client = await fx.provisioningApi.connect();
       try {

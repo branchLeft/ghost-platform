@@ -71,12 +71,8 @@ describe('listHumanUserIds', () => {
     expect(calls[0]?.url).toBe('http://z.test/management/v1/users/_search');
     expect(calls[0]?.headers['x-zitadel-orgid']).toBe('prospects');
     expect(calls[0]?.body).toEqual({
-      query: {
-        offset: '0',
-        limit: USER_PAGE_SIZE,
-        asc: true,
-        sortingColumn: 'USER_FIELD_NAME_CREATION_DATE',
-      },
+      query: { offset: '0', limit: USER_PAGE_SIZE, asc: true },
+      sortingColumn: 'USER_FIELD_NAME_CREATION_DATE',
       queries: [{ typeQuery: { type: 'TYPE_HUMAN' } }],
     });
   });

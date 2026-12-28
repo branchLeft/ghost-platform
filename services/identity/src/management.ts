@@ -84,9 +84,9 @@ export class ZitadelTimeoutError extends Error {
   }
 }
 
-type Json = Record<string, unknown>;
+export type Json = Record<string, unknown>;
 
-function asRecord(value: unknown): Json | null {
+export function asRecord(value: unknown): Json | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Json)
     : null;
@@ -162,7 +162,7 @@ function loginPolicyBody(policy: LoginPolicyFields): Record<string, boolean | st
   return body;
 }
 
-function results(body: Json, path: string): Json[] {
+export function results(body: Json, path: string): Json[] {
   const list = body['result'];
   // An empty search may omit the key entirely; anything else must be a list.
   if (list === undefined) return [];
@@ -174,7 +174,7 @@ function results(body: Json, path: string): Json[] {
   });
 }
 
-function requireString(body: Json, key: string, path: string): string {
+export function requireString(body: Json, key: string, path: string): string {
   const value = body[key];
   if (typeof value !== 'string' || value.length === 0) throw new ZitadelShapeError(path, key);
   return value;
@@ -198,11 +198,14 @@ async function untilAnswered<T>(
   }
 }
 
-export function managementClient(options: ManagementOptions): ZitadelClient & AttachClient {
+/** One call to the service: a POST unless said otherwise, in the organisation named. */
+export type Call = (path: string, body: unknown, orgId?: string, method?: string) => Promise<Json>;
+
+export function caller(options: ManagementOptions): Call {
   const base = options.baseUrl.endsWith('/') ? options.baseUrl.slice(0, -1) : options.baseUrl;
   const timeoutMs = timeoutOf(options.timeoutMs);
 
-  async function call(path: string, body: unknown, orgId?: string, method = 'POST'): Promise<Json> {
+  return async (path, body, orgId, method = 'POST') => {
     const headers: Record<string, string> = {
       'content-type': 'application/json',
       accept: 'application/json',
@@ -222,7 +225,48 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
     const parsed = asRecord(await untilAnswered(signal, path, timeoutMs, () => response.json()));
     if (!parsed) throw new ZitadelShapeError(path, 'a JSON object');
     return parsed;
+  };
+}
+
+/** Every human user of the organisation, as the service lists them, oldest first. */
+export async function* humansOf(call: Call, orgId: string): AsyncGenerator<Json, void> {
+  const path = '/management/v1/users/_search';
+  const seen = new Set<string>();
+  for (let offset = 0; ;) {
+    const body = await call(
+      path,
+      {
+        query: { offset: String(offset), limit: USER_PAGE_SIZE, asc: true },
+        // Oldest first, so a user who signs up while this runs lands on a page not yet
+        // read and never shifts one that was. Beside `query`, not in it: the service
+        // drops a field it does not know without a word.
+        sortingColumn: 'USER_FIELD_NAME_CREATION_DATE',
+        queries: [{ typeQuery: { type: 'TYPE_HUMAN' } }],
+      },
+      orgId
+    );
+    const page = results(body, path);
+    if (page.length === 0) return;
+    let fresh = 0;
+    for (const entry of page) {
+      const id = requireString(entry, 'id', path);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      fresh += 1;
+      yield entry;
+    }
+    // A server that ignores the offset would answer the first page for ever.
+    if (fresh === 0 || seen.size > MAX_LISTED_USERS) {
+      throw new ZitadelShapeError(path, 'a page of users not seen before');
+    }
+    offset += page.length;
+    const total = Number(asRecord(body['details'])?.['totalResult']);
+    if (Number.isFinite(total) && offset >= total) return;
   }
+}
+
+export function managementClient(options: ManagementOptions): ZitadelClient & AttachClient {
+  const call = caller(options);
 
   // The server's name filter is a request, not a guarantee: the match is
   // re-checked here so a filter that is ignored cannot return another
@@ -420,44 +464,8 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
       };
     },
     async listHumanUserIds(orgId): Promise<readonly string[]> {
-      const path = '/management/v1/users/_search';
       const ids: string[] = [];
-      const seen = new Set<string>();
-      for (let offset = 0; ;) {
-        const body = await call(
-          path,
-          {
-            query: {
-              offset: String(offset),
-              limit: USER_PAGE_SIZE,
-              asc: true,
-              // Oldest first, so a user who signs up while this runs lands on a
-              // page not yet read and never shifts one that was.
-              sortingColumn: 'USER_FIELD_NAME_CREATION_DATE',
-            },
-            queries: [{ typeQuery: { type: 'TYPE_HUMAN' } }],
-          },
-          orgId
-        );
-        const page = results(body, path);
-        if (page.length === 0) break;
-        let fresh = 0;
-        for (const entry of page) {
-          const id = requireString(entry, 'id', path);
-          if (!seen.has(id)) {
-            seen.add(id);
-            ids.push(id);
-            fresh += 1;
-          }
-        }
-        // A server that ignores the offset would answer the first page for ever.
-        if (fresh === 0 || ids.length > MAX_LISTED_USERS) {
-          throw new ZitadelShapeError(path, 'a page of users not seen before');
-        }
-        offset += page.length;
-        const total = Number(asRecord(body['details'])?.['totalResult']);
-        if (Number.isFinite(total) && offset >= total) break;
-      }
+      for await (const entry of humansOf(call, orgId)) ids.push(String(entry['id']));
       return ids;
     },
     async getPerson(orgId, userId): Promise<PersonContact | null> {

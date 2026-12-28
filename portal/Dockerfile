@@ -11,6 +11,9 @@
 # same image also carries the broker package's own built output, so the mail sink
 # reader runs from it too: `node /app/services/broker/dist/testMailSinkMain.js`.
 #
+# A fourth, `node dist/accounts/main.js`, makes the accounts strangers asked for on
+# the front door: one pass per run, started by a timer, with no port of its own.
+#
 # The build context is the repository root, because the applications depend on
 # five sibling packages by `link:` path (portal/data, services/identity,
 # services/request-guard, services/provisioning-controller and services/broker)

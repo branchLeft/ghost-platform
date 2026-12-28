@@ -22,6 +22,7 @@ export const PROSPECT = 'portal_prov_prospect';
 export const CONTROLLER = 'portal_prov_controller';
 export const DOCUMENTS_READER = 'portal_prov_documents_reader';
 export const PROVISIONING_API = 'portal_prov_provisioning_api';
+export const ACCOUNT_MAKER = 'portal_prov_account_maker';
 export const MIGRATOR = 'portal_prov_migrator';
 export const TENANT_PW = 'tenant-secret-9f2c41';
 export const OWNER_PW = 'owner-secret-77ab03';
@@ -30,6 +31,7 @@ export const PROSPECT_PW = 'prospect-secret-c41a7d';
 export const CONTROLLER_PW = 'controller-secret-8e60b5';
 export const DOCUMENTS_READER_PW = 'documents-reader-secret-2d71f4';
 export const PROVISIONING_API_PW = 'provisioning-api-secret-6c3a19';
+export const ACCOUNT_MAKER_PW = 'account-maker-secret-4e9d28';
 export const MIGRATOR_PW = 'migrator-secret-3b8e72';
 
 export function provConfig(): ProvisionConfig {
@@ -51,6 +53,8 @@ export function provConfig(): ProvisionConfig {
     documentsReaderPassword: DOCUMENTS_READER_PW,
     provisioningApiLogin: PROVISIONING_API,
     provisioningApiPassword: PROVISIONING_API_PW,
+    accountMakerLogin: ACCOUNT_MAKER,
+    accountMakerPassword: ACCOUNT_MAKER_PW,
     migratorLogin: MIGRATOR,
     migratorPassword: MIGRATOR_PW,
   };
@@ -83,6 +87,8 @@ export async function run(
     documentsReader?: string | null;
     /** `null` names no provisioning API password file at all. */
     provisioningApi?: string | null;
+    /** `null` names no account maker password file at all. */
+    accountMaker?: string | null;
     migrator?: string;
   } = {}
 ): Promise<Run> {
@@ -101,6 +107,9 @@ export async function run(
   if (passwords.provisioningApi !== null) {
     files['provisioning-api'] = passwords.provisioningApi ?? PROVISIONING_API_PW;
   }
+  if (passwords.accountMaker !== null) {
+    files['account-maker'] = passwords.accountMaker ?? ACCOUNT_MAKER_PW;
+  }
   const out: string[] = [];
   const err: string[] = [];
   const code = await runProvision(
@@ -116,6 +125,9 @@ export async function run(
       ...(passwords.provisioningApi === null
         ? {}
         : { PORTAL_PROVISIONING_API_PASSWORD_FILE: 'provisioning-api' }),
+      ...(passwords.accountMaker === null
+        ? {}
+        : { PORTAL_ACCOUNT_MAKER_PASSWORD_FILE: 'account-maker' }),
       ...(passwords.prospect === null ? {} : { PORTAL_PROSPECT_PASSWORD_FILE: 'prospect' }),
       PORTAL_MIGRATOR_PASSWORD_FILE: 'migrator',
       PORTAL_DATABASE_NAME: PROV_DB,
@@ -126,6 +138,7 @@ export async function run(
       PORTAL_CONTROLLER_LOGIN: CONTROLLER,
       PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
       PORTAL_PROVISIONING_API_LOGIN: PROVISIONING_API,
+      PORTAL_ACCOUNT_MAKER_LOGIN: ACCOUNT_MAKER,
       PORTAL_MIGRATOR_LOGIN: MIGRATOR,
     },
     [],
@@ -167,6 +180,7 @@ export async function resetServer(): Promise<void> {
       CONTROLLER,
       DOCUMENTS_READER,
       PROVISIONING_API,
+      ACCOUNT_MAKER,
       MIGRATOR,
       'portal_tenant',
       'portal_owner',
@@ -175,6 +189,7 @@ export async function resetServer(): Promise<void> {
       'portal_controller',
       'portal_documents_reader',
       'portal_provisioning_api',
+      'portal_account_maker',
     ]) {
       await pool.query(`DROP ROLE IF EXISTS "${role}"`);
     }
@@ -213,6 +228,7 @@ export async function stateSnapshot(): Promise<string[]> {
         CONTROLLER,
         DOCUMENTS_READER,
         PROVISIONING_API,
+        ACCOUNT_MAKER,
         MIGRATOR
       ),
       readMigrations().map((m) => m.tag)

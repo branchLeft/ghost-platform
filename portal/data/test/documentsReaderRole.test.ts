@@ -221,6 +221,7 @@ describe('the documents reader role reads, and only what the gate takes', () => 
       'portal_provisioner',
       'portal_prospect',
       'portal_controller',
+      'portal_account_maker',
     ]) {
       const client = await fx.documentsReader.connect();
       try {
@@ -233,7 +234,14 @@ describe('the documents reader role reads, and only what the gate takes', () => 
         client.release();
       }
     }
-    for (const pool of [fx.tenant, fx.owner, fx.provisioner, fx.prospect, fx.controller]) {
+    for (const pool of [
+      fx.tenant,
+      fx.owner,
+      fx.provisioner,
+      fx.prospect,
+      fx.controller,
+      fx.accountMaker,
+    ]) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
