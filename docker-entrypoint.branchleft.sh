@@ -184,10 +184,16 @@ refresh_bundled_themes() {
         # by the upstream entrypoint itself.
         [ -d "$target" ] && [ ! -L "$target" ] || continue
         # Never replace a copy with one that lacks the credit.
-        [ -e "$src/$partial" ] || continue
+        [ -f "$src/$partial" ] || continue
+        # Only a regular file is read here. A symlink (to anything, a FIFO or a
+        # device included) or any other non-file partial is left alone, so a start
+        # can never block hashing it.
+        if [ -L "$target/$partial" ] || { [ -e "$target/$partial" ] && [ ! -f "$target/$partial" ]; }; then
+            continue
+        fi
         # A copy whose partial is already the image's own is current. Any other
         # partial (absent, or an older wording) is refreshed below, if it is shipped.
-        if [ -e "$target/$partial" ]; then
+        if [ -f "$target/$partial" ]; then
             current=$(sha256_of "$src/$partial") || current=""
             have=$(sha256_of "$target/$partial") || have=""
             [ -n "$current" ] && [ "$current" = "$have" ] && continue
@@ -201,8 +207,9 @@ refresh_bundled_themes() {
             echo "WARNING: could not hash bundled theme $name; it is left as it is" >&2
             continue
         fi
+        # A customised copy matches no shipped tree and is left alone without a
+        # word: this runs on every start, so it logs only what it changes.
         if ! awk -v n="$name" -v h="$digest" '$1 == n && $2 == h { found = 1 } END { exit !found }' "$pins" 2>/dev/null; then
-            echo "left bundled theme $name untouched: it matches no shipped tree (tenant-changed or unknown), so it keeps its credit gap" >&2
             continue
         fi
 

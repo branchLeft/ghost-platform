@@ -38,7 +38,7 @@ export interface FooterCreditSegment {
 /**
  * The default footer credit every tenant and demo carries: the owner's wording
  * "Published on PublicPress. Powered by Ghost." with PublicPress and Ghost
- * as links (owner, 4 Dec 2026; see settings.md, "Default footer credit"). The
+ * as links (owner's wording; see settings.md, "Default footer credit"). The
  * sentence pair holds Ghost's own credit, as a link to ghost.org, so a theme
  * prints it in place of Ghost's own credit rather than beside it.
  */
