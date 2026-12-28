@@ -127,7 +127,12 @@ describe('a valid environment', () => {
 });
 
 /** Settings whose absence means nobody and no page: not asked of an environment. */
-const OPTIONAL: readonly string[] = [V.arrivalAccounts, V.arrivalAccountListFile, V.trialPageUrl];
+const OPTIONAL: readonly string[] = [
+  V.arrivalAccounts,
+  V.arrivalAccountListFile,
+  V.trialPageUrl,
+  V.demoBindingsFile,
+];
 const REQUIRED = Object.values(V).filter((name) => !OPTIONAL.includes(name));
 
 describe('anything missing or malformed is refused, naming the variable and no value', () => {

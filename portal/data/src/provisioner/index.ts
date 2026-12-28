@@ -60,6 +60,7 @@ import {
   expiredTermRows,
   stopRequestExists,
   stopRequestedDemoIds,
+  heldDemoBindings,
   heldSlotBindings,
   hostnameOf,
   latestEvent,
@@ -601,6 +602,11 @@ export class ProvisionerDb {
    */
   boundSlots(): Promise<number[]> {
     return this.run((tx) => heldSlotBindings(tx));
+  }
+
+  /** The demos that hold a slot, each with its slot, ascending by slot. Read only. */
+  boundDemos(): Promise<{ demoId: string; slot: number }[]> {
+    return this.run((tx) => heldDemoBindings(tx));
   }
 
   /**
