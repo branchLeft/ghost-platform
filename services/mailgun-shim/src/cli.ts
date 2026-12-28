@@ -116,7 +116,7 @@ async function registerFromStdin(
   const usage =
     'Usage: register <credential-domain> --sender-domain <domain> [--sender-local-part <local-part>] [--lease <lease-id>] [--rotate] --key-stdin';
   const domain = rest[0];
-  for (let i = 1; i < rest.length; ) {
+  for (let i = 1; i < rest.length;) {
     const word = rest[i] ?? '';
     if (KEY_STDIN_SWITCHES.includes(word)) {
       i += 1;

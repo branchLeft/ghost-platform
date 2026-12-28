@@ -102,7 +102,8 @@ export function createFakeStore(): FakeShimStore {
     // Models only the repeat rule of the keyed path; the real store's checks are in cliKeyStdin.test.ts.
     registerTenantKeyed(input) {
       const existing = tenants.get(input.domain);
-      const senderLocalPart = input.senderLocalPart === null ? null : input.senderLocalPart.toLowerCase();
+      const senderLocalPart =
+        input.senderLocalPart === null ? null : input.senderLocalPart.toLowerCase();
       if (existing !== undefined && !input.rotate) {
         const same =
           existing.apiKey === input.apiKey &&
