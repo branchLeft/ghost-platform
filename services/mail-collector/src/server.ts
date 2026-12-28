@@ -5,6 +5,7 @@ import { createCollectorRuntime } from './collectorLoop.js';
 import { createSubmittedTracker, type SubmittedTracker } from './dedupe.js';
 import { DescriptorTargetStore } from './descriptorTargets.js';
 import { createDrainClient } from './drainClient.js';
+import { createDrainTokenSource } from './drainTokens.js';
 import { createDroppedOutcomes } from './droppedOutcomes.js';
 import { createDeliveryClient } from './deliveryClient.js';
 import { createDemoCeilings } from './demoCeilings.js';
@@ -87,7 +88,7 @@ const loginThrottle = createThrottle({
 });
 
 const drainClient = createDrainClient({
-  drainToken: config.drainToken,
+  tokenFor: createDrainTokenSource({ dir: config.drainTokenDir, sharedToken: config.drainToken }),
   drainTimeoutMs: config.drainTimeoutMs,
 });
 

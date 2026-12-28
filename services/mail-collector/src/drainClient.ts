@@ -1,4 +1,5 @@
 import type { DrainTarget } from './descriptorTargets.js';
+import type { DrainTokenFor } from './drainTokens.js';
 
 /** The wire shape GET /drain hands back -- see services/mailgun-shim/src/routes/drain.ts's own WireMessage; this collector is the one caller of that contract. */
 export interface WireMessage {
@@ -66,7 +67,13 @@ export interface OutcomeClient {
 }
 
 export interface DrainClientOptions {
-  drainToken: string;
+  /**
+   * The shared token, sent to every host when no `tokenFor` is given. Production
+   * passes `tokenFor` (see drainTokens.ts) and leaves this out.
+   */
+  drainToken?: string;
+  /** The bearer token for one host's call. Asked on every call, so a changed token file is seen at once. */
+  tokenFor?: DrainTokenFor;
   /** Client-side timeout for one GET /drain call -- must exceed the target's own holdMs or every long-poll reads as a failure. */
   drainTimeoutMs: number;
   fetchImpl?: typeof fetch;
@@ -81,12 +88,22 @@ export interface DrainClientOptions {
  */
 export function createDrainClient(opts: DrainClientOptions): DrainClient & OutcomeClient {
   const doFetch = opts.fetchImpl ?? fetch;
+  const sharedToken = opts.drainToken;
+  const tokenFor: DrainTokenFor =
+    opts.tokenFor ??
+    (async () => {
+      if (sharedToken === undefined || sharedToken === '') {
+        throw new Error('no drain token configured');
+      }
+      return sharedToken;
+    });
 
   async function drain(target: DrainTarget, signal?: AbortSignal): Promise<WireMessage[]> {
+    const token = await tokenFor(target);
     const timeout = AbortSignal.timeout(opts.drainTimeoutMs);
     const combined = signal ? anySignal([signal, timeout]) : timeout;
     const res = await doFetch(`${target.baseUrl}/drain`, {
-      headers: { Authorization: `Bearer ${opts.drainToken}` },
+      headers: { Authorization: `Bearer ${token}` },
       signal: combined,
     });
     if (!res.ok) {
@@ -101,10 +118,11 @@ export function createDrainClient(opts: DrainClientOptions): DrainClient & Outco
     acks: DrainAck[],
     signal?: AbortSignal
   ): Promise<AckResult> {
+    const token = await tokenFor(target);
     const res = await doFetch(`${target.baseUrl}/drain/ack`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${opts.drainToken}`,
+        Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ acks }),
@@ -121,10 +139,11 @@ export function createDrainClient(opts: DrainClientOptions): DrainClient & Outco
     outcomes: Array<OutcomeReport | ComplainedReport>,
     signal?: AbortSignal
   ): Promise<OutcomeResult> {
+    const token = await tokenFor(target);
     const res = await doFetch(`${target.baseUrl}/drain/outcomes`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${opts.drainToken}`,
+        Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ outcomes }),
