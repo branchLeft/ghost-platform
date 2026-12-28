@@ -32,8 +32,6 @@ export interface InviteScope {
 const ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Zitadel states in which a login must not be given a new invitation or grant. */
 const BLOCKED_STATES = new Set(['USER_STATE_LOCKED', 'USER_STATE_INACTIVE', 'USER_STATE_DELETED']);
-/** A login made by this step and not yet given a password: the invitation is still owed. */
-const UNSET_PASSWORD_STATE = 'USER_STATE_INITIAL';
 
 /**
  * The addresses that may be invited, from the same two variables the front door
@@ -62,13 +60,15 @@ export function invitableAddresses(
 
 /**
  * For each address: if it has no login, make one in the prospect organisation,
- * send the invitation, and give it the prospect role. If it has one, check it and
- * add the role if it is missing. An invitation is sent once: the role grant is
- * the last step, so a login with no grant is one whose invitation was never
- * completed, and only that case (or `resendInvites`, a deliberate re-run) sends
- * again while the person has not set a password. An address that is a login
- * anywhere else, or whose login is blocked or disagrees, is reported as drift and
- * left alone.
+ * send the invitation, and give it the prospect role. If it has one in the prospect
+ * organisation, check it, then: with no prospect role grant the earlier run stopped
+ * before its last step, so the invitation is sent again; with the grant it is sent
+ * only on a deliberate re-run (`resendInvites`). The state is not used: Zitadel 4.19.4
+ * reports a login with no password as ACTIVE, so it cannot tell whether a password is
+ * set. A login that is blocked, not a human, or whose address differs is drift.
+ * An address that is a login in any other organisation is left alone: it is reported
+ * as satisfied, with no grant and no invitation, because the front door admits only
+ * the prospect organisation, so it cannot be given a prospect login under that name.
  */
 export async function ensureProspectLogins(
   client: InviteClient,
@@ -96,9 +96,7 @@ export async function ensureProspectLogins(
       }
       const grant = await client.findUserGrant(scope.prospectOrgId, existing.id, scope.projectId);
       const notes: string[] = [];
-      // No grant means the earlier run stopped before its last step, so its invitation (sent
-      // before the grant) is owed. A grant present means it was sent: nothing again unless asked.
-      if (existing.state === UNSET_PASSWORD_STATE && (!grant || resendInvites)) {
+      if (!grant || resendInvites) {
         await client.sendInvite(existing.id);
         notes.push('invitation sent');
       }
@@ -116,7 +114,15 @@ export async function ensureProspectLogins(
       continue;
     }
     if (await client.usernameTaken(address)) {
-      actions.push({ kind: 'user', name, status: 'drift', detail: 'name is a login elsewhere' });
+      // Zitadel keeps user names unique across the instance, and the front door admits only
+      // the prospect organisation, so this login cannot sign up here and no role would help.
+      // Nothing is changed on it, and the apply is not failed for it.
+      actions.push({
+        kind: 'user',
+        name,
+        status: 'unchanged',
+        detail: 'already a login in another organisation: no prospect login made, not invited',
+      });
       continue;
     }
     // No password: Zitadel never sees one, and the invitation lets the person set their own.
