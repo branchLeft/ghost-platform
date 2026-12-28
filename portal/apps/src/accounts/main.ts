@@ -1,4 +1,5 @@
 import { accountsClient } from 'ghost-platform-identity/dist/index.js';
+import { FileMailSink } from 'ghost-platform-broker/mail-sink-files';
 import { AccountMakerDb } from 'ghost-platform-portal-data/account-maker';
 import { ConfigError, readText } from '../shell/config.js';
 import { createPortalPool } from '../shell/pool.js';
@@ -25,6 +26,7 @@ async function main(): Promise<number> {
     return 2;
   }
   const pool = createPortalPool({ connectionString: config.databaseUrl, onError: writeLine });
+  const testMail = new FileMailSink(config.testMailDir, Date.now);
   try {
     const { failed } = await runAccountPass({
       requests: new AccountMakerDb(pool),
@@ -36,6 +38,10 @@ async function main(): Promise<number> {
         orgId: config.orgId,
         projectId: config.projectId,
       }),
+      keepTestLink: async (address, link) => {
+        const kept = await testMail.put(address, { subject: 'INVITATION', text: link });
+        if (kept !== 'stored') throw new Error('the test mail sink did not keep the link');
+      },
       nowMs: Date.now,
       log: writeLine,
     });

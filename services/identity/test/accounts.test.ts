@@ -11,6 +11,7 @@ const PROJECT = 'project';
 const ADDRESS = 'stranger@example.test';
 const ID = 'u1';
 const PERSON = { address: ADDRESS, givenName: 'GIVEN', familyName: 'FAMILY' };
+const INVITE = `POST /v2/users/${ID}/invite_code`;
 const UNFINISHED = { id: ID, createdAt: new Date(0), confirmed: false };
 
 interface Call {
@@ -37,7 +38,7 @@ const ANSWERS: Record<string, Answer> = {
   },
   'POST /v2/users/human': { userId: ID },
   [`POST /management/v1/users/${ID}/grants`]: {},
-  [`POST /v2/users/${ID}/invite_code`]: {},
+  [INVITE]: {},
   'POST /management/v1/users/_search': { details: { totalResult: '1' }, result: [listed()] },
   [`POST /management/v1/users/${ID}/metadata/_search`]: {
     result: [{ key: 'made-by-account-request', value: 'eWVz' }],
@@ -105,6 +106,33 @@ describe('making an account', () => {
   it.each([401, 403, 500, 503])('fails when the service answers %s', async (status) => {
     const { client } = service({ 'POST /v2/users/human': status });
     await expect(client.make(PERSON)).rejects.toBeInstanceOf(ZitadelApiError);
+  });
+
+  it('sends nothing for a test address, and hands over the link the email would have had', async () => {
+    const { client, calls } = service({ [INVITE]: { inviteCode: 'A B&C' } });
+    const links: string[] = [];
+    const keep = (link: string) => {
+      links.push(link);
+      return Promise.resolve();
+    };
+    expect(await client.make(PERSON, keep)).toBe(true);
+    expect(calls.at(-1)?.body).toEqual({ returnCode: {} });
+    expect(links).toHaveLength(1);
+    const { origin, pathname, searchParams } = new URL(links[0]!);
+    expect(origin + pathname).toBe('http://z.test/ui/login/user/invite');
+    expect(Object.fromEntries(searchParams)).toEqual({
+      userID: ID,
+      loginname: ADDRESS,
+      code: 'A B&C',
+      orgID: ORG,
+    });
+  });
+
+  it('fails when a test address gets no code, or its link is not kept', async () => {
+    const keep = () => Promise.reject(new Error('full'));
+    await expect(service().client.make(PERSON, keep)).rejects.toBeInstanceOf(ZitadelShapeError);
+    const { client } = service({ [INVITE]: { inviteCode: 'CODE' } });
+    await expect(client.make(PERSON, keep)).rejects.toThrow('full');
   });
 
   it('fails when the role or the invitation is refused, for the account is there', async () => {

@@ -15,6 +15,8 @@ export interface AccountsConfig {
   readonly issuerUrl: string;
   /** Path of the program's key to the log-in service. Read for each call. */
   readonly tokenFile: string;
+  /** Where the links for test addresses are kept: the sink the test run reads its mail from. */
+  readonly testMailDir: string;
   readonly orgId: string;
   readonly projectId: string;
 }
@@ -36,6 +38,7 @@ export function loadAccountsConfig(env: Env, read: FileReader = readText): Accou
     databaseUrl: read(requireEnv(env, 'ACCOUNTS_DATABASE_URL_FILE')).trim(),
     issuerUrl,
     tokenFile: requireEnv(env, 'ACCOUNTS_TOKEN_FILE'),
+    testMailDir: requireEnv(env, 'ACCOUNTS_TEST_MAIL_DIR'),
     orgId: outputs.prospectOrgId,
     projectId: outputs.projectId,
   };
