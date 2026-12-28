@@ -51,6 +51,7 @@ import {
 import type { PromotionConfig } from './promotionConfig.js';
 import { PromotionStoreError } from './promotionStores.js';
 import { BrokerAddressError } from './brokerDrainClient.js';
+import { guardTrialRegister } from './trialRegister.js';
 
 /** What the caller sees: 0 the run is complete, 1 it stopped, 2 the approval refused it, 3 bad input, 4 anything else. */
 export const EXIT = { complete: 0, stopped: 1, refused: 2, usage: 3, failed: 4 } as const;
@@ -334,6 +335,12 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       reads = { ...reads, register: promotion.guard(reads.register) };
       hosts = promotion.hosts(hosts);
     }
+    // The stop on an empty site comes after the promotion's own guard, so its refusals keep their
+    // reasons, and before any host is built into the run's plan.
+    reads = {
+      ...reads,
+      register: guardTrialRegister(reads.register, config.emptySiteAllowedFor ?? []),
+    };
     ports = {
       ...reads,
       hosts,
