@@ -119,6 +119,25 @@ describe('the Ghost admin client', () => {
       expect(ghost.sessionsOpen()).toBe(0);
     });
 
+    it('a fresh build with a tagline writes it to the description setting', async () => {
+      await client().configure(baseUrl(), demoDescriptor(), SLOT, 'A tagline the publisher wrote');
+      expect(ghost.settings.get('description')).toBe('A tagline the publisher wrote');
+    });
+
+    it('a fresh build with a 200-character tagline is accepted as written', async () => {
+      const tagline = 'a'.repeat(200);
+      await client().configure(baseUrl(), demoDescriptor(), SLOT, tagline);
+      expect(ghost.settings.get('description')).toBe(tagline);
+    });
+
+    it('a fresh build with a tagline over 200 characters is refused before Ghost is touched', async () => {
+      await expect(
+        client().configure(baseUrl(), demoDescriptor(), SLOT, 'a'.repeat(201))
+      ).rejects.toThrow(/longer than 200 characters/);
+      expect(ghost.setupBody).toBeUndefined();
+      expect(ghost.settings.get('description')).toBeNull();
+    });
+
     it("a fresh site's Ghost default tagline and social links are blanked, not left showing", async () => {
       ghost.settings.set('description', 'Thoughts, stories and ideas');
       ghost.settings.set('twitter', '@ghost');

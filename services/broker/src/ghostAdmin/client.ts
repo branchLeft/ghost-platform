@@ -20,6 +20,8 @@ import { adminApiToken } from './token.js';
 
 export const OWNER_NAME_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_OWNER_NAME';
 export const SITE_TITLE_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_SITE_TITLE';
+// The sign-up form's tagline limit (TAGLINE_MAX in portal/data/src/siteWords.ts), in characters.
+export const TAGLINE_MAX_CHARS = 200;
 // The owner's approved wording. The paid path (adapters/sso/scripts/provision-owner.mjs)
 // holds the same two strings; a test there compares them, so the two cannot drift.
 export const ABOUT_PAGE_TITLE = 'About';
@@ -218,7 +220,8 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
     slot: SlotName,
     key: string,
     descriptor: TenantDescriptor,
-    freshSite: boolean
+    freshSite: boolean,
+    tagline: string
   ): Promise<void> {
     const rendered = renderSettings(descriptor, options.zones);
     const wanted: Record<string, string> = {
@@ -227,9 +230,10 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
       members_support_address: rendered.members_support_address,
     };
     // Ghost's default tagline and X and Facebook links name Ghost's own accounts.
-    // Blanked on a fresh site only: a later configure must not overwrite what the publisher wrote.
+    // Set on a fresh site only: a later configure must not overwrite what the publisher wrote.
+    // The tagline is the optional one the build request carries; blank when absent.
     if (freshSite) {
-      wanted.description = '';
+      wanted.description = tagline;
       wanted.twitter = '';
       wanted.facebook = '';
     }
@@ -356,7 +360,10 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
   }
 
   return {
-    async configure(baseUrl, descriptor, slot) {
+    async configure(baseUrl, descriptor, slot, tagline = '') {
+      if ([...tagline].length > TAGLINE_MAX_CHARS) {
+        throw new Error(`tagline is longer than ${String(TAGLINE_MAX_CHARS)} characters; refused`);
+      }
       const target: Target = {
         port: Number(new URL(baseUrl).port),
         siteHost: new URL(descriptor.siteUrl).host,
@@ -367,7 +374,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
         await options.keyStore.remove(slot);
         const key = await firstBuild(target, descriptor.ownerEmail);
         await options.keyStore.write(slot, key);
-        await applySettings(target, slot, key, descriptor, true);
+        await applySettings(target, slot, key, descriptor, true, tagline);
         await replaceFixtureContent(target, slot, key);
         await ensureOwnerReader(target, slot, key);
         return;
@@ -376,7 +383,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
       if (key === null) {
         throw new AdminAccessLostError(slot, 'no owner access token is stored for this site');
       }
-      await applySettings(target, slot, key, descriptor, false);
+      await applySettings(target, slot, key, descriptor, false, '');
       await ensureOwnerReader(target, slot, key);
     },
 
