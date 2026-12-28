@@ -47,6 +47,35 @@ class ProveRestoreDrillStaticTests(unittest.TestCase):
         over_socket = [line for line in calls if not re.search(r"-h\s*127\.0\.0\.1\b", line)]
         self.assertEqual(over_socket, [], "a MySQL call without -h 127.0.0.1 goes over the local socket")
 
+    def test_the_diagnose_function_shows_container_state_and_logs_but_never_the_full_inspect(self):
+        match = re.search(r"^diagnose\(\) \{\n(.*?)^\}", SCRIPT.read_text(encoding="utf-8"), re.S | re.M)
+        self.assertIsNotNone(match, "the script defines no diagnose() function")
+        body = match.group(1)
+        self.assertIn("{{.State.Status}}", body)
+        self.assertIn("{{.State.ExitCode}}", body)
+        self.assertIn("{{.State.OOMKilled}}", body)
+        self.assertIn("docker logs --tail 60", body)
+        self.assertNotIn("Config", body, "diagnose() must not print the container config: it holds the passwords")
+        self.assertNotIn("Env", body, "diagnose() must not print the container environment")
+        self.assertNotIn("/dev/null", body, "diagnose() must not discard what it reports")
+
+    def test_a_failing_database_statement_keeps_its_stderr_and_prints_diagnostics(self):
+        grants = [line for line in self.lines if "CREATE USER" in line and "docker exec" in line]
+        self.assertEqual(len(grants), 1, "the CREATE USER / GRANT call was not seen once")
+        self.assertNotIn("/dev/null", grants[0], "the CREATE USER / GRANT call discards its stderr")
+        self.assertRegex(grants[0], r"\|\|\s*\{[^}]*diagnose \"\$SOURCE_DB\"", "a failing grant prints no diagnostics")
+
+    def test_every_readiness_wait_that_gives_up_prints_its_container_diagnostics(self):
+        for message, container in [
+            ("source MySQL never ready", "$SOURCE_DB"),
+            ("source Ghost never answered 200", "$SOURCE_GHOST"),
+            ("S3 gateway never answered", "$S3"),
+        ]:
+            with self.subTest(wait=message):
+                lines = [line for line in self.lines if message in line]
+                self.assertEqual(len(lines), 1, f"the wait '{message}' was not seen once")
+                self.assertIn(f'diagnose "{container}"', lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()
