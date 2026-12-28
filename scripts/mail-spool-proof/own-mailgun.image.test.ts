@@ -486,6 +486,8 @@ describe('Whose Mailgun account a real Ghost sends with', () => {
       const customersL = customers;
       const smtpL = smtp;
       assert.ok(oursL && customersL && smtpL, 'the stand-ins are up');
+      // The stand-ins are shared by the cases, so ours still holds what case 1 sent it.
+      const oursBefore = MESSAGES_TO(oursL).length;
       // Nothing bulk-related is passed: the golden's bulkEmail keys are not in this boot.
       const ghost = await startGhost(smtpL.port, {});
       const customerBase = `http://host.docker.internal:${customersL.port}`;
@@ -508,7 +510,7 @@ describe('Whose Mailgun account a real Ghost sends with', () => {
         'the message went to the typed domain'
       );
       assert.ok(MESSAGES_TO(customersL)[0]?.typedKey, 'the message carried the typed key');
-      assert.equal(MESSAGES_TO(oursL).length, 0, 'ours received nothing');
+      assert.equal(MESSAGES_TO(oursL).length, oursBefore, 'ours received nothing new');
     }
   );
 
