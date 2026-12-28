@@ -4,6 +4,7 @@ import { checkReconcile, unusable } from './check.js';
 import { validateConfig } from './config.js';
 import { desiredState } from './desired.js';
 import { managementClient } from './management.js';
+import { ensureProspectLogins, invitableAddresses } from './prospectInvites.js';
 import { reconcile } from './reconcile.js';
 import { withRegisterTenants } from './register.js';
 import { readSmtpPassword } from './smtp.js';
@@ -104,12 +105,23 @@ async function main(argv: readonly string[]): Promise<number> {
     return report.code;
   }
   const result = await reconcile(client, desired, secrets);
-  for (const action of result.actions) {
+  // Invitations go only to the owner's listed addresses, and only when the front door
+  // is set to `listed`; the list is read here, never printed.
+  const invites = await ensureProspectLogins(
+    client,
+    {
+      ownerOrgId: result.outputs.ownerOrgId,
+      projectId: result.outputs.projectId,
+      prospectOrgId: result.outputs.prospectOrgId,
+    },
+    invitableAddresses(process.env, (path) => readFileSync(path, 'utf8'))
+  );
+  for (const action of [...result.actions, ...invites]) {
     const detail = action.detail ? ` (${action.detail})` : '';
     process.stdout.write(`${action.status.padEnd(9)} ${action.kind} ${action.name}${detail}\n`);
   }
   if (outputsPath) writeFileSync(outputsPath, `${JSON.stringify(result.outputs, null, 2)}\n`);
-  return result.drift ? 1 : 0;
+  return result.drift || invites.some((a) => a.status === 'drift') ? 1 : 0;
 }
 
 main(process.argv.slice(2)).then(
