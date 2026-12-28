@@ -43,6 +43,8 @@ services:
       - '10.20.2.40:3401:2368'
     environment:
       url: 'https://blog.gw-co.example'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: 'db-t1.internal'
       database__connection__port: 3306
@@ -171,6 +173,8 @@ services:
       - '10.20.2.40:3402:2368'
     environment:
       url: 'https://blog.gw-co.example'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: 'db-t1.internal'
       database__connection__port: 3306

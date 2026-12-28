@@ -152,6 +152,7 @@ export function matrixRenders(): MatrixRender[] {
                       | 'safety'
                       | 'limits'
                       | 'breakGlass'
+                      | 'codeInjection'
                     > = {
                       ...base,
                       database,
