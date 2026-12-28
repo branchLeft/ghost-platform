@@ -49,6 +49,10 @@ export interface SlotRecordsConfig {
   /** The colour a fresh deploy runs in; the claim's record names it before the colour is set. */
   readonly freshColour: Colour;
   readonly now: () => Date;
+  /** Writes the file. Defaults to an atomic rename at mode 0644; a test may inject a failing one. */
+  readonly write?: (path: string, content: string) => Promise<void>;
+  /** Leaves this slot out of the file: used when its record could not be written, so the export refuses it. */
+  readonly withhold?: string;
 }
 
 /** What one slot's record says, from its state, or `undefined` when it has none. */
@@ -115,6 +119,7 @@ async function writeRecords(config: SlotRecordsConfig): Promise<void> {
     .replace(/\.\d{3}Z$/, 'Z');
   const doc: Document = { version: SLOT_RECORDS_VERSION };
   for (const slot of config.slotLiterals) {
+    if (slot === config.withhold) continue;
     const state = await readSlotState(config.stateDir, slot as SlotName);
     const entry = entryFor(state, slot, config);
     if (entry === undefined) continue;
@@ -126,5 +131,7 @@ async function writeRecords(config: SlotRecordsConfig): Promise<void> {
     };
   }
   await mkdir(config.recordsDir, { recursive: true, mode: 0o755 });
-  await writeFileAtomic(join(config.recordsDir, SLOT_RECORDS_FILE), JSON.stringify(doc), 0o644);
+  const path = join(config.recordsDir, SLOT_RECORDS_FILE);
+  const content = JSON.stringify(doc);
+  await (config.write ?? ((p, c) => writeFileAtomic(p, c, 0o644)))(path, content);
 }
