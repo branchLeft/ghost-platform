@@ -151,6 +151,38 @@ describe('registerTenantKeyed judges a row changed between the read and the tran
     store.close();
   });
 
+  it('leaves the row alone when the same new name was registered meanwhile with another key', async () => {
+    const store = createSqliteStore(file);
+    seedSites(store, 2);
+    const firstKey = generateApiKey();
+    const lateKey = generateApiKey();
+    const other = createSqliteStore(file);
+    let calls = 0;
+
+    const outcome = store.registerTenantKeyed(
+      {
+        domain: 'new-site.example.com',
+        apiKey: lateKey,
+        senderDomain: 'new-sender.example.com',
+        senderLocalPart: null,
+        rotate: false,
+      },
+      () => {
+        calls += 1;
+        if (calls === 1) {
+          other.registerTenant('new-site.example.com', firstKey, 'new-sender.example.com');
+        }
+      }
+    );
+
+    expect(outcome).toBe('different');
+    expect(calls).toBe(2);
+    expect(await store.verifyTenant('new-site.example.com', firstKey)).not.toBeNull();
+    expect(await store.verifyTenant('new-site.example.com', lateKey)).toBeNull();
+    other.close();
+    store.close();
+  });
+
   it('writes when a row changed meanwhile to another key, checking that key again', async () => {
     const store = createSqliteStore(file);
     const sites = seedSites(store, 3);

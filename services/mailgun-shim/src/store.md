@@ -517,8 +517,8 @@ A malformed lease id is a `TypeError` and removes nothing.
 write lock, as `registerTenant`'s scan does: the new key's hash, the repeat's one
 check, and each other row that is new or has changed since the last pass. Then one
 IMMEDIATE transaction reads the rows again and only compares what was found, by salt
-and hash. If a row changed meanwhile, the pass runs again and checks that row on its
-new content, at most a few times. Without `rotate`, a row that already holds the key,
+and hash. If a row changed meanwhile, or the new name was taken, the pass runs again and
+judges that row on its new content, at most a few times. Without `rotate`, a row that already holds the key,
 sender domain, sender local part and (when given) lease reports `unchanged`; any other
 existing row reports `different` and is not written. Sabotage coverage:
 test/unit/cliKeyStdin.test.ts and test/unit/storeKeyedLock.test.ts.

@@ -705,6 +705,8 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
                 (leaseId === undefined || leaseId === row.leaseId);
               return same ? 'unchanged' : 'different';
             }
+            // The name was free at the read and is taken now: judge that row, never write over it.
+            if (own === undefined && now.some((r) => r.domain === domain)) return 'changed';
             // Every other row must be one the pass above checked, with the same hash.
             for (const other of now) {
               if (other.domain !== domain && checked.get(other.domain) !== other.apiKeyHash) {
