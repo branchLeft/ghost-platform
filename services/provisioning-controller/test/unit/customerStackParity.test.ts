@@ -252,7 +252,13 @@ function checkMix(
   if (!built.ok) throw new Error(JSON.stringify(built.refusals));
   expect(built.entry.mail).toBe(mail);
   // A customer's site is always on own-origin widgets: the controller sends them for every row.
-  const rendered = tenantEnvironment(descriptorFor(mediaMode, mail), LIMITS, '/SECRETS', ZONES, 'own-origin');
+  const rendered = tenantEnvironment(
+    descriptorFor(mediaMode, mail),
+    LIMITS,
+    '/SECRETS',
+    ZONES,
+    'own-origin'
+  );
 
   const expected = Object.fromEntries(
     Object.entries(excused).map(([key, v]) => [key, { render: v.render, builder: v.builder }])
@@ -295,7 +301,9 @@ describe('the gate reads the widget settings the controller sends', () => {
   it('csp/gate/customer-widget-settings.json is what the stack carries, with the origin as {origin}', () => {
     const fixture = JSON.parse(
       readFileSync(
-        fileURLToPath(new URL('../../../../csp/gate/customer-widget-settings.json', import.meta.url)),
+        fileURLToPath(
+          new URL('../../../../csp/gate/customer-widget-settings.json', import.meta.url)
+        ),
         'utf8'
       )
     ) as Record<string, unknown>;
