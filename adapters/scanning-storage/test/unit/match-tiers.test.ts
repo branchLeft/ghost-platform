@@ -140,6 +140,17 @@ function build(
   return { adapter, verdicts, metrics, logged };
 }
 
+// The fixed 1 by 1 picture a cover writes; the decorator keeps the same bytes.
+const BLANK_PICTURE = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64'
+);
+
+// Makes the wrapped store refuse every write from here on, after the copies are stored.
+function refuseWrites(adapter: Built['adapter']) {
+  (adapter.wrapped as unknown as { config: { refuseSaveRaw: boolean } }).config.refuseSaveRaw = true;
+}
+
 async function storeAll(adapter: Adapter, ...objects: { key: string; bytes: Buffer }[]) {
   for (const o of objects) await adapter.saveRaw(o.bytes, o.key);
 }
@@ -504,6 +515,7 @@ describe('a copy the backend will not let the adapter remove', () => {
   it('is still answered absent, kept under its digest, and counted aloud as incomplete', async () => {
     const { adapter, metrics, logged } = build({ refuseDelete: true });
     await storeAll(adapter, PROCESSED, ORIGINAL);
+    refuseWrites(adapter);
 
     const summary = await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
 
@@ -512,6 +524,32 @@ describe('a copy the backend will not let the adapter remove', () => {
     expect(await quarantined()).toContain(digestBytes(PROCESSED.bytes));
     expect(metrics.render()).toMatch(/scanning_storage_freeze_incomplete_total 2/);
     expect(logged.some((l) => /FREEZE_INCOMPLETE path=.* step=remove/.test(l))).toBe(true);
+  });
+});
+
+describe('a copy the backend will not let the adapter remove, covered by a blank picture', () => {
+  it('is covered in place: its path then serves the blank and the copy counts as withheld', async () => {
+    const { adapter, metrics } = build({ refuseDelete: true });
+    await storeAll(adapter, PROCESSED, ORIGINAL);
+
+    const summary = await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+
+    expect(summary).toEqual({ families: 1, copies: 2, withheld: 2, incomplete: 0 });
+    expect(await present(adapter, PROCESSED.key)).toBe(false);
+    expect(await quarantined()).toContain(digestBytes(PROCESSED.bytes));
+    expect(metrics.render()).toMatch(/scanning_storage_freeze_incomplete_total 0/);
+    expect(await adapter.wrapped.read({ path: PROCESSED.key })).toEqual(BLANK_PICTURE);
+    expect(await adapter.wrapped.read({ path: ORIGINAL.key })).toEqual(BLANK_PICTURE);
+  });
+
+  it('is sealed before it is covered: the evidence copy holds the real bytes', async () => {
+    const { adapter } = build({ refuseDelete: true });
+    await storeAll(adapter, PROCESSED);
+
+    await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+
+    const sealed = await fs.readFile(path.join(quarantinePath, digestBytes(PROCESSED.bytes)));
+    expect(sealed).toEqual(PROCESSED.bytes);
   });
 });
 
