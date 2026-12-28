@@ -143,8 +143,7 @@ const DEFAULT_DELAY_MS = 2000;
 
 /** The custody step's outcome: a proof to reset with, or the failure that stops the kill. */
 type CustodyOutcome =
-  | { readonly proof: CustodyProof }
-  | { readonly failure: 'custody-failed' | 'custody-conflict' };
+  { readonly proof: CustodyProof } | { readonly failure: 'custody-failed' | 'custody-conflict' };
 
 /** The record already written for the decision, or undefined. A failed read counts as none. */
 async function storedRecord(
