@@ -678,16 +678,74 @@ function readLedger(file) {
 // Remembers that `storedPath` now holds the bytes named `digest`. Synchronous
 // from read to write, so two writers in one process cannot lose each other's
 // entry; the rename inside writeFileAtomicSync covers a reader in another.
-function recordCopy(quarantinePath, owner, storageRoot, storedPath, digest) {
+// `askedAt` is when the picture was last asked about; an upload has just been,
+// so it starts at now. See copiesToRecheck().
+function recordCopy(
+  quarantinePath,
+  owner,
+  storageRoot,
+  storedPath,
+  digest,
+  nowIso = new Date().toISOString()
+) {
   const family = familyKeyOf(storedPath, storageRoot);
   const file = ledgerPath(quarantinePath, owner, family);
   fsSync.mkdirSync(quarantinePath, { recursive: true });
   const ledger = readLedger(file) ?? { owner, family, copies: [] };
   const known = ledger.copies.find((c) => c.path === storedPath);
-  if (known) known.digest = digest;
-  else ledger.copies.push({ path: storedPath, digest });
+  if (known) {
+    known.digest = digest;
+    known.askedAt = nowIso;
+  } else ledger.copies.push({ path: storedPath, digest, askedAt: nowIso });
   writeFileAtomicSync(file, JSON.stringify(ledger));
   return family;
+}
+
+// The copies of this owner that a re-check may ask about: every copy in a
+// family that is not frozen, oldest `askedAt` first. A copy with no `askedAt`
+// (a ledger an older release wrote) counts as oldest of all. Ledgers that
+// cannot be read are skipped here, as they cannot be tied to an owner.
+function listCopiesToRecheck(quarantinePath, owner) {
+  const queue = [];
+  for (const name of listEntries(quarantinePath).filter((n) => n.endsWith(COPIES_SUFFIX))) {
+    let ledger;
+    try {
+      ledger = readLedger(path.join(quarantinePath, name));
+    } catch {
+      continue;
+    }
+    if (ledger === null || ledger.owner !== owner || ledger.frozen) continue;
+    for (const copy of ledger.copies) {
+      if (copy.withheld) continue;
+      queue.push({
+        path: copy.path,
+        digest: copy.digest,
+        askedAt: typeof copy.askedAt === 'string' ? copy.askedAt : null,
+      });
+    }
+  }
+  // Array.prototype.sort is stable, so ties keep the order of the ledgers.
+  return queue.sort((a, b) => {
+    const x = a.askedAt ?? '';
+    const y = b.askedAt ?? '';
+    if (x === y) return 0;
+    return x < y ? -1 : 1;
+  });
+}
+
+// Sets `askedAt` on the copy at `storedPath`. The ledger is read again straight
+// before the write, so an entry added while a re-check was reading the bytes
+// is kept. Changes nothing, and returns false, when the copy has no entry or
+// its family is frozen. A ledger that cannot be read throws.
+function markCopyAsked(quarantinePath, owner, storageRoot, storedPath, nowIso) {
+  const file = ledgerPath(quarantinePath, owner, familyKeyOf(storedPath, storageRoot));
+  const ledger = readLedger(file);
+  if (ledger === null || ledger.owner !== owner || ledger.frozen) return false;
+  const copy = ledger.copies.find((c) => c.path === storedPath);
+  if (!copy) return false;
+  copy.askedAt = nowIso;
+  writeFileAtomicSync(file, JSON.stringify(ledger));
+  return true;
 }
 
 // Every ledger of this owner that holds a copy named `digest`, or that is
@@ -734,6 +792,25 @@ function markFamilyFrozen(file, ledger, tier, classification) {
   return next;
 }
 
+// Freezes a family, reading its ledger straight before the write, so entries
+// added since the caller last read it are kept. Null when the ledger is gone.
+function freezeFamily(file, tier, classification) {
+  const ledger = readLedger(file);
+  if (ledger === null) return null;
+  return markFamilyFrozen(file, ledger, tier, classification);
+}
+
+// Marks the entries at `paths` withheld, reading the ledger again first and
+// changing nothing else in it.
+function markCopiesWithheld(file, paths) {
+  const ledger = readLedger(file);
+  if (ledger === null) return;
+  for (const copy of ledger.copies) {
+    if (paths.includes(copy.path)) copy.withheld = true;
+  }
+  writeLedger(file, ledger);
+}
+
 // Takes the freeze off a family and says each copy is back where it was. Only
 // ever called after liftFreeze() has agreed every record is tier one.
 function unfreezeFamily(file, ledger) {
@@ -758,8 +835,12 @@ module.exports = {
   COPIES_SUFFIX,
   familyKeyOf,
   recordCopy,
+  listCopiesToRecheck,
+  markCopyAsked,
   familiesToFreeze,
   markFamilyFrozen,
+  freezeFamily,
+  markCopiesWithheld,
   writeLedger,
   unfreezeFamily,
   frozenOf,
