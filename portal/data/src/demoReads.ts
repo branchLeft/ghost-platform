@@ -335,6 +335,14 @@ export async function waitingDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
  * the caller's transaction.
  */
 export async function heldSlotBindings(tx: Tx): Promise<number[]> {
+  return (await heldDemoBindings(tx)).map((row) => row.slot);
+}
+
+/**
+ * The same accounting as `heldSlotBindings`, with each held slot's demo beside it, ascending by
+ * slot. The lifecycle worker writes this into the file the promotion controller reads.
+ */
+export async function heldDemoBindings(tx: Tx): Promise<{ demoId: string; slot: number }[]> {
   const latest = tx
     .selectDistinctOn([demoStateEvent.demoId], {
       demoId: demoStateEvent.demoId,
@@ -350,12 +358,12 @@ export async function heldSlotBindings(tx: Tx): Promise<number[]> {
     isNull(hostnameRetirement.retiredAt)
   );
   const rows = await tx
-    .select({ slot: demoSlotBinding.slot })
+    .select({ demoId: demoSlotBinding.demoId, slot: demoSlotBinding.slot })
     .from(demoSlotBinding)
     .innerJoin(latest, eq(latest.demoId, demoSlotBinding.demoId))
     .leftJoin(hostnameRegister, eq(hostnameRegister.demoId, demoSlotBinding.demoId))
     .leftJoin(hostnameRetirement, eq(hostnameRetirement.label, hostnameRegister.label))
     .where(or(holding, failedStillHolding))
     .orderBy(asc(demoSlotBinding.slot));
-  return rows.map((row) => row.slot);
+  return rows;
 }

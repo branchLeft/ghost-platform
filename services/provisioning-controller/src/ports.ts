@@ -88,6 +88,7 @@ export interface RegisterEntry {
    * direct sign-up, and absence is the only thing that makes the import steps not apply.
    */
   readonly promotionId?: string;
+  readonly fromTrial?: true;
 }
 
 export const MEDIA_MODES = ['gateway', 's3'] as const;

@@ -20,6 +20,7 @@ const HERALD = {
   publication_name: 'PLACEHOLDER Hérald & Co',
   tagline: 'PLACEHOLDER “tagline”',
   kind: 'REAL',
+  demo_id: null,
   host: 'app-t1',
   slot: 7,
   state_folder: 'Qm7rWk2sHn4d',

@@ -11,6 +11,7 @@ import { createPortalPool } from '../shell/pool.js';
 import { LifecycleConfigError, loadLifecycleConfig, type LifecycleConfig } from './config.js';
 import { EstateFileError, parseEstate } from './estate.js';
 import { createTrialArrivalSender } from './arrivalMail.js';
+import { writeDemoBindings } from './demoBindingsFile.js';
 import { createOwnerMailer } from './ownerMailer.js';
 import { fileHoldLedger } from './promotionMail.js';
 import { promotionStepsEnabled, runPromotionPass, unbuiltMailQueue } from './promotionPass.js';
@@ -109,6 +110,10 @@ async function main(): Promise<number> {
       writeHeartbeat: (heartbeat) => writeHeartbeat(config.stateDir, heartbeat),
       log: writeLine,
     });
+    if (config.demoBindingsFile !== undefined) {
+      // The held demos, for the promotion controller to read. Absent setting: nothing is written.
+      writeDemoBindings(config.demoBindingsFile, await store.boundDemos());
+    }
     if (promotionStepsEnabled(process.env)) {
       await runPromotionPass({
         facts: new ControllerFactStore(pool),

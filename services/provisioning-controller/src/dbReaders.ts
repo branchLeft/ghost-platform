@@ -162,7 +162,7 @@ export class DbApprovalLedger implements ApprovalLedger {
  * snapshot. Only columns the controller role holds are named.
  */
 const REGISTER_QUERY = `
-SELECT r.tenant_id, r.tenant_name, r.kind, r.host, r.slot, r.state_folder,
+SELECT r.tenant_id, r.tenant_name, r.kind, r.demo_id, r.host, r.slot, r.state_folder,
        r.media_folder, r.media_bucket, r.image_digest, r.mail_enabled, r.backups_enabled,
        r.media_mode, r.publication_name, r.tagline,
        ARRAY(SELECT d.fqdn FROM portal.connected_domain d
@@ -220,8 +220,10 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     publication_name: publicationName,
     tagline,
     kind,
+    demo_id: demoId,
   } = row;
   if (!isText(tenantId)) throw unexpected('a tenant id');
+  if (demoId !== null && typeof demoId !== 'string') throw unexpected('the trial id');
   if (typeof mail !== 'boolean' || typeof backups !== 'boolean') throw unexpected('a switch');
   if (!isMediaMode(mode)) throw unexpected('the media mode');
   if (!Array.isArray(hostnames) || !hostnames.every((h) => typeof h === 'string')) {
@@ -249,6 +251,8 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     ...(name !== null && { slug: name }),
     ...(publicationName !== null && { publicationName }),
     ...(tagline !== null && { tagline }),
+    // A real customer the register links to a trial. Not a plan input: see `RegisterEntry.fromTrial`.
+    ...(kind === 'REAL' && demoId !== null && { fromTrial: true as const }),
   };
 }
 

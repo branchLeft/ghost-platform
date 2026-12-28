@@ -11,14 +11,18 @@ OUTSIDE="$PREFIX-outside"
 NET="$PREFIX-net"
 DIND_IMAGE="docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce"
 PROBE_IMAGE="python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
-# The attested build of ghost-platform a2c3a9b3 (main run 46505824419).
-SPOOL_IMAGE="${SPOOL_IMAGE:-ghcr.io/branchleft/mailgun-shim:a2c3a9b391fddd535c63487c38d1df8b4dde1879@sha256:b66568f4d81ddfc902878dbc8512a402d59dce686ec536541b5c555a50e978ec}"
+# The attested build of ghost-platform 02f1abd4: the first image that reads the drain token as a hash.
+SPOOL_IMAGE="${SPOOL_IMAGE:-ghcr.io/branchleft/mailgun-shim:02f1abd42cee2064d16ceaeb76a45fc719e57775@sha256:42220a0003cbe13f5f397ee9948f6bd28b6c72f23edcb81c2c12a2f9b396d689}"
 # The spool image is a private GHCR package. The workflow hands in the run's own
 # read token; it goes to the stand-in host's docker login on stdin and nowhere
 # else (no argument, no file here, no echo).
 GHCR_USER="${GHCR_USER:-}"
 GHCR_TOKEN="${GHCR_TOKEN:-}"
 DRAIN_PORT=8095
+# The drain token is the client's bearer and nothing else on this host. The spool
+# env file holds only its SHA-256, which the shim compares against the bearer.
+DRAIN_TOKEN="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+DRAIN_TOKEN_SHA256="$(printf '%s' "$DRAIN_TOKEN" | sha256sum | cut -d ' ' -f 1)"
 # Compose names the container <project>-<service>-1.
 SPOOL_C="mail-spool-mail-spool-1"
 DOMAIN="tenant1.example.com"
@@ -168,7 +172,7 @@ echo "== host build, as the runbook does it"
 on_host "docker volume create branchleft-mail-spool-data >/dev/null &&
     docker run --rm -u 0 -v branchleft-mail-spool-data:/data --entrypoint chown $SPOOL_IMAGE 31000:31000 /data"
 on_host "install -d -m 0755 /etc/branchleft /opt/branchleft/mail-spool &&
-    printf 'SHIM_DRAIN_TOKEN=%s\n' \"\$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')\" >/etc/branchleft/mail-spool.env &&
+    printf 'SHIM_DRAIN_TOKEN_SHA256=%s\n' '$DRAIN_TOKEN_SHA256' >/etc/branchleft/mail-spool.env &&
     chmod 0600 /etc/branchleft/mail-spool.env &&
     cp /work/compose.yml /opt/branchleft/mail-spool/compose.yml"
 apply_policy
@@ -227,6 +231,8 @@ else
 fi
 CODE="$(on_host "wget -S -q -T 5 -O /dev/null http://127.0.0.1:$DRAIN_PORT/drain 2>&1 | sed -n 's/.*HTTP\/1.[01] \([0-9]*\).*/\1/p' | head -n 1")"
 if [ "$CODE" = 401 ]; then pass "the drain endpoint refuses a caller with no token"; else fail "the drain endpoint answered '$CODE' with no token"; fi
+AUTHED="$(on_host "wget -S -q -T 5 -O /dev/null --header='Authorization: Bearer $DRAIN_TOKEN' http://127.0.0.1:$DRAIN_PORT/drain 2>&1 | sed -n 's/.*HTTP\/1.[01] \([0-9]*\).*/\1/p' | head -n 1")"
+if [ -n "$AUTHED" ] && [ "$AUTHED" != 401 ]; then pass "the drain endpoint accepts the bearer token the spool's hash was made from"; else fail "the drain endpoint answered '$AUTHED' to the bearer token"; fi
 
 echo "== the queue survives a host reboot"
 docker restart "$HOST" >/dev/null
@@ -276,7 +282,7 @@ if [ "$(queued)" = 2 ]; then pass "after down and hung, the queue still holds ex
 
 echo "== the probe mail is drained and acked the way the delivery runbook does it; what is drained is what was sent"
 DRAIN_RC=0
-DRAIN_OUT="$(on_host "docker exec -i $SPOOL_C node - 2 < /work/drainack.js" 2>&1)" || DRAIN_RC=$?
+DRAIN_OUT="$(on_host "docker exec -i -e DRAIN_BEARER=$DRAIN_TOKEN $SPOOL_C node - 2 < /work/drainack.js" 2>&1)" || DRAIN_RC=$?
 # drainack.js prints each subject as it is drained, before it acks that message.
 GOT="$(echo "$DRAIN_OUT" | sed -n 's/^drained: //p' | sort)"
 WANT="$(printf 'magic link %s\nnewsletter %s\n' "$SMTP_MARK" "$HTTP_MARK" | sort)"
