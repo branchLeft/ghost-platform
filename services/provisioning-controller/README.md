@@ -676,22 +676,28 @@ or to the step that stopped it. The approval id is the only per-run input.
   field and never a value, when the row's slot, media bucket or media folder is not the one the
   plan was made for. The row also builds the tenant's stack and owner (see "Tenant entry inputs").
 - **The stop on an empty site** (`src/trialRegister.ts`): a real customer whose register row is
-  linked to a trial (`demo_id` set, `kind` `REAL`) is planned as a promotion only when the
-  promotion has set its id on the row. Without one, the plan would leave out every import step and
-  publish an empty site, so the execute path refuses the run before the first plan step: no host
-  is called and no step is written to the state file. The refusal is `TrialContentRefusal`
-  (reason `trial-content-would-be-lost`), printed as the one JSON error line on stderr with exit
-  status 4. The approval is not halted or consumed: a later run goes ahead once the promotion has
-  set the id, or once the name is listed. The stop runs after the promotion's own guard, so that
+  linked to a trial (`demo_id` set, `kind` `REAL`) is refused on the execute path before the first
+  plan step: no host is called and no step is written to the state file. The database register
+  does not read the promotion id yet (`src/dbReaders.ts` selects `demo_id`, not `promotion_id`),
+  so no customer from a trial can run unless its name is listed in `emptySiteAllowedFor`. Moving a
+  trial's content is the next piece of work. The refusal is `TrialContentRefusal` (reason
+  `trial-content-would-be-lost`), printed as the one JSON error line on stderr with exit status 4.
+  The approval is not halted or consumed. The stop runs after the promotion's own guard, so that
   guard's refusals keep their reasons. The placement report and the plan mode do not use it.
 - **`emptySiteAllowedFor`** (optional, default none): a list of customer names allowed to be
-  planned as an empty site though they came from a trial and have no promotion id. Each name is a
-  valid customer name (the same rule as `isTenantSlug`), with no duplicates, no wildcard, and at
-  most five names. Any other value refuses the configuration. A name must stay in the list for as
-  long as a run for that customer can still start: its onboarding run, a resume of an interrupted
-  one, or a fresh run of the same approval. Once the run has been made with a promotion, or the
-  customer is no longer run, the name can be removed. Removing a name while its run is still
-  possible makes the next run for it refuse.
+  planned as an empty site though they came from a trial. A listed name IS published as an empty
+  site, with the trial's content left behind. Each name is a valid customer name (the same rule as
+  `isTenantSlug`), with no duplicates, no wildcard, and at most five names. Any other value refuses
+  the configuration. A name must stay in the list for as long as a run for that customer can still
+  start: its onboarding run, a resume of an interrupted one, or a fresh run of the same approval.
+  Once the customer's run has completed, or the customer is no longer run, the name can be removed.
+  Removing a name while its run is still possible makes the next run for it refuse.
+  Two facts govern when to set it:
+  - (a) An older controller refuses the unknown key `emptySiteAllowedFor`, and every run ends with
+    exit 3. Set the key only after this release is on the host, and remove it before going back to
+    an older one.
+  - (b) The stop sees only a row the database register links to a trial (`demo_id`). The file
+    register (`src/fileReaders.ts`) never marks one, so a file-register run does not stop there.
 - **SSH entry point** (`src/sshEntryConfig.ts`, `src/composeHostPorts.ts`): off unless the
   configuration has an `sshEntry` section, and it has no default host, key path or hop. It names
   `keyFile`, `knownHostsFile`, `jumpHops` (empty for a direct host), `target` and `inputs`, and optionally
