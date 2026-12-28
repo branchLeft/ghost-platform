@@ -522,3 +522,11 @@ new content, at most a few times. Without `rotate`, a row that already holds the
 sender domain, sender local part and (when given) lease reports `unchanged`; any other
 existing row reports `different` and is not written. Sabotage coverage:
 test/unit/cliKeyStdin.test.ts and test/unit/storeKeyedLock.test.ts.
+
+## Writes wait for the lock
+
+`enqueueBatch`, `claimForDrain`, `ackDrain`, `recordOutcomes`, `purgeLease` and
+`cleanupCompletedBatches` read first and then write, so they are `IMMEDIATE`: a deferred
+transaction cannot wait for the write lock after its read, because SQLite refuses that
+upgrade at once when another connection holds the lock, and the busy timeout never
+applies. Sabotage coverage: test/unit/storeWriteWait.test.ts.
