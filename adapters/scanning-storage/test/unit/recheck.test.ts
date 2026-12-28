@@ -58,6 +58,7 @@ interface Adapter {
   wrapped: {
     files: Map<string, Buffer>;
     read(options: { path: string }): Promise<Buffer>;
+    delete(fileName: string, targetDir?: string): Promise<void>;
   };
   logger: { error: (...args: unknown[]) => void };
 }
