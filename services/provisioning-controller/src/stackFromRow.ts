@@ -102,6 +102,13 @@ const MULTIPART_THRESHOLD_BYTES = 10485760;
 const MULTIPART_CHUNK_BYTES = 5242880;
 const QUARANTINE_PATH = '/var/lib/ghost/content/quarantine';
 const SCANNER_METRICS_PATH = '/var/lib/ghost/metrics/scanner.prom';
+/**
+ * Copied from render-core's environment (`VERDICT_SOCKET_PATH`, and the `production` source name in
+ * `verdictEnvironment`): this package cannot import render-core at run time. The parity test fails if
+ * either side moves. Without a verdict source the adapter refuses every upload, so this is always set.
+ */
+const VERDICT_SOURCE = 'production';
+const VERDICT_SOCKET_PATH = '/var/lib/ghost/verdict/verdict.sock';
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
 /** An `https://` origin with no path and no trailing slash: what the gateway and media addresses must be. */
@@ -249,6 +256,8 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     environment[`${p}__wraps`] = 'S3Storage';
     environment[`${p}__quarantinePath`] = QUARANTINE_PATH;
     environment[`${p}__metricsTextfilePath`] = SCANNER_METRICS_PATH;
+    environment[`${p}__verdictSource`] = VERDICT_SOURCE;
+    environment[`${p}__verdictSocketPath`] = VERDICT_SOCKET_PATH;
     environment[`${p}__metricsTenant`] = row.appHostSlot;
     environment[`${p}__wrappedConfig__bucket`] = bucket;
     environment[`${p}__wrappedConfig__region`] = region;

@@ -130,7 +130,8 @@ function descriptorFor(mediaMode: 's3' | 'gateway', mail: boolean): unknown {
       // tenant identity signed on the site's own host stands in: the same sender and sign-in values.
       identity: { kind: 'tenant', domain: SITE, dkimSelector: 'mail' },
     },
-    safety: { near: true, exact: true },
+    // The production verdict source: its keys are compared like every other, none is excused.
+    safety: { near: true, exact: true, verdictSource: 'production' },
     limits: { membersCap: null, staffCap: null },
     breakGlass: { kind: 'disabled' },
     analytics: { kind: 'off' },
