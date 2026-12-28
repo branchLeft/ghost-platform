@@ -28,7 +28,7 @@ export type SweegoFailureReason =
  * (the header From check, on either target). See ../README.md#header-from-scope.
  */
 export type HeaderFromFailureReason =
-  'from-out-of-scope' | 'from-unreadable' | 'from-scope-unknown';
+  'from-out-of-scope' | 'credential-out-of-scope' | 'from-unreadable' | 'from-scope-unknown';
 
 /** A failure that no Sweego client classified (a test double, or a bug): counted, never trusted. */
 export type CountedFailureReason = SweegoFailureReason | HeaderFromFailureReason | 'unclassified';
