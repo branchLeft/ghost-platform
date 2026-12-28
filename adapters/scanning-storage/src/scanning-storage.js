@@ -1491,6 +1491,12 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       // Withheld already, or gone, or holding the blank: nothing to remove.
       if (state.kind !== 'bytes') return copy;
       try {
+        this.#requireFrozen(copy.path);
+      } catch (error) {
+        this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=unfrozen`, error);
+        return null;
+      }
+      try {
         const { name, dir } = this.#deleteArgsOf(copy.path);
         await this.#tracked('removal', copy.path, () => this.wrapped.delete(name, dir));
       } catch {
@@ -1570,18 +1576,23 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       }
     }
 
+    // Looks at the ledger on disk once more, just before a copy is removed or
+    // covered: the family must still be frozen and not being lifted. Throws
+    // otherwise, and on a ledger that cannot be read.
+    #requireFrozen(storedPath) {
+      const state = freezeStateOf(this.quarantinePath, this.owner, this.storagePath, storedPath);
+      if (state === null || !state.frozen || state.lifting) {
+        throw new Error('the family is not frozen, or is being lifted');
+      }
+    }
+
     // The copy could not be removed, so its path is given the blank picture,
     // which is not a copy and is not sealed or ledgered. True only when that
     // write worked; the caller then counts the copy as withheld. A failure is
     // logged here, once, with its own error.
     async #writeBlank(storedPath) {
       try {
-        // The ledger is looked at on disk once more, just before the write: the
-        // family must still be frozen and not being lifted.
-        const state = freezeStateOf(this.quarantinePath, this.owner, this.storagePath, storedPath);
-        if (state === null || !state.frozen || state.lifting) {
-          throw new Error('the family is not frozen, or is being lifted');
-        }
+        this.#requireFrozen(storedPath);
         await this.#tracked('removal', storedPath, () =>
           this.wrapped.saveRaw(blankPicture(), storedPath)
         );
@@ -1626,7 +1637,10 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     #scheduleWithholding() {
       if (this.#withholdPending) return;
       this.#withholdPending = true;
-      this.#serial(() => this.#withholdOpenFamilies())
+      // Nobody awaits the pass, so it always takes a turn of its own. Asked for
+      // inside a turn, it would else run beside whatever is next in the queue.
+      insideQueue
+        .exit(() => this.#serial(() => this.#withholdOpenFamilies()))
         .catch((error) => {
           this.logger.error(`${WITHHOLD_PASS_FAILED_LOG_PREFIX} wraps=${this.wrapsName}`, error);
         })

@@ -87,6 +87,7 @@ operator needs to act: the stored `path` or the content `digest`.
 | `FREEZE_INCOMPLETE step=check` | The bytes at `path` are not the digest its ledger names; nothing is sealed, removed or marked; counted. |
 | `FREEZE_INCOMPLETE step=unsettled` | An upload's or a lift's write to `path` has not answered, so the takedown stays owed; counted. |
 | `FREEZE_INCOMPLETE step=unsettled-expired` | A write to `path` has been open for 10 minutes; the takedown goes on without its answer. Once per write; the line itself is not counted. |
+| `FREEZE_INCOMPLETE step=unfrozen` | The family of `path` was not frozen, was being lifted, or its ledger could not be read when the copy was to be removed; nothing is removed; counted. |
 | `FREEZE_INCOMPLETE step=reopened` | `path` was written while its copy was being taken down; the copy stays owed and the next pass takes it down; counted. |
 | `FREEZE_COVERED` | Removal of `path` was refused and the blank picture now covers it. Logged, not counted. |
 | `FREEZE_BLANK_FAILED` | The blank picture could not be written at `path` (the family is not frozen or is being lifted, or the store refused). Counted through its copy. |

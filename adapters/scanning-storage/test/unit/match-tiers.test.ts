@@ -1869,19 +1869,21 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
     return next;
   }
 
-  // The nth read of the store gives what was there, and `open` lets a held
-  // write land and answer before the reader goes on.
+  // The nth read of the store gives what was there, a not-found included, and
+  // `open` lets a held write land and answer before the reader goes on.
   function landDuringRead(wrapped: Wrapped, nth: number, open: () => void): () => number {
     const real = wrapped.read.bind(wrapped);
     let reads = 0;
     wrapped.read = async (options) => {
-      const bytes = await real(options);
       reads += 1;
-      if (reads === nth) {
+      const mine = reads;
+      const answer = await Promise.allSettled([real(options)]);
+      if (mine === nth) {
         open();
         await pause(5);
       }
-      return bytes;
+      if (answer[0].status === 'rejected') throw answer[0].reason;
+      return answer[0].value;
     };
     return () => reads;
   }
@@ -2167,4 +2169,57 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
     await waitUntil(() => isRefused(quarantinePath, digest));
     expect(readRefusal(quarantinePath, digest)).toMatchObject({ tier: 'one', matchType: 'near' });
   });
+
+  it('the pass after a reopened copy waits its turn behind a lift that was already queued', async () => {
+    const { adapter, logged } = build({ writeTimeoutMs: 200 });
+    const { wrapped } = adapter;
+    const digest = digestBytes(PROCESSED.bytes);
+    await storeAll(adapter, PROCESSED);
+    await adapter.applyVerdict(digest, NEAR_CSAM);
+    const slow = gate();
+    holdWrite(wrapped, PROCESSED.bytes, slow.wait);
+    expect(await adapter.liftFreeze(digest)).toBe('incomplete');
+    // The first read is the verdict's own. The first lift's write lands in the second.
+    const began = gate();
+    const reads = landDuringRead(wrapped, 2, () => {
+      began.open();
+      slow.open();
+    });
+
+    const verdict = adapter.applyVerdict(digest, NEAR_CSAM);
+    await began.wait;
+    const lift = adapter.liftFreeze(digest);
+
+    expect(await verdict).toMatchObject({ withheld: 0, incomplete: 1 });
+    expect(await lift).toBe('lifted');
+    const readsOfTheLift = reads();
+    await pause(50);
+    // The lift undid the freeze, so the pass behind it finds nothing to do.
+    expect(reads()).toBe(readsOfTheLift);
+    expect(logged.some((l) => /step=(unfrozen|check|keep)/.test(l))).toBe(false);
+    expect(servedAt(wrapped, PROCESSED.key, PROCESSED.bytes)).toBe(true);
+    expect(readOnlyLedger().frozen).toBeUndefined();
+  });
+
+  it.each(['unfrozen', 'being lifted'])(
+    'a copy whose family is %s when its removal comes is not removed',
+    async (state) => {
+      const { adapter, logged } = build();
+      await storeAll(adapter, PROCESSED);
+      // The first read is the verdict's own, the second the takedown's.
+      landDuringRead(adapter.wrapped, 2, () =>
+        editLedger((ledger) => {
+          if (state === 'being lifted') ledger.lifting = true;
+          else delete (ledger as Partial<Ledger>).frozen;
+        })
+      );
+
+      const summary = await adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+
+      expect(summary).toMatchObject({ withheld: 0, incomplete: 1 });
+      expect(servedAt(adapter.wrapped, PROCESSED.key, PROCESSED.bytes)).toBe(true);
+      expect(adapter.wrapped.deleted).toEqual([]);
+      expect(logged.some((l) => /step=unfrozen/.test(l))).toBe(true);
+    }
+  );
 });
