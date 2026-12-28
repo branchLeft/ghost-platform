@@ -9,6 +9,7 @@ export const ENTRY_POINTS = [
   'storage-gateway',
   'edge',
   'dns',
+  'demo-host',
 ] as const;
 export type EntryPoint = (typeof ENTRY_POINTS)[number];
 
@@ -23,6 +24,10 @@ export const STEP_IDS = [
   'publish-mail-dns',
   'first-deploy',
   'create-owner-account',
+  'import-key',
+  'export-demo',
+  'import-promotion',
+  'confirm-import-status',
   'publish-hostnames',
   'enrol-backups',
 ] as const;
@@ -60,6 +65,7 @@ export const NOT_APPLICABLE_REASONS = [
   'mail-off',
   's3-media',
   'backups-off',
+  'direct-sign-up',
 ] as const;
 export type NotApplicableReason = (typeof NOT_APPLICABLE_REASONS)[number];
 
@@ -134,6 +140,12 @@ export const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =
   e.hostnames.length === 0 ? 'no-hostnames' : undefined;
 export const s3Media = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.mediaMode === 's3' ? 's3-media' : undefined;
+/** A site not made for a promotion has no import to run: the import steps do not apply. */
+export const directSignUp = (e: RegisterEntry): NotApplicableReason | undefined =>
+  e.promotionId === undefined ? 'direct-sign-up' : undefined;
+/** The promotion's id, carried by the steps that import it; absent for a direct sign-up. */
+export const promotionOf = (e: RegisterEntry): StepInputs =>
+  e.promotionId === undefined ? {} : { promotion_id: e.promotionId };
 
 /**
  * The slot's name and nothing else. The host owns the slot's port and uid: it allocates them under
@@ -223,6 +235,7 @@ const SPECS: readonly StepSpec[] = [
     inputs: (e) => ({
       ...slotOf(e),
       ...(e.imageDigest !== undefined && { imageDigest: e.imageDigest }),
+      ...promotionOf(e),
     }),
     formerly: PORT_AND_UID,
   },
@@ -234,6 +247,43 @@ const SPECS: readonly StepSpec[] = [
     inputs: (e) => ({ slot: e.appHostSlot, secretName: `OWNER_SETUP_${e.appHostSlot}` }),
   },
   {
+    // The one-time key for this attempt's import. The host prints slug, promotion and key; the
+    // adapter refuses a reply that names another slug or promotion.
+    id: 'import-key',
+    entryPoint: 'app-host',
+    scope: 'first-deploy',
+    dependsOn: ['create-owner-account'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    notApplicable: directSignUp,
+  },
+  {
+    // The approval document is built from the approved promotion's row in the adapter, never here;
+    // the demo host receives it and returns the encrypted bundle.
+    id: 'export-demo',
+    entryPoint: 'demo-host',
+    scope: 'first-deploy',
+    dependsOn: ['import-key'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    notApplicable: directSignUp,
+  },
+  {
+    id: 'import-promotion',
+    entryPoint: 'app-host',
+    scope: 'first-deploy',
+    dependsOn: ['export-demo'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    notApplicable: directSignUp,
+  },
+  {
+    // Publication waits for this: the tenant host's answer must be `passed` for a promotion, or
+    // `no record` for a direct sign-up. It applies to both, so a direct sign-up is still checked.
+    id: 'confirm-import-status',
+    entryPoint: 'app-host',
+    scope: 'first-deploy',
+    dependsOn: ['import-promotion'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+  },
+  {
     // The edge is what makes the site reachable, and a Ghost with no owner is
     // claimed by whoever reaches its setup route first. So this waits for the
     // owner account itself, not only for the deploy: nothing may publish a
@@ -241,7 +291,7 @@ const SPECS: readonly StepSpec[] = [
     id: 'publish-hostnames',
     entryPoint: 'edge',
     scope: 'web-address',
-    dependsOn: ['create-app-host-slot', 'create-owner-account'],
+    dependsOn: ['create-app-host-slot', 'create-owner-account', 'confirm-import-status'],
     inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot }),
     notApplicable: noHostnames,
     formerly: PORT_ONLY,
