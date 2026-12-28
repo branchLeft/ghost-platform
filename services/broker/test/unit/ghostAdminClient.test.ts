@@ -353,7 +353,7 @@ describe('the Ghost admin client', () => {
       ]);
     });
 
-    it("a later configure never overwrites a tagline or social link the publisher has since set", async () => {
+    it('a later configure never overwrites a tagline or social link the publisher has since set', async () => {
       ghost.settings.set('description', "The publisher's own line");
       ghost.settings.set('twitter', '@publisher');
       ghost.settings.set('facebook', 'publisherpage');

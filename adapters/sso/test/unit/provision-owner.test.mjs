@@ -166,7 +166,7 @@ describe('provisionOwner', () => {
     expect(script).not.toContain('OWNER_NAME');
   });
 
-  it('blanks Ghost\'s default tagline and X and Facebook settings on a fresh build, as empty values', () => {
+  it("blanks Ghost's default tagline and X and Facebook settings on a fresh build, as empty values", () => {
     const execFile = vi.fn(() => '{"created":true,"alreadySetUp":false,"linkRequested":true}');
     provisionOwner(input, execFile);
     const script = execFile.mock.calls[0][1].at(-1);
