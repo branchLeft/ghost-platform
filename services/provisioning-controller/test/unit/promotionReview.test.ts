@@ -229,3 +229,29 @@ describe('an approved promotion whose id is not set can never run as a direct si
     expect(await guarded.read(TENANT_ID)).toEqual({ ...ENTRY, promotionId: undefined });
   });
 });
+
+describe('the second verdict on d16db375…0b196592', () => {
+  it('a broker that closes the demo and answers 503 every time leaves the demo reopened, and a rerun does not leave it closed', async () => {
+    const w = new PromotionWorld();
+    w.drainReplies = ['closed:unconfirmed', 'unconfirmed', 'unconfirmed'];
+    expect(await w.run()).toMatchObject({ status: 'stopped' });
+    expect(w.demoOpen).toBe(true);
+    expect(w.calls('undrain ').length).toBeGreaterThan(0);
+    // A later run finds the demo open and carries on from the drain, or refuses; never closed for good.
+    await w.run();
+    expect(w.invariants()).toEqual([]);
+    expect(w.published ? w.promoted : w.demoOpen).toBe(true);
+  });
+
+  it('a rerun after PROMOTED, once the slot is reset, leaves the promotion finished and asks nothing of any host', async () => {
+    const w = new PromotionWorld();
+    expect(await w.run()).toMatchObject({ status: 'complete' });
+    expect(w.promoted).toBe(true);
+    w.bindingGone = true;
+    const before = w.log.length;
+    expect(await w.run()).toMatchObject({ status: 'complete' });
+    expect(w.failedMarks).toEqual([]);
+    expect(w.log.slice(before).filter((l) => !l.startsWith('write:'))).toEqual([]);
+    expect(w.invariants()).toEqual([]);
+  });
+});
