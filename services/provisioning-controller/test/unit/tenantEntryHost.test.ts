@@ -292,8 +292,7 @@ const request = (
   inputs: { slot: DEMO.appHostSlot, ...inputs },
 });
 
-const ownerSent = (entry: FakeEntryPoint): Sent[] =>
-  entry.sent.filter((s) => s.verb === 'owner');
+const ownerSent = (entry: FakeEntryPoint): Sent[] => entry.sent.filter((s) => s.verb === 'owner');
 
 /** The three steps an owner needs before it is made, run on a rig. */
 async function readyForOwner(ports: ExecutePorts): Promise<void> {
