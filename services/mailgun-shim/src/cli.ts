@@ -125,14 +125,16 @@ async function registerFromStdin(
   const usage =
     'Usage: register <credential-domain> --sender-domain <domain> [--sender-local-part <local-part>] [--lease <lease-id>] [--rotate] --key-stdin';
   const domain = rest[0];
-  for (let i = 1; i < rest.length; ) {
+  for (let i = 1; i < rest.length;) {
     const word = rest[i] ?? '';
     if (KEY_STDIN_SWITCHES.includes(word)) {
       i += 1;
     } else if (KEY_STDIN_VALUE_FLAGS.includes(word)) {
       i += 2;
     } else {
-      io.stderr('Refused: an argument was not expected. A key is never an argument: pipe it on standard input.');
+      io.stderr(
+        'Refused: an argument was not expected. A key is never an argument: pipe it on standard input.'
+      );
       io.stderr(usage);
       return EXIT_WRONG_CALL;
     }
@@ -197,7 +199,9 @@ async function registerFromStdin(
       return EXIT_REFUSED;
     }
     if (outcome === 'unchanged') {
-      io.stdout(`Tenant ${domain} is already registered with this key, sender and lease. Nothing changed.`);
+      io.stdout(
+        `Tenant ${domain} is already registered with this key, sender and lease. Nothing changed.`
+      );
       return EXIT_WRITTEN_OR_UNCHANGED;
     }
     io.stdout(
@@ -227,7 +231,9 @@ export async function runCli(
       // Any word that starts with --key, other than --key-stdin on its own, is a wrong call in
       // either form: the old form would ignore it and print a key of its own. Never echoed.
       if (rest.some((word) => word.startsWith('--key') && word !== '--key-stdin')) {
-        io.stderr('Refused: the key option is not in the form this command takes. Nothing was registered.');
+        io.stderr(
+          'Refused: the key option is not in the form this command takes. Nothing was registered.'
+        );
         return EXIT_WRONG_CALL;
       }
       if (rest.includes('--key-stdin')) return registerFromStdin(rest, openStore, io);

@@ -30,7 +30,11 @@ async function* piped(...parts: string[]): AsyncIterable<Buffer | string> {
   for (const part of parts) yield part;
 }
 
-async function run(argv: string[], stdin?: AsyncIterable<Buffer | string>, open?: () => ShimStore): Promise<Outcome> {
+async function run(
+  argv: string[],
+  stdin?: AsyncIterable<Buffer | string>,
+  open?: () => ShimStore
+): Promise<Outcome> {
   const lines: string[] = [];
   const io: CliIO = { stdout: (l) => lines.push(l), stderr: (l) => lines.push(l) };
   if (stdin !== undefined) io.stdin = stdin;
@@ -52,46 +56,62 @@ describe('a word that starts with --key is refused in either form, and never ech
     ['--key-stdin=VALUE', (key: string) => [`--key-stdin=${key}`]],
     ['--key=VALUE', (key: string) => [`--key=${key}`]],
     ['--key VALUE', (key: string) => ['--key', key]],
-  ])('refuses %s with exit 2 in the key form, registers nothing, and prints neither the word nor the key', async (_label, words) => {
-    const key = generateApiKey();
-    const outcome = await run(
-      ['register', DOMAIN, '--sender-domain', SENDER, ...words(key), '--key-stdin'],
-      piped(key)
-    );
+  ])(
+    'refuses %s with exit 2 in the key form, registers nothing, and prints neither the word nor the key',
+    async (_label, words) => {
+      const key = generateApiKey();
+      const outcome = await run(
+        ['register', DOMAIN, '--sender-domain', SENDER, ...words(key), '--key-stdin'],
+        piped(key)
+      );
 
-    expect(outcome.code).toBe(2);
-    expect(outcome.printed).not.toContain(key);
-    expect(outcome.printed).not.toContain('--key=');
-    expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
-  });
+      expect(outcome.code).toBe(2);
+      expect(outcome.printed).not.toContain(key);
+      expect(outcome.printed).not.toContain('--key=');
+      expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
+    }
+  );
 
   it.each([
     ['--key-stdin=VALUE', (key: string) => [`--key-stdin=${key}`]],
     ['--key=VALUE', (key: string) => [`--key=${key}`]],
     ['--key VALUE', (key: string) => ['--key', key]],
-  ])('refuses %s in the old form with exit 2, registers nothing, and prints neither the word nor the key', async (_label, words) => {
-    const key = generateApiKey();
-    const outcome = await run(['register', DOMAIN, '--sender-domain', SENDER, ...words(key)], piped(key));
+  ])(
+    'refuses %s in the old form with exit 2, registers nothing, and prints neither the word nor the key',
+    async (_label, words) => {
+      const key = generateApiKey();
+      const outcome = await run(
+        ['register', DOMAIN, '--sender-domain', SENDER, ...words(key)],
+        piped(key)
+      );
 
-    expect(outcome.code).toBe(2);
-    expect(outcome.printed).not.toContain(key);
-    expect(outcome.printed).not.toContain('--key');
-    expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
-  });
+      expect(outcome.code).toBe(2);
+      expect(outcome.printed).not.toContain(key);
+      expect(outcome.printed).not.toContain('--key');
+      expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
+    }
+  );
 });
 
 describe('exit codes of register --key-stdin', () => {
   it('exits 0 for a new row, and 0 for a repeat that changes nothing', async () => {
     const key = generateApiKey();
-    expect((await run(['register', DOMAIN, '--sender-domain', SENDER, '--key-stdin'], piped(key))).code).toBe(0);
-    expect((await run(['register', DOMAIN, '--sender-domain', SENDER, '--key-stdin'], piped(key))).code).toBe(0);
+    expect(
+      (await run(['register', DOMAIN, '--sender-domain', SENDER, '--key-stdin'], piped(key))).code
+    ).toBe(0);
+    expect(
+      (await run(['register', DOMAIN, '--sender-domain', SENDER, '--key-stdin'], piped(key))).code
+    ).toBe(0);
   });
 
   it('exits 3 when the key already belongs to another name', async () => {
     const key = generateApiKey();
     await run(['register', DOMAIN, '--sender-domain', SENDER, '--key-stdin'], piped(key));
 
-    const outcome = await run(['register', OTHER, '--sender-domain', 'elsewhere.example.com', '--key-stdin'], piped(key));
+    const outcome = await run(
+      ['register', OTHER, '--sender-domain', 'elsewhere.example.com', '--key-stdin'],
+      piped(key)
+    );
 
     expect(outcome.code).toBe(3);
     expect(outcome.printed).not.toContain(key);
@@ -99,9 +119,15 @@ describe('exit codes of register --key-stdin', () => {
   });
 
   it('exits 3 when the sender address is claimed by another name', async () => {
-    await run(['register', DOMAIN, '--sender-domain', SENDER, '--key-stdin'], piped(generateApiKey()));
+    await run(
+      ['register', DOMAIN, '--sender-domain', SENDER, '--key-stdin'],
+      piped(generateApiKey())
+    );
 
-    const outcome = await run(['register', OTHER, '--sender-domain', SENDER, '--key-stdin'], piped(generateApiKey()));
+    const outcome = await run(
+      ['register', OTHER, '--sender-domain', SENDER, '--key-stdin'],
+      piped(generateApiKey())
+    );
 
     expect(outcome.code).toBe(3);
     expect(await look((s) => s.tenantExists(OTHER))).toBe(false);
@@ -114,7 +140,11 @@ describe('exit codes of register --key-stdin', () => {
     };
 
     await expect(
-      run(['register', DOMAIN, '--sender-domain', SENDER, '--key-stdin'], piped(generateApiKey()), () => store)
+      run(
+        ['register', DOMAIN, '--sender-domain', SENDER, '--key-stdin'],
+        piped(generateApiKey()),
+        () => store
+      )
     ).rejects.toThrow('database is locked');
     store.close();
   });
