@@ -526,7 +526,8 @@ test/unit/cliKeyStdin.test.ts and test/unit/storeKeyedLock.test.ts.
 ## Writes wait for the lock
 
 `enqueueBatch`, `claimForDrain`, `ackDrain`, `recordOutcomes`, `purgeLease` and
-`cleanupCompletedBatches` read first and then write, so they are `IMMEDIATE`: a deferred
-transaction cannot wait for the write lock after its read, because SQLite refuses that
-upgrade at once when another connection holds the lock, and the busy timeout never
-applies. Sabotage coverage: test/unit/storeWriteWait.test.ts.
+`cleanupCompletedBatches` read first and then write, so they are `IMMEDIATE`. A deferred
+transaction that has read can fail at once: if another connection commits while its read
+snapshot is open, the upgrade to a write returns SQLITE_BUSY without waiting, so the busy
+timeout does not apply. `IMMEDIATE` takes the lock before the read and waits up to the
+busy timeout. Sabotage coverage: test/unit/storeWriteWait.test.ts (breaks G and H).
