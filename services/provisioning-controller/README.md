@@ -679,7 +679,7 @@ or to the step that stopped it. The approval id is the only per-run input.
   linked to a trial (`demo_id` set, `kind` `REAL`) is refused on the execute path before the first
   plan step: no host is called and no step is written to the state file. The database register
   does not read the promotion id yet (`src/dbReaders.ts` selects `demo_id`, not `promotion_id`),
-  so no customer from a trial can run unless its name is listed in `emptySiteAllowedFor`. Moving a
+  so no customer linked to a trial can run unless listed by name in `emptySiteAllowedFor`. Moving a
   trial's content is the next piece of work. The refusal is `TrialContentRefusal` (reason
   `trial-content-would-be-lost`), printed as the one JSON error line on stderr with exit status 4.
   The approval is not halted or consumed. The stop runs after the promotion's own guard, so that
