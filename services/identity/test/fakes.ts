@@ -7,8 +7,7 @@ import type {
   ZitadelClient,
 } from '../src/client.js';
 import type { SmtpConfig } from '../src/config.js';
-import type { DesiredApplication, DesiredJourneyUser } from '../src/desired.js';
-import type { JourneyFileState, JourneyPasswordStore } from '../src/journey.js';
+import type { DesiredApplication } from '../src/desired.js';
 
 /** An in-memory stand-in with the one behaviour the reconciler depends on:
  * the same name resolves to the same record, and a write is counted. */
@@ -20,9 +19,6 @@ export class FakeZitadel implements ZitadelClient {
   grants = new Map<string, ExistingGrant>();
   smtp = new Map<string, ExistingSmtp & { password: string }>();
   users = new Map<string, ExistingUser>();
-  /** Every password the fake was asked to set; a test reads it to prove what
-   * was sent and to check that nothing printed it. */
-  passwordsSet: string[] = [];
   writes = 0;
   private counter = 0;
 
@@ -90,21 +86,6 @@ export class FakeZitadel implements ZitadelClient {
   async findUser(_owner: string, userName: string) {
     return this.users.get(userName) ?? null;
   }
-  async createHumanUser(_owner: string, user: DesiredJourneyUser, password: string) {
-    this.writes += 1;
-    const id = this.next('user');
-    this.users.set(user.username, {
-      id,
-      userName: user.username,
-      isHuman: true,
-      state: 'USER_STATE_ACTIVE',
-      email: user.email,
-      givenName: user.givenName,
-      familyName: user.familyName,
-    });
-    this.passwordsSet.push(password);
-    return { id };
-  }
 
   /** Behaves as Zitadel v4.19.4 does: a provider's password is fixed when it is
    * created, one provider is active at a time, and the password is never read
@@ -166,18 +147,3 @@ export const TWO_TENANTS = [
   { slug: 'alpha', displayName: 'ALPHA' },
   { slug: 'beta-two', displayName: 'BETA' },
 ];
-
-/** Holds the journey password in memory. `writes` counts the writes a test
- * expects to see; `value` is cleared by a test to simulate a missing file. */
-export class FakeJourneyStore implements JourneyPasswordStore {
-  writes = 0;
-  value: string | undefined = undefined;
-  inspect(): JourneyFileState {
-    return this.value === undefined ? { kind: 'absent' } : { kind: 'ok' };
-  }
-  write(password: string): void {
-    if (this.value !== undefined) throw new Error('the journey password file already exists');
-    this.writes += 1;
-    this.value = password;
-  }
-}

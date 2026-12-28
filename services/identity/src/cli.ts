@@ -7,7 +7,6 @@ import { managementClient } from './management.js';
 import { reconcile } from './reconcile.js';
 import { withRegisterTenants } from './register.js';
 import { readSmtpPassword } from './smtp.js';
-import { fileJourneyPasswordStore } from './journey.js';
 
 /** Usage: `node dist/cli.js <config.json> [outputs.json]`.
  *
@@ -17,11 +16,6 @@ import { fileJourneyPasswordStore } from './journey.js';
  * an `smtp` block, `ZITADEL_SMTP_PASSWORD_FILE` names the file holding the
  * mail password, read the same way; with no `smtp` block that variable must be
  * unset, so a password is never silently ignored.
- *
- * When the configuration declares `journeyTestUser`, `ZITADEL_JOURNEY_PASSWORD_FILE`
- * names the root-only file the generated password is written to on the run that
- * creates the user; without that declaration the variable must be unset.
- *
  * `--check` reads the instance and says, per object, whether it is as wanted,
  * would be created, or differs; it changes nothing in Zitadel, writes no
  * identifiers file (an outputs path is refused) and no password file, and prints
@@ -89,18 +83,6 @@ async function main(argv: readonly string[]): Promise<number> {
     );
     return 2;
   }
-  const journeyPath = process.env['ZITADEL_JOURNEY_PASSWORD_FILE'];
-  if (
-    (config.journeyTestUser !== undefined) !==
-    (journeyPath !== undefined && journeyPath !== '')
-  ) {
-    process.stderr.write(
-      config.journeyTestUser !== undefined
-        ? 'the configuration declares journeyTestUser: set ZITADEL_JOURNEY_PASSWORD_FILE to the file its password is written to\n'
-        : 'ZITADEL_JOURNEY_PASSWORD_FILE is set but the configuration declares no journeyTestUser\n'
-    );
-    return 2;
-  }
   const client = managementClient({
     baseUrl: url,
     token: () => readFileSync(tokenFile, 'utf8').trim(),
@@ -114,7 +96,6 @@ async function main(argv: readonly string[]): Promise<number> {
   );
   const secrets = {
     ...(smtpPasswordFile ? { smtpPassword: readSmtpPassword(smtpPasswordFile) } : {}),
-    ...(journeyPath ? { journeyPasswordStore: fileJourneyPasswordStore(journeyPath) } : {}),
   };
   if (check) {
     const report = await checkReconcile(client, desired, secrets);

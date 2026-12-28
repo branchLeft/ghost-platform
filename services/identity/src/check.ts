@@ -115,14 +115,8 @@ export async function checkReconcile(
   secrets: ReconcileSecrets
 ): Promise<CheckReport> {
   const guarded = readOnlyClient(client, () => undefined);
-  const store = secrets.journeyPasswordStore;
   try {
-    const result = await reconcile(guarded, desired, {
-      ...secrets,
-      ...(store
-        ? { journeyPasswordStore: { inspect: () => store.inspect(), write: () => undefined } }
-        : {}),
-    });
+    const result = await reconcile(guarded, desired, secrets);
     const lines = result.actions.map(
       (action) => `${WORDS[action.status] ?? 'differs'} ${action.kind} ${nameOf(action)}`
     );

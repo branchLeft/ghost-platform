@@ -256,7 +256,7 @@ describe('sabotage: a check-only run writes nothing', () => {
   it('with every method let through as a read, the same harm', async () => {
     const module = await cutModule(
       'const READS: ReadonlySet<string> = new Set([',
-      'const READS: ReadonlySet<string> = new Set(["createOrg","createProject","createRole","createApplication","createGrant","setInviteText","createSmtp","activateSmtp","deleteSmtp","createHumanUser",'
+      'const READS: ReadonlySet<string> = new Set(["createOrg","createProject","createRole","createApplication","createGrant","setInviteText","createSmtp","activateSmtp","deleteSmtp",'
     );
     const fake = new FakeZitadel();
     await module.checkReconcile(fake, desired(), {});

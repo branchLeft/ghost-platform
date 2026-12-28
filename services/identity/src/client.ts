@@ -1,5 +1,5 @@
 import type { SmtpConfig } from './config.js';
-import type { DesiredApplication, DesiredJourneyUser } from './desired.js';
+import type { DesiredApplication } from './desired.js';
 
 export interface ExistingApplication {
   readonly id: string;
@@ -99,13 +99,6 @@ export interface ZitadelClient {
   /** Only ever called on a provider this reconciler created and has replaced. */
   deleteSmtp(id: string): Promise<void>;
   findUser(ownerOrgId: string, userName: string): Promise<ExistingUser | null>;
-  /** Creates a verified human user with a password set and no forced change.
-   * The password is sent once, in the body of this request to the instance. */
-  createHumanUser(
-    ownerOrgId: string,
-    user: DesiredJourneyUser,
-    password: string
-  ): Promise<{ id: string }>;
 }
 
 /** A person as the identity service holds them. The address is here so the one

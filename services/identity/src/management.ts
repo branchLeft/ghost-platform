@@ -355,22 +355,6 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         familyName: typeof profile?.['lastName'] === 'string' ? profile['lastName'] : '',
       };
     },
-    async createHumanUser(ownerOrgId, user, password) {
-      const path = '/management/v1/users/human/_import';
-      const body = await call(
-        path,
-        {
-          userName: user.username,
-          profile: { firstName: user.givenName, lastName: user.familyName },
-          email: { email: user.email, isEmailVerified: true },
-          password,
-          passwordChangeRequired: false,
-        },
-        ownerOrgId
-      );
-      return { id: requireString(body, 'userId', path) };
-    },
-
     async listHumanUserIds(orgId): Promise<readonly string[]> {
       const path = '/management/v1/users/_search';
       const ids: string[] = [];
