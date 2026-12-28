@@ -78,9 +78,7 @@ describe('front door routing survives a malformed request address', () => {
   });
 
   it('sends a sign-in path to the shell and a malformed one never reaches it', async () => {
-    const login = await exchange(
-      'GET /login HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n'
-    );
+    const login = await exchange('GET /login HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n');
     expect(login.status).toBe(200);
     expect(login.body).toContain('SIGN_IN');
     expect(errors).toEqual([]);
