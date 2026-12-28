@@ -404,13 +404,14 @@ describe('--check with the key option', () => {
       JSON.stringify([[...files.files], [...fake.users], [...fake.members], [...fake.pats]]);
     const before = state();
     const writes = fake.writes;
+    const fileWrites = files.writes;
     files.reads = [];
     const report = await committed.checkReconcile(fake, desired(), {}, withKey(options));
     expect(report.code).toBe(0);
     expect(report.text).toContain('as-wanted user account-maker key');
     expect(state()).toBe(before);
     expect(fake.writes).toBe(writes);
-    expect(files.writes).toBe(0);
+    expect(files.writes).toBe(fileWrites);
     expect(files.reads).toContain(ID);
     expect(files.reads).not.toContain(KEY);
     expect(report.text).not.toContain('secret-');

@@ -70,7 +70,7 @@ describe('the sign-up settings', () => {
 
   it('writes neither setting when both are already closed', async () => {
     const fake = new FakeZitadel();
-    fake.loginPolicy = { ...CLOSED_LOGIN };
+    fake.loginPolicy = { ...CLOSED_LOGIN, defaultRedirectUri: desired().loginRedirectUri };
     fake.restrictions = { disallowPublicOrgRegistration: true };
     const result = await reconcile(fake, desired());
     expect(fake.events).not.toContain('setLoginPolicy');
@@ -87,7 +87,11 @@ describe('the sign-up settings', () => {
     const fake = new FakeZitadel();
     fake.loginPolicy = { ...CUSTOMISED_LOGIN };
     await reconcile(fake, desired());
-    expect(fake.loginPolicy).toEqual({ ...CUSTOMISED_LOGIN, allowRegister: false });
+    expect(fake.loginPolicy).toEqual({
+      ...CUSTOMISED_LOGIN,
+      allowRegister: false,
+      defaultRedirectUri: desired().loginRedirectUri,
+    });
   });
 
   it('does not create an organisation when the login policy write is refused', async () => {
