@@ -10,7 +10,7 @@ Usage:
 The registry prefix comes from the mirror list (images.json "registry"). The
 packages that must stay private ("mirror"), the private packages that sit
 directly under the owner and not in the mirror namespace ("owner_private", for
-example priv/storage-gateway), the derived images that are inventoried
+example priv/example), the derived images that are inventoried
 ("derived"), and the control package that must be served ("control") come from
 .github/image-mirror/private-packages.json.
 
@@ -28,7 +28,8 @@ proves nothing, so a missing package is a failure, the same as a package served.
 
 A "mirror" name is probed at <registry prefix>/<name>; an "owner_private" entry is
 a path probed at <owner>/<path>. Both get the verdicts below. The "owner_private"
-key may be absent; when present it must be a non-empty list of package paths
+key may be absent, and is absent today: no private package sits directly under the
+owner's priv/ namespace. When present it must be a non-empty list of package paths
 (lower-case segments joined by single slashes) with no repeats, none of which is
 a derived or control name. Every private package on registers/packages.json
 under priv/ must be listed there (checked by the tests).
