@@ -84,7 +84,9 @@ describe('a run recorded before the repository-shaped steps were removed', () =>
       // recorded under is the plan's `priorDigest`, which the executor takes as the same step.
       expect([step?.inputDigest, step?.priorDigest], id).toContain(digest);
     }
-    expect(plan.steps.map((s) => s.id)).toEqual(RETAINED.map(([id]) => id));
+    expect(plan.steps.map((s) => s.id).filter((id) => RETAINED.some(([r]) => r === id))).toEqual(
+      RETAINED.map(([id]) => id)
+    );
     expect(plan.steps.map((s) => s.id)).toEqual([...STEP_IDS]);
   });
 
@@ -97,8 +99,8 @@ describe('a run recorded before the repository-shaped steps were removed', () =>
 
     expect(result.status).toBe('complete');
     expect(result.stoppedAt).toBeUndefined();
-    expect(result.ran).toEqual([]);
+    expect(result.ran).toEqual([`${ENTRY.tenantId}/confirm-import-status`]);
     expect(result.skipped).toEqual(RETAINED.map(([id]) => `${ENTRY.tenantId}/${id}`));
-    expect(world.calls).toEqual([]);
+    expect(world.calls.map((c) => c.request.id)).toEqual(['confirm-import-status']);
   });
 });

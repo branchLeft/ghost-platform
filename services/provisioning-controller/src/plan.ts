@@ -25,10 +25,15 @@ export const STEP_IDS = [
   'first-deploy',
   'create-owner-account',
   'import-key',
+  'drain-demo',
   'export-demo',
   'import-promotion',
   'confirm-import-status',
+  'take-first-dump',
   'publish-hostnames',
+  'record-promoted',
+  'retire-demo-name',
+  'reset-demo-slot',
   'enrol-backups',
 ] as const;
 export type OnboardingStepId = (typeof STEP_IDS)[number];
@@ -259,10 +264,20 @@ const SPECS: readonly StepSpec[] = [
   {
     // The approval document is built from the approved promotion's row in the adapter, never here;
     // the demo host receives it and returns the encrypted bundle.
-    id: 'export-demo',
+    id: 'drain-demo',
     entryPoint: 'demo-host',
     scope: 'first-deploy',
     dependsOn: ['import-key'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    notApplicable: directSignUp,
+  },
+  {
+    // The demo host refuses to export a demo that is not drained; the drain stays until the
+    // promotion ends.
+    id: 'export-demo',
+    entryPoint: 'demo-host',
+    scope: 'first-deploy',
+    dependsOn: ['drain-demo'],
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
     notApplicable: directSignUp,
   },
@@ -284,6 +299,14 @@ const SPECS: readonly StepSpec[] = [
     inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
   },
   {
+    id: 'take-first-dump',
+    entryPoint: 'app-host',
+    scope: 'first-deploy',
+    dependsOn: ['confirm-import-status'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    notApplicable: directSignUp,
+  },
+  {
     // The edge is what makes the site reachable, and a Ghost with no owner is
     // claimed by whoever reaches its setup route first. So this waits for the
     // owner account itself, not only for the deploy: nothing may publish a
@@ -291,10 +314,40 @@ const SPECS: readonly StepSpec[] = [
     id: 'publish-hostnames',
     entryPoint: 'edge',
     scope: 'web-address',
-    dependsOn: ['create-app-host-slot', 'create-owner-account', 'confirm-import-status'],
+    dependsOn: [
+      'create-app-host-slot',
+      'create-owner-account',
+      'confirm-import-status',
+      'take-first-dump',
+    ],
     inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot }),
     notApplicable: noHostnames,
     formerly: PORT_ONLY,
+  },
+  {
+    // The record says PROMOTED only after the dump and the publication.
+    id: 'record-promoted',
+    entryPoint: 'controller',
+    scope: 'first-deploy',
+    dependsOn: ['publish-hostnames'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    notApplicable: directSignUp,
+  },
+  {
+    id: 'retire-demo-name',
+    entryPoint: 'edge',
+    scope: 'web-address',
+    dependsOn: ['record-promoted'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    notApplicable: directSignUp,
+  },
+  {
+    id: 'reset-demo-slot',
+    entryPoint: 'demo-host',
+    scope: 'first-deploy',
+    dependsOn: ['retire-demo-name'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    notApplicable: directSignUp,
   },
   {
     id: 'enrol-backups',
