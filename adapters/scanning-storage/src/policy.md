@@ -56,8 +56,9 @@ with the same checks and policy as an upload, and answers `clean` (sets
 `askedAt`), `match` (`applyVerdict` withholds the family), `no-answer` or
 `unreadable`. The last two change nothing and never count as clean.
 A `match` is recorded from the bytes in hand, whatever has since happened to
-the path, and freezes the digest's copies with no path hint: a copy that is
-gone is counted as incomplete, and the others are still withheld.
+the path, and freezes the digest's copies with no path hint. A copy that is
+gone is finished when quarantine holds its bytes whole, and counted as
+incomplete when it does not; the others are withheld either way.
 `copiesToRecheck()` lists copies in families that are not frozen, oldest
 `askedAt` first; a ledger from an older release has no `askedAt`, and its copies
 come first.

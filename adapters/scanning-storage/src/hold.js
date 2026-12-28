@@ -95,9 +95,9 @@ function isWriteTimeoutError(err) {
 // non-allow decision, or {decision: 'allow'} once every check clears it.
 // Shared by the synchronous scan and a held item's later retries, so a
 // retry is judged by exactly the policy a live upload would be.
-async function evaluate(checks, policy, buffer) {
+async function evaluate(checks, policy, buffer, options = {}) {
   for (const check of checks) {
-    const verdict = await check.run({ buffer });
+    const verdict = await check.run({ buffer, ...options });
     const decision = policy.decide(verdict, { kind: check.kind });
     if (decision !== 'allow') {
       return { decision, verdict };
