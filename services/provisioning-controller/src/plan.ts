@@ -129,6 +129,8 @@ export interface PlannedStep {
 export interface TenantPlan {
   readonly approvalId: string;
   readonly tenantId: string;
+  /** The tenant's slug as the register holds it, carried onto every run-state record. Absent when none. */
+  readonly tenantSlug?: string;
   readonly steps: readonly PlannedStep[];
 }
 export type OnboardingPlan = TenantPlan;

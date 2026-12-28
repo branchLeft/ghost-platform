@@ -75,6 +75,7 @@ export async function executePlan(
   const retry = resolveRetry(options.retry);
   const reportTimeoutMs = resolveReportTimeout(options.reportTimeoutMs);
   let tenantId: string | undefined;
+  let tenantSlug: string | undefined;
   let reportFailures = 0;
   let lastRecordedAt: string | undefined;
 
@@ -85,7 +86,13 @@ export async function executePlan(
     try {
       const at = ports.clock.now();
       lastRecordedAt = at;
-      await ports.state.append({ at, approvalId, event, ...extra });
+      await ports.state.append({
+        at,
+        approvalId,
+        event,
+        ...(tenantSlug !== undefined && { tenantSlug }),
+        ...extra,
+      });
     } catch (cause) {
       throw new StateStoreWriteError(cause);
     }
@@ -216,6 +223,7 @@ export async function executePlan(
   }
   const plan = await kind.plan(approvalId, ports);
   tenantId = plan.tenantId;
+  tenantSlug = plan.tenantSlug;
   const ordered = orderSteps(plan.steps);
   const exportStep = plan.steps.find((s) => s.id === kind.exportStep);
   const exportKey = exportStep?.key;
