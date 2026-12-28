@@ -20,7 +20,31 @@ export interface FrontDoorConfig {
   readonly prospectOrgId: string;
   /** The front door's own database login, read from a file, never the environment. */
   readonly databaseUrl: string;
+  /** Whether an address, in lower case, may ask for an account. */
+  readonly acceptsAccount: (address: string) => boolean;
   readonly port: number;
+}
+
+/**
+ * Whose address may ask for an account, from `FRONTDOOR_ACCOUNTS`: nobody when it is
+ * not set or empty; `listed` for exactly the addresses in the file that
+ * `FRONTDOOR_ACCOUNT_LIST_FILE` names, one on each line; `everyone` for anybody. Any
+ * other value stops the process at start. The list is a file because it holds
+ * people's addresses.
+ */
+export function parseAccepted(
+  env: Readonly<Record<string, string | undefined>>,
+  read: FileReader
+): (address: string) => boolean {
+  const who = env['FRONTDOOR_ACCOUNTS'] ?? '';
+  if (who === '') return () => false;
+  if (who === 'everyone') return () => true;
+  if (who !== 'listed') {
+    throw new ConfigError("FRONTDOOR_ACCOUNTS must be empty, 'listed' or 'everyone'");
+  }
+  const lines = read(requireEnv(env, 'FRONTDOOR_ACCOUNT_LIST_FILE')).split('\n');
+  const listed = new Set(lines.map((line) => line.trim().toLowerCase()));
+  return (address) => listed.has(address);
 }
 
 /** Everything the front door needs, from its own variables and the reconciler's outputs file. */
@@ -41,6 +65,7 @@ export function loadFrontDoorConfig(
     projectId: outputs.projectId,
     prospectOrgId: outputs.prospectOrgId,
     databaseUrl: read(requireEnv(env, 'FRONTDOOR_DATABASE_URL_FILE')).trim(),
+    acceptsAccount: parseAccepted(env, read),
     port: parsePort(env['PORT'], 8082),
   };
 }

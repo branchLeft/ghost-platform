@@ -12,6 +12,7 @@ import {
   type SignupOutcome,
   type SiteWordsInput,
 } from 'ghost-platform-portal-data/prospect';
+import { SIGNED_OUT_LINKS } from './accountPage.js';
 
 /**
  * The front door's sign-up route: `GET /signup` shows the form and `POST /signup`
@@ -57,7 +58,8 @@ export const SIGNUP_NAME_FIELD = 'name';
 export const SIGNUP_PUBLICATION_NAME_FIELD = 'publicationName';
 export const SIGNUP_TAGLINE_FIELD = 'tagline';
 
-const SIGN_IN_REQUIRED = '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>';
+const SIGN_IN_REQUIRED =
+  '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>' + SIGNED_OUT_LINKS;
 const FORM =
   '<h1>SIGNUP_HEADING</h1><p>SIGNUP_BODY</p>' +
   `<form method="post" action="/signup"><label>SIGNUP_NAME_LABEL ` +

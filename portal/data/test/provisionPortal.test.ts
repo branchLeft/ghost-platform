@@ -130,6 +130,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0034_signup_expiry_own_records',
       'applied migration 0035_signup_running_trial',
       'applied migration 0036_signup_site_words',
+      'applied migration 0037_account_request',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),

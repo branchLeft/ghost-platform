@@ -1334,6 +1334,37 @@ export const demoEndRequest = portal
   )
   .enableRLS();
 
+/**
+ * A stranger's request for an account: the address they typed, which nobody has
+ * proved is theirs, and their name. The front door may add a row and nothing
+ * else. A row is one waiting request, keyed on the address: asking again while it
+ * waits changes nothing. No role can read or delete a row until the program that
+ * makes the account is added, so nothing may be let in before that.
+ */
+export const accountRequest = portal.table(
+  'account_request',
+  {
+    address: text('address').primaryKey(),
+    givenName: text('given_name').notNull(),
+    familyName: text('family_name').notNull(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'account_request_address_shape',
+      sql`${table.address} = lower(${table.address}) AND char_length(${table.address}) <= ${sql.raw(String(ADDRESS_MAX))} AND ${table.address} ~ ${sql.raw(`'${ADDRESS_PATTERN}'`)}`
+    ),
+    check(
+      'account_request_given_name_length',
+      sql`char_length(${table.givenName}) BETWEEN 1 AND ${sql.raw(String(NAME_MAX))}`
+    ),
+    check(
+      'account_request_family_name_length',
+      sql`char_length(${table.familyName}) BETWEEN 1 AND ${sql.raw(String(NAME_MAX))}`
+    ),
+  ]
+);
+
 /** What a queue item is about; the content itself is never stored. */
 export const SUBJECT_KINDS = ['comment', 'post'] as const;
 export type SubjectKind = (typeof SUBJECT_KINDS)[number];
