@@ -32,11 +32,11 @@ test('only the mirror job can write packages; the attest job writes attestations
   assert.doesNotMatch(ci, /packages:\s*write/);
   assert.doesNotMatch(
     mirror.slice(0, mirror.indexOf('\n  plan:\n')),
-    /(id-token|attestations): write/,
+    /(id-token|attestations): write/
   );
   assert.match(
     attestBlock,
-    /permissions:\n {6}contents: read\n {6}id-token: write\n {6}attestations: write\n/,
+    /permissions:\n {6}contents: read\n {6}id-token: write\n {6}attestations: write\n/
   );
   assert.doesNotMatch(attestBlock, /packages/);
   assert.doesNotMatch(mirror, /(actions|pull-requests): write/);
@@ -47,12 +47,12 @@ test('attests only after the mirror job verifies, one subject per listed digest'
   assert.match(attestBlock, /needs: \[plan, mirror\]/);
   assert.match(
     attestBlock,
-    /subject-name: ghcr\.io\/branchleft\/mirror-private2\/\$\{\{ matrix\.subject\.name \}\}/,
+    /subject-name: ghcr\.io\/branchleft\/mirror-private2\/\$\{\{ matrix\.subject\.name \}\}/
   );
   assert.match(attestBlock, /subject-digest: \$\{\{ matrix\.subject\.digest \}\}/);
   assert.match(
     planAndBelow,
-    /jq -c '\[\.images\[\] \| \{name, digest\}\]' \.github\/image-mirror\/images\.json/,
+    /jq -c '\[\.images\[\] \| \{name, digest\}\]' \.github\/image-mirror\/images\.json/
   );
 });
 
@@ -66,7 +66,7 @@ test('uses only the run token: no stored secret and no Docker Hub login', () => 
   assert.ok(secrets.length > 0);
   assert.ok(
     secrets.every((name) => name === 'GITHUB_TOKEN'),
-    `unexpected secret: ${secrets}`,
+    `unexpected secret: ${secrets}`
   );
   assert.doesNotMatch(mirror, /docker\.io|index\.docker\.io|DOCKERHUB|docker\/login-action/i);
   assert.doesNotMatch(mirror, /docker login/);
