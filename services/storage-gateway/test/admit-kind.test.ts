@@ -82,6 +82,12 @@ describe('admit with the picture check off still refuses an svg or icon by name 
     const { result } = await run(put('x.bin', { 'content-encoding': ['gzip'] }), false);
     expect(result.ok).toBe(true);
   });
+
+  it('refuses a content encoding the bytes check cannot read, since the body may be an svg', async () => {
+    const { result, logged } = await run(put('photo.jpg', { 'content-encoding': ['br'] }), false);
+    expect(result.ok).toBe(false);
+    expect(logged[0]?.reason).toBe('content-encoding');
+  });
 });
 
 describe('admit refuses an upload that declares a content encoding, with the check on', () => {
@@ -132,11 +138,12 @@ describe('admit refuses an upload that declares a content encoding, with the che
     ).toBe(true);
   });
 
-  it('with the picture check off, a multi-line encoding is admitted as main does', async () => {
-    const { result } = await run(
+  it('with the picture check off, a brotli encoding is refused: its bytes cannot be read', async () => {
+    const { result, logged } = await run(
       put('photo.jpg', { 'content-encoding': ['identity', 'br'] }),
       false
     );
-    expect(result.ok).toBe(true);
+    expect(result.ok).toBe(false);
+    expect(logged[0]?.reason).toBe('content-encoding');
   });
 });

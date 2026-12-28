@@ -131,10 +131,10 @@ describe('kindRefusal with the picture check off (svgOnly)', () => {
     ).toBeUndefined();
   });
 
-  it('stores an image-named body too short to decide, which only the picture check leaves undecided', async () => {
-    expect(
-      await kindRefusal(Buffer.from([0x01]), true, { name: 'x.png', ...SVG_ONLY })
-    ).toBeUndefined();
+  it('refuses an svg hidden behind a huge comment under an image name', async () => {
+    const head = Buffer.from(`<!--${'x'.repeat(KIND_SNIFF_BYTES * 2)}--><svg/>`);
+    const bounded = head.subarray(0, KIND_SNIFF_BYTES);
+    expect(await kindRefusal(bounded, false, { name: 'x.png', ...SVG_ONLY })).toBe('undecided');
   });
 });
 
