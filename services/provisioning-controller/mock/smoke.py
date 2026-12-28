@@ -59,7 +59,19 @@ def walk(base: str) -> list[str]:
     status, demo = call(base, "GET", f"/tenants/{TENANT}/demo", tenant)
     expect("getDemo", status, 200)
     status, asked = call(
-        base, "POST", f"/tenants/{TENANT}/promotion-requests", tenant, {"tier": "essentials"}
+        base,
+        "POST",
+        f"/tenants/{TENANT}/promotion-requests",
+        tenant,
+        {
+            "tier": "essentials",
+            # An essentials approval is refused without the customer's consent (consent-missing).
+            "consent": {
+                "id": "00000000-0000-4000-8000-0000000000c1",
+                "recorded_at": "2026-12-20T00:00:00Z",
+                "wording_version": "essentials-smoke",
+            },
+        },
     )
     expect("createPromotionRequest", status, 201)
     request_id = asked["request_id"] if isinstance(asked, dict) else ""
