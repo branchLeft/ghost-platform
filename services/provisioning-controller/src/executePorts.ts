@@ -24,6 +24,12 @@ export interface StepRequest {
  */
 export interface HostEntryPoint {
   run(request: StepRequest): Promise<void>;
+  /**
+   * Optional. Asked of a step recorded complete under the same digest, before it is skipped: false
+   * means what the step did no longer stands (a promotion's drain, after the demo was reopened), so
+   * it runs again. Absent or true: it is skipped, as it always was. A throw counts as false.
+   */
+  holds?(request: StepRequest): Promise<boolean>;
 }
 
 export type HostPorts = Readonly<Record<EntryPoint, HostEntryPoint>>;
