@@ -71,9 +71,20 @@ import {
   professionalEnquiry,
   supportAccessReading,
   supportAccessRequest,
+  demoUpgradeHold,
   tenantErasureRequest,
   tenantRegister,
 } from '../schema.js';
+import {
+  demoUpgradeHoldInsert,
+  endHold,
+  lockDemoHold,
+  openHoldsOfTenant,
+  refusalOf,
+  type ReleaseReason,
+  UpgradeHoldRefusedError,
+} from '../upgradeHold.js';
+import { randomUUID } from 'node:crypto';
 import {
   deriveSupportAccessView,
   type SupportAccessView,
@@ -194,6 +205,60 @@ export class TenantDb {
   }
 
   /**
+   * Opens a hold on the bound tenant's own trial, before the provisioning API is asked for
+   * the upgrade. One transaction under the demo's hold lock writes this press's own `held` row.
+   * The database refuses when the demo is no longer LIVE or EXTENDED, or an erasure is
+   * requested (`too-late`).
+   *
+   * @throws UpgradeHoldRefusedError with `too-late` or `not-a-trial`
+   */
+  async holdForUpgrade(scope: TenantScope): Promise<{ holdId: string; created: boolean }> {
+    return this.run(scope, async (tx) => {
+      const [register] = await tx.select({ demoId: tenantRegister.demoId }).from(tenantRegister);
+      if (register === undefined || register.demoId === null) {
+        throw new UpgradeHoldRefusedError('not-a-trial');
+      }
+      const demoId = register.demoId;
+      // M1: each press writes its own hold and releases only that one, so a second press never
+      // shares or ends another press's hold.
+      await lockDemoHold(tx, demoId);
+      const holdId = randomUUID();
+      try {
+        await tx.insert(demoUpgradeHoldInsert).values({
+          holdEventId: holdId,
+          holdId,
+          demoId,
+          tenantId: scope.tenantId,
+          kind: 'held',
+        });
+      } catch (error) {
+        throw refusalOf(error) ?? error;
+      }
+      return { holdId, created: true };
+    });
+  }
+
+  /**
+   * Ends the bound tenant's own hold with a named reason. Only `controller-not-recorded` is
+   * written from here; the promotion reason is the database's, on the controller's mark. A
+   * hold already ended is left as it is.
+   */
+  async releaseHold(
+    scope: TenantScope,
+    holdId: string,
+    reason: Extract<ReleaseReason, 'controller-not-recorded'>
+  ): Promise<void> {
+    await this.run(scope, async (tx) => {
+      const [held] = await tx
+        .select({ demoId: demoUpgradeHold.demoId, tenantId: demoUpgradeHold.tenantId })
+        .from(demoUpgradeHold)
+        .where(eq(demoUpgradeHold.holdEventId, holdId));
+      if (held === undefined) throw new UpgradeHoldRefusedError('not-a-trial');
+      await endHold(tx, { holdId, demoId: held.demoId }, held.tenantId, reason);
+    });
+  }
+
+  /**
    * The bound tenant's own latest health and version reading, or null when
    * none has been recorded. Row-level isolation limits the read to the bound
    * tenant.
@@ -248,18 +313,31 @@ export class TenantDb {
    * row, with the database's clock and no text. A tenant has one such row for
    * all time, so a second request records nothing and returns false. The row
    * opens nothing and destroys nothing; it is a request that is acted on later.
+   * When it is recorded, any open upgrade hold on the tenant's trial ends in the same
+   * transaction, named `erasure-requested`, so the trial is no longer kept for an upgrade.
    * A sign-up that lapsed in the same moment has no register row left to ask
    * for: `TenantNotRegisteredError`, and nothing is recorded.
    */
   async requestOwnErasure(scope: TenantScope): Promise<boolean> {
     try {
-      const inserted = await this.run(scope, (tx) =>
-        tx
+      const inserted = await this.run(scope, async (tx) => {
+        // M2: the demo's lock first, so a hold being written and this erasure cannot interleave.
+        const [register] = await tx.select({ demoId: tenantRegister.demoId }).from(tenantRegister);
+        if (register?.demoId) await lockDemoHold(tx, register.demoId);
+        const rows = await tx
           .insert(tenantErasureRequest)
           .values({ tenantId: scope.tenantId })
           .onConflictDoNothing()
-          .returning({ tenantId: tenantErasureRequest.tenantId })
-      );
+          .returning({ tenantId: tenantErasureRequest.tenantId });
+        // The customer asked for the site to go: any open upgrade hold on it ends in this same
+        // transaction, before the owner's departure can run. Named `erasure-requested`.
+        if (rows.length > 0) {
+          for (const held of await openHoldsOfTenant(tx, scope.tenantId)) {
+            await endHold(tx, held, scope.tenantId, 'erasure-requested');
+          }
+        }
+        return rows;
+      });
       return inserted.length > 0;
     } catch (error) {
       if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {

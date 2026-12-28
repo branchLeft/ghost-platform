@@ -107,6 +107,37 @@ describe('kindRefusal gzip claiming an image', () => {
   });
 });
 
+describe('kindRefusal with the picture check off (svgOnly)', () => {
+  const SVG_ONLY = { svgOnly: true };
+
+  it('refuses an svg hidden under an image name, by its bytes', async () => {
+    expect(await kindRefusal(Buffer.from(SVG), true, { name: 'photo.jpg', ...SVG_ONLY })).toBe(
+      'svg'
+    );
+  });
+
+  it('refuses an icon header under an image name', async () => {
+    expect(
+      await kindRefusal(Buffer.from([0x00, 0x00, 0x01, 0x00, 0, 0]), true, {
+        name: 'photo.jpg',
+        ...SVG_ONLY,
+      })
+    ).toBe('icon');
+  });
+
+  it('stores a gzip body named as an image, which only the picture check refuses', async () => {
+    expect(
+      await kindRefusal(gzipSync('abc'), true, { name: 'x.png', ...SVG_ONLY })
+    ).toBeUndefined();
+  });
+
+  it('refuses an svg hidden behind a huge comment under an image name', async () => {
+    const head = Buffer.from(`<!--${'x'.repeat(KIND_SNIFF_BYTES * 2)}--><svg/>`);
+    const bounded = head.subarray(0, KIND_SNIFF_BYTES);
+    expect(await kindRefusal(bounded, false, { name: 'x.png', ...SVG_ONLY })).toBe('undecided');
+  });
+});
+
 describe('contentTypeOf', () => {
   it('reads a single header value, and takes the first of a repeated one', () => {
     expect(contentTypeOf({ 'content-type': 'image/png' })).toBe('image/png');

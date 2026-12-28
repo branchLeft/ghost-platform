@@ -1,6 +1,7 @@
 import type { Page } from 'playwright';
 import { demoRequest } from '../../../../data/src/schema.js';
 import words from '../../fixtures/approvedFormWords.json' with { type: 'json' };
+import pages from '../../fixtures/approvedPageWords.json' with { type: 'json' };
 import { PROSPECT_ADDRESS } from '../rig.js';
 import type { JourneyContext, JourneyStep } from '../walk.js';
 
@@ -32,8 +33,8 @@ export const provisionRefusedSignedOut: JourneyStep = {
   go: async ({ pages, frontdoorOrigin }) => {
     await pages.visitor.goto(`${frontdoorOrigin}/provision`);
   },
-  expect: ['SIGN_IN_REQUIRED_HEADING'],
-  forbid: ['NO_REQUEST_HEADING', 'REQUEST_RECORDED_HEADING'],
+  expect: [pages['login-first.1']],
+  forbid: [pages['record-none.1'], pages['record.1']],
 };
 
 /** Screen 2: the test provider's sign-in, as the front door sends a prospect to it. */
@@ -98,7 +99,7 @@ export const frontDoorSubmitted: JourneyStep = {
     await press(page, words['form-send.3']);
     await page.waitForURL(`${frontdoorOrigin}/request`);
   },
-  expect: [words['sent-thanks.1'], 'DEMO_REQUEST_RECEIVED_BODY'],
+  expect: [words['sent-thanks.1'], pages['trial-received.1']],
   verify: async (context) => {
     const rows = await recordsFor(context, FRONTDOOR_PUBLICATION);
     if (rows.length !== 1) return [`expected one demo request record, found ${rows.length}`];

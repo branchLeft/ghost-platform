@@ -7,7 +7,7 @@ import type * as ApprovalChecks from '../src/approvalChecks.js';
 import type { EstateSettings } from '../src/estatePlacement.js';
 import { OwnerDb } from '../src/owner/index.js';
 import type { MoveApprovalInput } from '../src/owner/moveApproval.js';
-import { moveApproval } from '../src/schema.js';
+import { moveApproval, tenantErasureRequest } from '../src/schema.js';
 import { TenantDb, bindTenant } from '../src/tenant/index.js';
 import {
   createFixture,
@@ -87,6 +87,8 @@ describe('a customer who signed up from a trial', () => {
     expect(await tenant.ownKind(bindTenant(tenantId))).toBe('REAL');
     expect(await tenant.ownTrial(bindTenant(tenantId))).toBe(demoId);
     await owner.markPaid(tenantId, 'INV-1');
+    // The customer's press holds the trial before the upgrade is asked for; the move needs that hold.
+    await new TenantDb(fx.tenant).holdForUpgrade(bindTenant(tenantId));
     expect(await owner.approvalReadinessOf(tenantId, ESTATE, demoId)).toMatchObject({
       blockers: [],
     });
@@ -101,6 +103,36 @@ describe('a customer who signed up from a trial', () => {
     // The same click again changes nothing.
     expect(await owner.approveAndPlace(approval, ESTATE, move)).toEqual(result);
     expect(await movesOf(tenantId)).toHaveLength(1);
+  });
+
+  it('with no open hold the readiness names it before the API is asked, and an approval the API made is still recorded', async () => {
+    const { tenantId, demoId } = await signUpFromTrial(fx, 1, 'no-hold-open');
+    await owner.markPaid(tenantId, 'INV-6');
+    expect(await owner.approvalReadinessOf(tenantId, ESTATE, demoId)).toMatchObject({
+      blockers: ['no-open-hold'],
+    });
+    const { approval, move } = approvalWithMove(tenantId, demoId);
+    await owner.approveAndPlace(approval, ESTATE, move);
+    expect(await movesOf(tenantId)).toHaveLength(1);
+  });
+
+  // Rule of 0040 (M2): "a trial whose customer has asked for erasure is no longer kept
+  // for an upgrade". The request can arrive after the readiness check, so the write checks again.
+  it('refuses a move whose customer asked for erasure after the readiness check, and records nothing', async () => {
+    const { tenantId, demoId } = await signUpFromTrial(fx, 2, 'erasure-races');
+    await owner.markPaid(tenantId, 'INV-7');
+    await new TenantDb(fx.tenant).holdForUpgrade(bindTenant(tenantId));
+    // The erasure row alone, as a request made after the check: its own hold release is not run here.
+    await fx.adminDb.insert(tenantErasureRequest).values({ tenantId });
+    const { approval, move } = approvalWithMove(tenantId, demoId);
+    const refused = await rejection(owner.approveAndPlace(approval, ESTATE, move));
+    expect(refused).toMatchObject({ refusal: 'erasure-open' });
+    await nothingRecorded(tenantId);
+    // Nor once the erasure is done, when the API's approval may be tried again: the sign-in is marked erased.
+    expect(await owner.recordKeyDestroyed(tenantId)).toBe(true);
+    const after = await rejection(owner.approveAndPlace(approval, ESTATE, move));
+    expect(after).toMatchObject({ name: 'TenantSignInNotReadyError' });
+    await nothingRecorded(tenantId);
   });
 
   it('gets the move of an approval that was on record without one', async () => {

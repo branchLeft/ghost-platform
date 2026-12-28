@@ -150,6 +150,27 @@ export async function linkTrial(fx: Fixture, tenantId: string): Promise<string> 
   return demoId;
 }
 
+/**
+ * Brings a trial to LIVE in `slot`, as the lifecycle worker does: the hold can be written only for a
+ * LIVE or EXTENDED demo (migration 0040), so a test that presses for an upgrade needs one.
+ */
+export async function makeLive(fx: Fixture, demoId: string, slot: number): Promise<void> {
+  const provisioner = new ProvisionerDb(fx.provisioner);
+  await provisioner.beginDemo(demoId);
+  await provisioner.transition(demoId, 'CLAIMED');
+  await provisioner.allocateHostname(demoId);
+  await provisioner.transition(demoId, 'PROVISIONING');
+  await provisioner.bindSlot(demoId, slot);
+  await provisioner.transition(demoId, 'LIVE');
+}
+
+/** A trial linked to a tenant, and LIVE in `slot`. Returns the trial's id. */
+export async function liveTrialOf(fx: Fixture, tenantId: string, slot: number): Promise<string> {
+  const demoId = await linkTrial(fx, tenantId);
+  await makeLive(fx, demoId, slot);
+  return demoId;
+}
+
 /** Makes the fixture's demo slot what a prospect is after signing up: a `REAL` tenant with a trial. */
 export async function afterSignUp(fx: Fixture, tenantId: string): Promise<string> {
   await fx.adminDb

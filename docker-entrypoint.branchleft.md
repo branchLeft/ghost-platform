@@ -18,6 +18,24 @@ theme and fixture settings in place on a fresh volume. This wrapper does not
 reimplement that; it only sets env vars and execs into it, after the
 bundled-theme refresh below.
 
+## Held mail holds the scheduler
+
+A site made for a move starts with its mail held: `mail__transport=stub`, until just before
+its address opens. That setting covers sign-in and staff mail only. Newsletters go through
+`bulkEmail__mailgun__*`, and Ghost sends one when a scheduled post falls due. So while the
+transport is `stub`, the wrapper also selects `SchedulingDisabled`, the adapter that schedules
+nothing.
+
+The restart that changes the transport to `SMTP` brings Ghost's own scheduler back. On start it
+looks for scheduled posts, and publishes one that is already due by calling the site's own public
+address. If the edge does not serve the address yet, it answers 503, and Ghost tries again every
+five seconds, 30 times. An address that opens later than that leaves the post scheduled until the
+next restart.
+
+Every start with the hold on says so in the container's log. Ghost has no setting for this.
+Among the sites the platform renders, only a held one uses `stub`; the export colour does too,
+and already selects the same adapter.
+
 ## Bundled-theme refresh
 
 The upstream seed skips a theme already present in the volume, so an

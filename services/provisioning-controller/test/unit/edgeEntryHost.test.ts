@@ -518,6 +518,12 @@ describe('the plan: the adapter serves the steps the plan gives it', () => {
     expect(edge.files.get(A.slot)).toEqual(descriptorOf(A));
 
     world.approval = departure;
+    // The 30-day hold after the final export has passed by the time the edge is reached.
+    world.afterEvent = (event) => {
+      if (event.type === 'step-complete' && event.key?.endsWith('/take-final-export')) {
+        world.nowAt = new Date(Date.parse(event.at) + 31 * 24 * 60 * 60 * 1000).toISOString();
+      }
+    };
     const gone = await executeDeparture(departure.approvalId, withEdge);
     expect(gone.status).toBe('complete');
     expect(gone.ran).toContain(`${ENTRY.tenantId}/withdraw-hostnames`);

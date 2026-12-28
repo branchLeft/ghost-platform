@@ -114,7 +114,7 @@ export function renderDocuments(
   const key = (kind: string, version: number): string => `${kind}:${version}`;
   const sections =
     documents.length === 0
-      ? '<p>NO_DOCUMENTS_IN_FORCE</p>'
+      ? '<p>No documents are in force yet.</p>'
       : documents.map((d) => renderDocument(d, pending.has(key(d.kind, d.version)))).join('');
   const history =
     accepted.length === 0

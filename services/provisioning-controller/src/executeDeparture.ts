@@ -15,5 +15,10 @@ export function executeDeparture(
   ports: ExecutePorts,
   options: RunOptions = {}
 ): Promise<RunResult> {
-  return executePlan({ scopes: DEPARTURE_SCOPES, plan: planDeparture }, approvalId, ports, options);
+  return executePlan(
+    { scopes: DEPARTURE_SCOPES, plan: planDeparture, exportStep: 'take-final-export' },
+    approvalId,
+    ports,
+    options
+  );
 }

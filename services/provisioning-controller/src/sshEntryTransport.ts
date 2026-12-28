@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { resolve } from 'node:path';
 import { childEnvironment, type Env } from './commandHost.js';
 import { PermanentStepError } from './errors.js';
 import {
@@ -704,6 +705,76 @@ export async function hopConfigProblems(
     }
     if (!has(`identityfile ${config.keyFile}`))
       problems.push(`${name}: IdentityFile is not the key`);
+  }
+  return problems;
+}
+
+/** A key a departure must never reach, named as the configuration names it. */
+export interface ForbiddenKey {
+  readonly name: string;
+  readonly path: string;
+}
+
+/** An endpoint (a target or a hop) and the name a problem about it is reported under. */
+export interface NamedEndpoint {
+  readonly name: string;
+  readonly endpoint: SshEndpoint;
+}
+
+/**
+ * The identities `ssh -G` lists for one endpoint, as resolved paths; undefined when ssh cannot say.
+ * A hop check reads only the key it wants, so another key listed beside it is seen only here.
+ */
+export async function identitiesOf(
+  config: SshEntryConfig,
+  endpoint: SshEndpoint,
+  env: Env = process.env
+): Promise<string[] | undefined> {
+  const args = ['-G', '-F', config.sshConfigFile ?? '/dev/null'];
+  if (endpoint.port !== undefined) args.push('-p', String(endpoint.port));
+  args.push('-l', endpoint.user, endpoint.host);
+  let shown: string;
+  try {
+    shown = await new Promise<string>((ok, fail) => {
+      execFile(
+        config.sshProgram ?? 'ssh',
+        args,
+        { env: childEnvironment(env), timeout: 10_000, maxBuffer: 1_048_576 },
+        (error, stdout) => (error === null ? ok(stdout) : fail(error))
+      );
+    });
+  } catch {
+    return undefined;
+  }
+  return shown
+    .split('\n')
+    .filter((line) => line.startsWith('identityfile '))
+    .map((line) => resolve(line.slice('identityfile '.length)));
+}
+
+/**
+ * Names every endpoint whose `ssh -G` identities include a key that must not reach it (the entry
+ * key, the edge key). The hop check passes a hop that lists the departure key among others, so
+ * this check is what keeps the keys apart. Empty when no endpoint lists one of them.
+ */
+export async function forbiddenIdentityProblems(
+  config: SshEntryConfig,
+  endpoints: readonly NamedEndpoint[],
+  forbidden: readonly ForbiddenKey[],
+  env: Env = process.env
+): Promise<string[]> {
+  const problems: string[] = [];
+  for (const { name, endpoint } of endpoints) {
+    const identities = await identitiesOf(config, endpoint, env);
+    if (identities === undefined) {
+      problems.push(`${name}: ssh could not read the configuration`);
+      continue;
+    }
+    for (const key of forbidden) {
+      if (identities.includes(resolve(key.path))) {
+        problems.push(`${name}: lists ${key.name} as an identity`);
+      }
+    }
   }
   return problems;
 }

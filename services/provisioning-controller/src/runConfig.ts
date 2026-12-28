@@ -6,9 +6,11 @@ import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { parseDatabaseConfig, type DatabaseConfig } from './dbConfig.js';
 import {
   parseDbEntry,
+  parseDepartEntry,
   parseEdgeEntry,
   parseSshEntry,
   type ParsedDbEntry,
+  type ParsedDepartEntry,
   type ParsedEdgeEntry,
 } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
@@ -16,6 +18,7 @@ import { parsePromotionConfig, type PromotionConfig } from './promotionConfig.js
 import { parseRolloutConfig, type RolloutConfig } from './rolloutConfig.js';
 import type { StackSize } from './tenantEntryHost.js';
 import { parseStorageGatewayConfig, type StorageGatewayConfig } from './storageGatewayConfig.js';
+import { isTenantSlug } from './promotionImport.js';
 
 /** What one deployment decides: where the files are and which program serves each entry point. */
 export interface RunConfig {
@@ -34,6 +37,11 @@ export interface RunConfig {
   readonly dbEntry?: ParsedDbEntry;
   /** The tenant edge's entry program and the platform zone; needs `sshEntry`, and absent unless named. */
   readonly edgeEntry?: ParsedEdgeEntry;
+  /**
+   * The two departure programs' accounts and their key; needs `sshEntry`. Absent (the default), the
+   * departure's removal steps have no program and are refused, so nothing is removed from a host.
+   */
+  readonly departEntry?: ParsedDepartEntry;
   /**
    * The backup enrolment's exchange directory on this host (root's; `requests/` is this account's,
    * `results/` is read-only here). Absent, the controller does not take part in backup enrolment.
@@ -56,6 +64,11 @@ export interface RunConfig {
    * the configured program, or a refusal.
    */
   readonly storageGateway?: StorageGatewayConfig;
+  /**
+   * Customers allowed to be planned as an empty site though they came from a trial and have no
+   * promotion id (see `trialRegister.ts`). Absent means none.
+   */
+  readonly emptySiteAllowedFor?: readonly string[];
 }
 
 /** The customer stack facts, named in the configuration because the register does not hold them. */
@@ -90,6 +103,7 @@ const TOP_KEYS = [
   'sshEntry',
   'dbEntry',
   'edgeEntry',
+  'departEntry',
   'backupEnrolDir',
   'retry',
   'reportTimeoutMs',
@@ -97,7 +111,9 @@ const TOP_KEYS = [
   'rollout',
   'customerStack',
   'storageGateway',
+  'emptySiteAllowedFor',
 ];
+const EMPTY_SITE_LIMIT = 5;
 const MAX_TIMEOUT_MS = 3_600_000;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -210,6 +226,34 @@ function parseCustomerStack(raw: unknown, problems: string[]): CustomerStack | u
   };
 }
 
+/** The names listed as allowed an empty site: a list of customer names, no duplicates, at most five, no wildcard. */
+function parseEmptySiteAllowedFor(raw: unknown, problems: string[]): readonly string[] | undefined {
+  if (!Array.isArray(raw)) {
+    problems.push('emptySiteAllowedFor is not a list');
+    return undefined;
+  }
+  const before = problems.length;
+  if (raw.length > EMPTY_SITE_LIMIT) {
+    problems.push(`emptySiteAllowedFor has more than ${EMPTY_SITE_LIMIT} names`);
+  }
+  const names: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      problems.push('emptySiteAllowedFor holds a value that is not text');
+    } else if (item === '*' || item.includes('*')) {
+      problems.push('emptySiteAllowedFor takes customer names, not a wildcard');
+    } else if (!isTenantSlug(item)) {
+      problems.push('emptySiteAllowedFor holds a value that is not a valid customer name');
+    } else {
+      names.push(item);
+    }
+  }
+  if (new Set(names).size !== names.length) {
+    problems.push('emptySiteAllowedFor names a customer twice');
+  }
+  return problems.length > before ? undefined : names;
+}
+
 /** Refuses anything it does not know: a misspelt key is a mistake to name, not a setting to ignore. */
 export function parseRunConfig(value: unknown): RunConfig {
   if (!isRecord(value)) throw new RunConfigError(['the configuration is not an object']);
@@ -282,6 +326,20 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? parseEdgeEntry(rawEdge, ssh.transport, problems)
       : undefined;
 
+  const rawDepart = value['departEntry'];
+  if (value['sshEntry'] === undefined && rawDepart !== undefined) {
+    problems.push('departEntry needs sshEntry');
+  }
+  const depart =
+    ssh !== undefined && rawDepart !== undefined
+      ? parseDepartEntry(rawDepart, ssh.transport, problems, [
+          { name: 'sshEntry.keyFile', path: ssh.transport.keyFile },
+          ...(edge !== undefined && edge.keyFile !== undefined
+            ? [{ name: 'edgeEntry.keyFile', path: edge.keyFile }]
+            : []),
+        ])
+      : undefined;
+
   // The customer's stack facts: with the database source they are what the register does not hold,
   // and a configured sshEntry cannot build a stack without them. Absent for the file source.
   const rawCustomer = value['customerStack'];
@@ -329,6 +387,10 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? undefined
       : parsePromotionConfig(value['promotion'], problems);
 
+  const rawEmptySite = value['emptySiteAllowedFor'];
+  const emptySiteAllowedFor =
+    rawEmptySite === undefined ? undefined : parseEmptySiteAllowedFor(rawEmptySite, problems);
+
   const rawGateway = value['storageGateway'];
   const gateway =
     rawGateway === undefined ? undefined : parseStorageGatewayConfig(rawGateway, problems);
@@ -363,6 +425,7 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(ssh !== undefined && { sshEntry: ssh.transport, tenantEntryFiles: ssh.files }),
     ...(db !== undefined && { dbEntry: db }),
     ...(edge !== undefined && { edgeEntry: edge }),
+    ...(depart !== undefined && { departEntry: depart }),
     ...(backupEnrolDir !== undefined && { backupEnrolDir: backupEnrolDir as string }),
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
@@ -370,5 +433,7 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(rollout !== undefined && { rollout }),
     ...(customerStack !== undefined && { customerStack }),
     ...(gateway !== undefined && { storageGateway: gateway }),
+    ...(emptySiteAllowedFor !== undefined &&
+      emptySiteAllowedFor.length > 0 && { emptySiteAllowedFor }),
   };
 }

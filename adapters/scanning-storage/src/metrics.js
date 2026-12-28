@@ -16,6 +16,7 @@ const REFUSAL_REASONS = Object.freeze([
   'sealed',
   'video-audio',
   'not-image',
+  'cannot-judge',
 ]);
 const CLASSIFICATIONS = Object.freeze([
   'csam',

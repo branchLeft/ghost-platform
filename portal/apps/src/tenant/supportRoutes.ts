@@ -113,7 +113,7 @@ export function createSupportRoutes(
     return submitter.submit('DOCUMENTS', scope, form, objectionCategory(first.document.version));
   };
   return {
-    nav: [{ label: 'NAV_SUPPORT', href: entryFor('SUPPORT').pagePath }],
+    nav: [{ label: 'Support', href: entryFor('SUPPORT').pagePath }],
     pages,
     actions,
     linkFrom: (screen) => renderSupportLink(entryFor(screen).pagePath),

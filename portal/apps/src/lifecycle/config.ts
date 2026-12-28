@@ -24,6 +24,7 @@ export const LIFECYCLE_VARIABLES = {
   arrivalAccounts: 'LIFECYCLE_ARRIVAL_ACCOUNTS',
   arrivalAccountListFile: 'LIFECYCLE_ARRIVAL_ACCOUNT_LIST_FILE',
   trialPageUrl: 'LIFECYCLE_TRIAL_PAGE_URL',
+  demoBindingsFile: 'LIFECYCLE_DEMO_BINDINGS_FILE',
 } as const;
 
 /** The owner copy's mail login, in the shape `createOwnerMailer` takes. The password is a secret: never log it. */
@@ -41,6 +42,8 @@ export interface LifecycleSmtp {
 export interface LifecycleConfig {
   /** The provisioner login's connection URL, read from its file. A secret: never log it. */
   readonly databaseUrl: string;
+  /** Where the held demos are written for the promotion controller. Absent: nothing is written. */
+  readonly demoBindingsFile?: string;
   readonly brokerUrl: string;
   /** Path of the 32 raw bytes of the broker signing key. The caller reads it. */
   readonly brokerKeyFile: string;
@@ -260,6 +263,12 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     bad.push(names.smtpSender, names.smtpUser);
   }
   const arrival = arrivalRulesOf(env, read, bad);
+  const demoBindingsFile = present(env[names.demoBindingsFile])
+    ? pathOf(env[names.demoBindingsFile])
+    : undefined;
+  if (present(env[names.demoBindingsFile]) && demoBindingsFile === undefined) {
+    bad.push(names.demoBindingsFile);
+  }
 
   if (
     bad.length > 0 ||
@@ -281,6 +290,7 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
   }
   return {
     databaseUrl,
+    ...(demoBindingsFile !== undefined && { demoBindingsFile }),
     brokerUrl,
     brokerKeyFile,
     estateFile,
@@ -297,4 +307,46 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
         : (address: string) => arrival.accepts?.(address.trim().toLowerCase()) === true,
     trialPageUrl: arrival.trialPageUrl,
   };
+}
+
+/** The settings the stop pass reads: the database login, the broker and its signing key. Nothing else. */
+export interface StopConfig {
+  /** The provisioner login's connection URL, read from its file. A secret: never log it. */
+  readonly databaseUrl: string;
+  readonly brokerUrl: string;
+  /** Path of the 32 raw bytes of the broker signing key. The caller reads it. */
+  readonly brokerKeyFile: string;
+}
+
+/**
+ * The stop pass's settings from its environment, with the same names, validation
+ * and error as `loadLifecycleConfig`. It asks for no mail, owner or estate setting,
+ * so a stop is never held up by a mail credential it does not send with.
+ *
+ * @throws LifecycleConfigError
+ */
+export function loadStopConfig(env: Env, read: FileReader = readText): StopConfig {
+  const names = LIFECYCLE_VARIABLES;
+  const bad: string[] = [];
+  const need = <T>(value: T | undefined, name: string): T | undefined => {
+    if (value === undefined) bad.push(name);
+    return value;
+  };
+
+  const databaseUrl = need(
+    databaseUrlOf(readOnce(read, pathOf(env[names.databaseUrlFile]))),
+    names.databaseUrlFile
+  );
+  const brokerUrl = need(brokerUrlOf(env[names.brokerUrl]), names.brokerUrl);
+  const brokerKeyFile = need(pathOf(env[names.brokerKeyFile]), names.brokerKeyFile);
+
+  if (
+    bad.length > 0 ||
+    databaseUrl === undefined ||
+    brokerUrl === undefined ||
+    brokerKeyFile === undefined
+  ) {
+    throw new LifecycleConfigError([...new Set(bad)]);
+  }
+  return { databaseUrl, brokerUrl, brokerKeyFile };
 }

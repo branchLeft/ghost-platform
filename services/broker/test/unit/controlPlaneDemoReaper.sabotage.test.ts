@@ -56,6 +56,9 @@ function store(): { store: Reaper.ReaperStore; writes: string[] } {
       async exclusive(work) {
         return work();
       },
+      async exclusiveStop(work) {
+        return work();
+      },
     },
   };
 }

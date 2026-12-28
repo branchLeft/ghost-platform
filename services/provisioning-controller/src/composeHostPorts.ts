@@ -14,9 +14,24 @@ import type { OwnerAddresses } from './ownerAddresses.js';
 import { AwsCliProofStore } from './offlineProof.js';
 import { SlotDeployHost } from './slotDeployHost.js';
 import type { SlotKeys } from './slotKeys.js';
-import { DB_ENTRY_VERBS, SshEntryTransport, hopConfigProblems } from './sshEntryTransport.js';
+import {
+  DB_ENTRY_VERBS,
+  SshEntryTransport,
+  hopConfigProblems,
+  forbiddenIdentityProblems,
+  type ForbiddenKey,
+  type NamedEndpoint,
+  type SshEndpoint,
+  type SshEntryConfig,
+} from './sshEntryTransport.js';
 import { StatusClaims, TenantEntryHost, type TenantEntryInputs } from './tenantEntryHost.js';
 import type { AppHostClaims } from './edgeEntryHost.js';
+import {
+  APP_DEPART_VERBS,
+  AppHostDepartEntry,
+  DB_DEPART_VERBS,
+  DbHostDepartEntry,
+} from './departEntryHost.js';
 
 /**
  * The composition root's choice of host ports. By default every entry point is a configured
@@ -52,6 +67,18 @@ export class SshEntryStartupError extends Error {
     super(`The ssh entry point is not usable: ${problems.join('; ')}.`);
     this.name = 'SshEntryStartupError';
   }
+}
+
+/**
+ * The settings one departure call uses: `sshEntry`'s known hosts, limits and config file, the
+ * departure's own key and hops, and the one account it reaches.
+ */
+function departSsh(
+  ssh: SshEntryConfig,
+  depart: { readonly keyFile: string; readonly jumpHops: readonly SshEndpoint[] },
+  target: SshEndpoint
+): SshEntryConfig {
+  return { ...ssh, keyFile: depart.keyFile, jumpHops: depart.jumpHops, target };
 }
 
 /**
@@ -111,6 +138,45 @@ export async function composeHostPorts(
           jumpHops: edge.jumpHops,
           ...(edge.keyFile !== undefined && { keyFile: edge.keyFile }),
         };
+  const depart = config.departEntry;
+  if (depart !== undefined) {
+    // The departure accounts are reached as the others are: no hop is trusted on its word. Each
+    // hop must take the departure key, and no target or hop may list the entry key or the edge
+    // key as an identity. The entry and departure share one ssh config, so a key listed on a
+    // target or hop is reachable from it. A hop shared with the entry is named by its own Host
+    // alias for departures, with the departure key alone as its identity.
+    const forbidden: ForbiddenKey[] = [
+      { name: 'sshEntry.keyFile (the entry key)', path: ssh.keyFile },
+      ...(edge !== undefined && edge.keyFile !== undefined
+        ? [{ name: 'edgeEntry.keyFile (the edge key)', path: edge.keyFile }]
+        : []),
+    ];
+    const appSsh = departSsh(ssh, depart, depart.appTarget);
+    const dbSsh = departSsh(ssh, depart, depart.dbTarget);
+    const endpointsOf = (label: string, target: SshEndpoint): NamedEndpoint[] => [
+      { name: `departEntry.${label}`, endpoint: target },
+      ...depart.jumpHops.map((hop, i) => ({
+        name: `departEntry.${label}: jumpHops[${String(i)}]`,
+        endpoint: hop,
+      })),
+    ];
+    problems.push(
+      ...(await hopConfigProblems(appSsh, env)).map((p) => `departEntry.appHost: ${p}`),
+      ...(await hopConfigProblems(dbSsh, env)).map((p) => `departEntry.dbHost: ${p}`),
+      ...(await forbiddenIdentityProblems(
+        appSsh,
+        endpointsOf('appHost', depart.appTarget),
+        forbidden,
+        env
+      )),
+      ...(await forbiddenIdentityProblems(
+        dbSsh,
+        endpointsOf('dbHost', depart.dbTarget),
+        forbidden,
+        env
+      ))
+    );
+  }
   if (edge !== undefined && edgeSsh !== undefined) {
     // The hops to the edge are checked as the app host's are: no hop is trusted on its word.
     problems.push(...(await hopConfigProblems(edgeSsh, env)).map((p) => `edgeEntry: ${p}`));
@@ -172,6 +238,31 @@ export async function composeHostPorts(
           platformZone: edge.platformZone,
           fallback: commands['edge'],
         });
+  // With no `departEntry` the two removal steps keep the entry point's existing behaviour, which
+  // refuses them: the programs are not reached and nothing is removed.
+  const appHostPort =
+    depart === undefined
+      ? appHost
+      : new AppHostDepartEntry({
+          transport: new SshEntryTransport(
+            departSsh(ssh, depart, depart.appTarget),
+            env,
+            APP_DEPART_VERBS
+          ),
+          fallback: appHost,
+        });
+  const dbHostPort = new DbEntryHost({ transport: dbTransport, handOver });
+  const dbHostDeparting =
+    depart === undefined
+      ? dbHostPort
+      : new DbHostDepartEntry({
+          transport: new SshEntryTransport(
+            departSsh(ssh, depart, depart.dbTarget),
+            env,
+            DB_DEPART_VERBS
+          ),
+          fallback: dbHostPort,
+        });
   return withGateway(
     {
       ...commands,
@@ -185,10 +276,10 @@ export async function composeHostPorts(
           : new BackupEnrolHost(composition.backupRequests, composition.backupReceipts),
         composition.registerConfirm
       ),
-      'db-host': new DbEntryHost({ transport: dbTransport, handOver }),
+      'db-host': dbHostDeparting,
       // The entry verbs first (secrets generated by the controller), then the first deploy over the
       // slot's own key, then the configured program.
-      'app-host': appHost,
+      'app-host': appHostPort,
     },
     new StatusClaims(transport)
   );

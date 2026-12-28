@@ -3,6 +3,7 @@
   "environmentNames": [
     "BRANCHLEFT_ALLOW_LOCAL_STORAGE",
     "BRANCHLEFT_DEMO_SLUG",
+    "NODE_EXTRA_CA_CERTS",
     "VERDICT_HOST_INBOUND_PORT",
     "VERDICT_HOST_INBOUND_TLS",
     "adapters__sso__BreakGlassSSO__publicKey",
@@ -31,6 +32,8 @@
     "hostSettings__settingsOverrides__codeinjection_foot",
     "hostSettings__settingsOverrides__codeinjection_head",
     "hostSettings__settingsOverrides__firstpromoter",
+    "hostSettings__settingsOverrides__portal_signup_checkbox_required",
+    "hostSettings__settingsOverrides__portal_signup_terms_html",
     "hostSettings__settingsOverrides__transistor",
     "logging__transports",
     "mail__from",

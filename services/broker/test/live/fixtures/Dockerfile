@@ -10,7 +10,9 @@ FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d
 # GNU coreutils, not busybox: the real wrapper runs
 # `timeout --signal=KILL`, a long option busybox's `timeout` refuses, and
 # production hosts (Debian) ship GNU coreutils.
-RUN apk add --no-cache docker-cli python3 coreutils
+# py3-yaml: the real wrapper does `import yaml` (production hosts ship PyYAML
+# for Python 3), so the test container must provide it too.
+RUN apk add --no-cache docker-cli python3 py3-yaml coreutils
 
 # The host runs as a real, fixed, non-root account named "broker" (uid
 # 10001), not as root. The real wrapper's own `pwd.getpwnam("broker")`

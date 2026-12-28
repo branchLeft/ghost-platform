@@ -145,7 +145,8 @@ export interface RunOptions {
   readonly reportTimeoutMs?: number;
 }
 
-export type StopReason = 'step-failed' | 'input-changed' | 'step-pending';
+/** `departure-held`: the 30-day wait after the final export has not passed, so nothing is removed yet. */
+export type StopReason = 'step-failed' | 'input-changed' | 'step-pending' | 'departure-held';
 
 export interface RunResult {
   readonly status: 'complete' | 'stopped';

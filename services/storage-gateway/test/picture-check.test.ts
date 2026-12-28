@@ -1,6 +1,8 @@
+import { brotliCompressSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../src/config.js';
 import { refusal } from '../src/refusal.js';
+import { KIND_SNIFF_BYTES } from '../src/kind-refusal.js';
 import * as bytes from './support/picture-bytes.js';
 import { BUCKET, nextFolder, startRig, type HttpResult, type Rig } from './support/gateway-rig.js';
 
@@ -26,14 +28,15 @@ async function put(
   r: Rig,
   name: string,
   body: Buffer,
-  contentType: string
+  contentType: string,
+  extraHeaders: Record<string, string> = {}
 ): Promise<{ readonly status: number; readonly result: HttpResult }> {
   const folder = nextFolder();
   const tenant = await r.mint(folder, 16);
   const result = await r.s3(tenant, {
     method: 'PUT',
     path: `/${BUCKET}/${folder}/${name}`,
-    headers: { 'content-type': contentType },
+    headers: { 'content-type': contentType, ...extraHeaders },
     body,
   });
   return { status: result.status, result };
@@ -129,6 +132,38 @@ describe('with the picture check on', () => {
     expect((await put(rig, 'clip.mp4', bytes.mp4(), 'video/mp4')).status).toBe(200);
     expect((await put(rig, 'doc.pdf', bytes.pdf(), 'application/pdf')).status).toBe(200);
     expect(storedPuts(rig)).toBe(2);
+  });
+});
+
+describe('with the picture check off, an svg or icon is refused on every plan', () => {
+  // The body stage judges the bytes whatever the switch says: the server must hand
+  // every upload's kind claims to the body read, not only with the switch on.
+  const HIDDEN_SVG = Buffer.from(`<!--${'x'.repeat(KIND_SNIFF_BYTES * 2)}--><svg/>`);
+
+  it.each([
+    ['svg named .png', bytes.svg(), 'a.png', 'image/png'],
+    ['icon named .png', bytes.ico(), 'a.png', 'image/png'],
+    ['svg named .jpg, hidden behind a huge comment', HIDDEN_SVG, 'a.jpg', 'image/jpeg'],
+  ])('refuses %s and stores nothing', async (_name, body, key, type) => {
+    rig = await startRig();
+    const { status } = await put(rig, key, body, type);
+    expect(status).toBe(403);
+    expect(storedPuts(rig)).toBe(0);
+  });
+
+  it('refuses an svg sent brotli-compressed, which the bytes check cannot read', async () => {
+    rig = await startRig();
+    const { status } = await put(rig, 'a.jpg', brotliCompressSync(bytes.svg()), 'image/jpeg', {
+      'content-encoding': 'br',
+    });
+    expect(status).toBe(403);
+    expect(storedPuts(rig)).toBe(0);
+  });
+
+  it('still stores a png, which the switch off admits as today', async () => {
+    rig = await startRig();
+    expect((await put(rig, 'a.png', bytes.png(), 'image/png')).status).toBe(200);
+    expect(storedPuts(rig)).toBe(1);
   });
 });
 

@@ -684,6 +684,8 @@ describe('--add-principals on a real server', () => {
           'applied migration 0038_demo_request_form_answers',
           'applied migration 0039_erase_unapproved',
           'applied migration 0042_document_acceptance_identity',
+          'applied migration 0040_demo_upgrade_hold',
+          'applied migration 0041_signups_waiting',
           'post-check passed: the server matches the manifest',
           'portal principals complete',
         ])

@@ -73,6 +73,8 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      hostSettings__settingsOverrides__portal_signup_terms_html: 'Only you can log in to your trial site. It sends email to your address and no other, so nobody else can sign up or log in. The site sits behind a passphrase, and anyone you give that to can still read it.'
+      hostSettings__settingsOverrides__portal_signup_checkbox_required: false
       BRANCHLEFT_DEMO_SLUG: 'demo-1'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
@@ -165,6 +167,8 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      hostSettings__settingsOverrides__portal_signup_terms_html: 'Only you can log in to your trial site. It sends email to your address and no other, so nobody else can sign up or log in. The site sits behind a passphrase, and anyone you give that to can still read it.'
+      hostSettings__settingsOverrides__portal_signup_checkbox_required: false
       BRANCHLEFT_DEMO_SLUG: 'demo-1'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432

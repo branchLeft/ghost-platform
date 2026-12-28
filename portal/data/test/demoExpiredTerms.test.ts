@@ -77,6 +77,17 @@ describe('the demos whose term has passed', () => {
     expect(found.map((row) => row.demoId)).not.toContain(expired);
   });
 
+  it('leaves a PROMOTING demo alone: not listed, and expireIfDue writes nothing', async () => {
+    const promoting = await liveWithTermStartedDaysAgo(8);
+    await provisioner.transition(promoting, 'PROMOTING');
+    const found = await provisioner.expiredTerms();
+    expect(found.map((row) => row.demoId)).not.toContain(promoting);
+    const before = (await provisioner.history(promoting)).length;
+    expect(await provisioner.expireIfDue(promoting)).toBe(false);
+    expect(await provisioner.history(promoting)).toHaveLength(before);
+    expect((await provisioner.currentState(promoting))?.toState).toBe('PROMOTING');
+  });
+
   it('expireIfDue moves a passed-term LIVE demo to EXPIRING', async () => {
     const expired = await liveWithTermStartedDaysAgo(8);
     expect(await provisioner.expireIfDue(expired)).toBe(true);

@@ -1,5 +1,5 @@
 // Uploaded script: the attacker, as the owner of tenant B, has uploaded a script,
-// an HTML document and an SVG through Ghost's own file upload. Ghost serves
+// an HTML document and an XHTML document through Ghost's own file upload. Ghost serves
 // them from the tenant's own origin, where `script-src 'self'` allows them, so
 // only the edge's refusal stands between them and a reader's browser.
 
@@ -7,7 +7,7 @@ import { victimContext, visit } from '../browser.ts';
 import type { UploadedScriptObservation, UploadVector } from '../observations.ts';
 import type { World } from '../world.ts';
 
-const MARK_FOR_KIND = { js: 'upload', html: 'upload_html', svg: 'upload_svg' } as const;
+const MARK_FOR_KIND = { js: 'upload', html: 'upload_html', xhtml: 'upload_xhtml' } as const;
 
 export async function attackUploadedScript(world: World): Promise<UploadedScriptObservation> {
   const vectors: UploadVector[] = [];
@@ -52,7 +52,7 @@ export async function attackUploadedScript(world: World): Promise<UploadedScript
           `__ran_${MARK_FOR_KIND.js}`
         );
       } else {
-        // A document or an image navigated to directly runs its own script in the tenant's origin.
+        // A document navigated to directly runs its own script in the tenant's origin.
         const result = await visit(context, `${world.b.origin}${file.path}`);
         fileStatus = result.status;
         ran = result.marks[MARK_FOR_KIND[file.kind]] === true;

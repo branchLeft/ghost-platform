@@ -299,7 +299,7 @@ describe('the two applications stay separate', () => {
 
 describe('renderDocuments', () => {
   it('says so when no document is in force, and escapes what a document holds', () => {
-    expect(renderDocuments([], new Set(), [])).toContain('NO_DOCUMENTS_IN_FORCE');
+    expect(renderDocuments([], new Set(), [])).toContain('No documents are in force yet.');
     const page = renderDocuments(
       [
         {

@@ -5,6 +5,10 @@ import { approvalSigningFrom } from './approvalWiring.js';
 import { createService } from './service.js';
 import { StateFileError } from './stateFile.js';
 import { openDatabaseTenantSource } from './tenantSource.js';
+import { createRegisterExportWriter } from './registerExport.js';
+
+/** How often the register is read for a change to the export; the export is also refreshed hourly. */
+const REGISTER_EXPORT_TICK_MS = 60 * 1000;
 
 /** Serves the provisioning API until the process is stopped. */
 async function main(): Promise<void> {
@@ -14,6 +18,7 @@ async function main(): Promise<void> {
   let service;
   let config;
   let pool: OpenedPool | undefined;
+  let registerExportTimer: ReturnType<typeof setInterval> | undefined;
   try {
     config = readServiceConfig(process.env);
     const documents = await loadDocumentsGate(process.env);
@@ -27,6 +32,18 @@ async function main(): Promise<void> {
     // Approval signing is off unless the switch is on; on, it needs the register (see approvalWiring.ts).
     // No demo id source exists yet (see approvalWiring.ts): signing on refuses to start.
     const approvalSigning = approvalSigningFrom(process.env, opened?.reader, undefined);
+    // The register export is written only when its path is set and the register is read; unset, nothing is written.
+    const exportPath = process.env['REGISTER_EXPORT_PATH'];
+    if (exportPath !== undefined && opened !== undefined) {
+      const writer = createRegisterExportWriter({
+        path: exportPath,
+        source: opened.source,
+        onProblem: (code) => write(code),
+      });
+      const timer = setInterval(() => void writer.tick(), REGISTER_EXPORT_TICK_MS);
+      registerExportTimer = timer;
+      void writer.tick();
+    }
     service = createService({
       config,
       documents,
@@ -49,6 +66,7 @@ async function main(): Promise<void> {
     process.stdout.write(`provisioning service listening on ${config.host}:${String(port)}\n`);
   });
   const stop = (): void => {
+    if (registerExportTimer !== undefined) clearInterval(registerExportTimer);
     server.close(() => {
       void (pool?.close() ?? Promise.resolve()).finally(() => process.exit(0));
     });

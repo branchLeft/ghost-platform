@@ -93,6 +93,7 @@ services:
       storage__files__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
       storage__files__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__files__wrappedConfig__multipartChunkSizeBytes: 5242880
+      NODE_EXTRA_CA_CERTS: '/var/lib/ghost/gateway-ca/authority.pem'
       mail__transport: 'SMTP'
       mail__options__host: 'mx.internal'
       mail__options__port: 587
@@ -223,6 +224,7 @@ services:
       storage__files__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
       storage__files__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__files__wrappedConfig__multipartChunkSizeBytes: 5242880
+      NODE_EXTRA_CA_CERTS: '/var/lib/ghost/gateway-ca/authority.pem'
       mail__transport: 'SMTP'
       mail__options__host: 'mx.internal'
       mail__options__port: 587

@@ -4,7 +4,12 @@ import { JPEG_BYTES, GIF_BYTES, WEBP_BYTES, pngBytes } from '../helpers/real-ima
 import * as bytes from '../helpers/media-bytes.mjs';
 
 const require = createRequire(import.meta.url);
-const { IMAGE_KIND, recognisedImageKind, isRecognisedImage } = require('../../src/image-kind.js');
+const {
+  IMAGE_KIND,
+  recognisedImageKind,
+  isRecognisedImage,
+  isUnreadPicture,
+} = require('../../src/image-kind.js');
 const { buildNotImageRefusedError } = require('../../src/refusal-error.js');
 const { ScannerMetrics, REFUSAL_REASONS } = require('../../src/metrics.js');
 const sharp = require('sharp');
@@ -46,7 +51,6 @@ describe('recognisedImageKind: the kinds the image check decodes, by their own b
     ['a zip', bytes.zipBytes()],
     ['plain text', bytes.textBytes()],
     ['an MP4 that claims no image brand', bytes.mp4Bytes()],
-    ['a HEVC image sequence brand, which is not accepted', bytes.stillImageBytes('hevc')],
     ['an empty buffer', Buffer.alloc(0)],
     ['a truncated PNG signature', pngBytes('kind').subarray(0, 5)],
     ['a string', 'GIF89a'],
@@ -65,6 +69,62 @@ describe('recognisedImageKind: the kinds the image check decodes, by their own b
   it('keeps bytes with an image signature the decoder cannot read: they are still images here', () => {
     const corrupt = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(40, 1)]);
     expect(recognisedImageKind(corrupt)).toBe(IMAGE_KIND.JPEG);
+  });
+});
+
+describe('a file that names a picture brand is a picture', () => {
+  // Read from the brand register (mp4ra.org) and the HEIF and AVIF texts, as
+  // media-kind.md records; written out here so that dropping one is seen.
+  const NAMED =
+    '1pic avci avcs evbi evbs evmi evms heic heim heis heix hevc hevm hevs hevx jpeg jpgs mif1 ' +
+    'mif2 mif3 msf1 pred tmap vvic vvis avif avis avio MA1A MA1B miaf MiAB MiAC MiAn MiBu MiCm ' +
+    'MiHA MiHB MiHE MiPr j2ki j2is j2ks jxsi jxss jaii heoi jpoi vvoi';
+
+  it.each(NAMED.split(' '))('%s, as the first brand and as a compatible one', (brand) => {
+    expect(recognisedImageKind(bytes.isoFileBytes({ first: brand }))).toBe(IMAGE_KIND.HEIF);
+    const compatible = bytes.isoFileBytes({ first: 'isom', compatible: ['iso2', brand] });
+    expect(recognisedImageKind(compatible)).toBe(IMAGE_KIND.HEIF);
+  });
+
+  it('is found in an ftyp box with a 64-bit size, and in one that is not the first box', () => {
+    const plain = bytes.isoFileBytes({ first: 'isom', compatible: ['heic'] });
+    const sizeOfFileType = plain.readUInt32BE(0);
+    const longSize = Buffer.alloc(8);
+    longSize.writeBigUInt64BE(BigInt(sizeOfFileType + 8));
+    const long = Buffer.concat([
+      Buffer.from([0, 0, 0, 1]),
+      plain.subarray(4, 8),
+      longSize,
+      plain.subarray(8),
+    ]);
+    expect(isRecognisedImage(long)).toBe(true);
+    expect(isRecognisedImage(Buffer.concat([bytes.box('free'), plain]))).toBe(true);
+  });
+
+  it('is assumed in an ftyp box longer than any real one, which is not read through', () => {
+    const many = (count) =>
+      bytes.isoFileBytes({ first: 'isom', compatible: Array(count).fill('mp42') });
+    expect(isRecognisedImage(many(1020))).toBe(false);
+    expect(isRecognisedImage(many(1021))).toBe(true);
+    // Declares four gigabytes and holds 64 million bytes: answered at once.
+    const huge = Buffer.concat([
+      Buffer.from('\xff\xff\xff\xffftypisom', 'latin1'),
+      Buffer.alloc(64e6),
+    ]);
+    const started = performance.now();
+    expect(isRecognisedImage(huge)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('is not found in the version number between the brands, or outside the ftyp box', () => {
+    const version = bytes.isoFileBytes({ first: 'isom', compatible: ['mp42'] });
+    version.write('heic', 12, 'latin1');
+    expect(isRecognisedImage(version)).toBe(false);
+    const elsewhere = Buffer.concat([
+      bytes.isoFileBytes({ first: 'isom', compatible: ['mp42'] }),
+      bytes.box('free', Buffer.from('heicavif', 'latin1')),
+    ]);
+    expect(isRecognisedImage(elsewhere)).toBe(false);
   });
 });
 
@@ -107,3 +167,112 @@ describe('the refusal for a file that is not an image', () => {
     expect(text).toContain('reason="video-audio"} 0');
   });
 });
+
+const bmpWithHeader = (size) => {
+  const buffer = Buffer.alloc(54);
+  buffer.write('BM', 0, 'latin1');
+  buffer.writeUInt32LE(size, 14);
+  return buffer;
+};
+const bytesOf = (...numbers) => Buffer.from(numbers);
+const UTF16LE = (text) => Buffer.from(text, 'utf16le');
+const UTF16BE = (text) => Buffer.from(text, 'utf16le').swap16();
+const SVG_TEXT = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"></svg>';
+const JP2_BOX = bytesOf(0, 0, 0, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a);
+const JXL_BOX = bytesOf(0, 0, 0, 0x0c, 0x4a, 0x58, 0x4c, 0x20, 0x0d, 0x0a, 0x87, 0x0a);
+
+describe('isUnreadPicture: picture kinds the check does not read, by their bytes', () => {
+  it.each([
+    ['an ICO', bytesOf(0, 0, 1, 0, 1, 0, 16, 16)],
+    ['a CUR', bytesOf(0, 0, 2, 0, 1, 0, 16, 16)],
+    ['a BMP with a 40-byte header', bmpWithHeader(40)],
+    ['a BMP with a 124-byte header', bmpWithHeader(124)],
+    ['a BMP with a 12-byte header', bmpWithHeader(12)],
+    ['a BigTIFF, little-endian', bytesOf(0x49, 0x49, 0x2b, 0x00, 8, 0, 0, 0)],
+    ['a BigTIFF, big-endian', bytesOf(0x4d, 0x4d, 0x00, 0x2b, 0, 8, 0, 0)],
+    ['a JPEG 2000 file', Buffer.concat([JP2_BOX, Buffer.alloc(8)])],
+    ['a JPEG 2000 codestream', bytesOf(0xff, 0x4f, 0xff, 0x51, 0, 0)],
+    ['a JPEG XL codestream', bytesOf(0xff, 0x0a, 0, 0)],
+    ['a JPEG XL container', Buffer.concat([JXL_BOX, Buffer.alloc(8)])],
+    ['an SVG', Buffer.from(SVG_TEXT)],
+    ['an SVG with an XML declaration', Buffer.from(`<?xml version="1.0"?>${SVG_TEXT}`)],
+    ['an SVG with a comment first', Buffer.from(`<!-- logo -->${SVG_TEXT}`)],
+    [
+      'an SVG with a DOCTYPE first',
+      Buffer.from(`<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN">${SVG_TEXT}`),
+    ],
+    ['an SVG with a prefix', Buffer.from('<s:svg xmlns:s="http://www.w3.org/2000/svg"></s:svg>')],
+    ['an SVG after a long run of spaces', Buffer.from(`${' '.repeat(2 ** 24)}<svg></svg>`)],
+    ['an SVG after two byte order marks', Buffer.from('\ufeff\ufeff<svg></svg>')],
+    [
+      'an SVG with a prefix in other letters',
+      Buffer.from('<dé:svg xmlns:dé="http://www.w3.org/2000/svg"/>'),
+    ],
+    ['an SVG in upper case', Buffer.from('<SVG></SVG>')],
+    ['an SVG after leading white space', Buffer.from(`\n  \t${SVG_TEXT}`)],
+    ['an SVG in UTF-16 little-endian', UTF16LE(SVG_TEXT)],
+    ['an SVG in UTF-16 big-endian', UTF16BE(SVG_TEXT)],
+    ['an SVG with a UTF-8 BOM', Buffer.concat([bytesOf(0xef, 0xbb, 0xbf), Buffer.from(SVG_TEXT)])],
+    ['an SVG with a UTF-16 LE BOM', Buffer.concat([bytesOf(0xff, 0xfe), UTF16LE(SVG_TEXT)])],
+    ['an SVG with a UTF-16 BE BOM', Buffer.concat([bytesOf(0xfe, 0xff), UTF16BE(SVG_TEXT)])],
+    [
+      'an SVG after 80 bytes of white space',
+      Buffer.concat([Buffer.alloc(80, 0x20), Buffer.from(SVG_TEXT)]),
+    ],
+    [
+      'an HTML page holding an SVG',
+      Buffer.from(`<!DOCTYPE html><html><body>${SVG_TEXT}</body></html>`),
+    ],
+  ])('is unread for %s', (_label, input) => {
+    expect(isRecognisedImage(input)).toBe(false);
+    expect(isUnreadPicture(input, 'upload.bin')).toBe(true);
+  });
+
+  it.each([
+    ['favicon.ico', 'favicon.ico'],
+    ['FAVICON.ICO', 'FAVICON.ICO'],
+    ['logo.svg', 'logo.svg'],
+    ['logo.svgz', 'logo.svgz'],
+    ['scan.bmp', 'scan.bmp'],
+    ['scan.dib', 'scan.dib'],
+    ['photo.jxl', 'photo.jxl'],
+    ['photo.jp2', 'photo.jp2'],
+    ['photo.j2k', 'photo.j2k'],
+    ['photo.jpx', 'photo.jpx'],
+    ['photo.jpf', 'photo.jpf'],
+    ['cursor.cur', 'cursor.cur'],
+  ])('refuses unknown bytes named %s by the name alone', (_label, fileName) => {
+    expect(isUnreadPicture(pdfLike(), fileName)).toBe(true);
+  });
+
+  it.each([
+    ['a PDF', () => bytes.pdfBytes()],
+    ['a zip', () => bytes.zipBytes()],
+    ['plain text', () => bytes.textBytes()],
+    ['text starting BM', () => Buffer.from('BMP is not a bitmap header here at all')],
+    ['text holding the word svg but no tag', () => Buffer.from('a note about svg files')],
+    ['XML with no svg tag', () => Buffer.from('<?xml version="1.0"?><root><item/></root>')],
+    ['HTML with no svg tag', () => Buffer.from('<!DOCTYPE html><html><body>hi</body></html>')],
+    ['a long run of spaces and no tag', () => Buffer.alloc(2 ** 24, ' ')],
+    ['an empty buffer', () => Buffer.alloc(0)],
+    ['undefined', () => undefined],
+  ])('answers false for %s', (_label, build) => {
+    expect(isUnreadPicture(build(), 'upload.bin')).toBe(false);
+  });
+
+  it('answers false for every input and name it is not asked about, and never throws', () => {
+    expect(isUnreadPicture(undefined, undefined)).toBe(false);
+    const unreadable = pdfLike();
+    unreadable.subarray = () => {
+      throw new Error('cannot be read');
+    };
+    expect(isUnreadPicture(unreadable, 'upload.bin')).toBe(true);
+    expect(isUnreadPicture(null, 42)).toBe(false);
+    expect(isUnreadPicture('<svg></svg>', 'x.txt')).toBe(false);
+    expect(isUnreadPicture(Buffer.from('BM'), 'x.txt')).toBe(false);
+  });
+});
+
+function pdfLike() {
+  return Buffer.from('not-any-known-container-0123456789');
+}

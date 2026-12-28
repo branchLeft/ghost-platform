@@ -46,7 +46,11 @@ export interface ReconcileOutcome {
   readonly seen: number;
   /** Written by this pass: not recorded by an earlier pass of this process. */
   readonly recorded: number;
-  /** Left unwritten: the database refused or could not be reached. */
+  /**
+   * Left unwritten: the database could not be reached, or refused for a reason with no name here.
+   * Each is reported once by its approval's id. They hold back nobody else's: like every approval
+   * the API lists, theirs is in `tenants`, and that keeps the customer it is for.
+   */
   readonly failed: number;
   /**
    * Held back by the database for now, by reason, each retried at the next pass and none counted
@@ -56,14 +60,15 @@ export interface ReconcileOutcome {
   readonly waiting?: Readonly<Partial<Record<WaitingStep, number>>>;
   /**
    * Refused for good, because the approval's tenant has left and a return is not designed, or has
-   * no trial to promote: not tried again, and not counted in `failed`. Present only when there is one.
+   * no trial to promote, or because its customer asked for erasure: reported once, not tried again,
+   * and not counted in `failed`. Present only when there is one.
    */
   readonly refused?: number;
   /**
    * Approvals for a tenant the register does not hold now (a sign-up that lapsed before the write).
    * Each is reported once as a named fault while it stays so, and is tried again at every pass in
    * case the row appears; when it is written, that is reported once. They are not `failed`: with
-   * no row there is nothing for the expiry to free, so they do not hold it back.
+   * no row there is nothing for the expiry to free.
    */
   readonly missing: number;
   /**
@@ -96,9 +101,9 @@ export function createApprovalReconciler(
   const written = new Set<string>();
   // Approvals refused for good this run: asking again could only be refused again.
   const refusedIds = new Set<string>();
-  // Approvals whose tenant is not in the register, already reported. Never dropped: each is tried
-  // again every pass, and leaves this set (with one report) when its write goes through.
-  const reported = new Set<string>();
+  // Approvals already reported, with what was said. One that is not refused for good is never
+  // dropped: it is tried again every pass, and leaves this map (with one report) when it is written.
+  const reported = new Map<string, string>();
   let running: Promise<ReconcileOutcome> | undefined;
 
   const call = () => ({
@@ -126,6 +131,13 @@ export function createApprovalReconciler(
     ];
   }
 
+  /** Says once what became of an approval, and again only when that changes. */
+  function report(approvalId: string, what: string): void {
+    if (reported.get(approvalId) === what) return;
+    reported.set(approvalId, what);
+    onFault(`ApprovalReconcile fault: approval ${approvalId} ${what}`);
+  }
+
   async function pass(): Promise<ReconcileOutcome> {
     const all = await approved();
     let recorded = 0;
@@ -139,9 +151,7 @@ export function createApprovalReconciler(
         written.add(approval.approval_id);
         recorded += 1;
         if (reported.delete(approval.approval_id)) {
-          onFault(
-            `ApprovalReconcile recovered: approval ${approval.approval_id} is written, its tenant is registered`
-          );
+          onFault(`ApprovalReconcile recovered: approval ${approval.approval_id} is written`);
         }
       } catch (error) {
         const step = waitingStepOf(error);
@@ -149,17 +159,15 @@ export function createApprovalReconciler(
           waiting[step] = (waiting[step] ?? 0) + 1;
         } else if (refusedForGoodPathOf(error) !== undefined) {
           refusedIds.add(approval.approval_id);
+          report(approval.approval_id, `is refused for good: ${(error as Error).message}`);
         } else if (error instanceof ProvisioningError && error.message === TENANT_NOT_REGISTERED) {
           // No row to write against: say so once, keep the approval, try it again next pass.
           missing += 1;
-          if (!reported.has(approval.approval_id)) {
-            reported.add(approval.approval_id);
-            onFault(
-              `ApprovalReconcile fault: approval ${approval.approval_id} names a tenant that is not registered`
-            );
-          }
+          report(approval.approval_id, 'names a tenant that is not registered');
         } else {
+          // A failure nobody named: this approval is left out, and the pass goes on with the rest.
           failed += 1;
+          report(approval.approval_id, 'could not be written');
         }
       }
     }

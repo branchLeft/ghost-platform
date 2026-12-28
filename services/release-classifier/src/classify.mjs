@@ -455,6 +455,8 @@ function scan(program, source) {
   let destructiveCall = false;
   let emptyDown = false;
   const dead = deadRoots(program);
+  // Removal calls read only from the undo (issue 6150): the grammar does not refuse them.
+  const undoRemovals = new Set();
   // The names an ES import binds: the imported and local identifiers of each specifier. An
   // imported name counts only where the module uses it (a call, a value, an alias), so the
   // import itself is not a hit. Its uses are read like any other identifier.
@@ -497,6 +499,7 @@ function scan(program, source) {
         if (n.type === 'Identifier' && /[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) {
           foreign = true;
         }
+        if (isUndoRemoval(n)) undoRemovals.add(n);
         noteNoop(n);
         return;
       }
@@ -590,7 +593,18 @@ function scan(program, source) {
     },
     dead
   );
-  return { found, foreign, noopRollback: destructiveCall && emptyDown, unknownUse };
+  return { found, foreign, noopRollback: destructiveCall && emptyDown, unknownUse, undoRemovals };
+}
+
+// A call that removes data by name: `.del()`, or a `drop…`/`delete…` method (a knex
+// schema drop, or a delete). Only read from the undo, where it does not hold a release.
+function isUndoRemoval(n) {
+  if (n.type !== 'CallExpression' || n.optional) return false;
+  const c = n.callee;
+  if (c.type !== 'MemberExpression' || c.computed || c.optional) return false;
+  if (c.property.type !== 'Identifier') return false;
+  const name = c.property.name;
+  return name === 'del' || /^(?:drop|delete)\w*$/.test(name);
 }
 
 // Wrapper parameters of a CommonJS module, so the source compiles as Node would
@@ -671,7 +685,7 @@ export function classifySource(source, kind = 'js') {
     out.unclassified.push('syntax');
     return out;
   }
-  const refused = checkGrammar(program) ?? result.unknownUse;
+  const refused = checkGrammar(program, result.undoRemovals) ?? result.unknownUse;
   if (refused !== null) out.unclassified.push(refused);
   return out;
 }

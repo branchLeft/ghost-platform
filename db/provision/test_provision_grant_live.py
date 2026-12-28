@@ -44,8 +44,8 @@ def _provisioning_sql(tenant: str, password: str) -> str:
     than run against the fake socket."""
     sent = []
 
-    def run(argv, env=None, capture_output=None, text=None, check=None, timeout=None):
-        sent.append(argv[argv.index("-e") + 1])
+    def run(argv, env=None, capture_output=None, text=None, check=None, timeout=None, input=None):
+        sent.append(input)
         return subprocess.CompletedProcess(argv, 0, stdout="0\n", stderr="")
 
     ptd.provision_tenant_database(

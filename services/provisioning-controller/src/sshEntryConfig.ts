@@ -1,8 +1,9 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { isPlatformZone } from './edgeEntryHost.js';
 import {
   invalidSshSettings,
+  type ForbiddenKey,
   type ReleaseRecordSettings,
   type SshEndpoint,
   type SshEntryConfig,
@@ -256,4 +257,92 @@ export function parseEdgeEntry(
     platformZone: zone as string,
     ...(keyFile !== undefined && { keyFile: keyFile as string }),
   };
+}
+
+/** Where the two departure programs are reached: each host's own account, and the hops to them. */
+export interface ParsedDepartEntry {
+  readonly appTarget: SshEndpoint;
+  readonly dbTarget: SshEndpoint;
+  /** The hops to both accounts, empty for a direct host. Each takes the departure key only. */
+  readonly jumpHops: readonly SshEndpoint[];
+  /** The departure key: its own, never `sshEntry`'s, so a key that removes cannot also set up. */
+  readonly keyFile: string;
+}
+
+const DEPART_KEYS = ['appHost', 'dbHost', 'jumpHops', 'keyFile'] as const;
+
+/**
+ * The `departEntry` section: the two departure accounts and the key they accept. Absent, both
+ * removal steps have no program and are refused. The hops are named here, as `edgeEntry`'s are;
+ * the known-hosts file and limits are
+ * `sshEntry`'s; the key is named here and has no default.
+ */
+export function parseDepartEntry(
+  raw: unknown,
+  ssh: SshEntryConfig,
+  problems: string[],
+  /** The keys the departure must not share: the entry key and, when there is one, the edge's. */
+  entryKeys: readonly ForbiddenKey[] = []
+): ParsedDepartEntry | undefined {
+  const before = problems.length;
+  if (!isRecord(raw)) {
+    problems.push('departEntry is not an object');
+    return undefined;
+  }
+  const unknown = Object.keys(raw).filter((k) => !(DEPART_KEYS as readonly string[]).includes(k));
+  if (unknown.length > 0) problems.push(`departEntry has unknown keys: ${unknown.join(', ')}`);
+  const key = raw['keyFile'];
+  if (typeof key !== 'string' || key.length === 0 || key.includes('\0') || !isAbsolute(key)) {
+    problems.push('departEntry.keyFile is not an absolute path');
+  } else {
+    // Compared as resolved paths, so a spelling of the same file is the same key.
+    for (const shared of entryKeys) {
+      if (resolve(key) === resolve(shared.path)) {
+        problems.push(`departEntry.keyFile is the same key as ${shared.name}`);
+      }
+    }
+  }
+  const appTarget =
+    raw['appHost'] === undefined
+      ? undefined
+      : parseEndpoint('departEntry.appHost', raw['appHost'], problems);
+  const dbTarget =
+    raw['dbHost'] === undefined
+      ? undefined
+      : parseEndpoint('departEntry.dbHost', raw['dbHost'], problems);
+  if (raw['appHost'] === undefined) problems.push('departEntry.appHost is required');
+  if (raw['dbHost'] === undefined) problems.push('departEntry.dbHost is required');
+  // Exactly as `edgeEntry` declares its hops: a list, empty for a direct host, and required.
+  let jumpHops: SshEndpoint[] | undefined;
+  const rawHops = raw['jumpHops'];
+  if (rawHops === undefined) {
+    problems.push('departEntry.jumpHops is required (an empty list for a direct host)');
+  } else if (!Array.isArray(rawHops)) {
+    problems.push('departEntry.jumpHops is not a list');
+  } else {
+    jumpHops = [];
+    rawHops.forEach((hop: unknown, i) => {
+      const parsed = parseEndpoint(`departEntry.jumpHops[${String(i)}]`, hop, problems);
+      if (parsed !== undefined) jumpHops?.push(parsed);
+    });
+  }
+  // Each target is judged with its own hops, as the edge's is: they are the departure's own.
+  for (const [label, target] of [
+    ['appHost', appTarget],
+    ['dbHost', dbTarget],
+  ] as const) {
+    if (target === undefined || jumpHops === undefined || typeof key !== 'string') continue;
+    for (const name of invalidSshSettings({ ...ssh, keyFile: key, target, jumpHops })) {
+      problems.push(`departEntry.${label}: ${name} is not usable`);
+    }
+  }
+  if (
+    problems.length > before ||
+    appTarget === undefined ||
+    dbTarget === undefined ||
+    jumpHops === undefined
+  ) {
+    return undefined;
+  }
+  return { appTarget, dbTarget, jumpHops, keyFile: key as string };
 }

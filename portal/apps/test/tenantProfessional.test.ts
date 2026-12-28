@@ -91,7 +91,7 @@ describe('the Professional enquiry page', () => {
     const page = await browser.request('/professional');
     expect(page.status).toBe(200);
     expect(page.body).toContain('PROFESSIONAL_ENQUIRY_TITLE');
-    expect(page.body).toContain('NAV_PROFESSIONAL');
+    expect(page.body).toContain('>Professional</a>');
     expect(page.body).toContain('action="/professional/send"');
     const controls = [...page.body.matchAll(/<(input|textarea|select)\b[^>]*>/g)].map(
       (match) => match[0]
@@ -107,13 +107,13 @@ describe('the Professional enquiry page', () => {
     );
     expect(page.body).not.toContain('hidden');
     expect(page.body).not.toContain(TENANT_B);
-    expect((await browser.request('/')).body).toContain('NAV_PROFESSIONAL');
+    expect((await browser.request('/')).body).toContain('>Professional</a>');
   });
 
   it('shows a tenant that is not a demo a placeholder and no form', async () => {
     const browser = await signedIn(app.origin, ORG_A);
     const page = await browser.request('/professional');
-    expect(page.body).toContain('NOT_FOR_THIS_TENANT');
+    expect(page.body).toContain('This page is for trial sites.');
     expect(page.body).not.toContain('/professional/send');
   });
 
@@ -124,7 +124,9 @@ describe('the Professional enquiry page', () => {
   ])('renders only ALL_CAPS placeholders as the visible text of %s', async (path, heading) => {
     const browser = await signedIn(app.origin, ORG_B);
     const page = await browser.request(path);
-    const words = [...page.body.matchAll(/>([^<]*)</g)].flatMap((match) =>
+    // The title and the shell header (approved wording) are not placeholders; the body is.
+    const body = page.body.replace(/<title>[^<]*<\/title>|<header>[\s\S]*?<\/header>/g, '');
+    const words = [...body.matchAll(/>([^<]*)</g)].flatMap((match) =>
       (match[1] ?? '').split(/\s+/).filter((word) => word !== '')
     );
     expect(words).toContain(heading);
@@ -311,9 +313,9 @@ describe('the Professional enquiry without the mail settings', () => {
         404
       );
       const home = (await browser.request('/')).body;
-      expect(home).not.toContain('NAV_PROFESSIONAL');
+      expect(home).not.toContain('>Professional</a>');
       // The Essentials request does not depend on the mail settings.
-      expect(home).toContain('NAV_ESSENTIALS');
+      expect(home).toContain('>Essentials</a>');
     } finally {
       await bare.close();
     }
@@ -323,8 +325,8 @@ describe('the Professional enquiry without the mail settings', () => {
     const bare = await serve((origin) => portalOn(origin, db, {}, []));
     try {
       const home = (await (await signedIn(bare.origin, ORG_B)).request('/')).body;
-      expect(home).not.toContain('NAV_PROFESSIONAL');
-      expect(home).not.toContain('NAV_ESSENTIALS');
+      expect(home).not.toContain('>Professional</a>');
+      expect(home).not.toContain('>Essentials</a>');
     } finally {
       await bare.close();
     }

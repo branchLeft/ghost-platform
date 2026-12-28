@@ -38,7 +38,6 @@ DRAIN_NETWORK = "branchleft-mail-spool-drain"
 STANDIN_IMAGE = "branchleft-mail-spool-proof-standin:ci"
 IMAGE_LINE = re.compile(r"^(    image: )'[^']*'$", re.MULTILINE)
 DUMMY_TOKENS = {
-    "SHIM_DRAIN_TOKEN": "ci-dummy-token-not-a-secret",
     "SHIM_DRAIN_TOKEN_SHA256": "ci-dummy-hash-not-a-secret",
 }
 STANDIN_SOURCE = """\

@@ -21,8 +21,9 @@ exist: a slot is one directory shared by both colours, and render-core puts
 both Ghosts in one Compose document. Rather than change the template every
 host runs, each demo instance overrides only what differs:
 
-- the working directory is the slot's directory;
-- the image pin is the slot's own `image.env` (the broker writes it there);
+- the working directory is root's checked copy of the slot's two files,
+  `/run/branchleft/slots/demo-<slot>`, which `branchleft-slot start` writes;
+- the image pin is that copy's `image.env`;
 - the secrets file is `/etc/branchleft/demo-<slot>-<colour>.env`, the file
   `reset` removes;
 - the pull is dropped (demo1 keeps no registry access);
@@ -35,6 +36,11 @@ host runs, each demo instance overrides only what differs:
 Every list-valued directive is cleared with an empty assignment before being
 set again, because systemd appends otherwise and the template's requirement
 for `/etc/branchleft/%i.image.env` would keep failing the unit.
+
+The working directory and the image file carry systemd's "-" (optional) prefix,
+so that stopping a colour never depends on root's copy being there: a colour
+already running when the drop-in is first loaded has none, and `/run` is emptied
+at boot. A start still requires both, by `AssertPathExists=`.
 
 ## The colour's drain sidecar
 

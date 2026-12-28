@@ -46,7 +46,9 @@ Absent is `demo`, so every call that existed before the field renders the same
 bytes. The demo host's file is `render-core/test/golden/mail-spool-compose.demo1.yml`.
 
 - **`demo`** (the demo host). Each slot's network is `internal: true` and takes
-  its addresses from Docker's own pools. The drain token is `SHIM_DRAIN_TOKEN`.
+  its addresses from Docker's own pools. The drain token is
+  `SHIM_DRAIN_TOKEN_SHA256`: the SHA-256 of the token, written into
+  `/etc/branchleft/mail-spool.env` by that host's delivery.
 - **`customer`** (the customers' host, `render-core/test/golden/mail-spool-compose.appt1.yml`).
   Its stack is `mail-spool-for-all-tenant-sites`: the Compose project name, the directory, the
   `branchleft-compose@` unit and the env file all take that name, because the
@@ -186,9 +188,9 @@ before returning. It refuses:
   caller states whether the host needs it, a file that disagrees (the variable
   missing when asked for, present when not);
 - the drain token as anything but its form's `${VAR:?...}` reference: the
-  customer form carries `SHIM_DRAIN_TOKEN_SHA256` alone, the demo form
-  `SHIM_DRAIN_TOKEN` alone, so both, or neither, or the other form's name is
-  refused;
+  both forms carry `SHIM_DRAIN_TOKEN_SHA256` alone, so the plain
+  `SHIM_DRAIN_TOKEN` is refused on either form, and so is a file with both
+  or neither;
 - on the customer form, a slot network with a missing, altered or overlapping
   range, a range outside `10.231.204.0/23`, and a slot number with no network;
 - an ephemeral queue, an overridden SMTP bind, an image not pinned by digest,

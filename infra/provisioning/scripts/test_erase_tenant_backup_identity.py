@@ -17,6 +17,7 @@ import pathlib
 import re
 import stat
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -110,10 +111,17 @@ class EraseCase(unittest.TestCase):
     def remaining(self, tenant: str, matchers: eb.KeyMatchers) -> list[str]:
         return eb.find_remaining(tenant=tenant, paths=self.world.paths, store=self.store, matchers=matchers)
 
-    def erase(self, tenant: str = "bravo", **overrides) -> int:
+    def write_departed(self, slugs) -> str:
+        path = self.world.root / "etc" / "departed-tenants"
+        path.write_text("".join(f"{slug}\n" for slug in slugs))
+        os.chmod(path, 0o600)
+        return str(path)
+
+    def erase(self, tenant: str = "bravo", departed=None, **overrides) -> int:
         kwargs = dict(
             tenant=tenant,
             erase_config=self.erase_config,
+            departed_file=self.write_departed((tenant,) if departed is None else departed),
             paths=self.world.paths,
             euid=0,
             owner_uid=self.world.uid,
@@ -842,3 +850,102 @@ class MatcherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DepartedGuardTests(unittest.TestCase):
+    """The departed-tenant guard, with no enrolment and no age binary: a live
+    customer's name is refused before the lock's contents are read, so the
+    second tenant's files and the spare store are never reached."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name).resolve()
+        (self.root / "etc").mkdir()
+        self.erase_config = self.root / "etc" / "erase-tenant-backup.env"
+        self.erase_config.write_text(
+            "".join(
+                f"{name}=x\n"
+                for name in eb.ERASE_REQUIRED_NAMES
+            )
+        )
+        os.chmod(self.erase_config, 0o600)
+        self.departed_file = self.root / "etc" / "departed-tenants"
+        self.identity_dir = self.root / "identities"
+        self.identity_dir.mkdir()
+        for tenant in ("alpha", "bravo"):
+            (self.identity_dir / f"{tenant}.key").write_text("placeholder-key-bytes\n")
+        self.paths = et.Paths(
+            identity_dir=str(self.identity_dir),
+            lock_path=str(self.root / "lock"),
+        )
+
+    def set_departed(self, text: str, mode: int = 0o600) -> None:
+        self.departed_file.write_text(text)
+        os.chmod(self.departed_file, mode)
+
+    def run_erase(self, tenant: str) -> tuple[int, str]:
+        store = mock.Mock(spec=eb.EraseStore)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = eb.erase(
+                tenant=tenant,
+                erase_config=str(self.erase_config),
+                departed_file=str(self.departed_file),
+                paths=self.paths,
+                euid=0,
+                owner_uid=os.getuid(),
+                store=store,
+            )
+        self.assertEqual(store.mock_calls, [], "the spare store was reached")
+        return code, err.getvalue()
+
+    def identities_present(self) -> list[str]:
+        return sorted(path.name for path in self.identity_dir.iterdir())
+
+    def test_a_live_customer_is_refused_and_the_second_tenant_is_untouched(self) -> None:
+        # bravo has left, alpha is live: a run naming alpha is refused and both key files stay.
+        self.set_departed("bravo\n")
+        before = self.identities_present()
+        code, err = self.run_erase("alpha")
+        self.assertEqual(code, eb.EXIT_REFUSED)
+        self.assertIn("not recorded as departed", err)
+        self.assertEqual(self.identities_present(), before)
+        self.assertEqual((self.identity_dir / "alpha.key").read_text(), "placeholder-key-bytes\n")
+        self.assertEqual((self.identity_dir / "bravo.key").read_text(), "placeholder-key-bytes\n")
+
+    def test_an_empty_departed_list_refuses_everyone(self) -> None:
+        self.set_departed("# no customer has left\n")
+        code, err = self.run_erase("bravo")
+        self.assertEqual(code, eb.EXIT_REFUSED)
+        self.assertIn("not recorded as departed", err)
+        self.assertEqual(self.identities_present(), ["alpha.key", "bravo.key"])
+
+    def test_a_missing_departed_list_refuses_and_changes_nothing(self) -> None:
+        code, err = self.run_erase("bravo")
+        self.assertEqual(code, eb.EXIT_REFUSED)
+        self.assertIn("departed-tenants list cannot be read", err)
+        self.assertEqual(self.identities_present(), ["alpha.key", "bravo.key"])
+
+    def test_a_list_writable_by_others_refuses(self) -> None:
+        self.set_departed("bravo\n", mode=0o620)
+        code, err = self.run_erase("bravo")
+        self.assertEqual(code, eb.EXIT_REFUSED)
+        self.assertIn("writable by someone other than its owner", err)
+        self.assertEqual(self.identities_present(), ["alpha.key", "bravo.key"])
+
+    def test_a_slug_only_prefixed_by_a_departed_one_is_not_departed(self) -> None:
+        self.set_departed("bravo-2\n")
+        code, err = self.run_erase("bravo")
+        self.assertEqual(code, eb.EXIT_REFUSED)
+        self.assertIn("not recorded as departed", err)
+
+    def test_a_listed_tenant_passes_the_guard(self) -> None:
+        # Past the guard the run needs the worker environment, which this bare
+        # fixture does not have: the refusal is that, not the departed check.
+        self.set_departed("bravo\n")
+        code, err = self.run_erase("bravo")
+        self.assertEqual(code, eb.EXIT_REFUSED)
+        self.assertNotIn("not recorded as departed", err)
+        self.assertEqual(self.identities_present(), ["alpha.key", "bravo.key"])
+

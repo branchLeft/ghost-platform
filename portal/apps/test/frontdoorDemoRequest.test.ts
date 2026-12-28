@@ -270,7 +270,7 @@ describe('the demo request route', () => {
     const owed = setup({ submit: () => Promise.reject(new DemoRequestErasureOwedError()) });
     const response = await handleDemoRequest(owed.signedIn(FORM), owed.deps);
     expect(response.status).toBe(409);
-    expect(response.body).toContain('DEMO_REQUEST_ERASURE_OWED_BODY');
+    expect(response.body).toContain('Until we have, you cannot start a trial with this log-in.');
   });
 
   it('answers 405 to a method the form does not take', async () => {

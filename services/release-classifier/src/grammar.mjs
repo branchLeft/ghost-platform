@@ -100,10 +100,13 @@ function keyName(key) {
 }
 
 class Checker {
-  constructor() {
+  // `undoRemovals`: the call nodes inside the undo that remove data (issue 6150). Their
+  // receiver is not read; their arguments are checked like any other expression.
+  constructor(undoRemovals = new Set()) {
     this.scopes = [new Map()];
     this.fnDepth = 0;
     this.depth = 0;
+    this.undoRemovals = undoRemovals;
   }
 
   declare(name, binding) {
@@ -364,6 +367,13 @@ class Checker {
   }
 
   call(node) {
+    if (this.undoRemovals.has(node)) {
+      for (const a of node.arguments) {
+        if (a.type === 'SpreadElement') this.expression(a.argument);
+        else this.expression(a);
+      }
+      return OTHER;
+    }
     const c = node.callee;
     if (c.type === 'Identifier' && c.name === 'require' && !node.optional) {
       return this.requireCall(node);
@@ -466,9 +476,9 @@ class Checker {
 
 // Returns null when the file is made only of accepted forms, otherwise the name
 // of the first node that is not.
-export function checkGrammar(program) {
+export function checkGrammar(program, undoRemovals = new Set()) {
   try {
-    const checker = new Checker();
+    const checker = new Checker(undoRemovals);
     for (const s of program.body) checker.statement(s, true);
     return null;
   } catch (err) {

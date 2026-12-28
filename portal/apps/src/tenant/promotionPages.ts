@@ -1,4 +1,20 @@
+import { MAIL_CHOICES, PERIODS, type MailChoice, type Period } from './essentialsChoices.js';
 import { escapeHtml } from '../shell/html.js';
+
+/**
+ * The words a customer reads beside each radio button. The posted values stay
+ * the internal enum values; only the visible words are placeholders until the
+ * owner approves them.
+ */
+const PERIOD_LABEL: Record<Period, string> = {
+  monthly: '£15 a month',
+  yearly: '£150 a year, £30 less per year',
+};
+const MAIL_LABEL: Record<MailChoice, string> = {
+  ours: 'Our mail server',
+  sweego: 'Sweego',
+  mailgun: 'Your own Mailgun',
+};
 import type { ConsentWording } from './consentWording.js';
 import { MAX_CONTACT_LENGTH, MAX_MESSAGE_CHARACTERS } from './supportValidation.js';
 
@@ -21,26 +37,38 @@ export const PROFESSIONAL_LIMITED_PATH = '/professional/limited';
  */
 export function renderEssentialsForm(wording: ConsentWording, thirdPartyOffLine = ''): string {
   return (
-    '<h1>ESSENTIALS_TITLE</h1>' +
+    '<h1>Move to Essentials.</h1>' +
     thirdPartyOffLine +
     `<form method="post" action="${escapeHtml(ESSENTIALS_SEND_PATH)}">` +
     `<p><label><input type="checkbox" name="consent" value="yes"> ${escapeHtml(wording.sentence)}</label></p>` +
     `<p>${escapeHtml(wording.line)}</p>` +
-    '<p><button type="submit">REQUEST_ESSENTIALS</button></p></form>'
+    '<fieldset><legend>How would you like to pay?</legend>' +
+    PERIODS.map(
+      (p) =>
+        `<label><input type="radio" name="period" value="${p}" required> ${PERIOD_LABEL[p]}</label> `
+    ).join('') +
+    '</fieldset>' +
+    '<fieldset><legend>How your email is sent</legend>' +
+    MAIL_CHOICES.map(
+      (m) =>
+        `<label><input type="radio" name="mail" value="${m}" required> ${MAIL_LABEL[m]}</label> `
+    ).join('') +
+    '</fieldset>' +
+    '<p><button type="submit">Keep my site</button></p></form>'
   );
 }
 
 /** Also the answer to asking again while the request is still waiting: nothing new is made. */
 export function renderEssentialsSent(): string {
-  return '<h1>ESSENTIALS_REQUEST_PENDING</h1>';
+  return '<h1>Your request.</h1>';
 }
 
 export function renderEssentialsOtherRequestOpen(): string {
-  return '<h1>ANOTHER_REQUEST_ALREADY_OPEN</h1>';
+  return '<h1>You already have a request open.</h1>';
 }
 
 export function renderEssentialsUnavailable(): string {
-  return '<h1>ESSENTIALS_NOT_AVAILABLE_NOW</h1>';
+  return "<h1>Essentials isn't available for this site right now.</h1>";
 }
 
 /** The enquiry: the two things a tenant types and nothing else. */
@@ -66,5 +94,5 @@ export function renderProfessionalLimited(): string {
 
 /** What a tenant that is not a demo sees where a form would be. */
 export function renderNotForThisTenant(): string {
-  return '<h1>NOT_FOR_THIS_TENANT</h1>';
+  return '<h1>This page is for trial sites.</h1>';
 }

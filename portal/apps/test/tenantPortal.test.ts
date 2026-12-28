@@ -32,7 +32,7 @@ let now = NOW;
 
 let ownerDb: OwnerDb;
 
-const portalOn = (origin: string, db: TenantDb) =>
+const portalOn = (origin: string, db: TenantDb, moderationOn = true) =>
   createTenantPortal({
     issuer: ISSUER,
     clientId: CLIENT_PORTAL,
@@ -44,6 +44,7 @@ const portalOn = (origin: string, db: TenantDb) =>
     fetch: issuer.fetch,
     fetchKeys: async () => jwks,
     sessionSeconds: 600,
+    moderationOn,
   });
 
 /** What only tenant B's reading can put on a page: its version, its check and its dated mismatch. */
@@ -347,8 +348,8 @@ describe('the tenant portal surface', () => {
     const page = await browser.request('/');
     expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
     expect(page.headers.get('cache-control')).toBe('no-store');
-    expect(page.body).toContain('LANDING_PLACEHOLDER');
-    expect(page.body).toContain('TENANT_PORTAL');
+    expect(page.body).toContain('Home.');
+    expect(page.body).toContain('PublicPress');
   });
 });
 
@@ -373,7 +374,7 @@ describe('the tenant moderation page, through the route', () => {
     const browser = new Browser(app.origin);
     await signIn(browser, tenantToken(ORG_A));
     const landing = await browser.request('/');
-    expect(landing.body).toContain('NAV_MODERATION');
+    expect(landing.body).toContain('>Moderation</a>');
     expect(landing.body).toContain('href="/moderation"');
   });
 
@@ -486,7 +487,7 @@ describe('the explainer and the FAQ, through the route', () => {
     const demo = new Browser(app.origin);
     await signIn(demo, tenantToken(ORG_B));
     const demoLanding = await demo.request('/');
-    expect(demoLanding.body).not.toContain('href="/explainer"');
+    // The trial menu's guide link is the trial's own guide at /explainer; the FAQ is REAL only.
     expect(demoLanding.body).not.toContain('href="/faq"');
   });
 
@@ -503,16 +504,17 @@ describe('the explainer and the FAQ, through the route', () => {
     expect(faq.body).not.toContain('href="/support');
   });
 
-  it('gives a DEMO-registered tenant the notice and none of the content', async () => {
+  it('gives a DEMO-registered tenant its trial guide at /explainer and the notice, with none of the content, at /faq', async () => {
     const browser = new Browser(app.origin);
     await signIn(browser, tenantToken(ORG_B));
-    for (const path of ['/explainer', '/faq']) {
-      const page = await browser.request(path);
-      expect(page.status).toBe(200);
-      expect(page.body).toContain('DEMO_NO_EXPLAINER');
-      expect(page.body).not.toContain('EXPLAINER_TITLE');
-      expect(page.body).not.toContain('FAQ_TITLE');
-    }
+    const guide = await browser.request('/explainer');
+    expect(guide.status).toBe(200);
+    expect(guide.body).toContain('TRIAL_GUIDE_START_HEADING');
+    expect(guide.body).not.toContain('EXPLAINER_TITLE');
+    const faq = await browser.request('/faq');
+    expect(faq.status).toBe(200);
+    expect(faq.body).toContain('DEMO_NO_EXPLAINER');
+    expect(faq.body).not.toContain('FAQ_TITLE');
   });
 
   it.each([[undefined], ['real'], ['Real'], [''], [null]])(
@@ -540,4 +542,56 @@ describe('the explainer and the FAQ, through the route', () => {
       }
     }
   );
+});
+
+describe('the moderation pages while moderation is off', () => {
+  it('answers /moderation with the coming-soon page and no settings', async () => {
+    const server = await serve((origin) => portalOn(origin, new TenantDb(fixture.tenant), false));
+    try {
+      const browser = new Browser(server.origin);
+      await signIn(browser, tenantToken(ORG_A));
+      const page = await browser.request('/moderation');
+      expect(page.status).toBe(200);
+      const main = page.body.slice(page.body.indexOf('<main>'));
+      expect(main).toContain('COMING_SOON_LABEL');
+      expect(main).toContain('COMMENT_CHECKS_HEADING');
+      expect(main).toContain('COMMENT_CHECKS_BODY');
+      expect(main).not.toContain('<form');
+      expect(main).not.toContain('<input');
+      expect(main).not.toContain('/moderation/queue');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('answers the queue, the held item and the save address as not found', async () => {
+    const server = await serve((origin) => portalOn(origin, new TenantDb(fixture.tenant), false));
+    try {
+      const browser = new Browser(server.origin);
+      await signIn(browser, tenantToken(ORG_A));
+      expect((await browser.request('/moderation/queue')).status).toBe(404);
+      expect((await browser.request('/moderation/item?id=1')).status).toBe(404);
+      const save = await browser.request('/moderation/save', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'comment.spam.enabled=on',
+      });
+      expect(save.status).toBe(404);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('serves the settings, queue and save address again when it is switched on', async () => {
+    const server = await serve((origin) => portalOn(origin, new TenantDb(fixture.tenant), true));
+    try {
+      const browser = new Browser(server.origin);
+      await signIn(browser, tenantToken(ORG_A));
+      const page = await browser.request('/moderation');
+      expect(page.body).toContain('action="/moderation/save"');
+      expect((await browser.request('/moderation/queue')).status).toBe(200);
+    } finally {
+      await server.close();
+    }
+  });
 });

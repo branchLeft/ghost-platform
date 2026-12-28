@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { OwnerDb } from '../src/owner/index.js';
 import {
@@ -8,26 +7,17 @@ import {
 } from '../src/prospect/index.js';
 import { signupKeyFor } from '../src/signup.js';
 import { createFixture, trialRequest, type Fixture } from './helpers.js';
+import { withFunctionChanged, type Edit } from './sqlSabotage.js';
 
 // What is owed to a customer who was never approved and asked to erase their records
 // (migration 0039). Each rule is proven twice: the scenario runs against the committed
 // text (the rule holds) and against the same text with that one rule cut out (the harm
 // shows). A mutation that matches nothing throws, so a cut cannot become a no-op.
 
-const MIGRATION = readFileSync(
-  new URL('../drizzle/0039_erase_unapproved.sql', import.meta.url),
-  'utf8'
-);
-const EXPIRY = /CREATE FUNCTION portal\.expire_signups[\s\S]*?\n\$\$;/.exec(MIGRATION)?.[0];
-const SETTLED = /CREATE FUNCTION portal\.erasure_owed_settled[\s\S]*?\n\$\$;/.exec(MIGRATION)?.[0];
-const ACCEPT = /CREATE OR REPLACE FUNCTION portal\.accept_signup\(p_subject[\s\S]*?\n\$\$;/.exec(
-  MIGRATION
-)?.[0];
-const DEMO = /CREATE FUNCTION portal\.demo_request_erasure_owed[\s\S]*?\n\$\$;/.exec(
-  MIGRATION
-)?.[0];
-
-type Edit = readonly [from: string, to: string, times: number];
+const EXPIRY = 'portal.expire_signups(uuid[])';
+const SETTLED = 'portal.erasure_owed_settled()';
+const ACCEPT = 'portal.accept_signup(text, text)';
+const DEMO = 'portal.demo_request_erasure_owed()';
 
 let fx: Fixture;
 let prospect: ProspectDb;
@@ -138,26 +128,11 @@ async function setBilling(who: Sign, state: string, reference: string | null): P
 
 /** Runs `work` with one function's text changed as `edits` say, then puts the committed text back. */
 async function mutated<T>(
-  text: string | undefined,
+  signature: string,
   edits: readonly Edit[],
   work: () => Promise<T>
 ): Promise<T> {
-  if (text === undefined) throw new Error('the migration holds no such function');
-  let body = text;
-  for (const [from, to, times] of edits) {
-    if (body.split(from).length !== times + 1) {
-      throw new Error(`the target must occur exactly ${times} time(s): ${from.slice(0, 60)}`);
-    }
-    body = body.split(from).join(to);
-  }
-  const replace = (value: string): string =>
-    value.replace(/^CREATE (OR REPLACE )?FUNCTION/, 'CREATE OR REPLACE FUNCTION');
-  await fx.admin.query(replace(body));
-  try {
-    return await work();
-  } finally {
-    await fx.admin.query(replace(text));
-  }
+  return withFunctionChanged(fx.admin, signature, edits, work);
 }
 
 /** Runs one statement as the owner role, in its own transaction. */

@@ -127,6 +127,13 @@ export const VERDICT_MOUNT_PATH = '/var/lib/ghost/verdict';
  * `verdictSource=production`. See environment.md#verdict-source. */
 export const VERDICT_SOCKET_PATH = `${VERDICT_MOUNT_PATH}/verdict.sock`;
 
+/** The file holding the storage gateway's certificate authority, which a
+ * `gateway` tenant's Ghost must trust so its uploads reach the gateway over
+ * TLS. Ghost reads it through `NODE_EXTRA_CA_CERTS`. The file is placed on the
+ * app host by the controller; until it is there Node only warns. See
+ * environment.md#gateway-media-environment. */
+export const GATEWAY_CA_PATH = '/var/lib/ghost/gateway-ca/authority.pem';
+
 /**
  * The verdict source keys for all three storage features: the production
  * source and its socket when the descriptor names `production`, and nothing
@@ -386,6 +393,7 @@ function gatewayMediaEnvironment(
     env[`${prefix}multipartUploadThresholdBytes`] = GATEWAY_MULTIPART_THRESHOLD_BYTES;
     env[`${prefix}multipartChunkSizeBytes`] = MULTIPART_CHUNK_SIZE_BYTES;
   }
+  env.NODE_EXTRA_CA_CERTS = GATEWAY_CA_PATH;
   if (scanningRequired) {
     Object.assign(env, verdictEnvironment(safety));
   }
@@ -606,6 +614,31 @@ function hostStripeEnvironment(kind: TenantKind): Record<string, boolean> {
 }
 
 /**
+ * The sign-in limitation line a trial site's sign-up pop-up shows: Ghost's own Portal setting
+ * `portal_signup_terms_html`, which Portal renders above the sign-up button on the sign-up page
+ * only (the sign-in and magic-link views do not read it). It is the approved trial form line, copied
+ * exactly from portal/apps/src/frontdoor/demoRequestPage.ts (DEMO_EXPLAINER_WORDING); the test
+ * pins the two together. See environment.md#trial-sign-up-terms.
+ */
+export const DEMO_SIGN_UP_TERMS_HTML =
+  'Only you can log in to your trial site. It sends email to your address and no other, so nobody else can sign up or log in. The site sits behind a passphrase, and anyone you give that to can still read it.';
+
+/**
+ * A demo's sign-up pop-up shows the trial line, and never requires its checkbox: the line is a
+ * notice, not a condition of signing up. Pinned through Ghost's host override, so it is read-only
+ * in Admin. A paying tenant renders neither key and keeps its own terms. Demos only.
+ */
+function demoSignUpTermsEnvironment(kind: TenantKind): Record<string, string | boolean> {
+  if (kind !== 'demo') {
+    return {};
+  }
+  return {
+    hostSettings__settingsOverrides__portal_signup_terms_html: DEMO_SIGN_UP_TERMS_HTML,
+    hostSettings__settingsOverrides__portal_signup_checkbox_required: false,
+  };
+}
+
+/**
  * A demo's own slug, for the export that runs inside its container. The demo's UUID is not in the
  * environment: the broker's slot record is the only source of a demo's identity and live colour,
  * and the host's reader checks the UUID against the approval. Demos only.
@@ -713,6 +746,7 @@ export function tenantEnvironment(
     // not part of `hostLimitsEnvironment`.
     ...federationEnvironment(descriptor),
     ...hostStripeEnvironment(descriptor.kind),
+    ...demoSignUpTermsEnvironment(descriptor.kind),
     ...demoIdentityEnvironment(descriptor),
 
     theme__uploadLimits__compressedBytes: limits.themeCompressedBytes,
