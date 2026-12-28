@@ -1,8 +1,10 @@
+import type { BlockList } from 'node:net';
 import {
   ConfigError,
   parseOrigin,
   parseOutputs,
   parsePort,
+  parseTrustedProxyList,
   readText,
   requireEnv,
   type FileReader,
@@ -22,6 +24,8 @@ export interface FrontDoorConfig {
   readonly databaseUrl: string;
   /** Whether an address, in lower case, may ask for an account. */
   readonly acceptsAccount: (address: string) => boolean;
+  /** The edge, whose word on who is asking is believed; the limits count by it. */
+  readonly trustedProxies: BlockList;
   readonly port: number;
 }
 
@@ -57,6 +61,11 @@ export function loadFrontDoorConfig(
   if (outputs.prospectOrgId === undefined || outputs.prospectClientId === undefined) {
     throw new ConfigError('outputs file names no prospect application or organisation');
   }
+  // Required, unlike the portal's: without it every visitor would count as one.
+  const trustedProxies = parseTrustedProxyList(env, 'FRONTDOOR_TRUSTED_PROXIES');
+  if (trustedProxies === undefined) {
+    throw new ConfigError('FRONTDOOR_TRUSTED_PROXIES is required');
+  }
   return {
     publicOrigin: origin.origin,
     secureCookies: origin.secureCookies,
@@ -66,6 +75,7 @@ export function loadFrontDoorConfig(
     prospectOrgId: outputs.prospectOrgId,
     databaseUrl: read(requireEnv(env, 'FRONTDOOR_DATABASE_URL_FILE')).trim(),
     acceptsAccount: parseAccepted(env, read),
+    trustedProxies,
     port: parsePort(env['PORT'], 8082),
   };
 }

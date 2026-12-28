@@ -8,6 +8,7 @@ import { handleEnd, type EndPorts } from './endRoute.js';
 import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
+import type { RequestLimits } from './requestLimit.js';
 
 /**
  * The front door's HTTP surface: six paths, one origin check on every post,
@@ -30,6 +31,10 @@ export interface FrontDoorOptions {
   readonly demo: DemoRequestPorts & ProvisionPorts & EndPorts & SignupPorts & AccountPorts;
   /** Whether an address may ask for an account. */
   readonly acceptsAccount: AccountDeps['accepts'];
+  /** How often one place, one address and one email domain may ask in a day. */
+  readonly limits: RequestLimits;
+  /** The time in milliseconds; a test's own, or the real one. */
+  readonly now?: (() => number) | undefined;
   /** The pause before an account request is answered; a test's own, or a real one. */
   readonly wait?: AccountDeps['wait'] | undefined;
   readonly choices: DemoRequestChoices;
@@ -75,6 +80,7 @@ async function readForm(
 }
 
 export function createFrontDoor(options: FrontDoorOptions) {
+  const now = options.now ?? Date.now;
   const report = (step: string, error: unknown): void => {
     if (options.onError === undefined) return;
     try {
@@ -140,7 +146,12 @@ export function createFrontDoor(options: FrontDoorOptions) {
       const result = isAccount
         ? await handleAccount(
             { method, fields },
-            { ports: options.demo, accepts: options.acceptsAccount, wait: options.wait }
+            {
+              ports: options.demo,
+              accepts: options.acceptsAccount,
+              limit: (address) => options.limits.account(request, address, now()),
+              wait: options.wait,
+            }
           )
         : isSignup
           ? await handleSignup(
@@ -150,7 +161,10 @@ export function createFrontDoor(options: FrontDoorOptions) {
                 verifiedAddress: session?.address,
                 fields,
               },
-              { ports: options.demo }
+              {
+                ports: options.demo,
+                limit: (address) => options.limits.signup(request, address, now()),
+              }
             )
           : isEnd
             ? await handleEnd(
@@ -171,6 +185,10 @@ export function createFrontDoor(options: FrontDoorOptions) {
                   },
                   { ports: options.demo, choices: options.choices, logo: options.logo }
                 );
+      if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
+        response.setHeader('retry-after', String(result.retryAfterSeconds));
+        return send(response, result.status, 'RATE_LIMITED');
+      }
       return send(
         response,
         result.status,

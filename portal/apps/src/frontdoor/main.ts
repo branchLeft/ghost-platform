@@ -9,6 +9,7 @@ import {
 import { createPortalPool } from '../shell/pool.js';
 import { createFrontDoor, type FrontDoorSession } from './app.js';
 import { loadFrontDoorConfig } from './config.js';
+import { createRequestLimits } from './requestLimit.js';
 import { createFrontDoorSignIn } from './signIn.js';
 import type { LogoVerdictSource } from './logoCheck.js';
 
@@ -40,6 +41,7 @@ const frontDoor = createFrontDoor({
   session,
   demo: prospect,
   acceptsAccount: config.acceptsAccount,
+  limits: createRequestLimits({ trustedProxies: config.trustedProxies }),
   choices: { themes: CURATED_THEMES, fonts: CURATED_FONTS, outletTypes: CURATED_OUTLET_TYPES },
   logo: { verdicts: noVerdicts },
   onError: writeLine,
