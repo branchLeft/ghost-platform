@@ -1,3 +1,4 @@
+import { SITES_DOMAIN } from './sitesDomain.js';
 import {
   ALL_APPROVAL_SCOPES,
   MEDIA_MODES,
@@ -179,11 +180,7 @@ export function slotNameOf(host: unknown, slot: unknown): string {
   return typeof host === 'string' && typeof slot === 'number' ? `${host}-${String(slot)}` : '';
 }
 
-/**
- * The zone a real tenant without a domain of its own is given an address in: the tenant's name
- * under it, `<tenant name>.sites.publicpress.co.uk`.
- */
-export const SITES_DOMAIN = 'sites.publicpress.co.uk';
+export { SITES_DOMAIN };
 
 /**
  * A real tenant with no connected domain of its own is given its sites address, so the plan asks

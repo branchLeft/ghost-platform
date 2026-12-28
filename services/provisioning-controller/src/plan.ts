@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ApprovalScope, RegisterEntry } from './ports.js';
+import { SITES_DOMAIN } from './sitesDomain.js';
 
 /** Where a step is carried out; each is a narrow entry point, never a shell. */
 export const ENTRY_POINTS = [
@@ -70,12 +71,14 @@ export type StepId = OnboardingStepId | DepartureStepId;
 
 /**
  * Why a step has nothing to do for this tenant. Each is a fact the register states: an empty
- * hostname list, mail off, s3 media, backups off. A step with one of these is recorded complete as
- * not applicable, never run and never failed for want of a program.
+ * hostname list, mail off, every name on our sites zone (which shares one mail key), s3 media,
+ * backups off. A step with one of these is recorded complete as not applicable, never run and
+ * never failed for want of a program.
  */
 export const NOT_APPLICABLE_REASONS = [
   'no-hostnames',
   'mail-off',
+  'shared-mail-key',
   's3-media',
   'backups-off',
 ] as const;
@@ -163,6 +166,27 @@ export interface StepSpec {
 
 export const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.hostnames.length === 0 ? 'no-hostnames' : undefined;
+
+/** The zone's name escaped for a regular expression, so its dots match only dots. */
+const ZONE_PATTERN = SITES_DOMAIN.split('.').join('\\.');
+/** One label with no dot, directly under the sites zone. Lower case only, as the register holds it. */
+const ONE_LABEL_UNDER_ZONE = new RegExp(`^[^.]+\\.${ZONE_PATTERN}$`);
+const isOwnSiteName = (name: string): boolean =>
+  name === name.toLowerCase() && ONE_LABEL_UNDER_ZONE.test(name);
+
+/**
+ * Every name is one label directly under our sites zone. Such a tenant shares the one signing key
+ * the owner set for that zone, so it has no mail records of its own. Any other name keeps the step.
+ */
+export const sharedMailKey = (e: RegisterEntry): NotApplicableReason | undefined =>
+  e.hostnames.length > 0 && e.hostnames.every(isOwnSiteName) ? 'shared-mail-key' : undefined;
+
+/**
+ * Why the mail DNS steps (publish and withdraw) do not apply, shared by both plans. The order is
+ * fixed: no hostnames, then mail off, then the shared key. A recorded digest depends on it.
+ */
+export const mailDnsNotApplicable = (e: RegisterEntry): NotApplicableReason | undefined =>
+  noHostnames(e) ?? (e.mail === false ? 'mail-off' : undefined) ?? sharedMailKey(e);
 export const s3Media = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.mediaMode === 's3' ? 's3-media' : undefined;
 /** The promotion's id, carried by the steps that import it; absent for a direct sign-up. */
@@ -265,7 +289,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'web-address',
     dependsOn: ['create-app-host-slot'],
     inputs: (e) => ({ hostnames: e.hostnames }),
-    notApplicable: (e) => noHostnames(e) ?? (e.mail === false ? 'mail-off' : undefined),
+    notApplicable: mailDnsNotApplicable,
   },
   {
     id: 'first-deploy',
