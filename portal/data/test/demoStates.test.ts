@@ -92,9 +92,9 @@ describe('the closed state list and transition set', () => {
     expect([...either].sort()).toEqual(['FAILED', 'FROZEN', 'KILLED']);
   });
 
-  it('holds the rulings: seven days and a 14 day extension', () => {
+  it('holds the rulings: seven days and a 7 day extension', () => {
     expect(LEASE_DAYS).toBe(7);
-    expect(EXTENSION_DAYS).toBe(14);
+    expect(EXTENSION_DAYS).toBe(7);
   });
 });
 

@@ -316,7 +316,7 @@ export class ProvisionerDb {
 
   /**
    * The one self-service extension: LIVE or EXPIRING to EXTENDED, with the end
-   * of the term moved on by 14 days and nothing else about the term changed.
+   * of the term moved on by 7 days and nothing else about the term changed.
    *
    * @throws UnknownDemoError
    * @throws ExtensionRefusedError
