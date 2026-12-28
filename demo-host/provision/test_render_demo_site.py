@@ -37,6 +37,7 @@ BASE = "demo-domain.example.test"
 SECOND_HOST = f"p4q-rowan-quiet.{BASE}"
 LOCAL_TLS = "tls internal"
 DNS_DIRECTIVE = "dns hetzner {file./etc/demo-edge/dns-token}"
+TRIAL_FORM = "https://trial.demo-domain.example.test/trial"
 
 
 def edge_for(host: str, **overrides: Any) -> dict[str, Any]:
@@ -53,16 +54,17 @@ def block(**overrides: Any) -> str:
     """Slot 0's matcher and handle, as the wildcard site carries them."""
     edge = copy.deepcopy(EDGE)
     edge.update(overrides)
-    return "\n".join(rds.render_slot_handle("0", edge, BASE)) + "\n"
+    return "\n".join(rds.render_slot_handle("0", edge, BASE, TRIAL_FORM)) + "\n"
 
 
 def caddyfile(
     sites: list[tuple[str, dict[str, Any]]] | None = None,
     tls: str | None = LOCAL_TLS,
     dns_directive: str | None = None,
+    trial_form: str | None = TRIAL_FORM,
 ) -> str:
     chosen = [("0", EDGE)] if sites is None else sites
-    return rds.render_caddyfile(BASE, chosen, tls=tls, dns_directive=dns_directive)
+    return rds.render_caddyfile(BASE, chosen, tls=tls, dns_directive=dns_directive, trial_form=trial_form)
 
 
 def two_slots() -> str:
@@ -101,7 +103,7 @@ class GateTests(unittest.TestCase):
         before_catch_all = "\n".join(section).split("\t\thandle {\n", 1)[0]
         landing = before_catch_all.split("\t\thandle @landing {", 1)[1].split("\t\t}", 1)[0]
         self.assertNotIn("forward_auth", landing)
-        self.assertIn("respond ", landing)
+        self.assertEqual(landing.strip(), f"redir {TRIAL_FORM} 302")
         matcher = before_catch_all.split("@landing {", 1)[1].split("}", 1)[0]
         self.assertEqual(
             [line.strip() for line in matcher.strip().splitlines()],
@@ -109,11 +111,14 @@ class GateTests(unittest.TestCase):
         )
         self.assertEqual(rds.LANDING_PATH, "/start")
 
-    def test_the_start_page_is_quoted_safely_in_the_caddyfile(self):
-        for character in ('"', "\\", "{", "}"):
-            with self.subTest(character=character):
-                self.assertNotIn(character, rds.LANDING_HTML)
-        self.assertIn(f"href='{rds.FRONT_DOOR_PATH}'", rds.LANDING_HTML)
+    def test_the_start_page_answers_302_to_the_trial_form_on_every_slot(self):
+        self.assertEqual(two_slots().count(f"\t\tredir {TRIAL_FORM} 302"), 2)
+
+    def test_the_placeholder_start_page_and_its_constants_are_gone(self):
+        for name in ("LANDING_HTML", "FRONT_DOOR_PATH"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(rds, name))
+        self.assertNotIn("respond", "\n".join(rds.render_landing(TRIAL_FORM)))
 
     def test_only_the_gates_own_paths_skip_forward_auth(self):
         own = block().split("handle @gateOwn {", 1)[1].split("}", 1)[0]
@@ -183,7 +188,7 @@ class WildcardSiteTests(unittest.TestCase):
                 self.assertTrue(lines[lines.index(f"*.{BASE} {{") + 1].startswith("\ttls"))
                 sites = [line for line in lines if line.endswith(" {") and line[0] not in " \t(#"]
                 self.assertEqual(sites, [f"*.{BASE} {{"])
-                self.assertNotIn("https://", text)
+                self.assertNotIn("https://", text.replace(f"redir {TRIAL_FORM} 302", ""))
                 self.assertNotIn("http://", text)
 
     def test_a_name_under_the_wildcard_that_is_no_slot_is_aborted(self):
@@ -766,11 +771,57 @@ class GateEnvironmentTests(unittest.TestCase):
             edge_json = root / "edge.json"
             edge_json.write_text(json.dumps(EDGE), encoding="utf-8")
             code = rds.main([
-                "--base", BASE, "--site", f"0={edge_json}", "--tls", LOCAL_TLS,
+                "--base", BASE, "--site", f"0={edge_json}", "--tls", LOCAL_TLS, "--trial-form", TRIAL_FORM,
                 "--out", str(root / "Caddyfile"), "--gate-env-out", str(root / "gate.env"),
             ])
             self.assertEqual(code, 0)
             self.assertEqual((root / "gate.env").read_text(encoding="utf-8"), rds.render_gate_environment())
+
+
+class TrialFormTests(unittest.TestCase):
+    """No address, no render: the start page has nowhere to send a visitor
+    without one, and a value that is not one plain https URL never reaches the
+    Caddyfile (a placeholder, a quote, a newline or a query would)."""
+
+    BAD = {
+        "no address": None,
+        "an empty address": "",
+        "plain http": "http://trial.demo-domain.example.test/trial",
+        "upper case": "https://Trial.demo-domain.example.test/trial",
+        "a brace placeholder": "https://trial.demo-domain.example.test/{http.request.host}",
+        "a space": "https://trial.demo-domain.example.test/a b",
+        "a quote": 'https://trial.demo-domain.example.test/"x"',
+        "a newline and a directive": f"{TRIAL_FORM}\n\trespond 200",
+        "a query string": f"{TRIAL_FORM}?x=1",
+        "no host": "https:///trial",
+    }
+
+    def test_a_missing_or_bad_address_renders_nothing_at_the_wildcard(self):
+        for name, address in self.BAD.items():
+            with self.subTest(name):
+                with self.assertRaises(rds.InvalidTrialForm):
+                    rds.render_caddyfile(BASE, [], tls=LOCAL_TLS, trial_form=address)
+
+    def test_a_missing_or_bad_address_renders_no_slot(self):
+        for name, address in self.BAD.items():
+            with self.subTest(name):
+                with self.assertRaises(rds.InvalidTrialForm):
+                    rds.render_caddyfile(BASE, [("0", EDGE)], tls=LOCAL_TLS, trial_form=address)
+
+    def test_a_missing_or_bad_address_renders_no_front_door(self):
+        for name, address in self.BAD.items():
+            with self.subTest(name):
+                with self.assertRaises(rds.InvalidTrialForm):
+                    rds.render_front_door_caddyfile(BASE, ["0"], EDGE, tls=LOCAL_TLS, trial_form=address)
+
+    def test_the_refusal_never_echoes_the_address(self):
+        secret = "https://trial.demo-domain.example.test/{secret-marker}"
+        with self.assertRaises(rds.InvalidTrialForm) as raised:
+            rds.render_caddyfile(BASE, [], tls=LOCAL_TLS, trial_form=secret)
+        self.assertNotIn("secret-marker", str(raised.exception))
+
+    def test_a_plain_https_address_is_accepted(self):
+        self.assertIn(f"redir {TRIAL_FORM} 302", caddyfile())
 
 
 class InputTests(unittest.TestCase):
@@ -804,7 +855,7 @@ class InputTests(unittest.TestCase):
             with self.subTest(base=reason):
                 with self.assertRaises(rds.InvalidBaseDomain):
                     rds.render_caddyfile(
-                        base, [("0", edge_for(f"k7m-vale-bright.{base}"))], tls=LOCAL_TLS)
+                        base, [("0", edge_for(f"k7m-vale-bright.{base}"))], tls=LOCAL_TLS, trial_form=TRIAL_FORM)
 
     def test_a_slot_host_must_be_exactly_one_label_below_the_base(self):
         for reason, host in self.NOT_ONE_LABEL_BELOW.items():
@@ -885,7 +936,7 @@ class TlsSourceTests(unittest.TestCase):
 
     def test_neither_tls_source_is_refused(self):
         with self.assertRaises(rds.InvalidTlsSource) as raised:
-            rds.render_caddyfile(BASE, [("0", EDGE)])
+            rds.render_caddyfile(BASE, [("0", EDGE)], trial_form=TRIAL_FORM)
         self.assertIn("no default", str(raised.exception))
         with self.assertRaises(rds.InvalidTlsSource):
             caddyfile(tls=None, dns_directive=None)
@@ -941,7 +992,7 @@ class CommandLineTests(unittest.TestCase):
     def test_main_renders_every_site_in_one_file(self):
         code = rds.main([
             "--base", BASE, "--site", f"0={self.first}", "--site", f"1={self.second}",
-            "--dns-directive", DNS_DIRECTIVE, "--out", str(self.out),
+            "--dns-directive", DNS_DIRECTIVE, "--trial-form", TRIAL_FORM, "--out", str(self.out),
         ])
         self.assertEqual(code, 0)
         expected = caddyfile([("0", EDGE), ("1", SECOND_EDGE)], tls=None, dns_directive=DNS_DIRECTIVE)
@@ -949,7 +1000,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_main_without_a_tls_source_writes_nothing(self):
         with self.assertRaises(rds.InvalidTlsSource):
-            rds.main(["--base", BASE, "--site", f"0={self.first}", "--out", str(self.out)])
+            rds.main(["--base", BASE, "--site", f"0={self.first}", "--trial-form", TRIAL_FORM, "--out", str(self.out)])
         self.assertFalse(self.out.exists())
 
     def test_main_refuses_a_site_without_a_slot_and_a_file(self):
@@ -958,6 +1009,12 @@ class CommandLineTests(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
                     rds.main(["--base", BASE, "--site", site, "--tls", LOCAL_TLS])
                 self.assertEqual(raised.exception.code, 2)
+
+    def test_main_refuses_a_render_with_no_trial_form(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            rds.main(["--base", BASE, "--site", f"0={self.first}", "--tls", LOCAL_TLS, "--out", str(self.out)])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertFalse(self.out.exists())
 
     def test_main_requires_a_base_and_a_site(self):
         for argv in (["--site", f"0={self.first}", "--tls", LOCAL_TLS], ["--base", BASE, "--tls", LOCAL_TLS]):
@@ -1013,7 +1070,7 @@ class FederationRefusalTests(unittest.TestCase):
         self.assertEqual(federation_routes(section), ["handle /.ghost/activitypub* {"])
 
     def test_the_refusal_is_the_only_federation_text_in_the_slot_body(self):
-        body = rds.render_slot_body("0", EDGE)
+        body = rds.render_slot_body("0", EDGE, TRIAL_FORM)
         self.assertEqual(federation_routes(body), [])
 
 
@@ -1373,7 +1430,8 @@ SLOT_HEADER = "X-Demo-Slot"
 
 
 def front_door(slots: tuple[str, ...] | list[str] = FRONT_SLOTS, policy: dict[str, Any] | None = None) -> str:
-    return rds.render_front_door_caddyfile(BASE, list(slots), EDGE if policy is None else policy, tls=LOCAL_TLS)
+    return rds.render_front_door_caddyfile(
+        BASE, list(slots), EDGE if policy is None else policy, tls=LOCAL_TLS, trial_form=TRIAL_FORM)
 
 
 def front_door_site(text: str) -> list[str]:
@@ -1511,7 +1569,7 @@ class FrontDoorSlotListTests(unittest.TestCase):
         for reason, slots in self.REFUSED.items():
             with self.subTest(slots=reason):
                 with self.assertRaises(rds.InvalidFrontDoor):
-                    rds.render_front_door_caddyfile(BASE, slots, EDGE, tls=LOCAL_TLS)
+                    rds.render_front_door_caddyfile(BASE, slots, EDGE, tls=LOCAL_TLS, trial_form=TRIAL_FORM)
 
     def test_an_empty_slot_text_is_an_empty_list(self):
         self.assertEqual(rds.parse_front_door_slots(""), [])
@@ -1523,13 +1581,13 @@ class FrontDoorSlotListTests(unittest.TestCase):
     def test_a_bad_policy_is_refused(self):
         with self.assertRaises(rds.InvalidEdgeBlock):
             rds.render_front_door_caddyfile(BASE, ["3"], edge_for(f"x.{BASE}", gate={"kind": "basic"}),
-                                            tls=LOCAL_TLS)
+                                            tls=LOCAL_TLS, trial_form=TRIAL_FORM)
         with self.assertRaises(rds.InvalidTlsSource):
-            rds.render_front_door_caddyfile(BASE, ["3"], EDGE)
+            rds.render_front_door_caddyfile(BASE, ["3"], EDGE, trial_form=TRIAL_FORM)
 
     def test_a_bad_base_is_refused(self):
         with self.assertRaises(rds.InvalidBaseDomain):
-            rds.render_front_door_caddyfile("Demo.test", ["3"], EDGE, tls=LOCAL_TLS)
+            rds.render_front_door_caddyfile("Demo.test", ["3"], EDGE, tls=LOCAL_TLS, trial_form=TRIAL_FORM)
 
 
 class FrontDoorCommandLineTests(unittest.TestCase):
@@ -1543,30 +1601,30 @@ class FrontDoorCommandLineTests(unittest.TestCase):
 
     def test_an_empty_slot_list_is_accepted_on_the_command_line(self):
         code = rds.main(["--front-door", "--base", BASE, "--slots", "", "--policy", str(self.policy),
-                         "--tls", LOCAL_TLS, "--out", str(self.out)])
+                         "--tls", LOCAL_TLS, "--trial-form", TRIAL_FORM, "--out", str(self.out)])
         self.assertEqual(code, 0)
         self.assertEqual(self.out.read_text(encoding="utf-8"), front_door([]))
 
     def test_main_writes_the_front_door_for_its_slots(self):
         code = rds.main(["--front-door", "--base", BASE, "--slots", "0,3", "--policy", str(self.policy),
-                         "--tls", LOCAL_TLS, "--out", str(self.out)])
+                         "--tls", LOCAL_TLS, "--trial-form", TRIAL_FORM, "--out", str(self.out)])
         self.assertEqual(code, 0)
         self.assertEqual(self.out.read_text(encoding="utf-8"), front_door())
 
     def test_the_front_door_refuses_a_site_or_a_gate_environment_beside_it(self):
-        base = ["--front-door", "--base", BASE, "--slots", "3", "--policy", str(self.policy), "--tls", LOCAL_TLS]
+        base = ["--front-door", "--base", BASE, "--slots", "3", "--policy", str(self.policy), "--tls", LOCAL_TLS, "--trial-form", TRIAL_FORM]
         with self.assertRaises(SystemExit):
             rds.main([*base, "--site", f"3={self.policy}"])
         with self.assertRaises(SystemExit):
             rds.main([*base, "--gate-env-out", str(self.root / "gate.env")])
         with self.assertRaises(SystemExit):
-            rds.main(["--front-door", "--base", BASE, "--policy", str(self.policy), "--tls", LOCAL_TLS])
+            rds.main(["--front-door", "--base", BASE, "--policy", str(self.policy), "--tls", LOCAL_TLS, "--trial-form", TRIAL_FORM])
 
     def test_a_policy_that_is_not_an_object_is_refused(self):
         self.policy.write_text("[]", encoding="utf-8")
         with self.assertRaises(rds.InvalidEdgeBlock):
             rds.main(["--front-door", "--base", BASE, "--slots", "3", "--policy", str(self.policy),
-                      "--tls", LOCAL_TLS, "--out", str(self.out)])
+                      "--tls", LOCAL_TLS, "--trial-form", TRIAL_FORM, "--out", str(self.out)])
         self.assertFalse(self.out.exists())
 
     def test_the_per_slot_form_still_renders_unchanged(self):
@@ -1882,7 +1940,7 @@ class JudgedWordTests(unittest.TestCase):
         # judge reads the file, never a single block.
         return {
             "occupied slot": caddyfile(),
-            "free slot": rds.render_caddyfile(BASE, [], tls=LOCAL_TLS),
+            "free slot": rds.render_caddyfile(BASE, [], tls=LOCAL_TLS, trial_form=TRIAL_FORM),
             "whole file": two_slots(),
         }
 
