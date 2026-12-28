@@ -100,6 +100,14 @@ running in it. Two real, independent writes need this:
   fixture now seeds a real leased slot "0" and the proof resets it, so a
   regression here fails loudly again.
 
+## `/var/lib/branchleft/demo-occupancy` is writable
+
+`branchleft_slot.py` writes its occupancy records under `OCCUPANCY_DIR`
+(`/var/lib/branchleft/demo-occupancy`, root 0700). The unit lists that exact
+path in `ReadWritePaths=`, never its parent. The directory must exist before
+the unit's mount namespace is built, so it is created at host build by the
+`broker_deploy` role and, in the boot proof, by the fixture's `RUN` block.
+
 ## `/var/lib/docker/volumes` is writable
 
 The same inherited mount namespace (see the section above) makes every path

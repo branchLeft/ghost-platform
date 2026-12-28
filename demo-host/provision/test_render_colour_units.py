@@ -102,7 +102,7 @@ class EffectiveUnitTests(unittest.TestCase):
         eff = effective(rcu.render("4", "b"))
         self.assertEqual(
             eff[("Service", "ExecStop")],
-            [f"{SIDECAR} stop 4 b", "/usr/bin/docker compose stop ghost-b"],
+            [f"{SIDECAR} stop 4 b", f"{SIDECAR} stop-ghost 4 b"],
         )
 
     def test_no_remove_orphans_which_would_remove_the_other_colour(self):
@@ -159,6 +159,27 @@ class EffectiveUnitTests(unittest.TestCase):
         self.assertIn("ExecStartPost=\n", rcu.render("0", "a"))
         self.assertIn("ExecStop=\n", rcu.render("0", "a"))
 
+    def test_no_stop_line_runs_compose(self):
+        for slot in rss.SLOT_NAMES:
+            for colour in rss.COLOURS:
+                eff = effective(rcu.render(slot, colour))
+                for phase in ("ExecStop", "ExecStopPost"):
+                    for line in eff[("Service", phase)]:
+                        self.assertNotIn("compose", line)
+
+    def test_each_stop_phase_stops_the_ghost_by_label_after_the_sidecar(self):
+        for slot in rss.SLOT_NAMES:
+            for colour in rss.COLOURS:
+                eff = effective(rcu.render(slot, colour))
+                for phase in ("ExecStop", "ExecStopPost"):
+                    self.assertEqual(
+                        eff[("Service", phase)],
+                        [
+                            f"{SIDECAR} stop {slot} {colour}",
+                            f"{SIDECAR} stop-ghost {slot} {colour}",
+                        ],
+                    )
+
     def test_script_path_is_the_one_the_sidecar_doc_installs(self):
         self.assertEqual(rcu.SIDECAR_SCRIPT, "/usr/local/lib/branchleft/demo_sidecar.py")
 
@@ -167,7 +188,7 @@ class EffectiveUnitTests(unittest.TestCase):
 
 
 class UnitStateTests(unittest.TestCase):
-    STOP = "/usr/bin/docker compose stop ghost-a"
+    STOP = f"{SIDECAR} stop-ghost 1 a"
     SIDECAR_STOP = f"{SIDECAR} stop 1 a"
 
     def test_failed_start_still_stops_the_container(self):
