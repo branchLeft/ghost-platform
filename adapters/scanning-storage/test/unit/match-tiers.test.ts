@@ -10,7 +10,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeStorageBase } from '../helpers/fake-storage-base.mjs';
 import {
   FakeWrappedAdapter,
@@ -2231,4 +2231,192 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
       expect(logged.some((l) => /step=unfrozen/.test(l))).toBe(true);
     }
   );
+});
+
+const ledgers = require('../../src/quarantine.js') as {
+  freezeFamily(file: string, match: Record<string, unknown>): { liftEnded: boolean } | null;
+  markCopiesWithheld(file: string, copies: unknown[]): unknown[];
+  keepWithCopy(q: string, owner: string, root: string, stored: string, digest: string): void;
+  unfreezeFamily(file: string, paths: string[]): void;
+  markFamilyLifting(file: string, lifting: boolean): unknown;
+  markCopiesServed(file: string, paths: string[]): void;
+  stillFrozen(file: string): boolean;
+  freezeStateOf(q: string, owner: string, root: string, stored: string): unknown;
+};
+
+describe('a copy ledger that is gone or has no entry', () => {
+  it('is never written back into being', () => {
+    fsSync.mkdirSync(quarantinePath, { recursive: true });
+    const file = path.join(quarantinePath, `gone${COPIES_SUFFIX}`);
+
+    expect(ledgers.freezeFamily(file, { tier: 'two' })).toBeNull();
+    expect(ledgers.markCopiesWithheld(file, [{ path: 'a.png' }])).toEqual([]);
+    expect(ledgers.markFamilyLifting(file, true)).toBeNull();
+    ledgers.unfreezeFamily(file, ['a.png']);
+    ledgers.markCopiesServed(file, ['a.png']);
+    expect(ledgers.stillFrozen(file)).toBe(false);
+    expect(ledgers.freezeStateOf(quarantinePath, 'o', 'content/images', 'a.png')).toBeNull();
+    expect(() =>
+      ledgers.keepWithCopy(quarantinePath, 'o', 'content/images', 'a.png', '0'.repeat(64))
+    ).toThrow('the copy has no ledger entry');
+    expect(fsSync.readdirSync(quarantinePath)).toEqual([]);
+  });
+
+  it('keeps a picture with an entry once, and a freeze says whether it ended a lift', async () => {
+    const { adapter } = build();
+    await storeAll(adapter, PROCESSED);
+    const file = ledgerFiles()[0] as string;
+    const kept = 'a'.repeat(64);
+    for (let i = 0; i < 2; i += 1) {
+      ledgers.keepWithCopy(quarantinePath, adapter.owner, 'content/images', PROCESSED.key, kept);
+    }
+    expect(fsSync.readFileSync(file, 'utf8').split(kept)).toHaveLength(2);
+    expect(ledgers.freezeFamily(file, { tier: 'two' })?.liftEnded).toBe(false);
+    ledgers.markFamilyLifting(file, true);
+    expect(ledgers.freezeFamily(file, { tier: 'two' })?.liftEnded).toBe(true);
+  });
+});
+
+describe('what a takedown finds at a copy path', () => {
+  const failing = (adapter: Adapter, error: Record<string, unknown>) => {
+    adapter.wrapped.read = async () => {
+      throw Object.assign(new Error('store said no'), error);
+    };
+  };
+
+  it.each([
+    { code: 'NoSuchKey' },
+    { name: 'NotFoundError' },
+    { statusCode: 404 },
+    { $metadata: { httpStatusCode: 404 } },
+  ])('counts %o as gone, so a copy not yet kept is incomplete', async (error) => {
+    const { adapter } = build();
+    await storeAll(adapter, PROCESSED, ORIGINAL);
+    failing(adapter, error);
+    const real = digestBytes(PROCESSED.bytes);
+    await expect(adapter.applyVerdict(real, NEAR_CSAM)).rejects.toThrow('store said no');
+  });
+
+  it('finishes a gone copy from whole quarantine bytes, and not from damaged ones', async () => {
+    for (const damaged of [false, true]) {
+      await fs.rm(quarantinePath, { recursive: true, force: true });
+      const { adapter } = build();
+      await storeAll(adapter, PROCESSED, ORIGINAL);
+      adapter.wrapped.files.delete(ORIGINAL.key);
+      await fs.writeFile(
+        path.join(quarantinePath, digestBytes(ORIGINAL.bytes)),
+        damaged ? Buffer.from('damaged') : ORIGINAL.bytes
+      );
+
+      const summary = await adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+
+      expect(summary?.incomplete).toBe(damaged ? 1 : 0);
+    }
+  });
+
+  it('leaves a copy whose bytes are not the ones the ledger names', async () => {
+    const { adapter } = build();
+    await storeAll(adapter, PROCESSED, ORIGINAL);
+    adapter.wrapped.files.set(ORIGINAL.key, Buffer.from('other bytes'));
+
+    const summary = await adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+
+    expect(summary?.incomplete).toBe(1);
+    expect(adapter.wrapped.files.get(ORIGINAL.key)).toEqual(Buffer.from('other bytes'));
+  });
+
+  it('counts a copy it can neither remove nor cover', async () => {
+    const { adapter } = build({ refuseDelete: true });
+    await storeAll(adapter, PROCESSED);
+    adapter.wrapped.saveRaw = async () => {
+      throw new Error('write refused');
+    };
+
+    const summary = await adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+
+    expect(summary).toMatchObject({ withheld: 0, incomplete: 1 });
+    expect(adapter.wrapped.files.get(PROCESSED.key)).toEqual(PROCESSED.bytes);
+  });
+
+  it('a pass seals a ledger that names a tier and no classification', async () => {
+    const { adapter } = build({ withholdRetryMs: 5 });
+    await storeAll(adapter, PROCESSED);
+    const realDelete = adapter.wrapped.delete.bind(adapter.wrapped);
+    const realSaveRaw = adapter.wrapped.saveRaw.bind(adapter.wrapped);
+    adapter.wrapped.delete = async () => {
+      throw new Error('delete refused');
+    };
+    adapter.wrapped.saveRaw = async () => {
+      throw new Error('write refused');
+    };
+    await adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+    editLedger((ledger) => {
+      ledger.frozen = { tier: ledger.frozen.tier };
+    });
+
+    adapter.wrapped.delete = realDelete;
+    adapter.wrapped.saveRaw = realSaveRaw;
+
+    await waitUntil(() => !adapter.wrapped.files.has(PROCESSED.key));
+  });
+});
+
+describe('a held upload whose path froze before its verdict', () => {
+  it('stays held and is not written, however often it is found clean', async () => {
+    const late = pngBytes('held-on-a-frozen-path');
+    const { adapter, verdicts, logged } = build({ unavailable: [digestBytes(late)] });
+    await storeAll(adapter, PROCESSED);
+    await adapter.saveRaw(late, ORIGINAL.key);
+    await adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+
+    verdicts.deliverVerdict(digestBytes(late), { classification: 'no-known-match' });
+    await waitUntil(() => logged.some((l) => /HELD_PATH_FROZEN path=/.test(l)));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(logged.filter((l) => /HELD_PATH_FROZEN path=/.test(l))).toHaveLength(1);
+    expect(adapter.wrapped.files.has(ORIGINAL.key)).toBe(false);
+  });
+});
+
+describe('a sealed record that is already there', () => {
+  it('makes a re-check of those bytes a match, without asking the source', async () => {
+    const { adapter } = build();
+    await storeAll(adapter, PROCESSED);
+    await sealRefusal(
+      quarantinePath,
+      digestBytes(PROCESSED.bytes),
+      PROCESSED.bytes,
+      NEAR_CSAM,
+      digestBytes
+    );
+    const [copy] = adapter.copiesToRecheck();
+
+    expect(await adapter.recheckCopy(copy as { path: string; digest: string })).toBe('match');
+    expect(adapter.wrapped.files.has(PROCESSED.key)).toBe(false);
+  });
+
+  it('that cannot be read is counted in one start-up line', () => {
+    fsSync.mkdirSync(quarantinePath, { recursive: true });
+    fsSync.writeFileSync(path.join(quarantinePath, `${'d'.repeat(64)}${REFUSED_SUFFIX}`), '[]');
+
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...args) => {
+      lines.push(args.join(' '));
+    });
+    const { logged } = build();
+    spy.mockRestore();
+
+    expect(
+      [...lines, ...logged].filter((l) => /sealed record\(s\) could not be read/.test(l))
+    ).toHaveLength(1);
+  });
+});
+
+describe('a re-check of an entry that names nothing', () => {
+  it.each([null, { path: 'a.png' }])('answers unreadable for %o', async (copy) => {
+    const { adapter } = build();
+    expect(await adapter.recheckCopy(copy as unknown as { path: string; digest: string })).toBe(
+      'unreadable'
+    );
+  });
 });
