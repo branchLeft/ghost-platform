@@ -43,6 +43,7 @@ ghost_start() { # name, network, public-origin, image, [extra docker args...]
         -e storage__images__verdictSource=in-process-fake \
         -e storage__media__verdictSource=in-process-fake \
         -e storage__files__verdictSource=in-process-fake \
+        -e storage__files__tier=professional \
         -e logging__transports='["stdout"]' \
         -e portal__url="$_origin/bl-assets/portal.min.js" \
         -e sodoSearch__url="$_origin/bl-assets/sodo-search.min.js" \

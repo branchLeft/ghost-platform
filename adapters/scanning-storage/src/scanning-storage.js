@@ -24,10 +24,12 @@ const {
   buildVerdictPendingError,
   buildUncheckableError,
   buildVideoAudioRefusedError,
+  buildNotImageRefusedError,
   buildNamesFullError,
   buildNameLapsedError,
 } = require('./refusal-error');
 const { detectVideoAudioFamily } = require('./media-kind');
+const { isRecognisedImage } = require('./image-kind');
 const { stampImageContentType } = require('./content-type');
 const { HOLD_OR_FLAG_NOT_IMPLEMENTED } = require('./policy');
 const {
@@ -400,6 +402,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       // video and audio, so a decorator built without the option, or with
       // any other value, refuses them. See tier-policy.md.
       this.allowVideoAudio = config.allowVideoAudio === true;
+      // Set by the entry file from the same tier. Only the boolean true
+      // accepts a file that is not an image; see image-kind.md.
+      this.allowNonImage = config.allowNonImage === true;
       this.logger = config.holdLogger || console;
       this.metrics =
         config.metrics && typeof config.metrics.recordRefusal === 'function'
@@ -1091,6 +1096,21 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       throw buildVideoAudioRefusedError(GhostErrors);
     }
 
+    // A file that is not a picture the image check can decode is declined on a
+    // tier that takes only images, before anything is hashed, looked up,
+    // quarantined, held or written. A tier that accepts it stores it unchecked,
+    // as video and audio are stored (tier-policy.md).
+    #decideNonImage(proceed) {
+      if (this.allowNonImage) {
+        return this.#proceedWithWriteTimeout(proceed, false);
+      }
+      if (this.metrics) {
+        this.metrics.recordRefusal('not-image');
+      }
+      this.logger.error(`ScanningStorageAdapter: UPLOAD_REFUSED_NOT_IMAGE wraps=${this.wrapsName}`);
+      throw buildNotImageRefusedError(GhostErrors);
+    }
+
     async #proceedWithWriteTimeout(proceed, scanned = true) {
       try {
         return await withWriteTimeout(proceed(scanned), this.writeTimeoutMs);
@@ -1108,6 +1128,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       const videoAudioFamily = isMediaUpload ? detectVideoAudioFamily(buffer) : null;
       if (videoAudioFamily !== null) {
         return this.#decideVideoAudio(videoAudioFamily, proceed);
+      }
+      if (isMediaUpload && !isRecognisedImage(buffer)) {
+        return this.#decideNonImage(proceed);
       }
       // A digest any feature has refused stays refused here too, whatever a
       // verdict would say now: positive verdicts never expire.

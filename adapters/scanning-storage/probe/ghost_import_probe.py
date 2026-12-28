@@ -696,6 +696,12 @@ def demo_storage() -> dict[str, str]:
         ("files", "LocalFilesStorage"),
     ):
         storage |= decorator_env(feature, wraps)
+    # The probe uploads a PDF and then links to it, and the import rewrites
+    # that link. Only the professional tier stores a file that is not an image
+    # (image-kind.md), so the files store runs at that tier here. A demo would
+    # refuse the PDF with a 415; that refusal is proven by the adapter's unit
+    # tests (scanning-storage-media-kind.test.mjs), not by this probe.
+    storage["storage__files__tier"] = "professional"
     return storage
 
 

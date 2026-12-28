@@ -1,3 +1,4 @@
+import { pngBytes } from '../helpers/real-images.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -35,8 +36,8 @@ afterAll(() => {
 
 const EntryAdapter = require('../../src/ScanningStorageAdapter.js');
 
-const CLEAN_BYTES = Buffer.from('clean-image-bytes');
-const BAD_BYTES = Buffer.from('known-bad-image-bytes');
+const CLEAN_BYTES = pngBytes('clean-image-bytes');
+const BAD_BYTES = pngBytes('known-bad-image-bytes');
 const BAD_DIGEST = digestBytes(BAD_BYTES);
 
 let tmpDir;

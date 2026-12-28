@@ -8,6 +8,8 @@
 // Needs a verdict source on the storage adapter (the harness sets
 // `storage__files__verdictSource=in-process-fake`, a test-only value: a demo
 // renders none, and the scanning adapter then refuses every upload with a 503).
+// It also needs the files store at the professional tier (csp/gate/lib.sh),
+// the only tier that stores a .js, which a demo refuses with a 415.
 //
 // Reuses the session cookie setup-content.mjs minted (PROOF_SESSION_COOKIE).
 // Prints two shell-eval-able lines, the post's path and the script's path,

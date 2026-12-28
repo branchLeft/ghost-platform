@@ -1,3 +1,4 @@
+import { pngBytes } from '../helpers/real-images.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -29,7 +30,7 @@ const GhostErrors = require('@tryghost/errors');
 // A hung write must fail an assertion quickly, not wait out the default.
 vi.setConfig({ testTimeout: 3000 });
 
-const CLEAN_BYTES = Buffer.from('clean-image-bytes');
+const CLEAN_BYTES = pngBytes('clean-image-bytes');
 const CLEAN_DIGEST = digestBytes(CLEAN_BYTES);
 const TARGET_PATH = '2026/10/upload.png';
 const WRITE_TIMEOUT_MS = 30;
