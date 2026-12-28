@@ -50,6 +50,13 @@ const trustTheStop: Mutation = {
   replace: 'if (false) {',
 };
 
+/** With both colours running, the switch goes ahead instead of refusing at the top. */
+const refuseBothRunning: Mutation = {
+  file: 'colourSwitch.ts',
+  find: 'if (before.length > 1) return',
+  replace: 'if (false) return',
+};
+
 /** The new image is prepared only after the switch, when the old colour is already down. */
 const prepareAfterSwitch: Mutation = {
   file: 'colourSwitch.ts',
@@ -88,5 +95,14 @@ describe('the colour switch: source-mutation sabotage', () => {
       const prepare = host.calls.find((call) => call.method === 'prepare');
       return prepare?.aliveBefore.join() === 'a';
     });
+  });
+
+  it('the isolation check: with both colours running, the switch stops nothing and starts nothing', async () => {
+    const twoRunning = async (mod: Module): Promise<boolean> => {
+      const host = new FakeColourHost(['a', 'b']);
+      const result = await mod.switchColour(host, PLAN);
+      return result.ok === false && host.count('stop') === 0 && host.count('start') === 0;
+    };
+    await expectPair([refuseBothRunning], twoRunning);
   });
 });
