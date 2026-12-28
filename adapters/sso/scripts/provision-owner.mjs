@@ -125,6 +125,7 @@ async function ownerEmail(knex) {
 // cover image is hosted on static.ghost.org; a fresh tenant makes no third-party
 // request it did not choose.
 const DELETED_FIXTURE_SLUGS = ['coming-soon'];
+const BLANKED_SETTINGS = ['description', 'twitter', 'facebook'];
 const ABOUT_SLUG = 'about';
 const STATIC_GHOST = 'https://static.ghost.org/';
 function aboutLexical() {
@@ -144,7 +145,16 @@ async function withKnex(fn) {
 // content can exist yet, so the slugs are Ghost's own fixtures. Ghost's own
 // setup route is the only path that gets here fresh; re-runs only null links.
 async function clearSeededDefaults(knex, removeFixturePosts) {
+  let settingsChanged = false;
   if (removeFixturePosts) {
+    // Ghost's default tagline and X and Facebook links name Ghost's own accounts.
+    // A fresh site is blanked to empty values only; the publisher writes their own.
+    // A row that is missing would mean Ghost's default still shows, so it fails loudly.
+    for (const key of BLANKED_SETTINGS) {
+      const changed = await knex('settings').where('key', key).update({ value: '' });
+      if (changed !== 1) throw new Error('Ghost has no settings row for ' + key);
+      settingsChanged = true;
+    }
     const ids = await knex('posts').whereIn('slug', DELETED_FIXTURE_SLUGS).pluck('id');
     if (ids.length) {
       await knex('posts_authors').whereIn('post_id', ids).del();
@@ -162,7 +172,7 @@ async function clearSeededDefaults(knex, removeFixturePosts) {
   }
   await knex('posts').whereRaw('feature_image LIKE ?', [STATIC_GHOST + '%']).update({ feature_image: null });
   const cover = await knex('settings').where('key', 'cover_image').whereRaw('value LIKE ?', [STATIC_GHOST + '%']).update({ value: null });
-  return cover > 0;
+  return settingsChanged || cover > 0;
 }
 async function main() {
   const owner = await readOwner();

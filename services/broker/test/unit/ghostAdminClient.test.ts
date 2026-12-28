@@ -113,7 +113,20 @@ describe('the Ghost admin client', () => {
       expect(ghost.settings.get('members_support_address')).toBe(
         `demo-1@${TEST_ZONES.demoMailDomain}`
       );
+      expect(ghost.settings.get('description')).toBeNull();
+      expect(ghost.settings.get('twitter')).toBeNull();
+      expect(ghost.settings.get('facebook')).toBeNull();
       expect(ghost.sessionsOpen()).toBe(0);
+    });
+
+    it("a fresh site's Ghost default tagline and social links are blanked, not left showing", async () => {
+      ghost.settings.set('description', 'Thoughts, stories and ideas');
+      ghost.settings.set('twitter', '@ghost');
+      ghost.settings.set('facebook', 'ghost');
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.settings.get('description')).toBeNull();
+      expect(ghost.settings.get('twitter')).toBeNull();
+      expect(ghost.settings.get('facebook')).toBeNull();
     });
 
     it('addresses Ghost as the site itself over loopback, and signs in with an Origin', async () => {
@@ -338,6 +351,16 @@ describe('the Ghost admin client', () => {
         'PUT /settings/',
         'GET /members/',
       ]);
+    });
+
+    it("a later configure never overwrites a tagline or social link the publisher has since set", async () => {
+      ghost.settings.set('description', "The publisher's own line");
+      ghost.settings.set('twitter', '@publisher');
+      ghost.settings.set('facebook', 'publisherpage');
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.settings.get('description')).toBe("The publisher's own line");
+      expect(ghost.settings.get('twitter')).toBe('@publisher');
+      expect(ghost.settings.get('facebook')).toBe('publisherpage');
     });
 
     it('applies managed code injection verbatim', async () => {
