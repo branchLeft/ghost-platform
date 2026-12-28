@@ -198,6 +198,8 @@ function staticGhostUrls(text) {
 }
 
 const BLANKED_SETTINGS = ['description', 'twitter', 'facebook'];
+/** An accent and an apostrophe: the owner's words are copied as typed. */
+const TAGLINE = "Le Journal d'Été: the valley's news";
 const PUBLISHER_SETTINGS = {
   description: 'A tagline the publisher wrote',
   twitter: 'https://x.com/publisher-example',
@@ -259,7 +261,7 @@ describe('a fresh tenant Ghost against a first visitor', { timeout: 600_000 }, (
   });
 
   it('creates the owner and asks Ghost to mail them a sign-in link, not a password', () => {
-    const result = provisionOwner({ container: provisioned.name, ...owner });
+    const result = provisionOwner({ container: provisioned.name, ...owner, tagline: TAGLINE });
     assert.deepEqual(result, { created: true, alreadySetUp: false, linkRequested: true });
   });
 
@@ -338,11 +340,26 @@ describe('a fresh tenant Ghost against a first visitor', { timeout: 600_000 }, (
     assert.equal(about.status, 200, `the About link answered ${about.status}`);
   });
 
-  it("blanks Ghost's default tagline and X and Facebook settings on a fresh site", async () => {
+  it("shows the owner's tagline on a fresh site, and blanks Ghost's X and Facebook settings", async () => {
     const settings = await readBlankedSettings(provisioned);
-    for (const key of BLANKED_SETTINGS) {
-      assert.equal(settings[key], '', `${key} still shows Ghost's default on a fresh site`);
-    }
+    assert.equal(settings.description, TAGLINE, 'the tagline is not shown as typed');
+    assert.equal(settings.twitter, '', "twitter still shows Ghost's default on a fresh site");
+    assert.equal(settings.facebook, '', "facebook still shows Ghost's default on a fresh site");
+  });
+
+  it('a second run with a different tagline changes no setting', async () => {
+    const before = await readBlankedSettings(provisioned);
+    const result = provisionOwner({
+      container: provisioned.name,
+      ...owner,
+      tagline: 'A different line, typed later',
+    });
+    assert.deepEqual(result, { created: false, alreadySetUp: true });
+    assert.deepEqual(
+      await readBlankedSettings(provisioned),
+      before,
+      'a re-run with a different tagline changed a setting'
+    );
   });
 
   it("leaves a publisher's own tagline and X and Facebook settings alone on a re-run", async () => {

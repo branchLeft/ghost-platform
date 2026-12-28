@@ -19,10 +19,9 @@ from .runner import Checks, StageDef
 REFUSED_WITHOUT_COOKIE = ("/", "/ghost/", "/ghost/api/admin/", "/ghost/api/admin/settings/", "/rss/")
 
 
-# The public page a stranger starts from. It is the one path a visitor with no
-# cookie is served, and it links on to the front door (the form is not built).
+# The start path a stranger begins from. It is the one path a visitor with no
+# cookie is served, and it redirects to the trial form.
 LANDING_PATH = "/start"
-FRONT_DOOR_PATH = "/front-door"
 
 # The arrival link's page and its form, and the Ghost admin entry the gate sends the owner to.
 ARRIVAL_PATH = "/__gate/enter"
@@ -31,16 +30,14 @@ ADMIN_ENTRY = "/ghost/"
 
 
 def landing(edge: Edge, checks: Checks) -> None:
-    """A stranger with no cookie is served the landing page, and its link goes on to the front door."""
+    """A stranger with no cookie is redirected from the start path to the trial form."""
     reply = edge.request("GET", LANDING_PATH)
-    checks.equal(f"GET {LANDING_PATH} with no cookie", 200, reply.status)
+    checks.equal(f"GET {LANDING_PATH} with no cookie", 302, reply.status)
+    locations = reply.headers.get("location", ())
     checks.true(
-        "the landing page is HTML",
-        any(v.startswith("text/html") for v in reply.headers.get("content-type", ())),
+        "the start path redirects to an https address",
+        len(locations) == 1 and locations[0].startswith("https://"),
     )
-    checks.true("the landing page carries its headline", "HEADLINE_TEXT" in reply.body)
-    checks.true("the landing page links to the front door", f"href='{FRONT_DOOR_PATH}'" in reply.body)
-    checks.true("the landing page shows none of the slot", "colour-" not in reply.body)
 
 
 def gated_read(edge: Edge, checks: Checks) -> None:

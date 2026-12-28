@@ -203,6 +203,16 @@ jobs:
       - name: CSP checkout gate runner tests
         run: python3 -m unittest discover -s csp/gate -p 'test_*.py' -v
 
+      # The customer content policy's checker (csp/customer-policy/): the header must
+      # match its script list, and the checker is typed (mypy strict) and tested. The
+      # image check itself runs in build.yml, where the image is built.
+      - name: Customer content policy tests and type check
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: mypy==2.4.1
+          python3 -m mypy --strict csp/customer-policy/customer_policy.py csp/customer-policy/test_customer_policy.py
+          python3 -m unittest discover -s csp/customer-policy -p 'test_*.py' -v
+          python3 -I csp/customer-policy/customer_policy.py render --check
+
       # The magic-link gate's TypeScript (csp/proof/*.ts: the browser capture, the
       # mail-link reader, the widget-address printer): type-checked, then the mail
       # reader's tests. Needs render-core built (the step above) for its types. The
@@ -278,6 +288,11 @@ jobs:
       # self-evidently right.
       # The three classes that build a Docker image are gated off here by this
       # variable and run in the `docker-proofs` job instead, so none is lost.
+      # branchleft_slot.py (the wrapper the demo host installs) imports PyYAML,
+      # so the tests that load it need the pinned wheel first.
+      - name: Demo host provisioning PyYAML
+        run: 'python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3'
+
       - name: Demo host provisioning script tests
         run: python3 -m unittest discover -s demo-host/provision -p 'test_*.py'
         env:
@@ -538,6 +553,9 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+
+      - name: Demo host provisioning PyYAML
+        run: 'python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3'
 
       - name: Docker image proofs (Tier 2 and real Caddy)
         working-directory: demo-host/provision

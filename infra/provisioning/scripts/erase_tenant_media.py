@@ -13,6 +13,7 @@ import argparse
 import base64
 import contextlib
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -53,11 +54,25 @@ MAX_ATTEMPTS = 8
 BACKOFF_START_SECONDS = 0.5
 BACKOFF_CAP_SECONDS = 30.0
 MAX_REGISTER_BYTES = 8 * 1024 * 1024
+MAX_SEALED_LIST_BYTES = 1024 * 1024
 
 ENV_ACCESS_KEY = "ERASE_MEDIA_ACCESS_KEY_ID"
 ENV_SECRET_KEY = "ERASE_MEDIA_SECRET_ACCESS_KEY"
 
 ADMIN_CALLER = "erasure-job"
+
+# The blank picture: a fixed 1 by 1 white PNG, as base64 in one file beside this
+# script. The older-copies mode deletes only when the newest version has exactly
+# these bytes; its SHA-256 is worked out from the file at the start of each run.
+BLANK_PICTURE_FILE = "blank-picture.b64"
+
+# The version id a bucket gives every write while versioning is paused or was
+# never on. Such a version cannot be told apart from another, so it is refused.
+NULL_VERSION_ID = "null"
+
+# Characters a literal object name may not hold: the pattern characters, and
+# control characters.
+PATTERN_CHARACTERS = frozenset("*?[]")
 
 
 class Refusal(Exception):
@@ -86,6 +101,7 @@ class ObjectVersion:
     key: str
     version_id: str
     kind: str  # "version" or "delete_marker"
+    is_latest: bool = False  # the listing's IsLatest flag
 
 
 class StoreError(Exception):
@@ -104,6 +120,13 @@ class MediaStore(Protocol):
     def list_versions(self, prefix: str) -> list[ObjectVersion]: ...
 
     def delete_version(self, version: ObjectVersion) -> None: ...
+
+
+class VersionedStore(MediaStore, Protocol):
+    """The store the older-copies mode uses. It adds one read: the bytes of a
+    single version, to compare the newest version with the blank picture."""
+
+    def read_version(self, version: ObjectVersion) -> bytes: ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -297,6 +320,10 @@ class PacedStore:
         self._counts = counts
         self._sleep = sleep
 
+    def call[T](self, action: Callable[[], T]) -> T:
+        """Runs one store call under the pace and the retry."""
+        return self._call(action)
+
     def _call[T](self, action: Callable[[], T]) -> T:
         delay = BACKOFF_START_SECONDS
         for attempt in range(MAX_ATTEMPTS):
@@ -407,7 +434,8 @@ class S3MediaStore:
                     if not fields.get("Key"):
                         raise StoreError("a version entry has no key")
                     kind = "delete_marker" if name == "DeleteMarker" else "version"
-                    found.append(ObjectVersion(fields["Key"], fields.get("VersionId", ""), kind))
+                    is_latest = fields.get("IsLatest", "").strip().lower() == "true"
+                    found.append(ObjectVersion(fields["Key"], fields.get("VersionId", ""), kind, is_latest))
                 elif name == "IsTruncated":
                     truncated = (child.text or "").strip().lower() == "true"
                 elif name == "NextKeyMarker":
@@ -427,6 +455,16 @@ class S3MediaStore:
         status, _ = self._request("DELETE", {"versionId": version.version_id}, key=version.key)
         if status != 404 and not 200 <= status < 300:
             raise StoreError(f"deleting a version failed: HTTP {status}", status)
+
+    def read_version(self, version: ObjectVersion) -> bytes:
+        """The bytes of one version, by version id. Used only to compare the
+        newest version of one object with the blank picture."""
+        if not version.version_id:
+            raise StoreError("a version without a version id cannot be read by id")
+        status, body = self._request("GET", {"versionId": version.version_id}, key=version.key)
+        if not 200 <= status < 300:
+            raise StoreError(f"reading a version failed: HTTP {status}", status)
+        return body
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +532,7 @@ class HttpGatewayAdmin:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 -- the operator names the gateway
+            with urllib.request.urlopen(request, timeout=30) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
@@ -702,6 +740,286 @@ def erase_media(
 
 
 # ---------------------------------------------------------------------------
+# Older copies of one object (a separate mode; the gateway is not touched)
+# ---------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class OlderCopiesReport:
+    versions: int  # older versions to delete, counted from the first listing
+    markers: int  # older delete markers to delete, counted from the first listing
+    executed: bool = False
+    deleted: int = 0
+    requests: int = 0
+    slowdowns: int = 0
+
+
+def blank_picture_sha256() -> str:
+    """The SHA-256 of the blank picture, worked out from BLANK_PICTURE_FILE.
+    Refuses when the file is missing, not base64, or decodes to nothing."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), BLANK_PICTURE_FILE)
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read()
+    except OSError:
+        raise Refusal("the blank picture file cannot be read; nothing changed") from None
+    try:
+        picture = base64.b64decode(text.strip(), validate=True)
+    except ValueError:
+        raise Refusal("the blank picture file is not base64; nothing changed") from None
+    if not picture:
+        raise Refusal("the blank picture file holds no bytes; nothing changed")
+    return hashlib.sha256(picture).hexdigest()
+
+
+def check_object_name(folder: str, object_key: str) -> None:
+    """The object the mode may touch: one literal name inside the folder, with
+    no pattern character, no control character and no dot path segment."""
+    prefix = folder_prefix(folder)
+    if not object_key.startswith(prefix) or len(object_key) == len(prefix):
+        raise Refusal("the object is not inside the folder; nothing changed")
+    if any(ch in PATTERN_CHARACTERS or ord(ch) < 32 or ord(ch) == 127 for ch in object_key):
+        raise Refusal("the object is a pattern or has a control character; nothing changed")
+    if any(part in (".", "..") for part in object_key.split("/")):
+        raise Refusal("the object has a dot path segment; nothing changed")
+
+
+def newest_of(listed: Sequence[ObjectVersion], object_key: str) -> ObjectVersion:
+    """The one newest version of exactly `object_key`. Refuses when there is
+    no version of it, when two versions claim to be newest, or when the newest
+    is a delete marker. Keys that only start with `object_key` are not its."""
+    exact = [version for version in listed if version.key == object_key]
+    if not exact:
+        raise Refusal("the object has no versions in the listing")
+    if any(version.version_id == NULL_VERSION_ID for version in exact):
+        raise Refusal("a version of the object has the null version id (versioning paused or never on); nothing changed")
+    latest = [version for version in exact if version.is_latest]
+    if len(latest) != 1:
+        raise Refusal(f"{len(latest)} versions of the object claim to be the newest")
+    newest = latest[0]
+    if newest.kind != "version":
+        raise Refusal("the newest version of the object is a delete marker")
+    if not newest.version_id:
+        raise Refusal("the newest version of the object has no version id")
+    return newest
+
+
+# One sealed version of the object: its version id and its kind.
+SealedVersion = tuple[str, str]
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclasses.dataclass(frozen=True)
+class SealedList:
+    """What one sealing wrote of one object: the versions it sealed, and the path
+    and SHA-256 of the sealed record that holds them."""
+
+    versions: frozenset[SealedVersion]
+    record_path: str
+    record_sha256: str
+
+
+def read_sealed_versions(path: str, object_key: str) -> SealedList:
+    """The list the sealing of `object_key` wrote (write_sealed_versions in
+    seal_matched_picture.py). Refuses a list that cannot be read, is malformed, is
+    empty, or is of another object."""
+    try:
+        info = os.stat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_SEALED_LIST_BYTES:
+            raise Refusal("the list of sealed versions is not a regular file of its size; nothing changed")
+        with open(path, "rb") as handle:
+            document = json.loads(handle.read())
+    except (OSError, ValueError, RecursionError):
+        raise Refusal("the list of sealed versions cannot be read; nothing changed") from None
+    if not isinstance(document, dict) or document.get("object") != object_key:
+        raise Refusal("the list of sealed versions is not of this object; nothing changed")
+    rows = document.get("versions")
+    if not isinstance(rows, list) or not rows:
+        raise Refusal("the list of sealed versions is empty; nothing changed")
+    found: set[SealedVersion] = set()
+    for row in rows:
+        version_id = row.get("version_id") if isinstance(row, dict) else None
+        kind = row.get("kind") if isinstance(row, dict) else None
+        if not isinstance(version_id, str) or not version_id or kind not in ("version", "delete_marker"):
+            raise Refusal("the list of sealed versions is malformed; nothing changed")
+        found.add((version_id, str(kind)))
+    record, digest = document.get("record"), document.get("record_sha256")
+    if not isinstance(record, str) or not os.path.isabs(record):
+        raise Refusal("the list of sealed versions does not say where the sealed record is; nothing changed")
+    if not isinstance(digest, str) or not SHA256_PATTERN.fullmatch(digest):
+        raise Refusal("the list of sealed versions has no digest of the sealed record; nothing changed")
+    return SealedList(frozenset(found), record, digest)
+
+
+def _require_record(sealed: SealedList) -> None:
+    """Reads the sealed record now, from where the sealing left it, and refuses
+    unless it is the file that was proven. The list alone says only that there
+    was one. The refusal names no path."""
+    digest = hashlib.sha256()
+    try:
+        fd = os.open(sealed.record_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise Refusal("the sealed record is not a regular file")
+            while block := handle.read(1024 * 1024):
+                digest.update(block)
+    except (OSError, ValueError):
+        raise Refusal("the sealed record is missing or cannot be read") from None
+    if digest.hexdigest() != sealed.record_sha256:
+        raise Refusal("the sealed record is not the one the list names")
+
+
+def _older_of(listed: Sequence[ObjectVersion], newest: ObjectVersion) -> list[ObjectVersion]:
+    return [version for version in listed if version.key == newest.key and version.version_id != newest.version_id]
+
+
+def _require_sealed(older: Sequence[ObjectVersion], sealed: frozenset[SealedVersion]) -> None:
+    """Refuses, by count only, when an older version is not one that was sealed."""
+    unsealed = sum(1 for version in older if (version.version_id, version.kind) not in sealed)
+    if unsealed:
+        raise Refusal(f"{unsealed} older version(s) of the object are not on the list of sealed versions")
+
+
+def _require_blank(paced: PacedStore, store: VersionedStore, version: ObjectVersion, expected: str) -> None:
+    """Reads the version's bytes now and refuses unless they hash to `expected`."""
+    picture = paced.call(lambda: store.read_version(version))
+    if hashlib.sha256(picture).hexdigest() != expected:
+        raise Refusal("the newest version is not the blank picture")
+
+
+def _remaining_older(store: PacedStore, prefix: str, object_key: str, newest_id: str) -> int | None:
+    """How many older versions of the object are still listed, or None when the
+    listing cannot be read."""
+    try:
+        listed = store.list_versions(prefix)
+    except StoreError:
+        return None
+    return sum(1 for version in listed if version.key == object_key and version.version_id != newest_id)
+
+
+def erase_older_copies(
+    *,
+    folder: str,
+    bucket: str,
+    object_key: str,
+    register: Sequence[RegisteredTenant],
+    store: VersionedStore,
+    execute: bool,
+    sealed: SealedList | None = None,
+    max_rps: float = DEFAULT_MAX_RPS,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> OlderCopiesReport:
+    """Deletes every older version and delete marker of one object, keeping the
+    newest. Nothing is deleted unless the newest version is the blank picture.
+    A dry run (`execute` false) lists and reads, and deletes nothing.
+
+    `sealed` is what the sealing wrote. A version written after the sealing is not
+    in it and was kept nowhere, so one such version stops the run before anything
+    goes. The sealed record is read before every delete and must still be the
+    proven file, or a delete could take the last copy. The blank picture alone
+    proves no sealing: the site's own key can write the same bytes. Without the
+    list an executing run refuses; a dry run given one makes both checks too.
+
+    Refuses before any delete when a check fails; once a delete has begun, a
+    failed check or call raises RedCheck with the count still to delete."""
+    if execute and sealed is None:
+        raise Refusal("the list of sealed versions is not given (--sealed-versions); nothing deleted")
+    resolve_tenant(register, folder, bucket)
+    check_object_name(folder, object_key)
+    expected = blank_picture_sha256()
+    prefix = folder_prefix(folder)
+    counts = RunCounts()
+    paced = PacedStore(store, Pacer(max_rps, clock=clock, sleep=sleep), counts, sleep=sleep)
+
+    try:
+        listed = paced.list_versions(prefix)
+        newest = newest_of(listed, object_key)
+        _require_blank(paced, store, newest, expected)
+        older = _older_of(listed, newest)
+        if sealed is not None:
+            _require_sealed(older, sealed.versions)
+            _require_record(sealed)
+    except Refusal as exc:
+        raise Refusal(f"{exc}; nothing changed") from None
+    except StoreError as exc:
+        raise Refusal(f"the store could not be read ({exc.status or 'no response'}); nothing changed") from None
+
+    report = OlderCopiesReport(
+        versions=sum(1 for version in older if version.kind == "version"),
+        markers=sum(1 for version in older if version.kind == "delete_marker"),
+    )
+    if not execute or sealed is None:
+        report.requests = counts.requests
+        report.slowdowns = counts.slowdowns
+        return report
+    if any(not version.version_id for version in older):
+        raise Refusal("an older version has no version id; nothing changed")
+
+    total = len(older)
+    for victim in older:
+        # All is checked again before every delete, so a version written after the
+        # first check, or a record that is gone, stops the run before anything
+        # else goes. The record comes last, right before the delete.
+        try:
+            now = paced.list_versions(prefix)
+            current = newest_of(now, object_key)
+            if current.version_id == newest.version_id:
+                _require_blank(paced, store, current, expected)
+                _require_sealed(_older_of(now, current), sealed.versions)
+                _require_record(sealed)
+        except (Refusal, StoreError) as exc:
+            if report.deleted == 0:
+                raise Refusal(f"{exc}; nothing deleted") from None
+            raise RedCheck(
+                f"stopped before the next delete: {report.deleted} of {total} older copies deleted, "
+                f"{total - report.deleted} remain; run it again"
+            ) from None
+        if current.version_id != newest.version_id:
+            if report.deleted == 0:
+                raise Refusal("the newest version changed after the check; nothing deleted")
+            raise RedCheck(
+                f"the newest version changed: {report.deleted} of {total} older copies deleted, "
+                f"{total - report.deleted} remain; run it again"
+            )
+        try:
+            paced.delete_version(victim)
+        except StoreError:
+            remaining = _remaining_older(paced, prefix, object_key, newest.version_id)
+            left = "the count could not be read" if remaining is None else f"{remaining} remain"
+            raise RedCheck(
+                f"a delete failed: {report.deleted} of {total} older copies deleted, {left}; run it again"
+            ) from None
+        report.deleted += 1
+
+    try:
+        final = paced.list_versions(prefix)
+        current = newest_of(final, object_key)
+    except (Refusal, StoreError) as exc:
+        raise RedCheck(f"the final listing is not shown clean ({type(exc).__name__}); run it again") from None
+    remains = _older_of(final, current)
+    if current.version_id != newest.version_id or remains:
+        raise RedCheck(f"the final listing is not clean: {len(remains)} older copies remain; run it again")
+    report.executed = True
+    report.requests = counts.requests
+    report.slowdowns = counts.slowdowns
+    return report
+
+
+def older_summary(report: OlderCopiesReport) -> str:
+    """Counts only: no object name, version id or hash."""
+    if not report.executed:
+        return (
+            f"dry run: {report.versions} older version(s) and {report.markers} older delete marker(s) would be "
+            "deleted; the newest version is the blank picture; nothing deleted. Run with --execute to delete."
+        )
+    return (
+        f"deleted {report.deleted} older version(s) and delete marker(s); the newest version is the blank "
+        f"picture and is the only version left; {report.requests} request(s), {report.slowdowns} slowdown retr(ies)"
+    )
+
+
+# ---------------------------------------------------------------------------
 # The adapters the command line wires
 # ---------------------------------------------------------------------------
 
@@ -721,7 +1039,7 @@ class ScriptBackupIdentityEraser:
     """Destroys the backup identity through the repository's own erasure of it."""
 
     def erase(self, tenant_id: str) -> None:
-        import erase_tenant_backup_identity as eb  # noqa: PLC0415 -- only a live run needs the control host's modules
+        import erase_tenant_backup_identity as eb
 
         code = eb.erase(tenant=tenant_id)
         if code != eb.EXIT_OK:
@@ -742,12 +1060,36 @@ def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = N
     parser.add_argument("--endpoint", required=True, help="the shard's object storage host")
     parser.add_argument("--region", required=True)
     parser.add_argument("--register", required=True, help="the tenant register file")
-    parser.add_argument("--ledger", required=True, help="a copy of the gateway's write ledger file")
-    parser.add_argument("--gateway-admin-url", required=True)
-    parser.add_argument("--admin-key-file", required=True, help="the erasure job's Ed25519 private key (PEM)")
-    parser.add_argument("--journal-dir", required=True, help="where the run keeps the names it has seen")
+    parser.add_argument("--ledger", help="a copy of the gateway's write ledger file (whole-tenant erasure)")
+    parser.add_argument("--gateway-admin-url", help="whole-tenant erasure only")
+    parser.add_argument("--admin-key-file", help="the erasure job's Ed25519 private key (PEM); whole-tenant erasure only")
+    parser.add_argument("--journal-dir", help="where the run keeps the names it has seen; whole-tenant erasure only")
+    parser.add_argument(
+        "--object",
+        help="older-copies mode: the one object whose versions other than the newest are deleted",
+    )
+    parser.add_argument("--execute", action="store_true", help="older-copies mode: delete; without it nothing is deleted")
+    parser.add_argument(
+        "--sealed-versions",
+        help="older-copies mode: the list of versions the sealing wrote; required with --execute",
+    )
     parser.add_argument("--max-rps", type=float, default=DEFAULT_MAX_RPS)
     args = parser.parse_args(argv)
+    if args.object is None:
+        missing = [
+            flag
+            for flag, value in (
+                ("--ledger", args.ledger),
+                ("--gateway-admin-url", args.gateway_admin_url),
+                ("--admin-key-file", args.admin_key_file),
+                ("--journal-dir", args.journal_dir),
+            )
+            if value is None
+        ]
+        if missing:
+            parser.error(f"{', '.join(missing)} required for whole-tenant erasure")
+        if args.execute or args.sealed_versions is not None:
+            parser.error("--execute and --sealed-versions are for the older-copies mode (--object) only")
     environment = os.environ if env is None else env
     try:
         access = ShardAccess(
@@ -757,6 +1099,21 @@ def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = N
             access_key=_secret_from_environment(environment, ENV_ACCESS_KEY),
             secret_key=_secret_from_environment(environment, ENV_SECRET_KEY),
         )
+        if args.object is not None:
+            older = erase_older_copies(
+                folder=args.folder,
+                bucket=args.bucket,
+                object_key=args.object,
+                register=read_register(args.register),
+                store=S3MediaStore(access),
+                execute=args.execute,
+                sealed=(
+                    None if args.sealed_versions is None else read_sealed_versions(args.sealed_versions, args.object)
+                ),
+                max_rps=args.max_rps,
+            )
+            _say(older_summary(older))
+            return EXIT_OK
         report = erase_media(
             folder=args.folder,
             bucket=args.bucket,

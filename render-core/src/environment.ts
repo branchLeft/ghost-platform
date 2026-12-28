@@ -8,6 +8,7 @@
 import type { Slug, TenantUid } from './brand.js';
 import type {
   BreakGlassSpec,
+  CodeInjectionSpec,
   DatabaseSpec,
   LimitsSpec,
   MailSpec,
@@ -28,7 +29,7 @@ import {
 } from './media.js';
 import { MAIL_SPOOL_BASE_URL, MAIL_SPOOL_SERVICE, MAIL_SPOOL_SMTP_PORT } from './spool.js';
 import { databaseAndUserName, validateDatabaseIdentity } from './naming.js';
-import type { UploadLimits } from './runtime.js';
+import { DEFAULT_UPLOAD_CEILING_MIB, type UploadLimits } from './runtime.js';
 import type { ZoneConfig } from './validate.js';
 
 /** The keys of `/etc/branchleft/<slug>.env`. Every key but `ownerEmail` is a
@@ -52,6 +53,10 @@ export const SECRET_ENV_KEYS = {
 
 const MULTIPART_UPLOAD_THRESHOLD_BYTES = 10485760; // 10 MiB
 const MULTIPART_CHUNK_SIZE_BYTES = 5242880; // S3Storage's own floor
+// A gateway tenant's threshold is its upload ceiling plus one byte, so Ghost never
+// splits an upload: the gateway refuses every multipart call. S3Storage splits at
+// size >= threshold, so a body of exactly the ceiling would be split.
+const GATEWAY_MULTIPART_THRESHOLD_BYTES = DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024 + 1;
 
 // Ghost sends transactional mail inside the reader's own request, so a silent
 // spool must fail that request in seconds, not the library's minutes.
@@ -121,6 +126,13 @@ export const VERDICT_MOUNT_PATH = '/var/lib/ghost/verdict';
 /** The local verdict socket the scanning adapter dials for
  * `verdictSource=production`. See environment.md#verdict-source. */
 export const VERDICT_SOCKET_PATH = `${VERDICT_MOUNT_PATH}/verdict.sock`;
+
+/** The file holding the storage gateway's certificate authority, which a
+ * `gateway` tenant's Ghost must trust so its uploads reach the gateway over
+ * TLS. Ghost reads it through `NODE_EXTRA_CA_CERTS`. The file is placed on the
+ * app host by the controller; until it is there Node only warns. See
+ * environment.md#gateway-media-environment. */
+export const GATEWAY_CA_PATH = '/var/lib/ghost/gateway-ca/authority.pem';
 
 /**
  * The verdict source keys for all three storage features: the production
@@ -272,10 +284,11 @@ function mediaEnvironment(
         // same guard refuses a decorator wrapping a `Local*Storage` value
         // too — see that constant's own comment.
         env[`storage__${feature}__adapter`] = SCANNING_STORAGE_ADAPTER;
-        // No `verdictSource` is rendered for a demo: validate() refuses a
-        // demo that names one, so the decorator has no source and refuses
-        // every upload. A demo must never name the in-process fake. See
-        // environment.md#verdict-source.
+        // No `verdictSource` is rendered for a demo that does not name one:
+        // the decorator then has no source and refuses every upload. A demo
+        // names the production source only through its descriptor, and must
+        // never name the in-process fake (validate() refuses that value).
+        // See environment.md#verdict-source.
         env[`storage__${feature}__wraps`] = LOCAL_WRAPPED_ADAPTER[feature];
         env[`storage__${feature}__quarantinePath`] = QUARANTINE_PATH;
       } else {
@@ -377,9 +390,10 @@ function gatewayMediaEnvironment(
     env[`${prefix}tenantPrefix`] = media.folder;
     env[`${prefix}staticFileURLPrefix`] = STATIC_FILE_URL_PREFIX[feature];
     env[`${prefix}cdnUrl`] = cdnUrl;
-    env[`${prefix}multipartUploadThresholdBytes`] = MULTIPART_UPLOAD_THRESHOLD_BYTES;
+    env[`${prefix}multipartUploadThresholdBytes`] = GATEWAY_MULTIPART_THRESHOLD_BYTES;
     env[`${prefix}multipartChunkSizeBytes`] = MULTIPART_CHUNK_SIZE_BYTES;
   }
+  env.NODE_EXTRA_CA_CERTS = GATEWAY_CA_PATH;
   if (scanningRequired) {
     Object.assign(env, verdictEnvironment(safety));
   }
@@ -535,6 +549,29 @@ const THIRD_PARTY_INTEGRATION_OVERRIDES: Record<string, boolean> = {
   hostSettings__settingsOverrides__transistor: false,
 };
 
+/** The two site-wide code-injection boxes, pinned empty through the same
+ * Ghost host override as THIRD_PARTY_INTEGRATION_OVERRIDES
+ * (`shared/settings-cache/cache-manager.js`, Ghost 6.78.0 and 6.85.1). Ghost
+ * then reads both as empty and shows them read-only in Admin, whatever the
+ * database holds. Not behind `blockThirdPartyIntegrations`: always on. See
+ * environment.md#code-injection-override. */
+const CODE_INJECTION_OVERRIDES: Record<string, string> = {
+  hostSettings__settingsOverrides__codeinjection_foot: '',
+  hostSettings__settingsOverrides__codeinjection_head: '',
+};
+
+/**
+ * The code-injection override for a site. A `managed` site carries script in
+ * its boxes, and the override would erase it, so it renders none. `blocked`
+ * and `granted` carry no script (settings.md), so both render the empty pair.
+ */
+function codeInjectionEnvironment(codeInjection: CodeInjectionSpec): Record<string, string> {
+  if (codeInjection.kind === 'managed') {
+    return {};
+  }
+  return { ...CODE_INJECTION_OVERRIDES };
+}
+
 /**
  * With `own-origin`, each widget key is `<siteUrl>/bl-assets/<file>`: the same
  * origin as the page, so a reader's browser contacts no third party to render
@@ -574,6 +611,31 @@ function widgetEnvironment(
  */
 function hostStripeEnvironment(kind: TenantKind): Record<string, boolean> {
   return kind === 'demo' ? { hostSettings__limits__limitStripeConnect__disabled: true } : {};
+}
+
+/**
+ * The sign-in limitation line a trial site's sign-up pop-up shows: Ghost's own Portal setting
+ * `portal_signup_terms_html`, which Portal renders above the sign-up button on the sign-up page
+ * only (the sign-in and magic-link views do not read it). It is the approved trial form line, copied
+ * exactly from portal/apps/src/frontdoor/demoRequestPage.ts (DEMO_EXPLAINER_WORDING); the test
+ * pins the two together. See environment.md#trial-sign-up-terms.
+ */
+export const DEMO_SIGN_UP_TERMS_HTML =
+  'Only you can log in to your trial site. It sends email to your address and no other, so nobody else can sign up or log in. The site sits behind a passphrase, and anyone you give that to can still read it.';
+
+/**
+ * A demo's sign-up pop-up shows the trial line, and never requires its checkbox: the line is a
+ * notice, not a condition of signing up. Pinned through Ghost's host override, so it is read-only
+ * in Admin. A paying tenant renders neither key and keeps its own terms. Demos only.
+ */
+function demoSignUpTermsEnvironment(kind: TenantKind): Record<string, string | boolean> {
+  if (kind !== 'demo') {
+    return {};
+  }
+  return {
+    hostSettings__settingsOverrides__portal_signup_terms_html: DEMO_SIGN_UP_TERMS_HTML,
+    hostSettings__settingsOverrides__portal_signup_checkbox_required: false,
+  };
 }
 
 /**
@@ -656,6 +718,7 @@ export function tenantEnvironment(
     | 'safety'
     | 'limits'
     | 'breakGlass'
+    | 'codeInjection'
   >,
   limits: UploadLimits,
   secretsFilePath: string,
@@ -667,6 +730,7 @@ export function tenantEnvironment(
   const env: Record<string, string | number | boolean> = {
     url: descriptor.siteUrl,
     ...widgetEnvironment(descriptor.siteUrl, widgets, blockThirdPartyIntegrations),
+    ...codeInjectionEnvironment(descriptor.codeInjection),
     ...databaseEnvironment(descriptor.slug, descriptor.database),
     ...mediaEnvironment(descriptor.slug, descriptor.media, descriptor.safety, zones.mediaOrigin),
     ...transportEnvironment(descriptor.transport, descriptor.mail, zones, descriptor.uid, mailHeld),
@@ -682,6 +746,7 @@ export function tenantEnvironment(
     // not part of `hostLimitsEnvironment`.
     ...federationEnvironment(descriptor),
     ...hostStripeEnvironment(descriptor.kind),
+    ...demoSignUpTermsEnvironment(descriptor.kind),
     ...demoIdentityEnvironment(descriptor),
 
     theme__uploadLimits__compressedBytes: limits.themeCompressedBytes,

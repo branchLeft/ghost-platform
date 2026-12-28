@@ -60,6 +60,15 @@ describe('the FAQ page', () => {
     expect(faqEntriesFor(true)).toEqual(FAQ_ENTRIES);
   });
 
+  it('drops question three and its placeholders while moderation is off', () => {
+    expect(faqEntriesFor(true, false).map((entry) => entry.id)).not.toContain('FAQ_3');
+    const page = renderFaqPage(true, false);
+    expect(page).not.toContain('FAQ_3');
+    expect(page).not.toContain('/moderation');
+    expect(faqEntriesFor(true, true)).toEqual(FAQ_ENTRIES);
+    for (const word of wordsOf(page)) expect(word).toMatch(ALL_CAPS);
+  });
+
   it('links each entry to its route and shows only ALL_CAPS placeholder words', () => {
     const page = renderFaqPage(true);
     for (const entry of FAQ_ENTRIES) {

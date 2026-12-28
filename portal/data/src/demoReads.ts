@@ -9,6 +9,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  not,
   or,
   sql,
 } from 'drizzle-orm';
@@ -27,6 +28,7 @@ import {
   demoRequest,
   demoSlotBinding,
   demoStateEvent,
+  demoStopRequest,
   hostnameRegister,
   hostnameRetirement,
 } from './schema.js';
@@ -233,6 +235,37 @@ export async function endRequestedDemoIds(tx: Tx): Promise<string[]> {
   return rows.map((row) => row.demoId);
 }
 
+/**
+ * The demos the owner has put on record to stop whose latest row is not KILLED,
+ * oldest stop first. Read in the caller's transaction.
+ */
+export async function stopRequestedDemoIds(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const rows = await tx
+    .select({ demoId: latest.demoId })
+    .from(latest)
+    .innerJoin(demoStopRequest, eq(demoStopRequest.demoId, latest.demoId))
+    .where(not(eq(latest.toState, 'KILLED')))
+    .orderBy(asc(demoStopRequest.requestedAt), asc(latest.demoId));
+  return rows.map((row) => row.demoId);
+}
+
+/** Whether the owner has put this demo on record to stop. */
+export async function stopRequestExists(tx: Tx, demoId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ demoId: demoStopRequest.demoId })
+    .from(demoStopRequest)
+    .where(eq(demoStopRequest.demoId, demoId));
+  return row !== undefined;
+}
+
 /** Whether the prospect has asked to end this demo. */
 export async function endRequestExists(tx: Tx, demoId: string): Promise<boolean> {
   const [row] = await tx
@@ -266,6 +299,33 @@ export async function claimedDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
 }
 
 /**
+ * The demos on the waiting list, longest-waiting first: the order their
+ * `WAITING` event was recorded. Read only, inside the caller's transaction.
+ */
+export async function waitingDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const waiting = tx
+    .select({ demoId: demoStateEvent.demoId, recordedAt: demoStateEvent.recordedAt })
+    .from(demoStateEvent)
+    .where(eq(demoStateEvent.toState, 'WAITING'))
+    .as('entered');
+  const rows = await tx
+    .select({ demoId: latest.demoId })
+    .from(latest)
+    .innerJoin(waiting, eq(waiting.demoId, latest.demoId))
+    .where(eq(latest.toState, 'WAITING'))
+    .orderBy(asc(waiting.recordedAt), asc(latest.demoId));
+  return rows.map((row) => row.demoId);
+}
+
+/**
  * The slots a demo still holds, ascending, by the accounting `admit` uses for
  * the slots it offers: the binding of a demo whose latest state holds a slot
  * (`SLOT_HOLDING_STATES`), or of one that is FAILED with its hostname still
@@ -275,6 +335,14 @@ export async function claimedDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
  * the caller's transaction.
  */
 export async function heldSlotBindings(tx: Tx): Promise<number[]> {
+  return (await heldDemoBindings(tx)).map((row) => row.slot);
+}
+
+/**
+ * The same accounting as `heldSlotBindings`, with each held slot's demo beside it, ascending by
+ * slot. The lifecycle worker writes this into the file the promotion controller reads.
+ */
+export async function heldDemoBindings(tx: Tx): Promise<{ demoId: string; slot: number }[]> {
   const latest = tx
     .selectDistinctOn([demoStateEvent.demoId], {
       demoId: demoStateEvent.demoId,
@@ -290,12 +358,12 @@ export async function heldSlotBindings(tx: Tx): Promise<number[]> {
     isNull(hostnameRetirement.retiredAt)
   );
   const rows = await tx
-    .select({ slot: demoSlotBinding.slot })
+    .select({ demoId: demoSlotBinding.demoId, slot: demoSlotBinding.slot })
     .from(demoSlotBinding)
     .innerJoin(latest, eq(latest.demoId, demoSlotBinding.demoId))
     .leftJoin(hostnameRegister, eq(hostnameRegister.demoId, demoSlotBinding.demoId))
     .leftJoin(hostnameRetirement, eq(hostnameRetirement.label, hostnameRegister.label))
     .where(or(holding, failedStillHolding))
     .orderBy(asc(demoSlotBinding.slot));
-  return rows.map((row) => row.slot);
+  return rows;
 }

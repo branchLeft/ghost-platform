@@ -8,7 +8,7 @@ export const CLIENT_PORTAL = 'client-portal';
 export const CLIENT_CONSOLE = 'client-console';
 export const CLIENT_PROSPECT = 'client-prospect';
 export const OWNER_ORG = 'org-owner';
-/** The organisation the front door admits visitors from. */
+/** The organisation every customer signs up into, and keeps their one login in. */
 export const PROSPECT_ORG = 'org-prospects';
 export const NOW = 1_800_000_000;
 
@@ -30,6 +30,8 @@ export interface TokenSpec {
    * Zitadel's access tokens, never carries it. */
   readonly email?: string;
   readonly emailVerified?: boolean;
+  /** The name the service gives when asked with the token (the `profile` scope's `name` claim). */
+  readonly name?: string;
 }
 
 /** A token signed by the test issuer, shaped as Zitadel's access tokens are. */
@@ -53,6 +55,7 @@ export function mint(spec: TokenSpec): string {
     ...(spec.email === undefined
       ? {}
       : { email: spec.email, email_verified: spec.emailVerified === true }),
+    ...(spec.name === undefined ? {} : { name: spec.name }),
   });
   return token;
 }

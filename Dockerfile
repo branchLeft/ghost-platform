@@ -13,7 +13,7 @@
 # The Ghost base, the one line a version bump changes. Both stages below name it
 # as ${GHOST_BASE}, so a bump is one diff hunk. The release watcher rewrites this
 # ARG and nothing else (services/release-watcher).
-ARG GHOST_BASE=ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
+ARG GHOST_BASE=ghost:6.85.1-alpine@sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8
 
 # The themes stage. Its one RUN runs Node, and under arm64 emulation Node dies
 # at random with "Illegal instruction" (exit 132). Everything it writes is a
@@ -152,8 +152,8 @@ RUN set -eux; \
 # The export colour's no-op scheduler (services/export-bundler/README.md). Ghost
 # has no setting that stops its scheduler; this adapter is the off switch, and
 # it is inert until a colour's config sets
-# adapters__scheduling__active=SchedulingDisabled -- which only the export
-# bundler's colour does. Internal adapters directory, never content: a tenant
+# adapters__scheduling__active=SchedulingDisabled -- which the export bundler's
+# colour does, and the entrypoint for a site whose mail is held. Internal adapters directory, never content: a tenant
 # can write to content.
 COPY --chown=node:node services/export-bundler/ghost-adapter/SchedulingDisabled.js services/export-bundler/ghost-adapter/scheduling-disabled.js /var/lib/ghost/current/core/server/adapters/scheduling/
 

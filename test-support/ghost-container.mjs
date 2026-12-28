@@ -101,6 +101,8 @@ export class GhostContainer {
           method,
           path,
           signal,
+          // A new connection each time: a test that blocks this process outlives a kept one.
+          agent: false,
           headers: {
             ...(isJson ? { 'content-type': 'application/json' } : {}),
             host: new URL(SITE_URL).host,

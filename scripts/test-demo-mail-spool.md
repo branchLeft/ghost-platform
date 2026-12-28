@@ -28,7 +28,9 @@ Asserted, each from inside a container rather than from the Compose file:
   client's own timeout fires. In neither case does a message appear or vanish
   from the queue
 - the drain and ack run inside the spool's container (`drainack.js`, the same
-  block the delivery runbook runs), and the queue then reads 0. The drain
+  block the delivery runbook runs, its bearer passed in the exec's environment
+  and never the container's, which holds only the token's hash), and the queue
+  then reads 0. The drain
   listener binds the one address `SHIM_DRAIN_HOST` names, not loopback, so the
   probe dials that address and port from the container's own environment
 - `GET /drain` on the mail API listener a slot's Ghost reaches answers 404

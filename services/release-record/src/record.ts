@@ -25,6 +25,13 @@ export interface ReleaseRecord {
   readonly releaseNotesUrl: string;
   /** When the release was accepted, UTC, whole seconds: `2026-12-03T10:15:00Z`. */
   readonly acceptedAt: string;
+  /**
+   * Optional. The image digests (`sha256:` and 64 hex, ascending, no repeats) a
+   * passed rollback proof showed this release can be sent back to. Only the
+   * writer fills it, from a proof that was accepted clean for this release's
+   * tenant image; absent when no such proof exists. Signed with the rest.
+   */
+  readonly goesBackTo?: readonly string[];
 }
 
 export type Checked<T> =
@@ -32,11 +39,14 @@ export type Checked<T> =
 
 export const VERSION = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 const IMAGE_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const DIGEST = /^sha256:[0-9a-f]{64}$/;
+export const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const ACCEPTED_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
 const MAX_IMAGES = 16;
 const MAX_URL_LENGTH = 2048;
+const MAX_GOES_BACK_TO = 16;
 const RECORD_KEYS = ['acceptedAt', 'ghostVersion', 'images', 'releaseNotesUrl', 'schema'];
+/** The one optional field a v1 record may carry. Its absence keeps the bytes of every earlier record. */
+export const GOES_BACK_TO = 'goesBackTo';
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -95,12 +105,47 @@ function checkAcceptedAt(value: unknown): Checked<string> {
   return { ok: true, value };
 }
 
+/**
+ * The digests a record says it goes back to. Strictly ascending, so there is one
+ * spelling of the list; never the tenant image's own digest.
+ */
+export function checkGoesBackTo(value: unknown, tenantDigest: string): Checked<readonly string[]> {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_GOES_BACK_TO) {
+    return {
+      ok: false,
+      detail: `goesBackTo must hold 1 to ${MAX_GOES_BACK_TO} digests when present`,
+    };
+  }
+  let previous = '';
+  for (const digest of value) {
+    if (typeof digest !== 'string' || !DIGEST.test(digest)) {
+      return { ok: false, detail: 'a goesBackTo entry is not sha256:<64 hex>' };
+    }
+    if (digest === tenantDigest) {
+      return { ok: false, detail: 'goesBackTo names the release itself' };
+    }
+    if (digest <= previous) {
+      return { ok: false, detail: 'goesBackTo must be ascending and hold no repeats' };
+    }
+    previous = digest;
+  }
+  return { ok: true, value: value as string[] };
+}
+
 /** Checks an unknown value is exactly a v1 record. Returns the record, rebuilt from the checked parts. */
 export function checkRecord(value: unknown): Checked<ReleaseRecord> {
   if (!isPlainObject(value)) return { ok: false, detail: 'a record must be an object' };
   const keys = Object.keys(value).sort();
-  if (keys.length !== RECORD_KEYS.length || keys.some((key, i) => key !== RECORD_KEYS[i])) {
-    return { ok: false, detail: `a v1 record has exactly the fields ${RECORD_KEYS.join(', ')}` };
+  const withOptional = [...RECORD_KEYS, GOES_BACK_TO].sort();
+  const isBase =
+    keys.length === RECORD_KEYS.length && keys.every((key, i) => key === RECORD_KEYS[i]);
+  const isWithGoesBack =
+    keys.length === withOptional.length && keys.every((key, i) => key === withOptional[i]);
+  if (!isBase && !isWithGoesBack) {
+    return {
+      ok: false,
+      detail: `a v1 record has exactly the fields ${RECORD_KEYS.join(', ')}, and optionally ${GOES_BACK_TO}`,
+    };
   }
   if (value['schema'] !== RECORD_SCHEMA) {
     return { ok: false, detail: `schema must be ${RECORD_SCHEMA}` };
@@ -115,16 +160,17 @@ export function checkRecord(value: unknown): Checked<ReleaseRecord> {
   if (!url.ok) return url;
   const acceptedAt = checkAcceptedAt(value['acceptedAt']);
   if (!acceptedAt.ok) return acceptedAt;
-  return {
-    ok: true,
-    value: {
-      schema: RECORD_SCHEMA,
-      ghostVersion: version,
-      images: images.value,
-      releaseNotesUrl: url.value,
-      acceptedAt: acceptedAt.value,
-    },
-  };
+  const base = {
+    schema: RECORD_SCHEMA,
+    ghostVersion: version,
+    images: images.value,
+    releaseNotesUrl: url.value,
+    acceptedAt: acceptedAt.value,
+  } as const;
+  if (!isWithGoesBack) return { ok: true, value: base };
+  const goesBack = checkGoesBackTo(value[GOES_BACK_TO], images.value[TENANT_IMAGE] as string);
+  if (!goesBack.ok) return goesBack;
+  return { ok: true, value: { ...base, goesBackTo: goesBack.value } };
 }
 
 /**
@@ -136,6 +182,10 @@ export function encodePayload(record: ReleaseRecord): Buffer {
   const images: Record<string, string> = {};
   for (const name of Object.keys(record.images).sort())
     images[name] = record.images[name] as string;
+  // The optional field is part of the signed bytes when it is present, and absent
+  // from them when it is not: a record written before the field is the same bytes.
+  const goesBack =
+    record.goesBackTo === undefined ? {} : { [GOES_BACK_TO]: [...record.goesBackTo] };
   return Buffer.from(
     JSON.stringify({
       schema: record.schema,
@@ -143,6 +193,7 @@ export function encodePayload(record: ReleaseRecord): Buffer {
       images,
       releaseNotesUrl: record.releaseNotesUrl,
       acceptedAt: record.acceptedAt,
+      ...goesBack,
     }),
     'utf8'
   );

@@ -34,7 +34,7 @@ function request(verifiedAddress: string, publicationName: string): DemoRequestI
     verifiedAddress,
     publicationName,
     newToGhost: true,
-    outletType: 'outlet-type',
+    outletType: 'local-news',
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
   };
@@ -175,6 +175,7 @@ describe('the front door reads the three status columns and no other', () => {
     'new_to_ghost',
     'import_source',
     'outlet_type',
+    'outlet_type_other',
     'logo_hash',
     'consent_wording',
     'explainer_wording',
@@ -224,7 +225,7 @@ describe('what the front door still cannot do', () => {
           verifiedAddress: 'returning@example.invalid',
           publicationName: 'PUBLICATION_NAME',
           newToGhost: false,
-          outletType: 'outlet-type',
+          outletType: 'local-news',
           consentWording: 'W',
           explainerWording: 'E',
         })

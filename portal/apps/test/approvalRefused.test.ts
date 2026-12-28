@@ -64,6 +64,7 @@ describe('the reconcile and an approval that is refused', () => {
       recorded: 0,
       failed: 0,
       missing: 0,
+      tenants: [TENANT_ONE],
       refused: 1,
     });
     expect(afterClick).toBe(1);
@@ -121,6 +122,7 @@ describe('the reconcile and an approval that is refused', () => {
       recorded: 0,
       failed: 0,
       missing: 0,
+      tenants: [TENANT_ONE],
       waiting: { 'no-free-place': 1 },
     });
     await reconciler.run();

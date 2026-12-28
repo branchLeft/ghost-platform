@@ -59,3 +59,71 @@ export async function resizedPng(picture: Buffer, side: number): Promise<Buffer>
 export async function asJpeg(picture: Buffer, quality = 80): Promise<Buffer> {
   return sharp(picture).jpeg({ quality }).toBuffer();
 }
+
+// A PNG with an animation control chunk (acTL) inserted straight after its
+// header, which makes it an animated PNG. The pixels are the same picture.
+function crc32(bytes: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, crc]);
+}
+
+export function withAnimationControl(png: Buffer): Buffer {
+  const headerEnd = 8 + 25; // the signature, then the 25-byte IHDR chunk
+  const control = Buffer.alloc(8);
+  control.writeUInt32BE(2, 0); // two frames
+  control.writeUInt32BE(0, 4); // loop forever
+  return Buffer.concat([
+    png.subarray(0, headerEnd),
+    pngChunk('acTL', control),
+    png.subarray(headerEnd),
+  ]);
+}
+
+// Two pages of generated colour, one above the other, written as a multi-page
+// picture in the named format. The pages are not the same picture.
+export async function twoPagePicture(format: 'gif' | 'webp' | 'tiff'): Promise<Buffer> {
+  const page = (colour: string) =>
+    sharp({ create: { width: 64, height: 64, channels: 3, background: colour } })
+      .raw()
+      .toBuffer();
+  const stacked = Buffer.concat([await page('#ff0000'), await page('#0000ff')]);
+  return sharp(stacked, {
+    // sharp reads the page height here, and ignores it beside `raw`.
+    raw: { width: 64, height: 128, channels: 3, pageHeight: 64 },
+  })
+    .toFormat(format)
+    .toBuffer();
+}
+
+// A still AVIF that the decoder reads, carrying one mark of an image sequence:
+// the `avis` brand in place of its last compatible brand, or a `moov` box after
+// everything else. Neither moves a byte the decoder reads.
+export async function avifMarkedAsSequence(mark: 'avis' | 'moov'): Promise<Buffer> {
+  const still = await sharp(await texturedPng(3))
+    .avif()
+    .toBuffer();
+  if (mark === 'moov') {
+    const box = Buffer.alloc(16);
+    box.writeUInt32BE(box.length, 0);
+    box.write('moov', 4, 'latin1');
+    return Buffer.concat([still, box]);
+  }
+  const marked = Buffer.from(still);
+  marked.write('avis', marked.readUInt32BE(0) - 4, 'latin1');
+  return marked;
+}

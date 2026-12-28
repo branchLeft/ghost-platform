@@ -17,10 +17,10 @@ const ROOT = import.meta.dirname;
 const WORKFLOWS = path.join(ROOT, '.github', 'workflows');
 const REPO = 'branchLeft/ghost-platform';
 
-// The commit the signed tag v1.7.0 of branchLeft/github-workflows points at.
-const PIN = '2a3dec60864abc9e30bf5099b3554713aa6027b2';
-const SCAN_USES = `branchLeft/github-workflows/.github/workflows/image-scan.yml@${PIN} # v1.7.0`;
-const ATTEST_USES = `branchLeft/github-workflows/.github/actions/attest-and-verify-image@${PIN} # v1.7.0`;
+// The commit the signed tag v2.5.0 of branchLeft/github-workflows points at.
+const PIN = 'a470586af6f978a45fa43e7c518820ccd520f86b';
+const SCAN_USES = `branchLeft/github-workflows/.github/workflows/image-scan.yml@${PIN} # v2.5.0`;
+const ATTEST_USES = `branchLeft/github-workflows/.github/actions/attest-and-verify-image@${PIN} # v2.5.0`;
 
 // workflow file -> the image it pushes.
 const PUBLISHERS = {
@@ -61,7 +61,7 @@ const PUSHES =
 
 const read = (file) => fs.readFileSync(path.join(WORKFLOWS, file), 'utf8');
 // Whole-line comments go, so text inside a comment can never satisfy a check.
-// Trailing comments stay: the `# v1.7.0` beside a pin is part of what is checked.
+// Trailing comments stay: the `# v2.5.0` beside a pin is part of what is checked.
 const uncommented = (text) => text.replace(/^[ \t]*#.*$/gm, '');
 
 function permissionsOf(jobText) {
@@ -165,7 +165,7 @@ export function problems(source, { file, image }) {
   if (!/^ {4}needs: push\s*$/m.test(scan.text)) found.push('scan job does not wait on push');
   const scanUses = /^ {4}uses: (.+)$/m.exec(scan.text);
   if (!scanUses || scanUses[1].trim() !== SCAN_USES) {
-    found.push('scan job does not call image-scan.yml at the pinned v1.7.0');
+    found.push('scan job does not call image-scan.yml at the pinned v2.5.0');
   }
   const scanWith = withKeys(scan.text);
   if (scanWith.image !== '${{ needs.push.outputs.image }}') {
@@ -195,7 +195,7 @@ export function problems(source, { file, image }) {
   }
   const attestUses = [...attest.text.matchAll(/^\s*uses: (\S.*)$/gm)].map((m) => m[1].trim());
   if (!attestUses.includes(ATTEST_USES)) {
-    found.push('attest job does not call attest-and-verify-image at the pinned v1.7.0');
+    found.push('attest job does not call attest-and-verify-image at the pinned v2.5.0');
   }
   if (!/^ {10}digest: \$\{\{ needs\.push\.outputs\.digest \}\}$/m.test(attest.text)) {
     found.push('attest job does not attest the pushed digest');
@@ -242,8 +242,8 @@ export function problems(source, { file, image }) {
 function sharedPinProblems(text) {
   const found = [];
   for (const m of text.matchAll(/uses: (branchLeft\/github-workflows\/\S+)(.*)$/gm)) {
-    if (`${m[1]}${m[2]}` !== `${m[1]} # v1.7.0` || !m[1].endsWith(`@${PIN}`)) {
-      found.push(`github-workflows reference is not pinned to v1.7.0: ${m[0]}`);
+    if (`${m[1]}${m[2]}` !== `${m[1]} # v2.5.0` || !m[1].endsWith(`@${PIN}`)) {
+      found.push(`github-workflows reference is not pinned to v2.5.0: ${m[0]}`);
     }
   }
   return found;
@@ -320,7 +320,7 @@ export function pairProblems(source, { file, images }) {
     }
     const scanUses = /^ {4}uses: (.+)$/m.exec(scan.text);
     if (!scanUses || scanUses[1].trim() !== SCAN_USES) {
-      found.push(`scan-${s} does not call image-scan.yml at the pinned v1.7.0`);
+      found.push(`scan-${s} does not call image-scan.yml at the pinned v2.5.0`);
     }
     const scanWith = withKeys(scan.text);
     if (scanWith.image !== `\${{ needs.push.outputs.${s}-image }}`) {
@@ -351,7 +351,7 @@ export function pairProblems(source, { file, images }) {
     }
     const attestUses = [...attest.text.matchAll(/^\s*uses: (\S.*)$/gm)].map((m) => m[1].trim());
     if (!attestUses.includes(ATTEST_USES)) {
-      found.push(`attest-${s} does not call attest-and-verify-image at the pinned v1.7.0`);
+      found.push(`attest-${s} does not call attest-and-verify-image at the pinned v2.5.0`);
     }
     if (
       !new RegExp(`^ {10}digest: \\$\\{\\{ needs\\.push\\.outputs\\.${s}-digest \\}\\}$`, 'm').test(
@@ -457,7 +457,7 @@ function pairedTests(file, images) {
         // The shared attest is floated to a branch rather than the pin.
         [
           swap(real, `attest-and-verify-image@${PIN}`, 'attest-and-verify-image@main'),
-          'github-workflows reference is not pinned to v1.7.0',
+          'github-workflows reference is not pinned to v2.5.0',
         ]
       );
     });
@@ -539,11 +539,11 @@ for (const [file, value] of Object.entries(PUBLISHERS)) {
         ),
         'input other than the image',
       ],
-      [swap(real, `image-scan.yml@${PIN} # v1.7.0`, `image-scan.yml@${PIN}`), 'pinned to v1.7.0'],
-      [swap(real, `image-scan.yml@${PIN} # v1.7.0`, 'image-scan.yml@v1.0.6'), 'pinned to v1.7.0'],
+      [swap(real, `image-scan.yml@${PIN} # v2.5.0`, `image-scan.yml@${PIN}`), 'pinned to v2.5.0'],
+      [swap(real, `image-scan.yml@${PIN} # v2.5.0`, 'image-scan.yml@v1.0.6'), 'pinned to v2.5.0'],
       [
-        swap(real, `attest-and-verify-image@${PIN} # v1.7.0`, 'attest-and-verify-image@main'),
-        'pinned to v1.7.0',
+        swap(real, `attest-and-verify-image@${PIN} # v2.5.0`, 'attest-and-verify-image@main'),
+        'pinned to v2.5.0',
       ],
       // A copy of the attest comes back, or the signing grant moves.
       [
@@ -710,7 +710,7 @@ test('every workflow calls the scan at one revision, as the scan workflow requir
 });
 
 // The scan reads this file by default, so a workflow that passes no
-// `exemptions-path` still gets it. Format: the v1.1.0 image-scan README.
+// `exemptions-path` still gets it. Format: the v2.5.0 image-scan README.
 const EXEMPTIONS_FILE = '.image-scan-exemptions.json';
 const EXEMPTION_KEYS = [
   'vulnerability',
@@ -720,8 +720,10 @@ const EXEMPTION_KEYS = [
   'granted',
   'expires',
   'approved-by',
+  'held-by',
 ];
-const EXEMPTION_REQUIRED = EXEMPTION_KEYS.filter((k) => k !== 'approved-by');
+const EXEMPTION_REQUIRED = EXEMPTION_KEYS.filter((k) => k !== 'approved-by' && k !== 'held-by');
+const HELD_KEYS = ['product', 'version', 'package-version', 'checked', 'evidence'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // workflow file -> the exemptions-path it passes. Empty today: the default
@@ -735,7 +737,34 @@ function dayOf(value) {
   return new Date(t).toISOString().startsWith(value) ? t : NaN;
 }
 
-// Problems with an exemption file's text, per the v1.1.0 format. Only what can
+// Problems with an entry's held-by object: all five keys, no other, a check at
+// most 7 days before the grant, and an https address as evidence.
+function heldByProblems(held, granted) {
+  if (!held || typeof held !== 'object' || Array.isArray(held)) {
+    return ['held-by is not an object'];
+  }
+  const found = [];
+  for (const key of Object.keys(held)) {
+    if (!HELD_KEYS.includes(key)) found.push(`held-by has the unknown key ${key}`);
+  }
+  for (const key of HELD_KEYS) {
+    if (typeof held[key] !== 'string' || held[key].trim() === '') {
+      found.push(`held-by has no ${key}`);
+    }
+  }
+  const checked = dayOf(held.checked);
+  if (Number.isNaN(checked)) {
+    found.push('the held-by checked date is not a real YYYY-MM-DD');
+  } else if (granted - checked > 7 * DAY_MS) {
+    found.push('held-by was checked more than 7 days before the grant');
+  }
+  if (!/^https:\/\/[^\s/]+\S*$/.test(String(held.evidence).trim())) {
+    found.push('the held-by evidence is not an https URL');
+  }
+  return found;
+}
+
+// Problems with an exemption file's text, per the v2.5.0 format. Only what can
 // be known without the scan: the scan itself judges expiry against today.
 export function exemptionProblems(source) {
   let data;
@@ -781,6 +810,7 @@ export function exemptionProblems(source) {
     } else if (expires < granted || expires - granted > 30 * DAY_MS) {
       found.push('an exemption expires before it is granted or more than 30 days after');
     }
+    if ('held-by' in entry) found.push(...heldByProblems(entry['held-by'], granted));
   }
   return found;
 }
@@ -789,7 +819,7 @@ export function exemptionProblems(source) {
 const exemptionsPath = path.join(ROOT, EXEMPTIONS_FILE);
 const exemptionsText = () => fs.readFileSync(exemptionsPath, 'utf8');
 
-test('an exemption file, when present, is in the v1.1.0 format', () => {
+test('an exemption file, when present, is in the v2.5.0 format', () => {
   if (!fs.existsSync(exemptionsPath)) return;
   assert.deepEqual(exemptionProblems(exemptionsText()), []);
 });
@@ -804,7 +834,16 @@ test('the checker reports each way the exemption file can be malformed', () => {
     expires: '2026-12-10',
   };
   const file = (changes) => JSON.stringify({ exemptions: [{ ...entry, ...changes }] });
+  const held = {
+    product: 'Example Server',
+    version: '6.85.1',
+    'package-version': '2.4.0',
+    checked: '2026-11-03',
+    evidence: 'https://upstream.example.com/lockfile',
+  };
+  const heldFile = (changes) => file({ 'held-by': { ...held, ...changes } });
   assert.deepEqual(exemptionProblems(file({})), []);
+  assert.deepEqual(exemptionProblems(heldFile({})), []);
   const cases = [
     ['{', 'is not JSON'],
     ['[]', 'no exemptions array'],
@@ -818,6 +857,12 @@ test('the checker reports each way the exemption file can be malformed', () => {
     [file({ granted: '2026-02-31' }), 'not a real YYYY-MM-DD'],
     [file({ expires: '2026-12-11' }), 'more than 30 days after'],
     [file({ expires: '2026-11-09' }), 'before it is granted'],
+    [file({ 'held-by': 'Ghost' }), 'held-by is not an object'],
+    [heldFile({ note: 'x' }), 'held-by has the unknown key note'],
+    [heldFile({ 'package-version': ' ' }), 'held-by has no package-version'],
+    [heldFile({ checked: '2026-02-31' }), 'checked date is not a real'],
+    [heldFile({ checked: '2026-11-02' }), 'more than 7 days before the grant'],
+    [heldFile({ evidence: 'http://upstream.example.com/lockfile' }), 'not an https URL'],
   ];
   for (const [text, expected] of cases) {
     const found = exemptionProblems(text);

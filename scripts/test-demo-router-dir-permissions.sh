@@ -12,7 +12,11 @@ set -e
 
 FAILURES=0
 
-RESULT="$(docker run --rm -v "$PWD/demo-host/provision":/repo:ro -w /tmp debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e sh -c '
+# test_state_dirs.py also reads the broker's systemd unit, by its place in the
+# checkout, so both are mounted at their own paths under /repo.
+UNIT=services/broker/systemd/branchleft-broker.service
+RESULT="$(docker run --rm -v "$PWD/demo-host/provision":/repo/demo-host/provision:ro \
+  -v "$PWD/$UNIT":"/repo/$UNIT":ro -w /tmp debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e sh -c '
     set -e
     apt-get update -qq >/dev/null
     apt-get install -y -qq python3 >/dev/null
@@ -20,7 +24,7 @@ RESULT="$(docker run --rm -v "$PWD/demo-host/provision":/repo:ro -w /tmp debian:
     useradd -u 64200 -M -s /bin/sh broker
     useradd -u 30008 -M -s /bin/sh demo-router
 
-    python3 /repo/provision_socket_dirs.py >/dev/null
+    python3 /repo/demo-host/provision/provision_socket_dirs.py >/dev/null
 
     echo "STATE_ROOT=$(stat -c "%U:%G %a" /var/lib/branchleft)"
     echo "ROUTER_ROOT=$(stat -c "%U:%G %a" /var/lib/branchleft/demo-router)"
@@ -50,7 +54,13 @@ RESULT="$(docker run --rm -v "$PWD/demo-host/provision":/repo:ro -w /tmp debian:
       echo "BROKER_WRITE_SLOTS_FILE=denied"
     fi
 
-    cd /repo && python3 -m unittest test_state_dirs >/dev/null 2>&1 && echo "REAL_UID_UNITTEST=ok" || echo "REAL_UID_UNITTEST=failed"
+    cd /repo/demo-host/provision
+    if python3 -m unittest test_state_dirs >/tmp/unittest.log 2>&1; then
+      echo "REAL_UID_UNITTEST=ok"
+    else
+      echo "REAL_UID_UNITTEST=failed"
+      sed "s/^/unittest: /" /tmp/unittest.log
+    fi
 ' 2>/dev/null)"
 
 echo "$RESULT"

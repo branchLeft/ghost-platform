@@ -38,6 +38,11 @@ export interface ReaperStore {
    * writes nothing, when it no longer does.
    */
   expireIfDue(demoId: string): Promise<boolean>;
+  /**
+   * Gives each free place (at most `places`) to the longest-waiting request,
+   * so a place cleared by a purge is filled at once. Returns the ids moved.
+   */
+  promoteWaiting(places: number): Promise<readonly string[]>;
   transition(demoId: string, to: 'PURGED'): Promise<unknown>;
   hostname(demoId: string): Promise<string | null>;
   retireHostname(label: string): Promise<void>;
@@ -46,6 +51,12 @@ export interface ReaperStore {
    * `work`, when another sweep holds the guard.
    */
   exclusive<T>(work: () => Promise<T>): Promise<T | undefined>;
+  /**
+   * Runs `work` while no stop pass does. The sweep takes it inside `exclusive`,
+   * so a purge never frees a slot that a stop pass is about to reset. Resolves
+   * undefined, without running `work`, when a stop pass holds it.
+   */
+  exclusiveStop<T>(work: () => Promise<T>): Promise<T | undefined>;
   /** The slot a demo's binding names; undefined when none was recorded. */
   boundSlot(demoId: string): Promise<number | undefined>;
   /** Deletes a demo's binding. The database allows it only once the demo is PURGED. */
@@ -68,6 +79,8 @@ export function slotOfBinding(
 export interface ReaperDeps {
   readonly store: ReaperStore;
   readonly broker: Pick<DemoBroker, 'reset'>;
+  /** The places the lifecycle offers (the same count the lifecycle worker is given). */
+  readonly places: number;
   /** The slot a demo holds. Undefined when the binding is not known: the demo is then left alone. */
   readonly slotOf: (demoId: string) => Promise<SlotName | undefined>;
   /** The dead-man signal. Called once, after a sweep whose query answered. */
@@ -120,6 +133,7 @@ async function reapOne(deps: ReaperDeps, term: ExpiredTerm): Promise<ReapOutcome
     await store.transition(term.demoId, 'PURGED');
     await store.unbindSlot(term.demoId);
     log(`reap demo ${term.demoId} slot ${slot}: purged`);
+    await store.promoteWaiting(deps.places);
     return 'purged';
   } catch (error) {
     log(`reap demo ${term.demoId} slot ${slot}: failed (${(error as Error).name})`);
@@ -157,11 +171,12 @@ async function runSweep(deps: ReaperDeps): Promise<SweepReport> {
 }
 
 /**
- * One sweep over every expired term. At most one sweep runs at a time: a sweep
- * that finds another running returns `skipped` and sends nothing. Throws only
- * when the query itself fails, and then does not ping.
+ * One sweep over every expired term. At most one sweep runs at a time, and it
+ * runs only while no stop pass does: the sweep takes the build lock, then the
+ * stop lock inside it. If either is held elsewhere, the sweep answers `skipped`
+ * and sends nothing. Throws only when the query itself fails, and then does not ping.
  */
 export async function sweepOnce(deps: ReaperDeps): Promise<SweepReport> {
-  const report = await deps.store.exclusive(() => runSweep(deps));
+  const report = await deps.store.exclusive(() => deps.store.exclusiveStop(() => runSweep(deps)));
   return report ?? { outcomes: new Map(), skipped: true };
 }

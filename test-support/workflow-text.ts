@@ -34,7 +34,8 @@ export function jobBlock(text: string, name: string): string {
 // would let its case pass without proving anything.
 export function swap(text: string, from: string, to: string): string {
   assert.ok(text.includes(from), `the real text contains ${JSON.stringify(from)}`);
-  return text.replace(from, to);
+  // A function replacer: a string replacement would read its $' and $& sequences as patterns.
+  return text.replace(from, () => to);
 }
 
 // The tag patterns under a workflow's `tags:` trigger.

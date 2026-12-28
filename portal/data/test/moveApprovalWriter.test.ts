@@ -34,7 +34,7 @@ async function linkedTenant(): Promise<{ tenantId: string; demoId: string }> {
     verifiedAddress: `${demoId}@example.invalid`,
     publicationName: 'PUBLICATION_NAME',
     newToGhost: false,
-    outletType: 'outlet-type',
+    outletType: 'local-news',
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
   });

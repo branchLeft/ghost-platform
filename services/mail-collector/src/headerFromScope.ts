@@ -22,7 +22,9 @@ declare module 'nodemailer/lib/addressparser/index.js' {
  * read and its domain is not the target's sending domain. `from-unreadable`:
  * the sender cannot be established (missing, unparseable, more than one
  * mailbox, a control character, or a competing identity header).
- * `from-scope-unknown`: the target has no sending domain to compare against.
+ * `credential-out-of-scope`: a sites host, and the message's credential name is
+ * not exactly one label under the parent. `from-scope-unknown`: the target has
+ * no scope at all to compare against (held).
  */
 export type HeaderFromVerdict =
   { readonly ok: true } | { readonly ok: false; readonly reason: HeaderFromFailureReason };
@@ -30,8 +32,9 @@ export type HeaderFromVerdict =
 const MAX_FROM_LENGTH = 998;
 
 /**
- * Custom headers that name a sender other than the From header. The spool
- * never forwards Sender (it sends it as a field of its own), so one here was
+ * Custom headers that name a sender other than the From header, or a recipient
+ * other than the one address the message was checked for. The spool forwards
+ * neither kind (sender and recipient are fields of their own), so one here was
  * not made by the spool. Matched case-insensitively.
  */
 const COMPETING_IDENTITY_HEADERS: ReadonlySet<string> = new Set([
@@ -40,6 +43,12 @@ const COMPETING_IDENTITY_HEADERS: ReadonlySet<string> = new Set([
   'return-path',
   'resent-from',
   'resent-sender',
+  'to',
+  'cc',
+  'bcc',
+  'resent-to',
+  'resent-cc',
+  'resent-bcc',
 ]);
 
 /**
@@ -165,6 +174,41 @@ function foldHeaderKey(name: string): string {
     }
   }
   return folded.toLowerCase();
+}
+
+/** The domain a message is held to, or why it has none. */
+export type ScopeVerdict =
+  | { readonly ok: true; readonly scope: string }
+  | { readonly ok: false; readonly reason: 'credential-out-of-scope' | 'from-scope-unknown' };
+
+/**
+ * The scope a message's header From must be in, for a target, or the refusal
+ * that ends the message. A host that holds many sites (`sitesParent`) scopes
+ * each message to the site that signed in for it: the message's credential name,
+ * normalised, when it is exactly one label directly under the parent. Any other
+ * credential name is refused as `credential-out-of-scope`, never held: a held
+ * message would be re-offered every lease and take the spool's throttle. Any
+ * other host scopes to its `sendingDomain`, and has no scope (held as
+ * `from-scope-unknown`) when it has none.
+ */
+export function scopeOf(
+  target: { readonly sendingDomain?: string; readonly sitesParent?: string },
+  message: { readonly domain?: unknown }
+): ScopeVerdict {
+  if (target.sitesParent === undefined) {
+    return target.sendingDomain === undefined
+      ? { ok: false, reason: 'from-scope-unknown' }
+      : { ok: true, scope: target.sendingDomain };
+  }
+  const site = typeof message.domain === 'string' ? normalizeDomain(message.domain) : null;
+  if (site !== null) {
+    const suffix = `.${target.sitesParent}`;
+    const label = site.endsWith(suffix) ? site.slice(0, site.length - suffix.length) : '';
+    if (label !== '' && !label.includes('.')) {
+      return { ok: true, scope: site };
+    }
+  }
+  return { ok: false, reason: 'credential-out-of-scope' };
 }
 
 /**

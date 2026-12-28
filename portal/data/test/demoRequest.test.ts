@@ -18,7 +18,7 @@ const MINIMAL: DemoRequestInput = {
   verifiedAddress: 'person@example.invalid',
   publicationName: 'PUBLICATION_NAME',
   newToGhost: true,
-  outletType: 'outlet-type',
+  outletType: 'local-news',
   consentWording: 'CONSENT_CONTACT_WORDING',
   explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
 };
@@ -27,8 +27,8 @@ const FULL: DemoRequestInput = {
   ...MINIMAL,
   description: 'DESCRIPTION',
   accentColour: '#0a1b2c',
-  theme: 'theme-one',
-  font: 'font-one',
+  theme: 'casper',
+  font: 'inter',
   newToGhost: false,
   importSource: 'IMPORT_SOURCE',
   logoHash: 'a'.repeat(64),
@@ -56,11 +56,18 @@ describe('parseDemoRequest', () => {
       font: null,
       newToGhost: true,
       importSource: null,
-      outletType: 'outlet-type',
+      outletType: 'local-news',
+      outletTypeOther: null,
       logoHash: null,
       consentWording: 'CONSENT_CONTACT_WORDING',
       explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
     });
+  });
+
+  it('holds no consent wording when the prospect did not agree', () => {
+    const row = parseDemoRequest({ ...MINIMAL, consentWording: undefined });
+    expect(row.consentWording).toBeNull();
+    expect(row.explainerWording).toBe('SIGN_IN_LIMITATION_EXPLAINER');
   });
 
   it('keeps every answer of a full request', () => {
@@ -68,12 +75,20 @@ describe('parseDemoRequest', () => {
     expect(row).toMatchObject({
       description: 'DESCRIPTION',
       accentColour: '#0a1b2c',
-      theme: 'theme-one',
-      font: 'font-one',
+      theme: 'casper',
+      font: 'inter',
       newToGhost: false,
       importSource: 'IMPORT_SOURCE',
       logoHash: 'a'.repeat(64),
     });
+  });
+
+  it('keeps the kind in their own words only with the outlet type that asks for it', () => {
+    const kind = (change: Partial<DemoRequestInput>) =>
+      parseDemoRequest({ ...MINIMAL, ...change }).outletTypeOther;
+    expect(kind({ outletType: 'other', outletTypeOther: 'KIND' })).toBe('KIND');
+    expect(kind({ outletType: 'other' })).toBeNull();
+    expect(kind({ outletType: 'local-news', outletTypeOther: 'KIND' })).toBeNull();
   });
 
   it('keeps the wording exactly as shown, line breaks included', () => {
@@ -111,6 +126,8 @@ describe('parseDemoRequest', () => {
     ['outletType', { outletType: undefined }],
     ['outletType', { outletType: 'UPPER' }],
     ['importSource', { importSource: 'x'.repeat(101) }],
+    ['outletTypeOther', { outletType: 'other', outletTypeOther: 'x'.repeat(101) }],
+    ['outletTypeOther', { outletType: 'other', outletTypeOther: '' }],
     ['logoHash', { logoHash: 'a'.repeat(63) }],
     ['logoHash', { logoHash: 'A'.repeat(64) }],
     ['newToGhost', { newToGhost: 'yes' }],

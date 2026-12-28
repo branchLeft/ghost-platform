@@ -21,7 +21,9 @@ import { SUPPORT_ACCESS_STATES, SUPPORT_LANES, SUPPORT_REQUEST_STATUSES } from '
 import { ERASURE_STATUSES } from './tenantErasure.js';
 import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
+import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
+import { ACCEPTED_IDENTITY_MAX_CHARS } from './acceptedIdentity.js';
 import {
   APP_HOST_PORT_MAX,
   APP_HOST_PORT_MIN,
@@ -56,6 +58,7 @@ import {
   COLOUR_PATTERN,
   DESCRIPTION_MAX,
   IMPORT_SOURCE_MAX,
+  OUTLET_TYPE_OTHER_MAX,
   LOGO_HASH_PATTERN,
   NAME_MAX,
   SLUG_PATTERN,
@@ -135,6 +138,10 @@ export const tenantRegister = portal
       mailEnabled: boolean('mail_enabled').notNull().default(true),
       backupsEnabled: boolean('backups_enabled').notNull().default(true),
       mediaMode: text('media_mode').notNull().default('gateway'),
+      // The customer's own words for their site, from the sign-up (`siteWords.ts`): its
+      // title, and a tagline they may leave out. Null for a tenant made without them.
+      publicationName: text('publication_name'),
+      tagline: text('tagline'),
     },
     (table) => [
       check(
@@ -220,6 +227,14 @@ export const tenantRegister = portal
         'tenant_register_tenant_name_shape',
         sql`${table.tenantName} ~ ${sql.raw(`'${TENANT_NAME_PATTERN}'`)}`
       ),
+      check(
+        'tenant_register_publication_name_shape',
+        sql`char_length(${table.publicationName}) <= ${sql.raw(String(PUBLICATION_NAME_MAX))} AND ${table.publicationName} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_tagline_shape',
+        sql`char_length(${table.tagline}) <= ${sql.raw(String(TAGLINE_MAX))} AND ${table.tagline} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
+      ),
       pgPolicy('tenant_isolation', {
         as: 'permissive',
         for: 'all',
@@ -260,8 +275,7 @@ export const account = portal
       createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       // What ties a sign-up to the identity that made it: the SHA-256 of the sign-in
       // subject, lower-case hex, the same digest the `pending:` placeholder carries.
-      // Unique, so each identity holds one open sign-up even after a later job replaces
-      // the placeholder with the real organisation id. Null for an account no sign-up
+      // Unique, so each identity holds one open sign-up. Null for an account no sign-up
       // made, and null again once the tenant's erasure reaches key_destroyed.
       signupKey: text('signup_key'),
     },
@@ -720,6 +734,10 @@ export const documentAcceptance = portal
       version: integer('version').notNull(),
       acceptedBy: text('accepted_by').notNull(),
       acceptedAt: timestamp('accepted_at', { withTimezone: true }).notNull(),
+      // The name and the address the sign-in service gave the person when they accepted;
+      // null when the sign-in gave none. Written once with the row, never changed by a tenant.
+      acceptedName: text('accepted_name'),
+      acceptedAddress: text('accepted_address'),
     },
     (table) => [
       primaryKey({ columns: [table.tenantId, table.kind, table.version] }),
@@ -728,6 +746,14 @@ export const documentAcceptance = portal
         foreignColumns: [documentVersion.kind, documentVersion.version],
       }),
       check('document_acceptance_kind_acceptable', sql`${table.kind} IN ('terms', 'usage')`),
+      check(
+        'document_acceptance_accepted_name_shape',
+        sql`${table.acceptedName} IS NULL OR (char_length(${table.acceptedName}) BETWEEN 1 AND ${sql.raw(String(ACCEPTED_IDENTITY_MAX_CHARS))} AND ${table.acceptedName} !~ '[[:cntrl:]]')`
+      ),
+      check(
+        'document_acceptance_accepted_address_shape',
+        sql`${table.acceptedAddress} IS NULL OR (char_length(${table.acceptedAddress}) BETWEEN 1 AND ${sql.raw(String(ACCEPTED_IDENTITY_MAX_CHARS))} AND ${table.acceptedAddress} !~ '[[:cntrl:]]')`
+      ),
       pgPolicy('tenant_isolation', {
         as: 'permissive',
         for: 'all',
@@ -1126,7 +1152,8 @@ export const portalProspect = pgRole('portal_prospect').existing();
 
 /**
  * What a signed-in prospect submitted at the front door: the answers, the
- * address the identity service verified and the exact wording shown, with the
+ * address the identity service verified and the exact wording shown (the
+ * consent wording only when the prospect ticked it), with the
  * database's own time. One row per verified address for all time, so a second
  * submission for an address is refused by the table whichever process sends
  * it. Append-only by grant: the front door's role may insert and, through a row
@@ -1151,8 +1178,11 @@ export const demoRequest = portal
       newToGhost: boolean('new_to_ghost').notNull(),
       importSource: text('import_source'),
       outletType: text('outlet_type').notNull(),
+      // The kind in the prospect's own words, when the outlet type is `other` and they gave one.
+      outletTypeOther: text('outlet_type_other'),
       logoHash: text('logo_hash'),
-      consentWording: text('consent_wording').notNull(),
+      // The wording the prospect ticked; null when they did not agree to be contacted.
+      consentWording: text('consent_wording'),
       explainerWording: text('explainer_wording').notNull(),
       submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
       // True while the request's demo has not FAILED: the lifecycle worker clears it
@@ -1190,6 +1220,10 @@ export const demoRequest = portal
       check(
         'demo_request_import_source_length',
         sql`${table.importSource} IS NULL OR char_length(${table.importSource}) BETWEEN 1 AND ${sql.raw(String(IMPORT_SOURCE_MAX))}`
+      ),
+      check(
+        'demo_request_outlet_type_other_length',
+        sql`${table.outletTypeOther} IS NULL OR char_length(${table.outletTypeOther}) BETWEEN 1 AND ${sql.raw(String(OUTLET_TYPE_OTHER_MAX))}`
       ),
       check(
         'demo_request_logo_hash_shape',
@@ -1316,6 +1350,153 @@ export const demoEndRequest = portal
         as: 'permissive',
         for: 'select',
         to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * The owner's stop, on record: one row per demo the owner has asked to stop
+ * from the admin screen. Written by the owner's login alone; the stop worker in
+ * services/broker reads it, resets the demo's slot, retires its address and
+ * records KILLED. A row is never edited.
+ */
+export const demoStopRequest = portal
+  .table(
+    'demo_stop_request',
+    {
+      demoId: uuid('demo_id')
+        .primaryKey()
+        .references(() => demoRequest.demoId),
+      requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      pgPolicy('stop_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalOwner,
+        withCheck: sql`EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = ${table.demoId})`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * A stranger's request for an account: the address they typed, which nobody has
+ * proved is theirs, and their name. The front door may add a row and nothing
+ * else. A row is one waiting request, keyed on the address: asking again while it
+ * waits changes nothing. No role can read or delete a row until the program that
+ * makes the account is added, so nothing may be let in before that.
+ */
+export const accountRequest = portal.table(
+  'account_request',
+  {
+    address: text('address').primaryKey(),
+    givenName: text('given_name').notNull(),
+    familyName: text('family_name').notNull(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'account_request_address_shape',
+      sql`${table.address} = lower(${table.address}) AND char_length(${table.address}) <= ${sql.raw(String(ADDRESS_MAX))} AND ${table.address} ~ ${sql.raw(`'${ADDRESS_PATTERN}'`)}`
+    ),
+    check(
+      'account_request_given_name_length',
+      sql`char_length(${table.givenName}) BETWEEN 1 AND ${sql.raw(String(NAME_MAX))}`
+    ),
+    check(
+      'account_request_family_name_length',
+      sql`char_length(${table.familyName}) BETWEEN 1 AND ${sql.raw(String(NAME_MAX))}`
+    ),
+  ]
+);
+
+/**
+ * What is still owed to a customer who was never approved and asked to erase their records. Keyed
+ * on the sign-up's key (the hash of the identity), never on a name, an address or a trial. A row
+ * is taken away once both moments are set.
+ */
+export const erasureOwed = portal.table(
+  'erasure_owed',
+  {
+    signupKey: text('signup_key').primaryKey(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull(),
+    accountRemovedAt: timestamp('account_removed_at', { withTimezone: true }),
+    trialsErasedAt: timestamp('trials_erased_at', { withTimezone: true }),
+  },
+  (table) => [
+    check(
+      'erasure_owed_signup_key_shape',
+      sql`${table.signupKey} ~ ${sql.raw(`'^[0-9a-f]{64}$'`)}`
+    ),
+  ]
+);
+/**
+ * The hold on a trial whose customer has asked to move it to a paid plan. Append-only:
+ * a `held` row (its hold_event_id is its hold_id) is written by the customer's own
+ * login before the provisioning API is asked, and at most one `released` row for that
+ * hold names why it ended. While a hold is open, the sweep does not expire the demo and
+ * no transition to EXPIRING or PURGED is made (the check is in the provisioner's append).
+ * A hold is ended only by a named reason: `controller-not-recorded` (the API said it did
+ * not record the request, written by the customer's login) or `promotion-recorded` (the
+ * controller's PROMOTED mark, written by a trigger). A failed or pending request keeps it.
+ * The database refuses a hold on a demo that is not the tenant's own trial in LIVE or
+ * EXTENDED: the check and the write run under the demo's advisory lock.
+ */
+export const demoUpgradeHold = portal
+  .table(
+    'demo_upgrade_hold',
+    {
+      holdEventId: uuid('hold_event_id').primaryKey().defaultRandom(),
+      holdId: uuid('hold_id').notNull(),
+      demoId: uuid('demo_id')
+        .notNull()
+        .references(() => demoRequest.demoId),
+      tenantId: uuid('tenant_id')
+        .notNull()
+        .references(() => tenantRegister.tenantId),
+      kind: text('kind').notNull(),
+      reason: text('reason'),
+      recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      check('demo_upgrade_hold_kind_known', sql`${table.kind} IN ('held', 'released')`),
+      check(
+        'demo_upgrade_hold_shape',
+        sql`(${table.kind} = 'held' AND ${table.reason} IS NULL AND ${table.holdEventId} = ${table.holdId}) OR (${table.kind} = 'released' AND ${table.reason} IN ('controller-not-recorded', 'promotion-recorded', 'erasure-requested') AND ${table.holdEventId} <> ${table.holdId})`
+      ),
+      uniqueIndex('demo_upgrade_hold_one_held')
+        .on(table.holdId)
+        .where(sql`${table.kind} = 'held'`),
+      uniqueIndex('demo_upgrade_hold_one_release')
+        .on(table.holdId)
+        .where(sql`${table.kind} = 'released'`),
+      index('demo_upgrade_hold_by_demo').on(table.demoId),
+      pgPolicy('tenant_isolation', {
+        as: 'permissive',
+        for: 'all',
+        to: portalTenant,
+        using: sql`${table.tenantId} = public.bound_tenant()`,
+        withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+      pgPolicy('owner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalOwner,
         using: sql`true`,
       }),
     ]

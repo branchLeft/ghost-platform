@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +19,7 @@ import {
   REUSED_HEADING_SETTING,
 } from '../fetch.mjs';
 import { classifyFile, hostOf } from '../lib/origins.mjs';
+import { treeSha256 } from '../lib/treehash.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'manifest.json'), 'utf8'));
@@ -397,4 +399,40 @@ describe('the built image', { skip: IMAGE ? false : 'IMAGE is not set' }, () => 
       }
     );
   }
+});
+
+// Every bundled tree the built image installs is listed in themes/shipped-trees.txt, so a
+// site holding that tree is refreshed. The seed themes are copied out of the image and hashed
+// with treeSha256, the function the image's own pins use; a tree the list lacks fails here,
+// naming it and the command that regenerates the list.
+describe('the shipped-trees list', { skip: IMAGE ? false : 'IMAGE is not set' }, () => {
+  it('lists every bundled tree the image installs', () => {
+    const id = docker('create', IMAGE).trim();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shipped-trees-'));
+    try {
+      docker('cp', `${id}:/var/lib/ghost/content.orig/themes`, dir);
+      const seed = path.join(dir, 'themes');
+      const listed = new Set(
+        fs
+          .readFileSync(path.join(HERE, '..', 'shipped-trees.txt'), 'utf8')
+          .split('\n')
+          .filter((line) => line !== '')
+      );
+      const missing = fs
+        .readdirSync(seed, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => `${entry.name} ${treeSha256(path.join(seed, entry.name))}`)
+        .filter((pair) => !listed.has(pair));
+      assert.deepEqual(
+        missing,
+        [],
+        `themes/shipped-trees.txt lacks ${missing.length} tree(s) the image installs:\n  ` +
+          `${missing.join('\n  ')}\nRegenerate it with: ` +
+          'python3 themes/shipped_trees.py --since 6ef3ded1 --out themes/shipped-trees.txt'
+      );
+    } finally {
+      docker('rm', '-f', id);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

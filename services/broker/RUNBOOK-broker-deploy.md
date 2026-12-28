@@ -20,7 +20,7 @@ worked step -- see "Left out, deliberately" at the end.
 `pnpm install --frozen-lockfile` fetches from GitHub Packages and which needs
 a registry read credential. A host has none, so nothing is installed there.
 
-Instead, `pnpm run bundle` (`esbuild.bundle.mjs`) produces five self-
+Instead, `pnpm run bundle` (`esbuild.bundle.mjs`) produces six self-
 contained ESM files with render-core (and this package's own modules)
 inlined:
 
@@ -40,6 +40,9 @@ inlined:
   prospect regenerates the token in their Ghost profile, the next swap is
   refused and the demo stays on its current colour. A reset deletes the
   token. See `src/ghostAdmin/client.md`.
+- `dist/bundle/listedImagePush.mjs` -- the listed-image sender (`listedImagePushCli.ts`).
+  It is the one file a host needs to send listed site images; run with an
+  empty list it prints `{"listed":0}` and exits 0, reading no key and no script.
 
 Each file has no `node_modules` dependency once built: `server.ts#loadPlugin`
 reaches the plugin modules through a runtime `import()` of an environment

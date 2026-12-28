@@ -13,7 +13,6 @@ import {
 import { DocumentsReaderDb } from 'ghost-platform-portal-data/documents-reader';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import {
-  attachOrganisation,
   createFixture,
   FIXTURE_DATABASE,
   ORG_A,
@@ -36,7 +35,8 @@ import type { Target } from './target.js';
 
 export const OWNER_ORG_ID = 'org-owner-journey';
 /** The organisation of the customer who signed up from a trial. */
-const CUSTOMER_ORG_ID = 'org-customer-journey';
+/** The customer's one login: the same person signs up and signs in to the portal. */
+const CUSTOMER_SUBJECT = 'journey-customer-admin';
 /** The organisation prospects sign up into; the front door admits only it. */
 export const PROSPECT_ORG_ID = 'org-prospects-journey';
 /** Throwaway addresses on a reserved name, read by nothing outside this run. */
@@ -270,9 +270,11 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         {
           id: 'customer-admin',
           label: 'CUSTOMER_ADMIN',
-          subject: 'journey-customer-admin',
-          org: CUSTOMER_ORG_ID,
-          role: ROLE_TENANT_ADMIN,
+          subject: CUSTOMER_SUBJECT,
+          org: PROSPECT_ORG_ID,
+          role: ROLE_PROSPECT,
+          email: 'customer@example.invalid',
+          emailVerified: true,
         },
         {
           id: 'real-admin',
@@ -354,10 +356,9 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
     idp.allowRedirect(CLIENT_PROSPECT, `${frontdoorOrigin}${CALLBACK_PATH}`);
 
     // The customer, made by the product's own writers: the prospect's request, the lifecycle to
-    // LIVE and the sign-up, linked to the trial by the database. Two later events are stood in
-    // for: the sign-in job that makes the identity organisation, and the invoice being paid.
-    const customer = await signUpFromTrial(fixture, 1, 'journey-customer');
-    await attachOrganisation(fixture, customer.tenantId, CUSTOMER_ORG_ID);
+    // LIVE and the sign-up, linked to the trial by the database. One later event is stood in
+    // for: the invoice being paid.
+    const customer = await signUpFromTrial(fixture, 1, 'journey-customer', CUSTOMER_SUBJECT);
     await ownerDb.markPaid(customer.tenantId, 'JOURNEY-INVOICE-1');
 
     const TENANT_KEY = randomBytes(32).toString('hex');
@@ -441,6 +442,8 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         PORTAL_PROVISIONING_TENANT_KEY_FILE: tenantKeyFile,
         // The rig is a ring under inspection: every placeholder the screens hold may be read.
         ...(options.allowPlaceholderCopy === false ? {} : { PORTAL_ALLOW_PLACEHOLDER_COPY: '1' }),
+        // The walks cover moderation pages; the switch is off by default in the config.
+        PORTAL_MODERATION_ON: '1',
         PORTAL_SUPPORT_SMTP_HOST: LOOPBACK,
         PORTAL_SUPPORT_SMTP_PORT: String(mail.port),
         PORTAL_SUPPORT_SMTP_SECURITY: 'STARTTLS',
@@ -481,6 +484,10 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         FRONTDOOR_ISSUER_URL: idp.issuer,
         FRONTDOOR_OUTPUTS_FILE: outputs,
         FRONTDOOR_DATABASE_URL_FILE: prospectDatabase,
+        FRONTDOOR_TRUSTED_PROXIES: '192.0.2.250',
+        FRONTDOOR_AUDIENCE: 'public',
+        // The same ring switch as the tenant portal: a ring under inspection may show the placeholders.
+        ...(options.allowPlaceholderCopy === false ? {} : { PORTAL_ALLOW_PLACEHOLDER_COPY: '1' }),
       },
     };
     const portal = startApp(target, tenant);

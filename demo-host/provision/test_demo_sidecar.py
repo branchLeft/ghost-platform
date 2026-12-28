@@ -32,6 +32,10 @@ ME = os.getuid()
 DIGEST = "ghcr.io/example/drain-sidecar@sha256:" + "a" * 64
 GHOST_ID = "0123456789ab"
 
+
+def ghost(container_id: str, project: str, service: str, running: bool = True) -> dict:
+    return {"id": container_id, "project": project, "service": service, "running": running}
+
 FAKE_DOCKER = r'''#!/usr/bin/env python3
 import json, os, sys
 state_path = os.environ["FAKE_DOCKER_STATE"]
@@ -40,10 +44,36 @@ args = sys.argv[1:]
 state["calls"].append(args)
 def save():
     json.dump(state, open(state_path, "w"))
-if args[:2] == ["compose", "ps"]:
+def label_filters(argv):
+    wanted = {}
+    for i, arg in enumerate(argv):
+        if arg == "--filter":
+            key, _, value = argv[i + 1][len("label="):].partition("=")
+            wanted[key] = value
+    return wanted
+if args[0] == "ps":
     save()
-    sys.stdout.write(os.environ.get("FAKE_PS_OUT", "0123456789ab\n"))
-    sys.exit(int(os.environ.get("FAKE_PS_RC", "0")))
+    if os.environ.get("FAKE_PS_RC"):
+        sys.stderr.write("ps failed\n")
+        sys.exit(int(os.environ["FAKE_PS_RC"]))
+    wanted = label_filters(args)
+    every = "-aq" in args
+    for ghost in state["ghosts"]:
+        if (ghost["project"] == wanted.get("com.docker.compose.project")
+                and ghost["service"] == wanted.get("com.docker.compose.service")
+                and (every or ghost["running"])):
+            sys.stdout.write(ghost["id"] + "\n")
+    sys.exit(0)
+if args[0] == "stop":
+    save()
+    if os.environ.get("FAKE_STOP_FAIL"):
+        sys.stderr.write("stop failed\n")
+        sys.exit(1)
+    for ghost in state["ghosts"]:
+        if ghost["id"] == args[1]:
+            ghost["running"] = False
+    save()
+    sys.exit(0)
 if args[0] == "run":
     name = args[args.index("--name") + 1]
     state["containers"][name] = args
@@ -80,15 +110,17 @@ class _Case(unittest.TestCase):
             for sub in (slot, f"{slot}/a", f"{slot}/b"):
                 os.makedirs(os.path.join(self.root, sub), exist_ok=True)
                 os.chmod(os.path.join(self.root, sub), 0o700)
-        self.slot_dir = os.path.join(self.tmp, "slot")
-        os.mkdir(self.slot_dir)
         self.flags = os.path.join(self.tmp, "flags")
         os.mkdir(self.flags)
         self.docker = os.path.join(self.tmp, "docker")
         Path(self.docker).write_text(FAKE_DOCKER.replace("#!/usr/bin/env python3", f"#!{sys.executable}"))
         os.chmod(self.docker, 0o755)
         self.state = os.path.join(self.tmp, "state.json")
-        Path(self.state).write_text(json.dumps({"calls": [], "containers": {}}))
+        Path(self.state).write_text(json.dumps({"calls": [], "containers": {}, "ghosts": []}))
+        self.set_ghosts([
+            ghost("0123456789ab", "demo-2", "ghost-a"),
+            ghost("fedcba987654", "demo-2", "ghost-b"),
+        ])
         env = {"FAKE_DOCKER_STATE": self.state}
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
@@ -100,11 +132,19 @@ class _Case(unittest.TestCase):
     def calls(self) -> list:
         return json.loads(Path(self.state).read_text())["calls"]
 
+    def set_ghosts(self, ghosts: list) -> None:
+        state = json.loads(Path(self.state).read_text())
+        state["ghosts"] = ghosts
+        Path(self.state).write_text(json.dumps(state))
+
+    def ghosts(self) -> list:
+        return json.loads(Path(self.state).read_text())["ghosts"]
+
     def start(self, slot="2", colour="a", env=None, **kwargs):
         return ds.start(
             slot, colour,
             env={ds.IMAGE_VARIABLE: DIGEST} if env is None else env,
-            root=self.root, owner_uid=ME, slot_dir=self.slot_dir, flag_dir=self.flags,
+            root=self.root, owner_uid=ME, flag_dir=self.flags,
             docker=self.docker, **kwargs,
         )  # fmt: skip
 
@@ -191,18 +231,36 @@ class StartTests(_Case):
         removals = [c for c in self.calls() if c[:2] == ["rm", "-f"]]
         self.assertEqual(len(removals), 2)
 
-    def test_the_ghost_is_asked_of_the_slots_own_compose_project(self):
-        seen = {}
+    def test_the_ghost_is_found_by_its_compose_labels_in_the_slot_project(self):
+        seen = []
 
         def run(argv, **kwargs):
-            if argv[1:3] == ["compose", "ps"]:
-                seen["cwd"] = kwargs.get("cwd")
-                seen["argv"] = argv
+            if argv[1] == "ps":
+                seen.append((argv, kwargs.get("cwd")))
             return subprocess.run(argv, **kwargs)
 
         self.start(run=run)
-        self.assertEqual(seen["cwd"], self.slot_dir)
-        self.assertEqual(seen["argv"][-1], "ghost-a")
+        self.assertEqual(len(seen), 2)
+        for argv, cwd in seen:
+            self.assertIsNone(cwd)
+            self.assertIn("-q", argv)
+            self.assertIn("--no-trunc", argv)
+            self.assertNotIn("-aq", argv)
+            self.assertIn("label=com.docker.compose.service=ghost-a", argv)
+        self.assertEqual(
+            [argv[argv.index("--filter") + 1] for argv, _ in seen],
+            ["label=com.docker.compose.project=demo-2", "label=com.docker.compose.project=slot-2"],
+        )
+
+    def test_slot_zero_is_found_under_its_own_project_name(self):
+        for colour in ("a", "b"):
+            os.makedirs(os.path.join(self.root, "0", colour))
+            os.chmod(os.path.join(self.root, "0", colour), 0o700)
+        os.chmod(os.path.join(self.root, "0"), 0o700)
+        self.set_ghosts([ghost("0123456789ab", "slot-0", "ghost-a")])
+        self.start(slot="0")
+        self.assertEqual(list(self.containers()), ["demo-0-a-sidecar"])
+        self.assertEqual(self.containers()["demo-0-a-sidecar"][-1], DIGEST)
 
 
 class RefusalTests(_Case):
@@ -229,7 +287,7 @@ class RefusalTests(_Case):
             ds.verify_colour_dir(self.root, "2", "a", ME + 1)
         with self.assertRaises(ds.SidecarError):
             ds.start("2", "a", env={ds.IMAGE_VARIABLE: DIGEST}, root=self.root, owner_uid=ME + 1,
-                     slot_dir=self.slot_dir, flag_dir=self.flags, docker=self.docker)  # fmt: skip
+                     flag_dir=self.flags, docker=self.docker)  # fmt: skip
         self.assertEqual(self.containers(), {})
 
     def test_a_missing_directory_is_refused(self):
@@ -265,11 +323,23 @@ class RefusalTests(_Case):
                     self.start(slot=slot, colour=colour)
 
     def test_no_running_ghost_is_refused(self):
-        for out in ("", "a\nb\n", "not-an-id\n"):
-            with self.subTest(out=out), mock.patch.dict(os.environ, {"FAKE_PS_OUT": out}):
+        cases = {
+            "none": [],
+            "two in the slot project": [ghost("0123456789ab", "demo-2", "ghost-a"),
+                                        ghost("0123456789cd", "slot-2", "ghost-a")],
+            "one stopped": [ghost("0123456789ab", "demo-2", "ghost-a", running=False)],
+            "not hex": [ghost("not-an-id", "demo-2", "ghost-a")],
+        }
+        for name, ghosts in cases.items():
+            with self.subTest(name):
+                self.set_ghosts(ghosts)
                 self.assertRefusedWithNothingCreated()
 
-    def test_a_failing_compose_ps_is_refused(self):
+    def test_a_ghost_of_the_other_colour_is_not_taken(self):
+        self.set_ghosts([ghost("0123456789ab", "demo-2", "ghost-b")])
+        self.assertRefusedWithNothingCreated()
+
+    def test_a_failing_docker_ps_is_refused(self):
         with mock.patch.dict(os.environ, {"FAKE_PS_RC": "1"}):
             self.assertRefusedWithNothingCreated()
 
@@ -343,10 +413,88 @@ class StopTests(_Case):
             ds.stop("2", "a", docker=os.path.join(self.tmp, "no-such-docker"))
 
 
+class StopGhostTests(_Case):
+    def stop_ghost(self, slot="2", colour="a", **kwargs):
+        return ds.stop_ghost(slot, colour, docker=self.docker, **kwargs)
+
+    def test_stops_the_running_ghost_by_its_id(self):
+        self.stop_ghost()
+        stopped = [c for c in self.calls() if c[0] == "stop"]
+        self.assertEqual(stopped, [["stop", "0123456789ab"]])
+        self.assertFalse(self.ghosts()[0]["running"])
+
+    def test_stops_only_this_colours_ghost(self):
+        self.stop_ghost(colour="b")
+        self.assertEqual([c for c in self.calls() if c[0] == "stop"], [["stop", "fedcba987654"]])
+        self.assertTrue(self.ghosts()[0]["running"])
+
+    def test_finds_stopped_ghosts_too_and_stops_each_in_either_project(self):
+        self.set_ghosts([
+            ghost("0123456789ab", "demo-2", "ghost-a", running=False),
+            ghost("0123456789cd", "slot-2", "ghost-a"),
+        ])
+        self.stop_ghost()
+        self.assertEqual(
+            [c for c in self.calls() if c[0] == "stop"],
+            [["stop", "0123456789ab"], ["stop", "0123456789cd"]],
+        )
+        ps = [c for c in self.calls() if c[0] == "ps"]
+        self.assertTrue(all("-aq" in c for c in ps))
+
+    def test_none_found_is_success_and_stops_nothing(self):
+        self.set_ghosts([])
+        self.stop_ghost()
+        self.assertEqual([c for c in self.calls() if c[0] == "stop"], [])
+
+    def test_stop_gets_the_longer_timeout_and_no_grace_flag(self):
+        seen = []
+
+        def run(argv, **kwargs):
+            seen.append((list(argv), kwargs.get("timeout")))
+            return subprocess.run(argv, **kwargs)
+
+        self.stop_ghost(run=run)
+        stops = [(argv, timeout) for argv, timeout in seen if argv[1] == "stop"]
+        self.assertEqual(stops, [([self.docker, "stop", "0123456789ab"], 75)])
+        self.assertNotIn("-t", stops[0][0])
+
+    def test_a_non_hex_id_refuses_before_anything_is_stopped(self):
+        self.set_ghosts([
+            ghost("0123456789ab", "demo-2", "ghost-a"),
+            ghost("not-an-id", "slot-2", "ghost-a", running=False),
+        ])
+        with self.assertRaises(ds.SidecarError):
+            self.stop_ghost()
+        self.assertEqual([c for c in self.calls() if c[0] == "stop"], [])
+
+    def test_a_failed_stop_is_a_refusal(self):
+        with mock.patch.dict(os.environ, {"FAKE_STOP_FAIL": "1"}):
+            with self.assertRaises(ds.SidecarError):
+                self.stop_ghost()
+
+    def test_an_unknown_slot_or_colour_is_refused(self):
+        with self.assertRaises(ds.SidecarError):
+            self.stop_ghost(colour="c")
+        with self.assertRaises(ds.SidecarError):
+            self.stop_ghost(slot="9")
+
+    def test_a_missing_docker_binary_is_a_refusal(self):
+        with self.assertRaises(ds.SidecarError):
+            ds.stop_ghost("2", "a", docker=os.path.join(self.tmp, "no-such-docker"))
+
+
 class MainTests(_Case):
     def argv(self, verb, colour="a"):
         return [verb, "2", colour, "--socket-root", self.root, "--owner-uid", str(ME),
-                "--slot-dir", self.slot_dir, "--flag-dir", self.flags, "--docker", self.docker]  # fmt: skip
+                "--flag-dir", self.flags, "--docker", self.docker]  # fmt: skip
+
+    def test_stop_ghost_verb_exits_zero_and_stops_the_ghost(self):
+        self.assertEqual(ds.main(self.argv("stop-ghost")), 0)
+        self.assertFalse(self.ghosts()[0]["running"])
+
+    def test_stop_ghost_refusal_exits_one(self):
+        self.set_ghosts([ghost("not-an-id", "demo-2", "ghost-a")])
+        self.assertEqual(ds.main(self.argv("stop-ghost")), 1)
 
     def test_start_then_stop_exit_zero(self):
         self.assertEqual(ds.main(self.argv("start"), env={ds.IMAGE_VARIABLE: DIGEST}), 0)
@@ -394,11 +542,6 @@ class ContractTests(unittest.TestCase):
         for slot in rss.SLOT_NAMES:
             for colour in rss.COLOURS:
                 self.assertEqual(ds.FLAG_FILE.format(slot=slot, colour=colour), dfd.flag_file_name(slot, colour))
-
-    def test_the_slot_directory_is_the_wrappers(self):
-        import branchleft_slot as bs
-
-        self.assertEqual(ds.SLOT_DIR, bs.SLOT_DIR)
 
     def test_the_ghost_port_is_render_cores(self):
         source = (Path(__file__).resolve().parents[2] / "render-core" / "src").glob("*.ts")

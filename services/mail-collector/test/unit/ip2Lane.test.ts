@@ -500,6 +500,21 @@ describe('the lane', () => {
       expect(after).toMatchObject({ total: 0, demo: 0, destinations: { gmail: 0 }, ids: [] });
     });
 
+    it.each(['a definite refusal', 'a stop before the send'])(
+      'stays used when %s ends a retry whose first attempt may have been taken',
+      () => {
+        const l = lane();
+        const first = l.reserve({ id: 'a', to: 'a@gmail.com', demo: false });
+        const retry = l.reserve({ id: 'a', to: 'a@gmail.com', demo: false });
+        if (!first.ok || !retry.ok) {
+          throw new Error('expected a place');
+        }
+        first.slot.settle('accepted');
+        retry.slot.settle('not-sent');
+        expect(ip2State(l).sentToday, 'the place is still counted').toBe(1);
+      }
+    );
+
     it('stays used when the submission may have been taken', () => {
       const l = lane();
       const decision = l.reserve({ id: 'a', to: 'a@example.com', demo: false });

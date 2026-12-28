@@ -106,7 +106,7 @@ async function seed(tx: Tx): Promise<Seeded> {
     verifiedAddress: `${demoId}@example.invalid`,
     publicationName: 'PUBLICATION_NAME',
     newToGhost: false,
-    outletType: 'outlet-type',
+    outletType: 'local-news',
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
   });
@@ -592,7 +592,7 @@ describe('every rule on the approvals and marks goes red without it', () => {
         verifiedAddress: `d-${randomUUID().slice(0, 8)}@example.invalid`,
         publicationName: 'PUBLICATION_NAME',
         newToGhost: false,
-        outletType: 'outlet-type',
+        outletType: 'local-news',
         consentWording: 'CONSENT_CONTACT_WORDING',
         explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
       });
@@ -601,7 +601,10 @@ describe('every rule on the approvals and marks goes red without it', () => {
       await provisioner.allocateHostname(demoId);
       await provisioner.transition(demoId, 'PROVISIONING');
       await provisioner.transition(demoId, 'LIVE');
-      if (ended) await provisioner.transition(demoId, 'EXPIRING');
+      if (ended) {
+        await provisioner.transition(demoId, 'EXPIRING');
+        await provisioner.transition(demoId, 'PURGED');
+      }
       return demoId;
     };
     const linked = async (subject: string): Promise<string | null | undefined> => {

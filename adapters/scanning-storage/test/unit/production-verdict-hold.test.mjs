@@ -1,3 +1,4 @@
+import { pngBytes } from '../helpers/real-images.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -24,8 +25,8 @@ const keyByDigest = async (buffer) => ({
 const { digestBytes } = require('../../src/pdq.js');
 const GhostErrors = require('@tryghost/errors');
 
-const CLEAN_BYTES = Buffer.from('clean-image-bytes');
-const HELD_BYTES = Buffer.from('held-image-bytes');
+const CLEAN_BYTES = pngBytes('clean-image-bytes');
+const HELD_BYTES = pngBytes('held-image-bytes');
 const HELD_DIGEST = digestBytes(HELD_BYTES);
 
 const RETRY_MS = 20;

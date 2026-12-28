@@ -28,11 +28,23 @@ export const SLOT_HOLDING_STATES: readonly DemoState[] = [
   'PROMOTING',
 ];
 
+/** The states of a trial that is running now: the owner's stop list. The same two the prospect's own end may act on. */
+export const RUNNING_STATES: readonly DemoState[] = ['LIVE', 'EXTENDED'];
+
 /**
  * How many demos may hold a slot at once: the six the offer is sized to. A
  * request that finds all of them held goes onto the waiting list instead.
  */
 export const SLOT_COUNT = 6;
+
+/**
+ * How many demos the portal admits at once: the places the demo worker is
+ * given on demo1 (`LIFECYCLE_SLOTS` in shared-infra's control_plane role,
+ * which lists slots 1 to 5; slot 0 is held by the demo started by hand). A
+ * request that finds all of them held goes onto the waiting list. Mirrored
+ * there by a test; change both together.
+ */
+export const ADMITTED_DEMOS = 5;
 
 /**
  * How many slots must be free before a request from a reserved test address is
@@ -104,7 +116,7 @@ export const STATES_WITH_LEASE: readonly DemoState[] = [
 export const LEASE_DAYS = 7;
 
 /** What one self-service extension adds to the end of the term (owner ruling). */
-export const EXTENSION_DAYS = 14;
+export const EXTENSION_DAYS = 7;
 
 /** A hostname label: 20 characters of lower-case base32, 100 bits, inside the 63-character DNS limit. */
 export const LABEL_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';

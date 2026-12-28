@@ -228,6 +228,7 @@ def ghost_run_args(
         "storage__images__verdictSource=in-process-fake",
         "storage__media__verdictSource=in-process-fake",
         "storage__files__verdictSource=in-process-fake",
+        "storage__files__tier=professional",
         'logging__transports=["stdout"]',
         f"portal__url={origin}/bl-assets/portal.min.js",
         f"sodoSearch__url={origin}/bl-assets/sodo-search.min.js",

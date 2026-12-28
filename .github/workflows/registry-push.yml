@@ -217,16 +217,16 @@ jobs:
   # signs it. It fails the run on any critical or high finding no exemption
   # covers; the threshold is fixed in that workflow and cannot be lowered here.
   # The shared scan reads this repository's .image-scan-exemptions.json by
-  # default. It carries no entry for this image, so nothing here is exempted:
-  # a finding with no available fix goes through the exemption route, never a
-  # changed threshold.
+  # default. Its entries for this image are dated waivers, each for one flaw in
+  # one library at one exact version that the current Ghost release still ships.
+  # Any other finding goes through the same route, never a changed threshold.
   scan:
     name: Scan the pushed tenant image
     needs: push
     permissions:
       contents: read
       packages: read
-    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
+    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
     with:
       image: ${{ needs.push.outputs.image }}
 
@@ -260,7 +260,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Attest and verify the pushed image
-        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
         with:
           image: ${{ env.IMAGE }}
           digest: ${{ needs.push.outputs.digest }}

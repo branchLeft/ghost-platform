@@ -33,7 +33,7 @@ import {
 export interface ExtensionPorts {
   /** The front door's recording of a request for the address's own demo. */
   requestExtension(verifiedAddress: string, input: DemoExtensionInput): Promise<{ demoId: string }>;
-  /** The lifecycle worker's grant: 14 days on the term, refused without consent on record. */
+  /** The lifecycle worker's grant: 7 days on the term, refused without consent on record. */
   grantExtension(demoId: string): Promise<DemoEventView>;
 }
 

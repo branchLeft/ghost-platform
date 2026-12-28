@@ -112,6 +112,30 @@ export async function nameTenant(fx: Fixture, tenantId: string, name: string): P
     .where(eq(tenantRegister.tenantId, tenantId));
 }
 
+/** The tenant that holds a name in the register. */
+export async function tenantNamed(fx: Fixture, name: string): Promise<string> {
+  const [row] = await fx.adminDb
+    .select({ tenantId: tenantRegister.tenantId })
+    .from(tenantRegister)
+    .where(eq(tenantRegister.tenantName, name));
+  if (row === undefined) throw new Error(`no tenant is named ${name}`);
+  return row.tenantId;
+}
+
+/** Replaces a sign-up's mark with an erased one, as erasure does, so it matches no person. */
+export async function markErased(fx: Fixture, tenantId: string): Promise<void> {
+  const mine = eq(tenantRegister.tenantId, tenantId);
+  const [row] = await fx.adminDb
+    .select({ mark: tenantRegister.zitadelOrgId })
+    .from(tenantRegister)
+    .where(mine);
+  if (!row?.mark.startsWith('pending:')) throw new Error('the tenant holds no sign-up mark');
+  await fx.adminDb
+    .update(tenantRegister)
+    .set({ zitadelOrgId: row.mark.replace('pending:', 'erased:') })
+    .where(mine);
+}
+
 /**
  * Links a tenant a test registered directly to a trial of its own, as the database links a
  * sign-up to the prospect's live demo: an approval promotes that trial. Returns the trial's id.
@@ -127,25 +151,24 @@ export async function linkTrial(fx: Fixture, tenantId: string): Promise<string> 
 }
 
 /**
- * Gives a signed-up customer a real identity organisation. It stands in for the sign-in job that
- * makes one in the identity provider, which is not part of this package: until it has run, a
- * sign-up holds a placeholder that no login matches.
+ * Brings a trial to LIVE in `slot`, as the lifecycle worker does: the hold can be written only for a
+ * LIVE or EXTENDED demo (migration 0040), so a test that presses for an upgrade needs one.
  */
-export async function attachOrganisation(
-  fx: Fixture,
-  tenantId: string,
-  organisation: string
-): Promise<void> {
-  const [row] = await fx.adminDb
-    .update(tenantRegister)
-    .set({ zitadelOrgId: organisation })
-    .where(eq(tenantRegister.tenantId, tenantId))
-    .returning({ accountId: tenantRegister.accountId });
-  if (row === undefined) throw new Error('no such tenant');
-  await fx.adminDb
-    .update(account)
-    .set({ identityOrgId: organisation })
-    .where(eq(account.accountId, row.accountId));
+export async function makeLive(fx: Fixture, demoId: string, slot: number): Promise<void> {
+  const provisioner = new ProvisionerDb(fx.provisioner);
+  await provisioner.beginDemo(demoId);
+  await provisioner.transition(demoId, 'CLAIMED');
+  await provisioner.allocateHostname(demoId);
+  await provisioner.transition(demoId, 'PROVISIONING');
+  await provisioner.bindSlot(demoId, slot);
+  await provisioner.transition(demoId, 'LIVE');
+}
+
+/** A trial linked to a tenant, and LIVE in `slot`. Returns the trial's id. */
+export async function liveTrialOf(fx: Fixture, tenantId: string, slot: number): Promise<string> {
+  const demoId = await linkTrial(fx, tenantId);
+  await makeLive(fx, demoId, slot);
+  return demoId;
 }
 
 /** Makes the fixture's demo slot what a prospect is after signing up: a `REAL` tenant with a trial. */
@@ -157,29 +180,37 @@ export async function afterSignUp(fx: Fixture, tenantId: string): Promise<string
   return linkTrial(fx, tenantId);
 }
 
-const trialRequest = (verifiedSubject: string) => ({
+export const trialRequest = (verifiedSubject: string) => ({
   verifiedSubject,
   verifiedAddress: `${randomUUID()}@example.invalid`,
   publicationName: 'PUBLICATION_NAME',
   newToGhost: false,
-  outletType: 'outlet-type',
+  outletType: 'local-news',
   consentWording: 'CONSENT_CONTACT_WORDING',
   explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
 });
 
 /**
  * A customer made the way the product makes one, with nothing handed in: the prospect's login
- * records the request, the lifecycle worker's login brings the demo to LIVE in `slot`, and the
- * same verified subject signs up under `name`. The link between the two is the database's own.
+ * records the request, the lifecycle worker's login brings the demo to LIVE in `slot` (and on to
+ * EXTENDED, if asked), and the same verified subject signs up under `name`. The link between the
+ * two is the database's own.
  */
 export async function signUpFromTrial(
   fx: Fixture,
   slot: number,
-  name: string
-): Promise<{ readonly tenantId: string; readonly demoId: string; readonly label: string }> {
+  name: string,
+  subject = `subject-${randomUUID()}`,
+  trial: 'LIVE' | 'EXTENDED' = 'LIVE'
+): Promise<{
+  readonly tenantId: string;
+  readonly demoId: string;
+  readonly label: string;
+  /** The person's own sign-in: what they signed up as, and sign in to the portal as. */
+  readonly subject: string;
+}> {
   const prospect = new ProspectDb(fx.prospect);
   const provisioner = new ProvisionerDb(fx.provisioner);
-  const subject = `subject-${randomUUID()}`;
   const { demoId } = await prospect.submit(trialRequest(subject));
   await provisioner.beginDemo(demoId);
   await provisioner.transition(demoId, 'CLAIMED');
@@ -187,6 +218,7 @@ export async function signUpFromTrial(
   await provisioner.transition(demoId, 'PROVISIONING');
   await provisioner.bindSlot(demoId, slot);
   await provisioner.transition(demoId, 'LIVE');
+  if (trial === 'EXTENDED') await provisioner.extend(demoId);
   await prospect.signUp(subject, name);
   const [row] = await fx.adminDb
     .select({ tenantId: tenantRegister.tenantId, demoId: tenantRegister.demoId })
@@ -195,7 +227,7 @@ export async function signUpFromTrial(
   if (row === undefined || row.demoId !== demoId) {
     throw new Error('the sign-up was not linked to its trial');
   }
-  return { tenantId: row.tenantId, demoId, label };
+  return { tenantId: row.tenantId, demoId, label, subject };
 }
 
 /** The deepest message in an error's cause chain: the database's own, under the ORM's wrapper. */

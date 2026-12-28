@@ -197,6 +197,9 @@ const EXTRA_IN_CORE_KEYS = [
   ]),
   // The ActivityPub lock is new in render-core; the frozen snapshot predates it.
   'hostSettings__limits__limitSocialWeb__disabled',
+  // The empty code-injection boxes are new in render-core; the frozen snapshot predates them.
+  'hostSettings__settingsOverrides__codeinjection_foot',
+  'hostSettings__settingsOverrides__codeinjection_head',
   // The Gravatar switch is new in render-core; the frozen snapshot predates it.
   'privacy__useGravatar',
   // The welcome-email switch is new in render-core; the frozen snapshot predates it.

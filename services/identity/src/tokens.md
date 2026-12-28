@@ -11,10 +11,11 @@ What a signature cannot say, and this adds:
   lists every application of the project in `aud`, so the audience cannot tell
   them apart; the `client_id` claim does.
 - The issuer is the sign-in service.
-- The organisation the token carries is the only source of a tenant, and it must
+- The organisation the token carries must
   be one the application admits (`allowedOrgIds`): the owner's organisation for
-  the console, the organisations the register holds a row for, asked at each
-  sign-in, for the portal. A role alone
+  the console; for the portal, the prospect organisation for a customer who signed
+  up, whose tenant is then found by the token's subject, or an organisation the
+  register holds a row for, asked at each sign-in. A role alone
   never admits: an owner-organisation user who holds `tenant-admin` is refused by
   the portal.
 - The role the application requires was granted to the user's own organisation.

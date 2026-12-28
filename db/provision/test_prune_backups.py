@@ -8,6 +8,8 @@ instead.
 
 import datetime
 import os
+import sys
+import types
 import unittest
 from unittest import mock
 
@@ -400,6 +402,52 @@ class MainTests(unittest.TestCase):
         ):
             code = pb.main(["--verify-coverage"])
         self.assertEqual(code, 1)
+
+
+def _sabotaged_module(mutations):
+    """A copy of prune_backups.py with each (old, new) text replaced, executed
+    as its own module. The real module is never touched, and each target must
+    occur in the source, so a sabotage cannot quietly do nothing."""
+    with open(pb.__file__, encoding="utf-8") as handle:
+        source = handle.read()
+    for old, new in mutations:
+        if old not in source:
+            raise AssertionError(f"sabotage target not found: {old!r}")
+        source = source.replace(old, new)
+    module = types.ModuleType("prune_backups_sabotaged")
+    module.__file__ = pb.__file__
+    sys.modules[module.__name__] = module
+    try:
+        exec(compile(source, pb.__file__, "exec"), module.__dict__)
+    finally:
+        del sys.modules[module.__name__]
+    return module
+
+
+ANCHOR_KEPT = ("keep_dump_keys.add(anchor.key)", "pass")
+BINLOG_GUARD = ("if group_delete_binlogs and not group_keep_binlogs:", "if False:")
+
+
+class PruneSabotageTests(unittest.TestCase):
+    """Sabotage pairs: each mutation breaks one line of prune_backups.py. The
+    property must fail on the broken copy and hold on the real module."""
+
+    def test_dropping_the_anchor_from_the_kept_set_deletes_the_only_anchor(self):
+        recent = _dump(UUID_A, days_ago=3)
+        old_anchor = _dump(UUID_A, days_ago=15)
+        for module, held in ((_sabotaged_module([ANCHOR_KEPT]), False), (pb, True)):
+            plan = module.plan_prune([recent, old_anchor], [], now=NOW)
+            clean = plan.delete_dumps == [] and plan.refusals == []
+            self.assertEqual(clean, held, module.__name__)
+
+    def test_the_binlog_guard_refuses_to_delete_every_shipped_binlog(self):
+        anchor = _dump(UUID_A, days_ago=12)
+        recent_dump = _dump(UUID_A, days_ago=1)
+        only_binlog = _binlog(UUID_A, seq=1, days_ago=20)
+        for module, held in ((_sabotaged_module([BINLOG_GUARD]), False), (pb, True)):
+            plan = module.plan_prune([anchor, recent_dump], [only_binlog], now=NOW)
+            refused = len(plan.refusals) == 1 and plan.delete_binlogs == []
+            self.assertEqual(refused, held, module.__name__)
 
 
 if __name__ == "__main__":

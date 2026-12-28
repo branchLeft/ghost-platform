@@ -1,12 +1,14 @@
 import { parseTenantKind } from 'ghost-platform-portal-data/tenant';
 import { escapeHtml } from '../shell/html.js';
 import { entryFor, type SupportScreen } from './supportScreens.js';
+import { renderTrialGuide } from './trialGuide.js';
 
 /**
  * The explainer and the FAQ in the tenant portal. Structure and routing only:
  * every word a reader sees is an ALL_CAPS placeholder naming what the owner's
- * copy must cover. Both pages are for a REAL tenant; a DEMO slot is given a
- * placeholder notice and nothing of the content.
+ * copy must cover. The explainer is for a REAL tenant; a DEMO slot reads its
+ * own trial guide (trialGuide.ts) at the same path. The FAQ gives a DEMO slot
+ * a placeholder notice and nothing of the content.
  */
 
 export interface ExplainerSection {
@@ -41,18 +43,31 @@ export type FaqRoute =
 export interface FaqEntry {
   readonly id: string;
   readonly route: FaqRoute;
+  /** Only shown while moderation is on: it routes to the moderation page. */
+  readonly needsModeration?: true;
 }
 
 export const FAQ_ENTRIES: readonly FaqEntry[] = [
   { id: 'FAQ_1', route: { kind: 'SUPPORT', screen: 'HOME' } },
   { id: 'FAQ_2', route: { kind: 'SELF_SERVICE', href: '/documents' } },
-  { id: 'FAQ_3', route: { kind: 'SELF_SERVICE', href: '/moderation' } },
+  {
+    id: 'FAQ_3',
+    route: { kind: 'SELF_SERVICE', href: '/moderation' },
+    needsModeration: true,
+  },
   { id: 'FAQ_4', route: { kind: 'SUPPORT', screen: 'SUPPORT' } },
 ];
 
-/** The FAQ entries this portal can route: a support route is dropped when support is off. */
-export function faqEntriesFor(supportOn: boolean): readonly FaqEntry[] {
-  return FAQ_ENTRIES.filter((entry) => supportOn || entry.route.kind !== 'SUPPORT');
+/**
+ * The FAQ entries this portal can route: a support route is dropped when support is off,
+ * and a moderation entry when moderation is off.
+ */
+export function faqEntriesFor(supportOn: boolean, moderationOn = true): readonly FaqEntry[] {
+  return FAQ_ENTRIES.filter(
+    (entry) =>
+      (supportOn || entry.route.kind !== 'SUPPORT') &&
+      (moderationOn || entry.needsModeration !== true)
+  );
 }
 
 function hrefFor(route: FaqRoute): string {
@@ -66,8 +81,8 @@ export function renderExplainerPage(): string {
   return `<h1>EXPLAINER_TITLE</h1>${sections}`;
 }
 
-export function renderFaqPage(supportOn: boolean): string {
-  const items = faqEntriesFor(supportOn).map(
+export function renderFaqPage(supportOn: boolean, moderationOn = true): string {
+  const items = faqEntriesFor(supportOn, moderationOn).map(
     (entry) =>
       `<section><h2>${entry.id}_QUESTION</h2><p>${entry.id}_ANSWER_COVERS_THE_ROUTE_TAKEN</p>` +
       `<p><a href="${escapeHtml(hrefFor(entry.route))}">${entry.id}_ROUTE_LABEL</a></p></section>`
@@ -90,6 +105,18 @@ export async function payingOnlyBody<S>(
 ): Promise<string> {
   const kind = parseTenantKind(await kindOf(scope));
   return kind === 'REAL' ? render() : renderDemoNotice();
+}
+
+/**
+ * The guide page for the bound tenant's kind: the explainer for a REAL tenant,
+ * the trial's own guide for a DEMO slot. A kind that is not recognised throws.
+ */
+export async function guideBody<S>(
+  scope: S,
+  kindOf: (scope: S) => Promise<unknown>
+): Promise<string> {
+  const kind = parseTenantKind(await kindOf(scope));
+  return kind === 'DEMO' ? renderTrialGuide() : renderExplainerPage();
 }
 
 /** The landing links to the explainer and the FAQ, for a REAL tenant only. */

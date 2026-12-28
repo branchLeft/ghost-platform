@@ -1,7 +1,8 @@
+import { getEventListeners } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThrottle } from '../../src/throttle.js';
 
 describe('createThrottle', () => {
@@ -73,6 +74,44 @@ describe('createThrottle', () => {
     const pending = throttle.waitForToken(controller.signal);
     controller.abort(new Error('cancelled'));
     await expect(pending).rejects.toThrow('cancelled');
+  });
+
+  it('waitForToken() listens once however long it polls, and not at all once it has a token', async () => {
+    vi.useFakeTimers();
+    try {
+      let now = 0;
+      const throttle = createThrottle({ messagesPerHour: 3600, now: () => now });
+      throttle.tryTake();
+      const { signal } = new AbortController();
+      const pending = throttle.waitForToken(signal);
+      await vi.advanceTimersByTimeAsync(10 * 250);
+      expect(getEventListeners(signal, 'abort'), 'after ten polls').toHaveLength(1);
+      now += 1;
+      await vi.advanceTimersByTimeAsync(250);
+      await pending;
+      expect(getEventListeners(signal, 'abort'), 'after the token').toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waitForToken() takes no token after its signal aborted a wait that had polled', async () => {
+    vi.useFakeTimers();
+    try {
+      let now = 0;
+      const throttle = createThrottle({ messagesPerHour: 3600, now: () => now });
+      throttle.tryTake();
+      const controller = new AbortController();
+      const ended = expect(throttle.waitForToken(controller.signal)).rejects.toThrow('cancelled');
+      await vi.advanceTimersByTimeAsync(3 * 250);
+      controller.abort(new Error('cancelled'));
+      await ended;
+      now += 1;
+      await vi.advanceTimersByTimeAsync(3 * 250);
+      expect(throttle.tryTake(), 'the token that came later is still there').toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe('rateFor', () => {

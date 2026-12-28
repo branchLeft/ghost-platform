@@ -77,9 +77,11 @@ hold, each re-read live:
   `<slug>[bot]`. If it were not, that check would pass the PR unexamined.
 - The PR on the line's branch is authored by `<slug>[bot]` (type Bot), is not a
   draft and targets `main`. Any other author is skipped with a warning.
-- Its diff is one modified `Dockerfile`, one hunk, one line replaced by one
-  line, both `FROM ghost:<stable tag>@sha256:<digest>` on the pinned major, and
-  the replaced line is the pin on `main`. A new major is never merged.
+- Its diff is exactly two modified files, `Dockerfile` and `widgets/pins.json`,
+  plus any number of modified files under `widgets/dist/`, and nothing else. The
+  `Dockerfile` has one hunk, one line replaced by one line, both
+  `FROM ghost:<stable tag>@sha256:<digest>` on the pinned major, and the replaced
+  line is the pin on `main`. A new major is never merged.
 - A ruleset on `main` requires `Digest-only line scope`, which has succeeded on
   the head sha (reported by `github-actions`), and every other required check
   has reported.

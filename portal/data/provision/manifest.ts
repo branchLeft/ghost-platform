@@ -4,6 +4,8 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
+import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from '../src/siteWords.js';
+
 /** The fifteen principals, by the part each plays. */
 export type Principal =
   | 'tenantRole'
@@ -240,12 +242,32 @@ export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 /** The prospect's request to end their own demo now. */
 const DEMO_END = '0027_demo_end_request';
+/** The owner's stop, on record: the stop worker carries each one out. */
+const DEMO_STOP = '0043_demo_stop_request';
+/** A move approval takes no demo that has a stop on record. */
+const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
+/** The customer's hold on a trial with an open upgrade request (0040). */
+const DEMO_HOLD = '0040_demo_upgrade_hold';
+/** A hold is refused while the owner's stop is on record (0045 replaces the guard's body). */
+const DEMO_HOLD_STOP = '0045_hold_refuses_stop';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
 const SIGNUP_EXPIRY = '0030_signup_expiry';
 /** The sign-up refuses `activitypub`, an infrastructure name on the public register. */
 const SIGNUP_RESERVED = '0033_signup_reserved_name';
+/** The expiry again, letting go of what an unapproved customer wrote in the portal too. */
+const SIGNUP_EXPIRY_OWN_RECORDS = '0034_signup_expiry_own_records';
+/** The tie from a sign-up to its trial again, for every trial still running and not only a LIVE one. */
+const SIGNUP_RUNNING_TRIAL = '0035_signup_running_trial';
+/** A stranger's request for an account, which waits here until it is handled. */
+const ACCOUNT_REQUEST = '0037_account_request';
+/** A trial request holds the consent wording only when the prospect ticked it, and the kind in their words. */
+const FORM_ANSWERS = '0038_demo_request_form_answers';
+/** An erasure asked by a sign-up never approved: the sign-up may go, and what is owed is kept. */
+const ERASE_UNAPPROVED = '0039_erase_unapproved';
+/** The number of sign-ups waiting for approval, read by the cap and by the monitoring's read-only login. */
+const SIGNUPS_WAITING = '0041_signups_waiting';
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -253,6 +275,12 @@ const SIGNUP_RESERVED = '0033_signup_reserved_name';
  */
 const CONTROLLER_FACT_FIRST = '0031_controller_fact';
 const CONTROLLER_FACT = '0032_controller_fact';
+/** The customer's own words for their site, from the sign-up: its name and tagline. */
+const SITE_WORDS = '0036_signup_site_words';
+/** The name and the confirmed address the sign-in gave an acceptance: two nullable columns and their checks. */
+const DOCUMENT_ACCEPTANCE_IDENTITY = '0042_document_acceptance_identity';
+const ACCEPT_SIGNUP_WITH_WORDS =
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -363,6 +391,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
     },
     {
       kind: 'function',
+      identity: 'portal.move_approval_stop_guard()',
+      since: DEMO_STOP_APPROVAL,
+      grants: [],
+    },
+    {
+      kind: 'function',
       identity: 'portal.tenant_register_promotion_guard()',
       since: CONTROLLER_FACT,
       grants: [],
@@ -371,6 +405,30 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.tenant_register_demo_link()',
       since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_upgrade_hold_guard()',
+      since: DEMO_HOLD,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_upgrade_hold_frozen()',
+      since: DEMO_HOLD,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_upgrade_hold_release_on_promotion()',
+      since: DEMO_HOLD,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_end_request_held_guard()',
+      since: DEMO_HOLD,
       grants: [],
     },
     {
@@ -436,13 +494,58 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: TENANT_SIGNUP,
       grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
+    // The same sign-up with the customer's words for their site; it calls the one above.
+    {
+      kind: 'function',
+      identity: ACCEPT_SIGNUP_WITH_WORDS,
+      since: SITE_WORDS,
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
+    },
     // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
     // console timer calls it; it takes no argument, so no caller can shorten the term.
     {
       kind: 'function',
       identity: 'portal.expire_signups()',
       since: SIGNUP_EXPIRY,
+      until: ERASE_UNAPPROVED,
       grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // Frees the sign-ups nobody approved or paid for in 30 days, or that asked to be erased, and
+    // keeps every tenant the owner approved. Only the owner role's console timer calls it.
+    {
+      kind: 'function',
+      identity: 'portal.expire_signups(pg_catalog.uuid[])',
+      since: ERASE_UNAPPROVED,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // The slots of the held demos, for the owner's list of open holds: the owner's only read of slots.
+    {
+      kind: 'function',
+      identity: 'portal.held_demo_slots(pg_catalog.uuid[])',
+      since: DEMO_HOLD,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // The number of sign-ups waiting, read by the sign-up's cap and by the read-only login the
+    // monitoring connects as. No principal of the portal is granted it; the login is given it
+    // separately, and may not exist.
+    {
+      kind: 'function',
+      identity: 'portal.signups_waiting()',
+      since: SIGNUPS_WAITING,
+      grants: [],
+    },
+    // The erasure's two trigger functions: nobody may call them, PUBLIC's default is revoked.
+    {
+      kind: 'function',
+      identity: 'portal.erasure_owed_settled()',
+      since: ERASE_UNAPPROVED,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_request_erasure_owed()',
+      since: ERASE_UNAPPROVED,
+      grants: [],
     },
     {
       kind: 'schema',
@@ -503,6 +606,23 @@ export function manifest(major: number, database: string): readonly ManifestObje
               grantee: 'provisioningApiRole',
               privileges: ['SELECT'],
               columns: [...CONTROLLER_REGISTER_COLUMNS],
+            },
+          ],
+        },
+        // The words the controller titles the site with; the provisioning API's role
+        // reads what the controller reads.
+        {
+          since: SITE_WORDS,
+          grants: [
+            {
+              grantee: 'controllerRole',
+              privileges: ['SELECT'],
+              columns: ['publication_name', 'tagline'],
+            },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['publication_name', 'tagline'],
             },
           ],
         },
@@ -659,6 +779,36 @@ export function manifest(major: number, database: string): readonly ManifestObje
           grantee: 'provisionerRole',
           privileges: ['SELECT'],
           columns: ['fact_id', 'kind', 'request_id', 'hostname', 'recorded_at'],
+        },
+      ],
+    },
+    // The customer's hold on a trial with an upgrade request open. Append-only: the customer's login
+    // writes a hold and its release, and reads its own holds to find an open one; the sweep's login
+    // reads which demos are held. Nothing updates or deletes, and the owner login holds nothing.
+    {
+      kind: 'table',
+      identity: 'portal.demo_upgrade_hold',
+      since: DEMO_HOLD,
+      grants: [
+        {
+          grantee: 'tenantRole',
+          privileges: ['INSERT'],
+          columns: ['hold_event_id', 'hold_id', 'demo_id', 'tenant_id', 'kind', 'reason'],
+        },
+        {
+          grantee: 'tenantRole',
+          privileges: ['SELECT'],
+          columns: ['hold_event_id', 'hold_id', 'demo_id', 'tenant_id', 'kind'],
+        },
+        {
+          grantee: 'provisionerRole',
+          privileges: ['SELECT'],
+          columns: ['hold_id', 'demo_id', 'kind'],
+        },
+        {
+          grantee: 'ownerRole',
+          privileges: ['SELECT'],
+          columns: ['hold_id', 'demo_id', 'tenant_id', 'kind', 'recorded_at'],
         },
       ],
     },
@@ -1087,6 +1237,34 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // The owner's login records a stop from the admin screen, and only the
+    // stop worker reads it; the provisioner reads it too. No role updates or
+    // deletes a stop, so a recorded stop cannot be taken back or altered.
+    {
+      kind: 'table',
+      identity: 'portal.demo_stop_request',
+      since: DEMO_STOP,
+      grants: [
+        { grantee: 'ownerRole', privileges: ['INSERT'] },
+        { grantee: 'provisionerRole', privileges: ['SELECT'] },
+      ],
+    },
+    // ProspectDb.requestAccount inserts and can read nothing back, so the front
+    // door cannot be made to say who has asked. No other role holds anything on it.
+    {
+      kind: 'table',
+      identity: 'portal.account_request',
+      since: ACCOUNT_REQUEST,
+      grants: [{ grantee: 'prospectRole', privileges: ['INSERT'] }],
+    },
+    // What is still owed to a customer who asked to erase their records. No visitor-facing
+    // role holds anything on it; the owner role reads it, and only the definer functions write.
+    {
+      kind: 'table',
+      identity: 'portal.erasure_owed',
+      since: ERASE_UNAPPROVED,
+      grants: [{ grantee: 'ownerRole', privileges: ['SELECT'] }],
+    },
   ];
 }
 
@@ -1130,6 +1308,11 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.controller_fact': { enabled: false, forced: false },
   'portal.move_approval': { enabled: true, forced: false },
   'portal.demo_end_request': { enabled: true, forced: false },
+  'portal.demo_stop_request': { enabled: true, forced: false },
+  // One role may insert and none may read: there is no row to keep from anyone.
+  'portal.account_request': { enabled: false, forced: false },
+  'portal.erasure_owed': { enabled: false, forced: false },
+  'portal.demo_upgrade_hold': { enabled: true, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -1176,6 +1359,13 @@ export const FUNCTIONS: Record<
       'src=248eb527da621f742982e0e194aeeba98796827538063c350b427edf9f37e5a3 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=null',
   },
+  'portal.move_approval_stop_guard()': {
+    since: DEMO_STOP_APPROVAL,
+    definer: true,
+    fingerprint:
+      'src=638610426ce20347c010aeca125061dbbfeaeadea11f7881f162d6d25b948597 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.tenant_register_promotion_guard()': {
     since: CONTROLLER_FACT,
     fingerprint:
@@ -1187,6 +1377,49 @@ export const FUNCTIONS: Record<
     definer: true,
     fingerprint:
       'src=8d16e6b1f63ab70b03d117adc4cd02fd505c2b79fac6bf702b9f0601d86cd3d8 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_RUNNING_TRIAL,
+        fingerprint:
+          'src=7ee5d4d6cdd9b7d25c0673adcf0a1a4b14a3c972d59c9d23f263d3a272ef25a5 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
+  },
+  'portal.demo_upgrade_hold_guard()': {
+    since: DEMO_HOLD,
+    definer: true,
+    fingerprint:
+      'src=a34e2fd9463461bee5a4fb5c4dfc3267859f081e6f2dddb125317ce7c0f683d4 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: DEMO_HOLD_STOP,
+        fingerprint:
+          'src=236f24cfae958cd11789cfd66a2cc5356e73df107b4bf4034c8556dbd55bd934 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
+  },
+  'portal.demo_upgrade_hold_frozen()': {
+    since: DEMO_HOLD,
+    fingerprint:
+      'src=3f5400230282682f633c8cbcd63c277d9a468ea6b81e3163577d253d8b083256 lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.demo_upgrade_hold_release_on_promotion()': {
+    since: DEMO_HOLD,
+    definer: true,
+    fingerprint:
+      'src=f2068fcc1f8abd08a3af22517d98c663d491636203cb6cbd19b9bddfff4dee0d lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.demo_end_request_held_guard()': {
+    since: DEMO_HOLD,
+    definer: true,
+    fingerprint:
+      'src=f8e6368a041c99b461cd5204fa8061fdf3c9f05d5b3d319205220ce451bf27cf lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_tenant()': {
@@ -1235,6 +1468,12 @@ export const FUNCTIONS: Record<
           'src=6c0278a1e473843a724357438e7f1d7762d3626603ea82c9e622df0fe358d139 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: SITE_WORDS,
+        fingerprint:
+          'src=1461f1f2886a1d6f51ac75a5e495559558a6e37c51eb4219204d7bcf94d37be6 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   'portal.name_skeleton(pg_catalog.text)': {
@@ -1256,13 +1495,85 @@ export const FUNCTIONS: Record<
           'src=ebb1b865251e547860062821a023d52d885366ab7a6df28cab532932c650df16 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: ERASE_UNAPPROVED,
+        fingerprint:
+          'src=89dafffde88fd4bafc6f2ce47d43914097b5641dd25805953cc4aa9dcb4a1b6f lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+      {
+        since: SIGNUPS_WAITING,
+        fingerprint:
+          'src=12db0b8e87723e2eff0b68b946209a41e6eb1edb165ea8a75fce3ba0ccd7b00a lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
+  },
+  'portal.signups_waiting()': {
+    since: SIGNUPS_WAITING,
+    definer: true,
+    fingerprint:
+      'src=630d37e3b6bcdd835897e7ec7516c833fb60b0be9375ded1a05c274d8d134de3 lang=sql ' +
+      'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  [ACCEPT_SIGNUP_WITH_WORDS]: {
+    since: SITE_WORDS,
+    definer: true,
+    fingerprint:
+      'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.held_demo_slots(pg_catalog.uuid[])': {
+    since: DEMO_HOLD,
+    definer: true,
+    fingerprint:
+      'src=3d7887d1b958c63bf5263c9a4b02d212346c2e9b4bcb4b7281dbec8e256e7ea9 lang=sql ' +
+      'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.expire_signups(pg_catalog.uuid[])': {
+    since: ERASE_UNAPPROVED,
+    definer: true,
+    fingerprint:
+      'src=7aad67764553de2501fdecb37cfe36498336018ed2fc64511149147c3ddbabc1 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    // 0040 lets a sign-up with a hold be let go: its hold rows are deleted by the sweep.
+    revised: [
+      {
+        since: DEMO_HOLD,
+        fingerprint:
+          'src=42045505ba7ba416c754b3f3c265f3cce7f1e11aef529271d69c4b4184046623 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
+  },
+  'portal.erasure_owed_settled()': {
+    since: ERASE_UNAPPROVED,
+    definer: true,
+    fingerprint:
+      'src=7680c510341cf6dd6721dbdf0eb47f8d46490fb33e6713dc2c14fbaafe6700d2 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.demo_request_erasure_owed()': {
+    since: ERASE_UNAPPROVED,
+    definer: true,
+    fingerprint:
+      'src=72dce724de594c30165f1613490a1134056a1b31762cb12c77da908347ba5d1e lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.expire_signups()': {
     since: SIGNUP_EXPIRY,
+    until: ERASE_UNAPPROVED,
     definer: true,
     fingerprint:
       'src=48d2cfdf4903b5ae26296fe812f4f9705655888b49d1c78b80b3f73d21fb5bb1 lang=plpgsql volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_EXPIRY_OWN_RECORDS,
+        fingerprint:
+          'src=eb4847c055acf2b2f68405b068cd96c4d163100c4a7829217072f192bffb58f7 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'public.bound_address()': {
     since: STATUS_READ,
@@ -1304,6 +1615,10 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
   },
   { identity: 'portal.controller_fact_one_final_per_approval', since: CONTROLLER_FACT },
   { identity: 'portal.controller_fact_one_promoted', since: CONTROLLER_FACT },
+  // One open hold per demo and per request; the holds are never more than one open.
+  { identity: 'portal.demo_upgrade_hold_one_held', since: DEMO_HOLD },
+  { identity: 'portal.demo_upgrade_hold_one_release', since: DEMO_HOLD },
+  { identity: 'portal.demo_upgrade_hold_by_demo', since: DEMO_HOLD },
 ];
 
 /**
@@ -1311,6 +1626,8 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
  * manifest table is an extra (M25, and M21 pins its definition line by line).
  */
 export const NAMED_TRIGGERS: readonly NamedIndex[] = [
+  { identity: 'portal.erasure_owed:erasure_owed_settled', since: ERASE_UNAPPROVED },
+  { identity: 'portal.demo_request:demo_request_erasure_owed', since: ERASE_UNAPPROVED },
   // Writes every settings and placement change to the history, in the same transaction.
   { identity: 'portal.tenant_register:tenant_register_history', since: HISTORY_TRIGGER },
   // Refuse every UPDATE, DELETE and TRUNCATE of a recorded approval, to the table's owner too.
@@ -1327,10 +1644,18 @@ export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   { identity: 'portal.controller_fact:controller_fact_no_truncate', since: CONTROLLER_FACT },
   { identity: 'portal.move_approval:move_approval_guard', since: CONTROLLER_FACT },
   { identity: 'portal.move_approval:move_approval_no_truncate', since: CONTROLLER_FACT },
+  { identity: 'portal.move_approval:move_approval_stop_guard', since: DEMO_STOP_APPROVAL },
   // The register names a promotion once, for an approved request of the tenant.
   { identity: 'portal.tenant_register:tenant_register_promotion_guard', since: CONTROLLER_FACT },
   // The sign-up's register row names the demo its subject asked for, once.
   { identity: 'portal.tenant_register:tenant_register_demo_link', since: CONTROLLER_FACT },
+  // A hold is written only for the tenant's own trial, and ends only by a named reason.
+  { identity: 'portal.demo_upgrade_hold:demo_upgrade_hold_guard', since: DEMO_HOLD },
+  { identity: 'portal.demo_upgrade_hold:demo_upgrade_hold_frozen', since: DEMO_HOLD },
+  { identity: 'portal.demo_upgrade_hold:demo_upgrade_hold_no_truncate', since: DEMO_HOLD },
+  { identity: 'portal.controller_fact:controller_fact_release_hold', since: DEMO_HOLD },
+  // An end request is refused while a hold is open on its demo.
+  { identity: 'portal.demo_end_request:demo_end_request_held_guard', since: DEMO_HOLD },
 ];
 
 /**
@@ -1356,6 +1681,7 @@ export interface PolicyEntry {
   /** The principal the policy is written `TO`; the tenant role unless stated. */
   role:
     | 'tenantRole'
+    | 'ownerRole'
     | 'prospectRole'
     | 'provisionerRole'
     | 'controllerRole'
@@ -1368,6 +1694,7 @@ const BOUND = 'tenant_id = public.bound_tenant()';
 
 const POLICY_ROLE_NAMES: Record<PolicyEntry['role'], string> = {
   tenantRole: TENANT_ROLE,
+  ownerRole: OWNER_ROLE,
   prospectRole: PROSPECT_ROLE,
   provisionerRole: PROVISIONER_ROLE,
   controllerRole: CONTROLLER_ROLE,
@@ -1526,6 +1853,24 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null',
     'provisionerRole'
   ),
+  policy(
+    'portal.demo_upgrade_hold',
+    'tenant_isolation',
+    DEMO_HOLD,
+    '*',
+    `(${BOUND})`,
+    `(${BOUND})`
+  ),
+  policy(
+    'portal.demo_upgrade_hold',
+    'provisioner_read',
+    DEMO_HOLD,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  policy('portal.demo_upgrade_hold', 'owner_read', DEMO_HOLD, 'r', 'true', 'null', 'ownerRole'),
   policy(
     'portal.support_access_reading',
     'tenant_isolation',
@@ -1718,6 +2063,26 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null',
     'provisionerRole'
   ),
+  // The owner's login alone records a stop, and only for a demo that has a request;
+  // the stop worker reads and carries each one out. A row is never edited.
+  policy(
+    'portal.demo_stop_request',
+    'stop_insert',
+    DEMO_STOP,
+    'a',
+    'null',
+    '(EXISTS ( SELECT 1\n   FROM portal.demo_request\n  WHERE (demo_request.demo_id = demo_stop_request.demo_id)))',
+    'ownerRole'
+  ),
+  policy(
+    'portal.demo_stop_request',
+    'provisioner_read',
+    DEMO_STOP,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
 ];
 
 /**
@@ -1809,6 +2174,18 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'constraint tenant_register_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) REFERENCES portal.demo_request(demo_id)',
           'trigger tenant_register_demo_link CREATE TRIGGER tenant_register_demo_link BEFORE INSERT ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_demo_link()',
           'trigger tenant_register_promotion_guard CREATE TRIGGER tenant_register_promotion_guard BEFORE UPDATE OF promotion_id ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_promotion_guard()',
+        ],
+      },
+      // The customer's own words for their site: null for a tenant made without them.
+      {
+        since: SITE_WORDS,
+        lines: [
+          `column publication_name text notnull=false ${PLAIN}`,
+          `column tagline text notnull=false ${PLAIN}`,
+          'constraint tenant_register_publication_name_shape CHECK (((char_length(publication_name) ' +
+            `<= ${String(PUBLICATION_NAME_MAX)}) AND (publication_name ~ '${SITE_WORDS_PATTERN}'::text)))`,
+          'constraint tenant_register_tagline_shape CHECK (((char_length(tagline) ' +
+            `<= ${String(TAGLINE_MAX)}) AND (tagline ~ '${SITE_WORDS_PATTERN}'::text)))`,
         ],
       },
       // The federation switch: off by default, and never on for a demo slot.
@@ -2095,6 +2472,14 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'trigger move_approval_no_truncate CREATE TRIGGER move_approval_no_truncate BEFORE TRUNCATE ON portal.move_approval FOR EACH STATEMENT EXECUTE FUNCTION portal.move_approval_guard()',
         ],
       },
+      {
+        since: DEMO_STOP_APPROVAL,
+        replaces: 'trigger move_approval_no_truncate',
+        lines: [
+          'trigger move_approval_no_truncate CREATE TRIGGER move_approval_no_truncate BEFORE TRUNCATE ON portal.move_approval FOR EACH STATEMENT EXECUTE FUNCTION portal.move_approval_guard()',
+          'trigger move_approval_stop_guard CREATE TRIGGER move_approval_stop_guard BEFORE INSERT ON portal.move_approval FOR EACH ROW EXECUTE FUNCTION portal.move_approval_stop_guard()',
+        ],
+      },
     ],
   },
   'portal.controller_fact': {
@@ -2147,6 +2532,35 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'trigger controller_fact_insert_guard CREATE TRIGGER controller_fact_insert_guard BEFORE INSERT ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_insert_guard()',
           'trigger controller_fact_frozen CREATE TRIGGER controller_fact_frozen BEFORE DELETE OR UPDATE ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_frozen()',
           'trigger controller_fact_no_truncate CREATE TRIGGER controller_fact_no_truncate BEFORE TRUNCATE ON portal.controller_fact FOR EACH STATEMENT EXECUTE FUNCTION portal.controller_fact_frozen()',
+        ],
+      },
+      {
+        since: DEMO_HOLD,
+        replaces: '',
+        lines: [
+          `column fact_id uuid notnull=true ${PLAIN}`,
+          `column kind text notnull=true ${PLAIN}`,
+          `column request_id uuid notnull=false ${PLAIN}`,
+          `column approval_id uuid notnull=false ${PLAIN}`,
+          `column step text notnull=false ${PLAIN}`,
+          `column reason text notnull=false ${PLAIN}`,
+          `column hostname text notnull=false ${PLAIN}`,
+          `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+          'default fact_id gen_random_uuid()',
+          'default recorded_at clock_timestamp()',
+          "constraint controller_fact_failed_shape CHECK ((((kind = 'failed'::text) AND (step ~ '^[a-z0-9][a-z0-9-]{0,63}$'::text) AND (reason ~ '^[a-z0-9][a-z0-9-]{0,63}$'::text)) OR ((kind <> 'failed'::text) AND (step IS NULL) AND (reason IS NULL))))",
+          "constraint controller_fact_hostname_shape CHECK ((((kind = ANY (ARRAY['name_published'::text, 'name_withdrawn'::text])) = (hostname IS NOT NULL)) AND ((hostname IS NULL) OR (hostname ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))))",
+          "constraint controller_fact_kind_known CHECK ((kind = ANY (ARRAY['promoted'::text, 'failed'::text, 'name_published'::text, 'name_withdrawn'::text])))",
+          "constraint controller_fact_terminal_shape CHECK (((kind = ANY (ARRAY['promoted'::text, 'failed'::text])) = ((request_id IS NOT NULL) AND (approval_id IS NOT NULL))))",
+          'constraint controller_fact_pkey PRIMARY KEY (fact_id)',
+          'index portal.controller_fact_pkey CREATE UNIQUE INDEX controller_fact_pkey ON portal.controller_fact USING btree (fact_id)',
+          'index portal.controller_fact_hostname_recorded CREATE INDEX controller_fact_hostname_recorded ON portal.controller_fact USING btree (hostname, recorded_at)',
+          "index portal.controller_fact_one_final_per_approval CREATE UNIQUE INDEX controller_fact_one_final_per_approval ON portal.controller_fact USING btree (approval_id) WHERE (kind = ANY (ARRAY['promoted'::text, 'failed'::text]))",
+          "index portal.controller_fact_one_promoted CREATE UNIQUE INDEX controller_fact_one_promoted ON portal.controller_fact USING btree (request_id) WHERE (kind = 'promoted'::text)",
+          'trigger controller_fact_insert_guard CREATE TRIGGER controller_fact_insert_guard BEFORE INSERT ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_insert_guard()',
+          'trigger controller_fact_frozen CREATE TRIGGER controller_fact_frozen BEFORE DELETE OR UPDATE ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_frozen()',
+          'trigger controller_fact_no_truncate CREATE TRIGGER controller_fact_no_truncate BEFORE TRUNCATE ON portal.controller_fact FOR EACH STATEMENT EXECUTE FUNCTION portal.controller_fact_frozen()',
+          'trigger controller_fact_release_hold CREATE TRIGGER controller_fact_release_hold AFTER INSERT ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_release_on_promotion()',
         ],
       },
     ],
@@ -2293,6 +2707,23 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'index portal.document_acceptance_tenant_id_kind_version_pk CREATE UNIQUE INDEX ' +
         'document_acceptance_tenant_id_kind_version_pk ON portal.document_acceptance ' +
         'USING btree (tenant_id, kind, version)',
+    ],
+    // The name and the address the sign-in gave, added by the identity migration. The check
+    // text is as PostgreSQL 14 prints it; the run step in the run file compares it with a server.
+    added: [
+      {
+        since: DOCUMENT_ACCEPTANCE_IDENTITY,
+        lines: [
+          `column accepted_name text notnull=false ${PLAIN}`,
+          `column accepted_address text notnull=false ${PLAIN}`,
+          'constraint document_acceptance_accepted_address_shape CHECK (((accepted_address IS NULL) OR ' +
+            '(((char_length(accepted_address) >= 1) AND (char_length(accepted_address) <= 200)) AND ' +
+            "(accepted_address !~ '[[:cntrl:]]'::text))))",
+          'constraint document_acceptance_accepted_name_shape CHECK (((accepted_name IS NULL) OR ' +
+            '(((char_length(accepted_name) >= 1) AND (char_length(accepted_name) <= 200)) AND ' +
+            "(accepted_name !~ '[[:cntrl:]]'::text))))",
+        ],
+      },
     ],
   },
   'portal.moderation_setting': {
@@ -2520,6 +2951,11 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         replaces: 'index portal.demo_request_verified_address_unique',
         lines: [],
       },
+      {
+        since: FORM_ANSWERS,
+        replaces: 'column consent_wording text',
+        lines: [`column consent_wording text notnull=false ${PLAIN}`],
+      },
     ],
     added: [
       {
@@ -2530,6 +2966,21 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'index portal.demo_request_one_open_claim_per_address CREATE UNIQUE INDEX ' +
             'demo_request_one_open_claim_per_address ON portal.demo_request USING btree ' +
             '(verified_address) WHERE claim_open',
+        ],
+      },
+      {
+        since: FORM_ANSWERS,
+        lines: [
+          `column outlet_type_other text notnull=false ${PLAIN}`,
+          'constraint demo_request_outlet_type_other_length CHECK (((outlet_type_other IS NULL) OR ' +
+            '((char_length(outlet_type_other) >= 1) AND (char_length(outlet_type_other) <= 100))))',
+        ],
+      },
+      {
+        since: ERASE_UNAPPROVED,
+        lines: [
+          'trigger demo_request_erasure_owed CREATE TRIGGER demo_request_erasure_owed BEFORE INSERT ON ' +
+            'portal.demo_request FOR EACH ROW EXECUTE FUNCTION portal.demo_request_erasure_owed()',
         ],
       },
     ],
@@ -2587,6 +3038,88 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
         'portal.demo_end_request USING btree (demo_id)',
+    ],
+    // The hold's pre-check (0040) is an extra before that migration, so a server at 0039 verifies.
+    added: [
+      {
+        since: DEMO_HOLD,
+        lines: [
+          'trigger demo_end_request_held_guard CREATE TRIGGER demo_end_request_held_guard BEFORE INSERT ON portal.demo_end_request FOR EACH ROW EXECUTE FUNCTION portal.demo_end_request_held_guard()',
+        ],
+      },
+    ],
+  },
+  'portal.demo_upgrade_hold': {
+    since: DEMO_HOLD,
+    lines: [
+      `column hold_event_id uuid notnull=true ${PLAIN}`,
+      `column hold_id uuid notnull=true ${PLAIN}`,
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column tenant_id uuid notnull=true ${PLAIN}`,
+      `column kind text notnull=true ${PLAIN}`,
+      `column reason text notnull=false ${PLAIN}`,
+      `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default hold_event_id gen_random_uuid()',
+      'default recorded_at now()',
+      'constraint demo_upgrade_hold_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) REFERENCES portal.demo_request(demo_id)',
+      'constraint demo_upgrade_hold_tenant_id_tenant_register_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES portal.tenant_register(tenant_id)',
+      "constraint demo_upgrade_hold_kind_known CHECK ((kind = ANY (ARRAY['held'::text, 'released'::text])))",
+      "constraint demo_upgrade_hold_shape CHECK ((((kind = 'held'::text) AND (reason IS NULL) AND (hold_event_id = hold_id)) OR ((kind = 'released'::text) AND (reason = ANY (ARRAY['controller-not-recorded'::text, 'promotion-recorded'::text, 'erasure-requested'::text])) AND (hold_event_id <> hold_id))))",
+      'constraint demo_upgrade_hold_pkey PRIMARY KEY (hold_event_id)',
+      'index portal.demo_upgrade_hold_pkey CREATE UNIQUE INDEX demo_upgrade_hold_pkey ON portal.demo_upgrade_hold USING btree (hold_event_id)',
+      "index portal.demo_upgrade_hold_one_held CREATE UNIQUE INDEX demo_upgrade_hold_one_held ON portal.demo_upgrade_hold USING btree (hold_id) WHERE (kind = 'held'::text)",
+      "index portal.demo_upgrade_hold_one_release CREATE UNIQUE INDEX demo_upgrade_hold_one_release ON portal.demo_upgrade_hold USING btree (hold_id) WHERE (kind = 'released'::text)",
+      'index portal.demo_upgrade_hold_by_demo CREATE INDEX demo_upgrade_hold_by_demo ON portal.demo_upgrade_hold USING btree (demo_id)',
+      'trigger demo_upgrade_hold_guard CREATE TRIGGER demo_upgrade_hold_guard BEFORE INSERT ON portal.demo_upgrade_hold FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_guard()',
+      'trigger demo_upgrade_hold_frozen CREATE TRIGGER demo_upgrade_hold_frozen BEFORE DELETE OR UPDATE ON portal.demo_upgrade_hold FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_frozen()',
+      'trigger demo_upgrade_hold_no_truncate CREATE TRIGGER demo_upgrade_hold_no_truncate BEFORE TRUNCATE ON portal.demo_upgrade_hold FOR EACH STATEMENT EXECUTE FUNCTION portal.demo_upgrade_hold_frozen()',
+    ],
+  },
+  'portal.demo_stop_request': {
+    since: DEMO_STOP,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default requested_at now()',
+      'constraint demo_stop_request_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id)',
+      'constraint demo_stop_request_pkey PRIMARY KEY (demo_id)',
+      'index portal.demo_stop_request_pkey CREATE UNIQUE INDEX demo_stop_request_pkey ON ' +
+        'portal.demo_stop_request USING btree (demo_id)',
+    ],
+  },
+  'portal.erasure_owed': {
+    since: ERASE_UNAPPROVED,
+    lines: [
+      `column account_removed_at timestamp with time zone notnull=false ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column signup_key text notnull=true ${PLAIN}`,
+      `column trials_erased_at timestamp with time zone notnull=false ${PLAIN}`,
+      'constraint erasure_owed_pkey PRIMARY KEY (signup_key)',
+      "constraint erasure_owed_signup_key_shape CHECK ((signup_key ~ '^[0-9a-f]{64}$'::text))",
+      'index portal.erasure_owed_pkey CREATE UNIQUE INDEX erasure_owed_pkey ON ' +
+        'portal.erasure_owed USING btree (signup_key)',
+      'trigger erasure_owed_settled CREATE TRIGGER erasure_owed_settled AFTER INSERT OR UPDATE ON ' +
+        'portal.erasure_owed FOR EACH ROW EXECUTE FUNCTION portal.erasure_owed_settled()',
+    ],
+  },
+  'portal.account_request': {
+    since: ACCOUNT_REQUEST,
+    lines: [
+      `column address text notnull=true ${PLAIN}`,
+      `column family_name text notnull=true ${PLAIN}`,
+      `column given_name text notnull=true ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default requested_at now()',
+      'constraint account_request_address_shape CHECK (((address = lower(address)) AND ' +
+        "(char_length(address) <= 254) AND (address ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'::text)))",
+      'constraint account_request_family_name_length CHECK (((char_length(family_name) >= 1) AND ' +
+        '(char_length(family_name) <= 100)))',
+      'constraint account_request_given_name_length CHECK (((char_length(given_name) >= 1) AND ' +
+        '(char_length(given_name) <= 100)))',
+      'constraint account_request_pkey PRIMARY KEY (address)',
+      'index portal.account_request_pkey CREATE UNIQUE INDEX account_request_pkey ON ' +
+        'portal.account_request USING btree (address)',
     ],
   },
 };

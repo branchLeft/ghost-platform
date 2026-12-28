@@ -3,7 +3,7 @@ import { publishSlotRecords } from './slotRecords.js';
 import { mkdir } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { createBrokerHandler, type BrokerDeps } from './app.js';
+import { createBrokerHandler, retryOwedFreeze, type BrokerDeps } from './app.js';
 import type { AdminApiClient } from './adminApi.js';
 import { nonceLifetimeMs } from './auth.js';
 import { createInMemoryNonceStore } from './nonceStore.js';
@@ -21,6 +21,8 @@ import { applyRequestTimeouts } from './requestTimeouts.js';
 import { createSlotLock } from './slotLock.js';
 import { seamReadiness } from './seamReadiness.js';
 import { recoverCrashedSlots } from './stateStore.js';
+import { FREEZE_OWED_RETRY_MS, startFreezeOwedRetrier } from './freezeOwed.js';
+import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import { createSlotWrapper } from './wrapper.js';
 
 function isEmailBatchChecker(candidate: unknown): candidate is EmailBatchChecker {
@@ -244,6 +246,15 @@ export async function main(): Promise<Server> {
   }
 
   const handler = createBrokerHandler(deps);
+  // A freeze still owed after a restart is tried again from here, on the same
+  // pause as a live one; the record on disk is the only memory it needs.
+  startFreezeOwedRetrier({
+    dir: config.stateDir,
+    slots: config.slotLiterals as readonly SlotName[],
+    intervalMs: FREEZE_OWED_RETRY_MS,
+    attempt: (slot) => retryOwedFreeze(deps, slot),
+    log: (line) => console.error(line),
+  });
   const server = createServer((req, res) => void handler(req, res));
   applyRequestTimeouts(server, {
     headersTimeoutMs: 10_000,

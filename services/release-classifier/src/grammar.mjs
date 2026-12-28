@@ -5,6 +5,7 @@
 
 import { parse } from 'acorn';
 import {
+  CALL_SITE_MODULES,
   HANDLES,
   KNOWN_MODULES,
   METHODS,
@@ -80,10 +81,12 @@ const LOCAL = Object.freeze({ kind: 'local' });
 // `return` stand at the top, and parentheses stay nodes so `(a.b)()` is not `a.b()`.
 // A top-level `await` is read so its hits are reported; `vm.compileFunction`
 // refuses it, and the file routes to refusal as `syntax`.
-export function parseModule(source) {
+// A TypeScript migration, once its types are removed, is an ES module: it may
+// `import` and `export default`, so it is parsed as a module (`module: true`).
+export function parseModule(source, { module = false } = {}) {
   return parse(source, {
     ecmaVersion: 'latest',
-    sourceType: 'script',
+    sourceType: module ? 'module' : 'script',
     allowReturnOutsideFunction: true,
     allowAwaitOutsideFunction: true,
     preserveParens: true,
@@ -97,10 +100,13 @@ function keyName(key) {
 }
 
 class Checker {
-  constructor() {
+  // `undoRemovals`: the call nodes inside the undo that remove data (issue 6150). Their
+  // receiver is not read; their arguments are checked like any other expression.
+  constructor(undoRemovals = new Set()) {
     this.scopes = [new Map()];
     this.fnDepth = 0;
     this.depth = 0;
+    this.undoRemovals = undoRemovals;
   }
 
   declare(name, binding) {
@@ -154,8 +160,52 @@ class Checker {
       }
       case 'LabeledStatement':
         throw new Reject(node.label.name);
+      case 'ImportDeclaration':
+        this.importDeclaration(node);
+        return;
+      case 'ExportDefaultDeclaration': {
+        // `export default <expression>` is the module's value, as `module.exports =` is.
+        // A default-exported function or class is a declaration, and is refused.
+        const d = node.declaration;
+        if (d.type === 'FunctionDeclaration' || d.type === 'ClassDeclaration') {
+          throw new Reject(REFUSED[d.type]);
+        }
+        this.expression(d);
+        return;
+      }
       default:
         throw new Reject(REFUSED[node.type] ?? node.type);
+    }
+  }
+
+  // A static `import` of a KNOWN module, bound as its `require` would be: a default
+  // import is the module, a named import is an allowlisted export of it. Type-only
+  // imports are removed before this walk, so they never arrive here.
+  importDeclaration(node) {
+    const mod = node.source.value;
+    if (!Object.hasOwn(KNOWN_MODULES, mod)) {
+      // A call-site module binds only named imports, each as a helper; classify.mjs judges
+      // each name by the calls up reaches. Any other unknown module is refused.
+      if (!Object.hasOwn(CALL_SITE_MODULES, mod) || node.specifiers.length === 0) {
+        throw new Reject(`import:${mod}`);
+      }
+      for (const s of node.specifiers) {
+        if (s.type !== 'ImportSpecifier') throw new Reject(`import:${mod}`);
+        const key = s.imported.type === 'Identifier' ? s.imported.name : s.imported.value;
+        this.declare(s.local.name, { kind: 'helper', imported: key });
+      }
+      return;
+    }
+    for (const s of node.specifiers) {
+      if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') {
+        this.declare(s.local.name, { kind: 'module' });
+      } else if (s.type === 'ImportSpecifier') {
+        const key = s.imported.type === 'Identifier' ? s.imported.name : s.imported.value;
+        if (!EXPORT_SET.has(key)) throw new Reject(key);
+        this.declare(s.local.name, { kind: 'helper', imported: key });
+      } else {
+        throw new Reject(s.type);
+      }
     }
   }
 
@@ -278,6 +328,8 @@ class Checker {
       return OTHER;
     }
     if (node.type === 'AwaitExpression') {
+      // A top-level await is valid in a module but not in a migration's function body.
+      if (this.fnDepth === 0) throw new Reject('await');
       this.unary(node.argument);
       return OTHER;
     }
@@ -315,6 +367,13 @@ class Checker {
   }
 
   call(node) {
+    if (this.undoRemovals.has(node)) {
+      for (const a of node.arguments) {
+        if (a.type === 'SpreadElement') this.expression(a.argument);
+        else this.expression(a);
+      }
+      return OTHER;
+    }
     const c = node.callee;
     if (c.type === 'Identifier' && c.name === 'require' && !node.optional) {
       return this.requireCall(node);
@@ -417,9 +476,9 @@ class Checker {
 
 // Returns null when the file is made only of accepted forms, otherwise the name
 // of the first node that is not.
-export function checkGrammar(program) {
+export function checkGrammar(program, undoRemovals = new Set()) {
   try {
-    const checker = new Checker();
+    const checker = new Checker(undoRemovals);
     for (const s of program.body) checker.statement(s, true);
     return null;
   } catch (err) {

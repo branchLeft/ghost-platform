@@ -5,7 +5,7 @@ import { isPendingOrganisation } from './signup.js';
 /**
  * What must be true of a real tenant before the owner's approval is recorded: it
  * came from a trial, it has paid, and its identity organisation is one a customer
- * can be let in by (or will be, once the sign-in job has run). One place decides it, so the database
+ * can be let in by. One place decides it, so the database
  * write and the console's check before it can never disagree.
  */
 
@@ -41,7 +41,7 @@ export class TenantNameMissingError extends Error {
   }
 }
 
-/** The approval was refused because the tenant's identity organisation is neither a real id nor a well-formed placeholder. */
+/** The approval was refused because the tenant's identity organisation is neither a real id nor a sign-up's own mark. */
 export class TenantSignInNotReadyError extends Error {
   constructor() {
     super('the tenant has no usable identity organisation');
@@ -57,11 +57,9 @@ const REAL_ORGANISATION = /^[^\s:]{1,200}$/;
 
 /** Where a tenant's sign-in stands, as the owner's screen words it. */
 export type SignInState =
-  /** A real organisation exists. */
+  /** A real organisation, or a sign-up's own mark whose account holds its key: the customer can sign in now. */
   | 'ready'
-  /** A well-formed placeholder whose account holds its key: the sign-in job makes the organisation after approval. */
-  | 'after-approval'
-  /** Neither, or a placeholder with no matching key, which can never be given an organisation: refused. */
+  /** Neither, or a mark with no matching key, which no sign-up made: refused. */
   | 'refused'
   /** The estate's own demo-tenant, which no login reaches: left alone. */
   | 'exempt';
@@ -91,22 +89,29 @@ export function isDemoTenantSlotZero(tenant: CheckedTenant): boolean {
 export function signInOf(tenant: CheckedTenant): SignInState {
   if (isDemoTenantSlotZero(tenant)) return 'exempt';
   if (REAL_ORGANISATION.test(tenant.zitadelOrgId)) return 'ready';
-  // The sign-in job finds the sign-up by the key its account holds, so a placeholder the
-  // account does not vouch for can never be matched to anyone.
+  // The customer signs in by the mark, and the sign-up wrote it and the account's key together,
+  // so a mark the account does not vouch for was not made by a sign-up.
   return isPendingOrganisation(tenant.zitadelOrgId) &&
     tenant.zitadelOrgId === `pending:${tenant.signupKey ?? ''}`
-    ? 'after-approval'
+    ? 'ready'
     : 'refused';
 }
 
 /** The rules the approval is held to, in the order they are reported. */
-export type CheckFailure = 'no-trial' | 'not-paid' | 'name-missing' | 'sign-in-not-ready';
+export type CheckFailure =
+  'no-trial' | 'not-paid' | 'name-missing' | 'sign-in-not-ready' | 'no-open-hold';
 
 /**
  * Every rule a real tenant fails. `payment` is null when the tenant has no
  * billing record, which is unpaid. The demo-tenant is held to neither.
+ * `holdOpen` says whether the approval's trial has its upgrade hold open; it is
+ * asked only for a move, so it defaults to open and a sign-up with no trial is not held to it.
  */
-export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null): CheckFailure[] {
+export function failedChecks(
+  tenant: CheckedTenant,
+  payment: PaymentState | null,
+  holdOpen = true
+): CheckFailure[] {
   if (isDemoTenantSlotZero(tenant)) return [];
   const failed: CheckFailure[] = [];
   // First: with no trial nothing else can make the approval possible, so payment is not asked for.
@@ -114,6 +119,7 @@ export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null
   if (payment !== 'paid') failed.push('not-paid');
   if (tenant.tenantName === null) failed.push('name-missing');
   if (signInOf(tenant) === 'refused') failed.push('sign-in-not-ready');
+  if (!holdOpen) failed.push('no-open-hold');
   return failed;
 }
 

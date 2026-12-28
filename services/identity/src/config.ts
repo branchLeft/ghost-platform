@@ -122,10 +122,8 @@ function validateHostnames(raw: unknown, problems: string[]): Hostnames | null {
   return problems.length > before ? null : hostnames;
 }
 
-/** Why a value cannot be a tenant slug, or null when it can. One rule for the
- * tenant list and for the site names `attach` is given, so a name one accepts
- * the other does too. */
-export function slugProblem(field: string, slug: unknown): string | null {
+/** Why a value cannot be a tenant slug, or null when it can. */
+function slugProblem(field: string, slug: unknown): string | null {
   if (typeof slug !== 'string' || !SLUG_PATTERN.test(slug)) {
     return `${field} must be lower-case letters, digits and inner hyphens, starting with a letter`;
   }

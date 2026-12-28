@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
 import {
   createFixture,
-  linkTrial,
+  liveTrialOf,
   ORG_A,
   ORG_B,
   TENANT_A,
@@ -41,7 +41,7 @@ beforeAll(async () => {
   fixture = await createFixture();
   // Tenant A came from a trial, so it may ask for Essentials; tenant B is a demo slot, which may
   // send a Professional enquiry.
-  await linkTrial(fixture, TENANT_A);
+  await liveTrialOf(fixture, TENANT_A, 1);
   db = new TenantDb(fixture.tenant);
 });
 
@@ -130,7 +130,11 @@ describe('a contact request is held as a ticket as well as sent', () => {
 
   it('holds an Essentials request, in state new, linked to its promotion request', async () => {
     const browser = await signedIn(app.origin, ORG_A);
-    const reply = await postForm(browser, app.origin, '/essentials/request', { consent: 'yes' });
+    const reply = await postForm(browser, app.origin, '/essentials/request', {
+      consent: 'yes',
+      period: 'monthly',
+      mail: 'ours',
+    });
     expect(reply.location).toBe('/essentials/sent');
     const [request] = api.mock.store.listRequests(undefined);
     expect(tickets()).toMatchObject([
@@ -151,7 +155,11 @@ describe('a contact request is held as a ticket as well as sent', () => {
     const two = await signedIn(app.origin, ORG_B);
     await postForm(one, app.origin, '/support/send', form());
     await postForm(two, app.origin, '/professional/send', form());
-    await postForm(one, app.origin, '/essentials/request', { consent: 'yes' });
+    await postForm(one, app.origin, '/essentials/request', {
+      consent: 'yes',
+      period: 'monthly',
+      mail: 'ours',
+    });
     const held = tickets();
     expect(held.map((ticket) => ticket.kind)).toEqual([
       'support',

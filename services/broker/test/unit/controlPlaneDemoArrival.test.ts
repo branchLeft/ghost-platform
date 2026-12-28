@@ -20,8 +20,20 @@ const BASE = {
 const TEST_ARRIVAL: Arrival = { ...BASE, address: 'journey-test@example.invalid' };
 const PROSPECT_ARRIVAL: Arrival = { ...BASE, address: 'prospect@example.com' };
 
-function rig(options: { realMailer?: boolean; ownerFails?: boolean; realFails?: boolean } = {}) {
-  const { realMailer = true, ownerFails = false, realFails = false } = options;
+function rig(
+  options: {
+    realMailer?: boolean;
+    ownerFails?: boolean;
+    realFails?: boolean;
+    acceptsProspect?: ((address: string) => boolean) | undefined;
+  } = {}
+) {
+  const {
+    realMailer = true,
+    ownerFails = false,
+    realFails = false,
+    acceptsProspect = () => true,
+  } = options;
   const order: string[] = [];
   const ownerMail: { to: string; text: string }[] = [];
   const realMail: Arrival[] = [];
@@ -47,6 +59,7 @@ function rig(options: { realMailer?: boolean; ownerFails?: boolean; realFails?: 
             order.push('real');
             realMail.push(arrival);
           },
+          acceptsProspect,
         }
       : {}),
     log: (line) => logs.push(line),
@@ -76,6 +89,82 @@ describe('classifyArrivalAddress', () => {
     expect(classifyArrivalAddress(address)).toBe('refused');
   });
 });
+
+describe('a real address is sent only when it is accepted', () => {
+  it('refuses a listed-off address (acceptsProspect says false) before the owner copy: nothing is sent or held', async () => {
+    const { send, sink, order, ownerMail, realMail } = rig({ acceptsProspect: () => false });
+    const failure = await send(PROSPECT_ARRIVAL).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(ArrivalRefusedError);
+    expect((failure as ArrivalRefusedError).reason).toBe('not-accepted');
+    expect(order).toEqual([]);
+    expect(ownerMail).toEqual([]);
+    expect(realMail).toEqual([]);
+    expect(sink.take(PROSPECT_ARRIVAL.address)).toEqual([]);
+  });
+
+  it('refuses when acceptsProspect is missing: missing means nobody', async () => {
+    const { deps, realMail, ownerMail } = rigWithout();
+    const failure = await createSendArrival(deps)(PROSPECT_ARRIVAL).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    expect((failure as ArrivalRefusedError).reason).toBe('not-accepted');
+    expect(ownerMail).toEqual([]);
+    expect(realMail).toEqual([]);
+  });
+
+  it('passes acceptsProspect the address trimmed and in lower case, and sends when it says true', async () => {
+    const seen: string[] = [];
+    const { send, order, realMail } = rig({
+      acceptsProspect: (address) => {
+        seen.push(address);
+        return true;
+      },
+    });
+    await send({ ...PROSPECT_ARRIVAL, address: '  Prospect@Example.COM ' });
+    expect(seen).toEqual(['prospect@example.com']);
+    expect(order).toEqual(['owner', 'real']);
+    expect(realMail).toHaveLength(1);
+  });
+
+  it('never asks acceptsProspect about a reserved test address', async () => {
+    const seen: string[] = [];
+    const { send, sink } = rig({
+      acceptsProspect: (address) => {
+        seen.push(address);
+        return false;
+      },
+    });
+    await send(TEST_ARRIVAL);
+    expect(seen).toEqual([]);
+    expect(sink.take(TEST_ARRIVAL.address)).toHaveLength(2);
+  });
+});
+
+function rigWithout() {
+  const realMail: Arrival[] = [];
+  const ownerMail: string[] = [];
+  const deps: SendArrivalDeps = {
+    sink: new TestMailSink(NOW),
+    ownerCopy: {
+      ownerEmail: OWNER,
+      log: () => undefined,
+      mailer: {
+        send: async (mail) => {
+          ownerMail.push(mail.text);
+        },
+      },
+    },
+    sendToProspect: async (arrival: Arrival) => {
+      realMail.push(arrival);
+    },
+    log: () => undefined,
+  };
+  return { deps, realMail, ownerMail };
+}
 
 describe('the production sendArrival', () => {
   it('holds a reserved test address and its owner copy in the sink, and mails the owner nothing', async () => {

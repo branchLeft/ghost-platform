@@ -12,7 +12,7 @@ const CODES: RefusalCode[] = [
   'target-malformed',
   'bucket-not-allowed',
   'key-outside-folder',
-  'upload-not-bound',
+  'multipart-not-allowed',
   'rate-limited',
   'writes-disabled',
   'upstream-timeout',
@@ -21,6 +21,8 @@ const CODES: RefusalCode[] = [
   'tenant-upload-limit',
   'body-too-large',
   'body-incomplete',
+  'file-kind-refused',
+  'picture-refused',
 ];
 
 describe('refusal', () => {

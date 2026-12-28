@@ -1,3 +1,4 @@
+import { SITES_DOMAIN } from './sitesDomain.js';
 import {
   ALL_APPROVAL_SCOPES,
   MEDIA_MODES,
@@ -161,9 +162,9 @@ export class DbApprovalLedger implements ApprovalLedger {
  * snapshot. Only columns the controller role holds are named.
  */
 const REGISTER_QUERY = `
-SELECT r.tenant_id, r.tenant_name, r.kind, r.host, r.slot, r.state_folder,
+SELECT r.tenant_id, r.tenant_name, r.kind, r.demo_id, r.host, r.slot, r.state_folder,
        r.media_folder, r.media_bucket, r.image_digest, r.mail_enabled, r.backups_enabled,
-       r.media_mode,
+       r.media_mode, r.publication_name, r.tagline,
        ARRAY(SELECT d.fqdn FROM portal.connected_domain d
               WHERE d.tenant_id = r.tenant_id ORDER BY d.fqdn) AS hostnames
   FROM portal.tenant_register r
@@ -179,11 +180,7 @@ export function slotNameOf(host: unknown, slot: unknown): string {
   return typeof host === 'string' && typeof slot === 'number' ? `${host}-${String(slot)}` : '';
 }
 
-/**
- * The zone a real tenant without a domain of its own is given an address in: the tenant's name
- * under it, `<tenant name>.sites.publicpress.co.uk`.
- */
-export const SITES_DOMAIN = 'sites.publicpress.co.uk';
+export { SITES_DOMAIN };
 
 /**
  * A real tenant with no connected domain of its own is given its sites address, so the plan asks
@@ -220,9 +217,13 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     media_mode: mode,
     hostnames,
     tenant_name: name,
+    publication_name: publicationName,
+    tagline,
     kind,
+    demo_id: demoId,
   } = row;
   if (!isText(tenantId)) throw unexpected('a tenant id');
+  if (demoId !== null && typeof demoId !== 'string') throw unexpected('the trial id');
   if (typeof mail !== 'boolean' || typeof backups !== 'boolean') throw unexpected('a switch');
   if (!isMediaMode(mode)) throw unexpected('the media mode');
   if (!Array.isArray(hostnames) || !hostnames.every((h) => typeof h === 'string')) {
@@ -231,6 +232,10 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
   if (host !== null && typeof host !== 'string') throw unexpected('the host');
   if (slot !== null && typeof slot !== 'number') throw unexpected('the slot');
   if (name !== null && typeof name !== 'string') throw unexpected('the tenant name');
+  if (publicationName !== null && typeof publicationName !== 'string') {
+    throw unexpected('the publication name');
+  }
+  if (tagline !== null && typeof tagline !== 'string') throw unexpected('the tagline');
   return {
     tenantId,
     mediaFolder: text(row['media_folder'], 'the media folder'),
@@ -244,6 +249,10 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     ...(digest !== null && { imageDigest: text(digest, 'the image digest') }),
     // The tenant's slug is its name as the register stores it. A demo slot has none.
     ...(name !== null && { slug: name }),
+    ...(publicationName !== null && { publicationName }),
+    ...(tagline !== null && { tagline }),
+    // A real customer the register links to a trial. Not a plan input: see `RegisterEntry.fromTrial`.
+    ...(kind === 'REAL' && demoId !== null && { fromTrial: true as const }),
   };
 }
 
@@ -256,6 +265,21 @@ export class DbRegisterReader implements TenantRegisterReader {
     if (rows.length > 1) throw unexpected('a tenant that appears twice');
     const [row] = rows;
     return row === undefined ? undefined : asEntry(row);
+  }
+
+  /** Every tenant the register holds, each read through `read`. Used to find a site by its slug. */
+  async list(): Promise<RegisterEntry[]> {
+    const ids = await this.reader.read((query) =>
+      query('SELECT r.tenant_id FROM portal.tenant_register r ORDER BY r.tenant_id')
+    );
+    const entries: RegisterEntry[] = [];
+    for (const row of ids) {
+      const id = row['tenant_id'];
+      if (typeof id !== 'string') throw unexpected('a tenant id');
+      const entry = await this.read(id);
+      if (entry !== undefined) entries.push(entry);
+    }
+    return entries;
   }
 }
 

@@ -102,12 +102,10 @@ service on the app host that listens on every address (sshd, for one) is
 reachable from the sidecar, and the app hosts' own firewall covers only the mail
 spool's bridge. Docker's isolated gateway mode on the bridge (Docker Engine 28.0
 and later) would remove that address, but `none` needs no minimum version and
-leaves nothing to answer, so it is the one used. The host end needs only
-loopback today (it binds its inbound address on `127.0.0.1` and refuses any
-other), which `none` leaves; how the safety service reaches it is the inbound
-route's change, which moves it to a unix socket on the verdict volume. No Ghost
-service shares the sidecar's namespace: Ghost reaches the host end by that
-socket, not a network.
+leaves nothing to answer, so it is the one used. The host end needs no network:
+its inbound end is a unix socket in its own hop subpath (`#the-hop-socket`),
+which `none` leaves. No Ghost service shares the sidecar's namespace: Ghost
+reaches the host end by the verdict socket, not a network.
 
 **The rest of the posture.** No published port and no `expose`. `read_only`,
 `init`, `cap_drop: [ALL]`, `no-new-privileges`, a numeric `user`, a `/tmp`
@@ -117,8 +115,9 @@ the socket exists. `assertRuntimePosture` holds the sidecar to all of it, and
 refuses one with a port, with any `networks`, `links`, `dns` or `extra_hosts`,
 or with a `network_mode` other than `none`; a Ghost service that sets any
 `network_mode` at all (which would put it in the sidecar's namespace); a verdict
-volume declared or mounted with no sidecar to make the socket; and Ghost
-mounting the verdict volume without `:ro`.
+volume declared or mounted with no sidecar to make the socket; Ghost mounting
+the verdict volume without `:ro`; and any Ghost service that holds a `group_add`
+or mounts the hop volume (`#the-hop-socket`).
 
 **Identity.** The sidecar runs as `user: "<uid>:<uid>"`, the slot's own uid,
 and is given `VERDICT_HOST_SOCKET_UID` and `VERDICT_HOST_SOCKET_GID` of the same
@@ -127,17 +126,48 @@ user or group, and reads the socket back to check its owner
 (`adapters/scanning-storage/verdict-host/verdict-host.md#the-local-socket`).
 
 **Volumes.** The verdict volume read-write (the host end creates the socket;
-Ghost still mounts it read-only) and a second external volume,
-`ghost-<slug>-verdict-journal`, for the queue journal and metrics textfile,
-that only the sidecar mounts.
+Ghost still mounts it read-only), a second external volume,
+`ghost-<slug>-verdict-journal`, for the queue journal and metrics textfile, and
+the machine's hop volume at its own subpath (`#the-hop-socket`). Only the
+sidecar mounts the journal and the hop volume.
 
 **Not here.** A uid of its own for the sidecar and a group Ghost shares for the
-socket are the per-slot socket identity's. The verify key
-file and the inbound port are the descriptor and edge route's, and the host end
-refuses to start without them. The image does not yet carry the host end at
-`VERDICT_HOST_ENTRYPOINT`. Until all three exist the sidecar does not start,
-which is why the descriptor switch stays off. The proof that an outbound
-connect fails is `test/verdict-host-network.test.ts`.
+socket are the per-slot socket identity's. The verify key file is the
+descriptor's, and the host end refuses to start without it. The image does not
+yet carry the host end at `VERDICT_HOST_ENTRYPOINT`. Until both exist the
+sidecar does not start, which is why the descriptor switch stays off. The proof
+that an outbound connect fails is `test/verdict-host-network.test.ts`.
+
+## The hop socket
+
+The inbound end of the verdict host end is a unix socket, not a port. The
+listener on the machine (a later part) reaches it through the machine's hop
+volume, and no site's container does.
+
+- **One volume per machine.** `verdict-hop` is one external volume, created by
+  the machine's set-up. Each slot's sidecar mounts only its own subpath,
+  `slot-<uid>`, at `/var/lib/verdict-hop`, read-write. It creates its socket
+  there as `inbound.sock`. No other subpath of the volume is mounted into
+  anything this render produces.
+- **One group per machine.** The sidecar is given the machine's hop group as
+  `VERDICT_HOST_HOP_GID` and as its only supplementary group (`group_add`). The
+  host end reads the socket back and refuses to start unless its owner is the
+  slot's uid and its group is the hop group, so the group must come from the
+  directory (the set-up's own check).
+- **Given, not defaulted.** `RenderOptions.verdictHopGid` supplies the group.
+  It is required when the descriptor names the production verdict source, and
+  a render without it fails. There is no default group.
+- **Ghost has none of it.** No Ghost service mounts the hop volume or holds a
+  `group_add`. Only the sidecar does.
+- **No network change.** The sidecar keeps `network_mode: none`. A socket is a
+  file, not a route.
+- **The mount's shape.** Compose's long syntax with `volume.subpath` is the one
+  volume form `assertRuntimePosture` admits, and only for the sidecar's own uid.
+  Whether Docker creates a missing `slot-<uid>` directory is not verified here;
+  the machine's set-up is to create it.
+
+Tests: `test/verdict-hop-mount.test.ts` (each widening refused, red, and the
+render green), `test/verdict-host-sidecar.test.ts`.
 
 ## The stop grace period
 
