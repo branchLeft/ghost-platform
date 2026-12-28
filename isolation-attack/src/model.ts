@@ -10,7 +10,6 @@ export const CASE_IDS = [
   'cookie-bomb',
   'cross-site-request',
   'theme-script',
-  'site-under-policy',
 ] as const;
 
 export type CaseId = (typeof CASE_IDS)[number];
