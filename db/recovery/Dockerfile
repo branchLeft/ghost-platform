@@ -31,9 +31,9 @@
 # age is built from pinned source, not taken from Debian: Debian's age was
 # built with a Go toolchain that carries stdlib findings with fixed versions.
 # The upstream release binary embeds go1.27.0, which is below those fixes, so
-# it is built here with the Go 1.27.3 builder, pinned by digest, from the
+# it is built here with the Go 1.27.5 builder, pinned by digest, from the
 # v1.3.2 tag commit. x/crypto is bumped to the fixed v0.56.0 for the build.
-FROM golang:1.27.3-trixie@sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80 AS age-build
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS age-build
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64
 RUN git clone --depth 1 --branch v1.3.2 https://github.com/FiloSottile/age.git /src/age \
     && test "$(git -C /src/age rev-parse HEAD)" = "b74dce4cdbe35b5e5f66c06d9612b72f89028758"
@@ -44,12 +44,13 @@ RUN go get golang.org/x/crypto@v0.56.0 && go mod tidy \
 
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
-# python3, gnupg and ca-certificates are what install_host_prereqs.py needs
-# to run at all (it shells out to gpg, apt-get and dpkg, and fetches over
-# https via the standard library) -- nothing here is part of the toolchain
-# the image exists to carry. zlib1g is pinned to the fixed version the base
-# digest's zlib finding needs, and libc6 and libc-bin to the glibc release
-# that clears the glibc findings which have a fix.
+# python3 is the interpreter install_host_prereqs.py runs under; it is purged
+# again in the RUN that runs it. gnupg is what that script shells out to at
+# build time; the removal step below takes it out again. ca-certificates stays
+# because it is the system trust store the tools' TLS reads by default. zlib1g
+# is pinned to the fixed version the base digest's zlib finding needs, and
+# libc6 and libc-bin to the glibc release that clears the glibc findings which
+# have a fix.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     gnupg \
@@ -77,6 +78,63 @@ RUN python3 /opt/branchleft/install_host_prereqs.py \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=age-build /out/age /out/age-keygen /usr/local/bin/
+
+# The packages the image does not run are removed as packages, with dpkg
+# (never by deleting files or editing /var/lib/dpkg, so the scan still reads
+# every package that is left). What stays, and why:
+#  - mysql-community-client (mysqladmin and the other client tools),
+#    mysql-community-client-core (mysql, mysqldump) and mysql-community-server-core
+#    (mysqlbinlog), with their declared dependencies.
+#  - libtirpc3t64, which mysqlbinlog links. It declares libgssapi-krb5-2, so the
+#    Kerberos libraries stay. mysql and mysqldump link no Kerberos, SASL or LDAP library.
+#  - libmecab2, libnuma1 and libaio1, which the server core declares.
+#  - bash, dash, coreutils, grep, dpkg, libc-bin (ldd), ca-certificates, openssl,
+#    tzdata, mysql-common, and every Essential package not removed below.
+# Removed: the MySQL client plugins package, whose Kerberos, LDAP, OCI and FIDO
+# logins nothing here uses. mysql-community-client-core declares that package as a
+# Depends, so it is purged with --force-depends, and nothing else is forced there.
+# Also removed: the GnuPG family, the util-linux family, login, passwd, login.defs,
+# the mecab dictionary, ncurses-bin, and apt with the libraries only it needed.
+# apt is purged with its libraries in one dpkg call, after the apt cache is cleared.
+# bsdutils, ncurses-bin, util-linux and perl-base are Essential and need
+# --force-remove-essential. perl-base goes last, alone, after every other
+# removal, so the maintainer scripts that run before it still have a perl.
+#
+# The same RUN proves what is left. Every program the image exists to carry
+# starts, the MySQL programs and each plugin under /usr/lib/mysql/plugin have no
+# library reported "not found", and every removed package is no longer installed.
+RUN set -eu; \
+    REMOVED="adduser apt bsdutils debian-archive-keyring dirmngr gnupg gnupg-l10n \
+      gpg gpg-agent gpgconf gpgsm krb5-locales libapt-pkg7.0 libassuan9 \
+      libaudit-common libaudit1 libblkid1 libbsd0 libcap-ng0 libcrypt1 libdb5.3t64 \
+      libffi8 libgcrypt20 libgnutls30t64 libgpg-error0 libhogweed6t64 libidn2-0 \
+      libksba8 liblastlog2-2 libldap2 liblz4-1 libmount1 libncursesw6 libnettle8t64 \
+      libnpth0t64 libp11-kit0 libpam-modules libpam-modules-bin libpam-runtime \
+      libpam0g libreadline8t64 libsasl2-2 libsasl2-modules-db libseccomp2 \
+      libsemanage-common libsemanage2 libsepol2 libsmartcols1 libsqlite3-0 \
+      libtasn1-6 libudev1 libunistring5 libuuid1 libxxhash0 login login.defs \
+      mecab-ipadic mecab-ipadic-utf8 mecab-utils mount ncurses-bin passwd \
+      pinentry-curses readline-common sqv util-linux"; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*; \
+    dpkg --purge --force-depends mysql-community-client-plugins; \
+    dpkg --purge --force-remove-essential $REMOVED; \
+    dpkg --purge --force-remove-essential perl-base; \
+    for pkg in mysql-community-client-plugins perl-base $REMOVED; do \
+      if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q '^install ok installed$'; then \
+        echo "removal failed: $pkg is still installed" >&2; exit 1; \
+      fi; \
+    done; \
+    for prog in mysql mysqldump mysqlbinlog age; do "$prog" --version >/dev/null; done; \
+    age-keygen </dev/null >/dev/null; \
+    bash --version >/dev/null; \
+    sh -c 'exit 0'; \
+    ls --version >/dev/null; \
+    for f in /usr/bin/mysql /usr/bin/mysqldump /usr/bin/mysqlbinlog /usr/lib/mysql/plugin/*.so; do \
+      if ldd "$f" | grep -q 'not found'; then \
+        echo "missing library for $f:" >&2; ldd "$f" | grep 'not found' >&2; exit 1; \
+      fi; \
+    done
 
 # A toolbox image: nothing to serve, no default command that does anything
 # on its own. The runbook and the drill both invoke `mysql`/`mysqldump`/
