@@ -24,6 +24,7 @@ export const LIFECYCLE_VARIABLES = {
   arrivalAccounts: 'LIFECYCLE_ARRIVAL_ACCOUNTS',
   arrivalAccountListFile: 'LIFECYCLE_ARRIVAL_ACCOUNT_LIST_FILE',
   trialPageUrl: 'LIFECYCLE_TRIAL_PAGE_URL',
+  demoBindingsFile: 'LIFECYCLE_DEMO_BINDINGS_FILE',
 } as const;
 
 /** The owner copy's mail login, in the shape `createOwnerMailer` takes. The password is a secret: never log it. */
@@ -41,6 +42,8 @@ export interface LifecycleSmtp {
 export interface LifecycleConfig {
   /** The provisioner login's connection URL, read from its file. A secret: never log it. */
   readonly databaseUrl: string;
+  /** Where the held demos are written for the promotion controller. Absent: nothing is written. */
+  readonly demoBindingsFile?: string;
   readonly brokerUrl: string;
   /** Path of the 32 raw bytes of the broker signing key. The caller reads it. */
   readonly brokerKeyFile: string;
@@ -260,6 +263,12 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     bad.push(names.smtpSender, names.smtpUser);
   }
   const arrival = arrivalRulesOf(env, read, bad);
+  const demoBindingsFile = present(env[names.demoBindingsFile])
+    ? pathOf(env[names.demoBindingsFile])
+    : undefined;
+  if (present(env[names.demoBindingsFile]) && demoBindingsFile === undefined) {
+    bad.push(names.demoBindingsFile);
+  }
 
   if (
     bad.length > 0 ||
@@ -281,6 +290,7 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
   }
   return {
     databaseUrl,
+    ...(demoBindingsFile !== undefined && { demoBindingsFile }),
     brokerUrl,
     brokerKeyFile,
     estateFile,
