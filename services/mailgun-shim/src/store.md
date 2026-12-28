@@ -530,4 +530,5 @@ test/unit/cliKeyStdin.test.ts and test/unit/storeKeyedLock.test.ts.
 transaction that has read can fail at once: if another connection commits while its read
 snapshot is open, the upgrade to a write returns SQLITE_BUSY without waiting, so the busy
 timeout does not apply. `IMMEDIATE` takes the lock before the read and waits up to the
-busy timeout. Sabotage coverage: test/unit/storeWriteWait.test.ts (breaks G and H).
+busy timeout. Sabotage coverage: test/unit/storeWriteWait.test.ts,
+for `enqueueBatch` and `claimForDrain`.

@@ -114,6 +114,10 @@ Only exit 1 is worth trying again. Exit 2 and 3 cannot change by trying again.
 | 2 | A wrong call, or a wrong key | An argument not expected; a word that starts with `--key` other than `--key-stdin`, in either form; a bad domain, sender, local part or lease; standard input missing, too long or not the platform's key shape |
 | 3 | Refused, and retrying will not help | A different key, sender or lease for a live name without `--rotate`; the key already bound to another name; the sender address already claimed by another name |
 
+On an unexpected error, every command prints the name and the code of the error and of
+its causes, such as `SqliteError SQLITE_FULL`, and exits 1. The error's message is not
+printed: a database error's message can hold the values of the query.
+
 The old form (`register` without `--key-stdin`) keeps its codes: exit 1 for its refusals
 and its errors. A word that starts with `--key` is a wrong call in either form, so exit 2.
 Its callers in this repository (the demo host, the drain proof) read its output and

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
 import { createSqliteStore, type QueueBatchPayload } from '../../src/store.js';
 
-const holdPath = join(__dirname, '..', 'helpers', 'holdWriteLock.mjs');
+const holdPath = join(__dirname, '..', 'helpers', 'holdWriteLock.ts');
 const DOMAIN = 'tenant.example.com';
 
 let dir: string;

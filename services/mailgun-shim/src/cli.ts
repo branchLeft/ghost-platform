@@ -108,6 +108,24 @@ export const EXIT_FAILED_TRY_AGAIN = 1;
 export const EXIT_WRONG_CALL = 2;
 export const EXIT_REFUSED = 3;
 
+/**
+ * What may be printed of an unexpected error: the name and code of it and of its causes.
+ * Never a message: a database error's message can hold the values of the query.
+ * See cli.md#exit-codes.
+ */
+export function describeFailure(err: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = err;
+  while (current instanceof Error && parts.length < 5) {
+    const name = /^[A-Za-z]{1,64}$/.test(current.name) ? current.name : 'Error';
+    const code: unknown = 'code' in current ? current.code : undefined;
+    const known = typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code);
+    parts.push(known ? `${name} ${code}` : name);
+    current = current.cause;
+  }
+  return `Failed: ${parts.join(', caused by ') || 'unknown error'}.`;
+}
+
 const KEY_STDIN_VALUE_FLAGS = ['--sender-domain', '--sender-local-part', '--lease'];
 const KEY_STDIN_SWITCHES = ['--rotate', '--key-stdin'];
 
@@ -530,9 +548,8 @@ function main(): void {
     (code) => {
       process.exitCode = code;
     },
-    () => {
-      // An unexpected error: failed, try again. Its detail is not printed, in case it holds a value.
-      process.stderr.write('Failed: try again.\n');
+    (err: unknown) => {
+      process.stderr.write(`${describeFailure(err)}\n`);
       process.exitCode = EXIT_FAILED_TRY_AGAIN;
     }
   );
