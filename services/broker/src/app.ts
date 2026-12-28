@@ -27,6 +27,7 @@ import type { HealthChecker } from './healthCheck.js';
 import { hostOf } from './hostOf.js';
 import {
   authenticateImagePush,
+  floorRefusal,
   readImageHeaders,
   receiveImage,
   type ImagePushDeps,
@@ -942,6 +943,15 @@ function createGate(deps: BrokerDeps): NonNullable<ListenerOptions['beforeHandle
         req.resume();
         deps.log(`refused ${req.method} ${route.path}: ${authResult.reason}`);
         return refuse(401, { error: authResult.reason });
+      }
+      if (authResult.key === 'image') {
+        // Only the image-only key is floored; the main key's pushes are as on main.
+        const refusal = await floorRefusal(deps.imagePush, headers.declaredBytes);
+        if (refusal !== null) {
+          req.resume();
+          deps.log(`refused ${req.method} ${route.path}: ${refusal.body.error}`);
+          return refuse(refusal.status, refusal.body);
+        }
       }
       return;
     }
