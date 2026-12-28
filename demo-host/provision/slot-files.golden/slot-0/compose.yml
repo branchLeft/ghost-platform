@@ -56,8 +56,6 @@ services:
       storage__files__quarantinePath: '/var/lib/ghost/content/quarantine'
       BRANCHLEFT_ALLOW_LOCAL_STORAGE: true
       mail__from: 'demo-0@trypublicpress.co.uk'
-      hostSettings__limits__members__max: 50
-      hostSettings__limits__staff__max: 1
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
@@ -128,8 +126,6 @@ services:
       storage__files__quarantinePath: '/var/lib/ghost/content/quarantine'
       BRANCHLEFT_ALLOW_LOCAL_STORAGE: true
       mail__from: 'demo-0@trypublicpress.co.uk'
-      hostSettings__limits__members__max: 50
-      hostSettings__limits__staff__max: 1
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
