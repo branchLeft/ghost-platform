@@ -23,11 +23,9 @@ The scan is the shared `image-scan.yml` at the v1.7.0 release, on the pushed
 digest. It blocks on any Critical or High finding that no valid exemption
 covers, and the threshold cannot be set from this repository.
 
-After the changes the image has no Critical finding and a set of High findings
-that have no published fix: MIT Kerberos (`krb5-libs`), Expat, GnuPG, SQLite,
-json-glib and the util-linux libraries. Each is an entry in
-`/.image-scan-exemptions.json` naming the finding, the package and the image,
-with the reason it is not reachable, a grant date and an expiry 30 days later.
+After the changes the image has no Critical finding. Each High finding that has
+no published fix is an entry in `/.image-scan-exemptions.json` naming the finding, the package and the
+image, with the reason it is not reachable, a grant date and an expiry 30 days later.
 CODEOWNERS routes that file to the admin team. An exemption covers a finding
 only while it has no fix; the day UBI ships one the gate blocks and the image is
 rebuilt, which the `workflow_dispatch` trigger is for. A rebuild is also how the
