@@ -14,7 +14,7 @@ const outputs = JSON.stringify({
   ownerOrgId: 'org-owner',
   projectId: 'project-1',
   tenantOrgIds: {},
-  clientIds: { prospect: 'client-prospect' },
+  clientIds: { console: 'client-console', portal: 'client-portal', prospect: 'client-prospect' },
   prospectOrgId: 'org-prospect',
 });
 const read = (path: string): string => {
@@ -98,6 +98,18 @@ describe('the environment reaches the front door route', () => {
     expect(await answer(ENV, '/account', 'LISTED@example.test')).toEqual({
       status: 200,
       body: 'FORM',
+    });
+  });
+
+  it('listed audience with FRONTDOOR_ACCOUNTS=everyone admits nobody, not even a signed-in address', async () => {
+    const everyone = { ...ENV, FRONTDOOR_ACCOUNTS: 'everyone' };
+    expect(await answer(everyone, '/account', 'other@example.test')).toEqual({
+      status: 404,
+      body: 'NOT_FOUND',
+    });
+    expect(await answer(everyone, '/account', 'listed@example.test')).toEqual({
+      status: 404,
+      body: 'NOT_FOUND',
     });
   });
 
