@@ -510,3 +510,12 @@ would delete it; a purge by lease cannot. `storeLeasePurge.test.ts` holds that
 case, and goes red when the purge is keyed on the credential.
 
 A malformed lease id is a `TypeError` and removes nothing.
+
+## Keyed registration
+
+`registerTenantKeyed` backs `register --key-stdin`. It runs the whole decision in one
+IMMEDIATE transaction. Without `rotate`, a row that already holds the key (checked with
+`keyMatchesSync`), the sender domain, the sender local part, and a given lease is left
+as it is and reports `unchanged`. Any other existing row reports `different` and is not
+written. Otherwise the same two refusals and the same write as `registerTenant` apply.
+Sabotage coverage: test/unit/cliKeyStdin.test.ts.

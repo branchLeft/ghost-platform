@@ -74,3 +74,30 @@ is purging by slot, which would also delete the next visitor's mail
 (store.md#the-lease-a-batch-belongs-to). It prints how many recipients and
 batches went. Run it for the lease being recycled, after the slot is wiped and
 before the credential is registered for the next lease.
+
+## register --key-stdin
+
+`register <credential-domain> --sender-domain <domain> [--sender-local-part <local-part>] [--lease <lease-id>] [--rotate] --key-stdin`
+
+The key comes on standard input, never as an argument, so it cannot reach shell
+history or the process list. `--key-stdin VALUE` and any other stray argument are
+refused without being echoed. Standard input is read up to 128 bytes and then
+stopped. It must hold one key of 43 URL-safe characters, the shape the platform's
+controller makes (`GHOST_BULK_EMAIL_API_KEY`: 32 random bytes in base64url), with
+one trailing newline allowed and nothing else. Anything else exits 1 and changes
+nothing.
+
+Nothing is printed that holds the key. The caller already has it.
+
+- Same name, same key, same sender domain, same sender local part, and (when
+  `--lease` is given) the same lease: exit 0, nothing written, one line saying it
+  is already registered. The key is checked with the store's own scrypt comparison
+  (`keyMatchesSync`), not by comparing text.
+- Same name but a different key, sender or lease, without `--rotate`: exit 1,
+  nothing changes. A repeat that omits `--lease` does not compare the lease,
+  matching how an omitted lease is kept on a write.
+- `--rotate` replaces the row, as `register` always has.
+
+The check and the write run in one IMMEDIATE transaction (store.md#keyed-registration),
+so a second run at the same moment cannot slip a row in between them, and a crash
+leaves no partial row. Calls without `--key-stdin` are unchanged.
