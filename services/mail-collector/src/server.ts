@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import { createApp } from './app.js';
 import { loadConfig, sweegoUsable } from './config.js';
 import { createCollectorRuntime } from './collectorLoop.js';
+import { installShutdown } from './shutdown.js';
 import { createSubmittedTracker, type SubmittedTracker } from './dedupe.js';
 import { DescriptorTargetStore } from './descriptorTargets.js';
 import { createDrainClient } from './drainClient.js';
@@ -328,19 +329,15 @@ const server = app.listen(config.port, () => {
   log.info('worker_lifecycle', { event: 'listening', port: config.port });
 });
 
-function shutdown(signal: string): void {
-  log.info('worker_lifecycle', { event: 'shutdown_start', signal });
-  // Nothing to stop here -- createDeadMansSwitch runs no timer of its own;
-  // it simply stops being called once runtime.stop() below retires every
-  // target loop.
-  server.close(() => {
-    void runtime.stop().then(() => {
-      deliveryClient.close();
-      sweegoDeliveryClient?.close();
-      log.info('worker_lifecycle', { event: 'shutdown_complete' });
-      process.exit(0);
-    });
-  });
-}
-
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+// Nothing to stop here -- createDeadMansSwitch runs no timer of its own;
+// it simply stops being called once runtime.stop() retires every target loop.
+installShutdown(process, {
+  runtime,
+  server,
+  closeClients: () => {
+    deliveryClient.close();
+    sweegoDeliveryClient?.close();
+  },
+  log,
+  exit: (code) => process.exit(code),
+});

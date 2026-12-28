@@ -19,7 +19,7 @@ export const QUOTA_FREE: SweegoQuota = {
  * own tests are demoContainment*.test.ts; this double must never stand in for them.
  */
 export const ADMIT_ALL_DEMO_MAIL: DemoContainment = {
-  admit: () => ({ ok: true, from: 'slot@demo.example' }),
+  admit: () => ({ ok: true, from: 'slot@demo.example', tookPlace: false }),
 };
 
 export interface FakeClient extends DeliveryClient {

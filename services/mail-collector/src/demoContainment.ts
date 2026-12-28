@@ -44,6 +44,8 @@ export type DemoVerdict =
       readonly ok: true;
       /** The slot's own address on the demo mail domain: the From the message is sent with. */
       readonly from: string;
+      /** True when this call took the place; false when an earlier offer already held it. */
+      readonly tookPlace: boolean;
     }
   | { readonly ok: false; readonly action: 'hold'; readonly reason: 'identity-unknown' }
   | {
@@ -61,6 +63,8 @@ export interface DemoContainment {
    * safe to call again for the same message id (a re-offer).
    */
   admit(target: DrainTarget, message: Pick<WireMessage, 'id' | 'to' | 'emailId'>): DemoVerdict;
+  /** Gives back the place of a message whose `admit` said `tookPlace`. Call it only then. */
+  releasePlace?(target: DrainTarget, message: Pick<WireMessage, 'id' | 'emailId'>): void;
 }
 
 export interface DemoContainmentOptions {
@@ -107,12 +111,9 @@ export function createDemoContainment(options: DemoContainmentOptions): DemoCont
           detail: RECIPIENT_REFUSED,
         };
       }
-      const place = options.ceilings.reserve(
-        target.id,
-        message.id,
-        mailClassOf(message.emailId),
-        target.mailCeiling
-      );
+      const mailClass = mailClassOf(message.emailId);
+      const held = options.ceilings.holds(target.id, message.id, mailClass);
+      const place = options.ceilings.reserve(target.id, message.id, mailClass, target.mailCeiling);
       if (place !== 'ok') {
         return {
           ok: false,
@@ -121,7 +122,10 @@ export function createDemoContainment(options: DemoContainmentOptions): DemoCont
           detail: CEILING_REACHED,
         };
       }
-      return { ok: true, from: `${target.senderLocalPart}@${domain}` };
+      return { ok: true, from: `${target.senderLocalPart}@${domain}`, tookPlace: !held };
+    },
+    releasePlace(target, message) {
+      options.ceilings.release(target.id, message.id, mailClassOf(message.emailId));
     },
   };
 }

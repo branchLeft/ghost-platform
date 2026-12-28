@@ -284,6 +284,15 @@ latest offer left held at the account cap, so a pin is never swept while its
 message is waiting on the cap (see the pin TTL in the Sweego submission section).
 The state-file format is unchanged.
 
+On a normal stop (SIGTERM), the collector finishes the message it is
+submitting, starts no other message, and acks the messages it has already
+submitted in the current batch. A long poll and a wait for a throttle token
+end at once; a message still waiting for its token is not sent, not marked
+and not acked, so the shim offers it again. A kill (SIGKILL), or an SMTP server
+that does not answer within the stop time, can still send one message per host
+twice, and never loses one: a message is marked only after its SMTP server has
+accepted it.
+
 ### descriptorTargets DescriptorTargetStore
 
 The drain list this collector's whole design turns on (LLD-6 §09,
