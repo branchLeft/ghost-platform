@@ -19,7 +19,7 @@ import {
 } from '@branchleft/ghost-platform-render-core';
 import type { SeamReadiness } from './seamReadiness.js';
 import type { AdminApiClient } from './adminApi.js';
-import { type AuthDeps, verifyRequest } from './auth.js';
+import { type AuthDeps, verifyRouteRequest } from './auth.js';
 import { descriptorHash } from './descriptorHash.js';
 import { EMPTY_DRAIN_PAYLOAD, type DrainPayload, type DrainSource } from './drainSource.js';
 import type { DrainFlagStore } from './drainFlag.js';
@@ -1400,7 +1400,14 @@ function createGate(deps: BrokerDeps): NonNullable<ListenerOptions['beforeHandle
     // undefined for the body-less drain poll, whose signed bytes are empty.
     const raw = rawBody ?? (await readBody(req));
     if (raw === null) return refuse(413);
-    const result = verifyRequest(deps.auth, req.method ?? '', route.path, authHeaders(req), raw);
+    const result = verifyRouteRequest(
+      deps.auth,
+      route.id,
+      req.method ?? '',
+      route.path,
+      authHeaders(req),
+      raw
+    );
     if (!result.ok) {
       deps.log(`refused ${req.method} ${route.path}: ${result.reason}`);
       return refuse(401);
