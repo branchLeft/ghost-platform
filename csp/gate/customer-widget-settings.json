@@ -1,0 +1,13 @@
+{
+  "_about": "The widget settings a customer's site is sent, with the site origin as {origin}. The controller's test (services/provisioning-controller/test/unit/customerStackParity.test.ts) fails if this differs from customerWidgetSettings(); the gate reads this file.",
+  "portal__url": "{origin}/bl-assets/portal.min.js",
+  "sodoSearch__url": "{origin}/bl-assets/sodo-search.min.js",
+  "sodoSearch__styles": "{origin}/bl-assets/sodo-search.min.css",
+  "announcementBar__url": "{origin}/bl-assets/announcement-bar.min.js",
+  "comments__url": "{origin}/bl-assets/comments-ui.min.js",
+  "adminToolbar__url": "{origin}/bl-assets/admin-toolbar.min.js",
+  "signupForm__url": "{origin}/bl-assets/signup-form.min.js",
+  "client_sentry__disabled": true,
+  "hostSettings__settingsOverrides__firstpromoter": false,
+  "hostSettings__settingsOverrides__transistor": false
+}

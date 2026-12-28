@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -75,6 +76,9 @@ class Harness:
         self.gate = gate
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
+        gate_dir = self.root / "csp" / "gate"
+        gate_dir.mkdir(parents=True)
+        shutil.copy(HERE / "customer-widget-settings.json", gate_dir / "customer-widget-settings.json")
         if built:
             dist = self.root / "render-core" / "dist"
             dist.mkdir(parents=True)
@@ -316,10 +320,9 @@ class GateTests:
             self.assertIsNone(setting(ghost, key))
         self.assertIsNone(re.search(r"mailgun\.(net|org)|smtp\.", " ".join(ghost.argv)))
 
-    def test_ghost_takes_its_widget_addresses_from_render_cores_own_table(self) -> None:
+    def test_ghost_takes_its_widget_addresses_from_the_controllers_file(self) -> None:
         harness = self.harness()
         harness.go("ghost:1")
-        self.assertEqual(harness.node("render-widgets.ts").env["PROOF_ORIGIN"], "http://localhost:4331")
         ghost = harness.ghost_run()
         self.assertEqual(setting(ghost, "portal__url"), "http://localhost:4331/bl-assets/portal.min.js")
         self.assertEqual(setting(ghost, "sodoSearch__url"), "http://localhost:4331/bl-assets/sodo-search.min.js")
@@ -376,7 +379,6 @@ class GateTests:
         harness.go("--sabotage=portal-on-cdn", "ghost:1")
         ghost = harness.ghost_run()
         self.assertIsNone(setting(ghost, "portal__url"))
-        self.assertEqual([c for c in harness.calls if c.argv[0] == "node" and c.argv[1].endswith("render-widgets.ts")], [])
         self.assertEqual(self.enforcing_policy_served(harness), POLICY)
 
     def test_a_sabotage_with_nothing_to_remove_is_refused_not_passed(self) -> None:
@@ -607,10 +609,10 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
         "test_the_network_has_the_spools_fixed_subnet_and_the_spool_its_address",
     ),
     (
-        "widget addresses not taken from render-core",
-        'rendered = self.check(self.node("proof/render-widgets.ts", {"PROOF_ORIGIN": self.origin}))\n        return [line for line in rendered.stdout.splitlines() if "=" in line]',
+        "widget addresses not taken from the controller's file",
+        "return widget_settings_lines(self.deps.repo_root, self.origin)",
         "return []",
-        "test_ghost_takes_its_widget_addresses_from_render_cores_own_table",
+        "test_ghost_takes_its_widget_addresses_from_the_controllers_file",
     ),
     (
         "portal-on-cdn still sets the widget addresses",
@@ -726,3 +728,27 @@ class SabotageProof(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WidgetSettingsFile(unittest.TestCase):
+    """The gate's input for the widget addresses: the controller's file, read and refused when short."""
+
+    def test_the_real_file_gives_every_setting_with_the_origin_filled_in(self) -> None:
+        root = HERE.parent.parent
+        lines = REAL.widget_settings_lines(root, "https://site.example.test")
+        pairs = dict(line.split("=", 1) for line in lines)
+        self.assertEqual(len(pairs), 10)
+        self.assertEqual(pairs["portal__url"], "https://site.example.test/bl-assets/portal.min.js")
+        self.assertEqual(pairs["client_sentry__disabled"], "true")
+        self.assertEqual(pairs["hostSettings__settingsOverrides__transistor"], "false")
+
+    def test_a_file_missing_a_widget_address_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            gate_dir = Path(tmp) / "csp" / "gate"
+            gate_dir.mkdir(parents=True)
+            data = json.loads((HERE / "customer-widget-settings.json").read_text(encoding="utf-8"))
+            del data["portal__url"]
+            (gate_dir / "customer-widget-settings.json").write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(REAL.GateError) as refused:
+                REAL.widget_settings_lines(Path(tmp), "https://site.example.test")
+            self.assertIn("portal__url", str(refused.exception))

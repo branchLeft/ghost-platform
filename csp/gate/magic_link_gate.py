@@ -217,6 +217,54 @@ def parse_args(argv: Sequence[str]) -> Options:
     return Options(sabotage=sabotage, image=image, help=help_requested, policy=policy)
 
 
+# The widget settings a customer's site is sent, as the controller builds them (see the file's `_about`).
+WIDGET_SETTINGS_FILE = "csp/gate/customer-widget-settings.json"
+WIDGET_ADDRESS_KEYS = (
+    "portal__url",
+    "sodoSearch__url",
+    "sodoSearch__styles",
+    "announcementBar__url",
+    "comments__url",
+    "adminToolbar__url",
+    "signupForm__url",
+)
+WIDGET_SWITCH_KEYS = (
+    "client_sentry__disabled",
+    "hostSettings__settingsOverrides__firstpromoter",
+    "hostSettings__settingsOverrides__transistor",
+)
+
+
+def widget_settings_lines(repo_root: Path, origin: str) -> list[str]:
+    """The `key=value` lines of the widget settings, with the site origin filled in.
+
+    Raises:
+        GateError: the file is missing, or lacks one of the seven widget addresses or three switches (exit 2).
+    """
+    path = repo_root / WIDGET_SETTINGS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as problem:
+        raise GateError(EXIT_REFUSED, f"FAILED: {WIDGET_SETTINGS_FILE} is missing or not JSON") from problem
+    if not isinstance(data, dict):
+        raise GateError(EXIT_REFUSED, f"FAILED: {WIDGET_SETTINGS_FILE} is not a JSON object")
+    missing = [key for key in WIDGET_ADDRESS_KEYS + WIDGET_SWITCH_KEYS if key not in data]
+    if missing:
+        raise GateError(EXIT_REFUSED, f"FAILED: {WIDGET_SETTINGS_FILE} has no value for {', '.join(missing)}")
+    lines: list[str] = []
+    for key, value in data.items():
+        if key.startswith("_"):
+            continue
+        if isinstance(value, bool):
+            text = "true" if value else "false"
+        elif isinstance(value, str):
+            text = value.replace("{origin}", origin)
+        else:
+            raise GateError(EXIT_REFUSED, f"FAILED: {WIDGET_SETTINGS_FILE} holds a value for {key} that is neither text nor a switch")
+        lines.append(f"{key}={text}")
+    return lines
+
+
 def read_customer_policy(repo_root: Path) -> CustomerPolicy:
     """The `policy` value of the customer policy file, read and never derived.
 
@@ -436,13 +484,14 @@ class Gate:
         return key
 
     def widget_settings(self) -> list[str]:
-        """Ghost's widget addresses, from render-core's own table: Portal and the rest on
-        the tenant's own origin. With the portal-on-cdn sabotage none is set, so Ghost
-        keeps its compiled-in CDN addresses (render-core's `widgets: 'cdn'`)."""
+        """Ghost's widget settings for this site, read from the file the controller's test keeps equal to
+        what it sends a customer (csp/gate/customer-widget-settings.json, `{origin}` filled in here): Portal
+        and the rest on the site's own origin. A file missing one of the widget addresses is refused, so
+        the gate never runs with a widget it was not given. With the portal-on-cdn sabotage none is set, so
+        Ghost keeps its compiled-in CDN addresses."""
         if self.options.sabotage == SABOTAGE_PORTAL_ON_CDN:
             return []
-        rendered = self.check(self.node("proof/render-widgets.ts", {"PROOF_ORIGIN": self.origin}))
-        return [line for line in rendered.stdout.splitlines() if "=" in line]
+        return widget_settings_lines(self.deps.repo_root, self.origin)
 
     def start_ghost(self, image: str, spool_key: str) -> None:
         wraps = {"images": "LocalImagesStorage", "media": "LocalMediaStorage", "files": "LocalFilesStorage"}

@@ -199,3 +199,24 @@ describe('own-origin widgets — render()', () => {
     expect(own).toBe(golden);
   });
 });
+
+describe('the customer policy needs own-origin widgets', () => {
+  it('refuses a customer-policy stack on cdn widgets, and on no widget setting', () => {
+    const descriptor = validate(demoDescriptor(), TEST_ZONES);
+    expect(() => render(descriptor, TEST_ZONES, undefined, { customerPolicy: true })).toThrow(
+      /own-origin/
+    );
+    expect(() =>
+      render(descriptor, TEST_ZONES, undefined, { customerPolicy: true, widgets: 'cdn' })
+    ).toThrow(/own-origin/);
+  });
+
+  it('renders a customer-policy stack on own-origin widgets', () => {
+    expect(() =>
+      render(validate(demoDescriptor(), TEST_ZONES), TEST_ZONES, undefined, {
+        customerPolicy: true,
+        widgets: 'own-origin',
+      })
+    ).not.toThrow();
+  });
+});

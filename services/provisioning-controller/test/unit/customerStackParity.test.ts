@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { RegisterEntry } from '../../src/ports.js';
@@ -15,7 +16,8 @@ type RenderEnvironment = (
   descriptor: unknown,
   limits: unknown,
   secretsFile: string,
-  zones: unknown
+  zones: unknown,
+  widgets: 'cdn' | 'own-origin'
 ) => Record<string, unknown>;
 let tenantEnvironment: RenderEnvironment;
 beforeAll(async () => {
@@ -249,7 +251,8 @@ function checkMix(
   const built = stackFromRow(row(mediaMode, mail), FACTS);
   if (!built.ok) throw new Error(JSON.stringify(built.refusals));
   expect(built.entry.mail).toBe(mail);
-  const rendered = tenantEnvironment(descriptorFor(mediaMode, mail), LIMITS, '/SECRETS', ZONES);
+  // A customer's site is always on own-origin widgets: the controller sends them for every row.
+  const rendered = tenantEnvironment(descriptorFor(mediaMode, mail), LIMITS, '/SECRETS', ZONES, 'own-origin');
 
   const expected = Object.fromEntries(
     Object.entries(excused).map(([key, v]) => [key, { render: v.render, builder: v.builder }])
@@ -272,5 +275,41 @@ describe('customer stack parity: the same customer, built by render-core and by 
 
   it('gateway media, mail on: every key differs only as listed, with both values', () => {
     checkMix('gateway', true, { ...NOT_BUILT, ...DIFFERENT });
+  });
+});
+
+describe('customer widgets: the controller sends the own-origin widget settings', () => {
+  it('every stack carries Portal, search, comments and the rest on the site origin, and the switches', () => {
+    const built = stackFromRow(row('s3', false), FACTS);
+    if (!built.ok) throw new Error(JSON.stringify(built.refusals));
+    const env = built.entry.environment;
+    expect(env['portal__url']).toBe(`${SITE_URL}/bl-assets/portal.min.js`);
+    expect(env['signupForm__url']).toBe(`${SITE_URL}/bl-assets/signup-form.min.js`);
+    expect(env['client_sentry__disabled']).toBe(true);
+    expect(env['hostSettings__settingsOverrides__firstpromoter']).toBe(false);
+    expect(env['hostSettings__settingsOverrides__transistor']).toBe(false);
+  });
+});
+
+describe('the gate reads the widget settings the controller sends', () => {
+  it('csp/gate/customer-widget-settings.json is what the stack carries, with the origin as {origin}', () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        fileURLToPath(new URL('../../../../csp/gate/customer-widget-settings.json', import.meta.url)),
+        'utf8'
+      )
+    ) as Record<string, unknown>;
+    const built = stackFromRow(row('s3', false), FACTS);
+    if (!built.ok) throw new Error(JSON.stringify(built.refusals));
+    const keys = Object.keys(fixture).filter((key) => !key.startsWith('_'));
+    // The gate reads the file; the stack is what the controller sends. Taking a widget out of the stack fails here.
+    const sent = Object.fromEntries(keys.map((key) => [key, built.entry.environment[key]]));
+    const expected = Object.fromEntries(
+      keys.map((key) => {
+        const value = fixture[key];
+        return [key, typeof value === 'string' ? value.replace('{origin}', SITE_URL) : value];
+      })
+    );
+    expect(sent).toEqual(expected);
   });
 });

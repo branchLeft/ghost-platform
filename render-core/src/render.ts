@@ -234,6 +234,10 @@ export interface RenderOptions {
    * edge that serves `/bl-assets/` on the tenant's hostname. See
    * environment.md#widget-origin. */
   readonly widgets?: WidgetSource;
+  /** The customer content policy (csp/customer-policy) is served on this site. Such a stack must
+   * carry `widgets: 'own-origin'`: Portal and the other widgets would otherwise load from a CDN the
+   * policy blocks, so `render()` refuses the combination before it renders anything. */
+  readonly customerPolicy?: boolean;
   /** With `widgets: 'own-origin'`, whether FirstPromoter and Transistor are
    * switched off for the tenant (read-only in Ghost Admin), which removes both
    * features. Absent is `true`; `false` leaves them to the tenant. No effect
@@ -263,6 +267,11 @@ export function render(
   options: RenderOptions = {}
 ): readonly Artefact[] {
   assertAllocationShape(descriptor);
+  if (options.customerPolicy === true && options.widgets !== 'own-origin') {
+    throw new RangeError(
+      "render: a site under the customer policy needs widgets: 'own-origin'; Portal and the other widgets would load from a CDN the policy blocks"
+    );
+  }
   const dataMount = demoDataMount(descriptor);
 
   const limits = uploadLimits();

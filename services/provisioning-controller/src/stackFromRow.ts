@@ -98,6 +98,38 @@ const FIXED_ENVIRONMENT: Readonly<Record<string, EnvironmentValue>> = {
   logging__transports: '["stdout"]',
 };
 
+/**
+ * render-core's widget settings for a customer whose stack carries `widgets: 'own-origin'` with third-party
+ * integrations blocked (its `OWN_ORIGIN_WIDGETS`, `WIDGET_ASSET_PATH_PREFIX`, `WIDGET_PRIVACY_ENVIRONMENT` and
+ * `THIRD_PARTY_INTEGRATION_OVERRIDES`), copied because this package cannot import render-core at run time. The
+ * parity test in test/unit/customerStackParity.test.ts fails if either side moves. Without these a customer's site
+ * loads Portal, search and comments from a CDN the customer content policy blocks.
+ */
+const WIDGET_ASSET_PATH_PREFIX = '/bl-assets';
+const OWN_ORIGIN_WIDGET_FILES: Readonly<Record<string, string>> = {
+  portal__url: 'portal.min.js',
+  sodoSearch__url: 'sodo-search.min.js',
+  sodoSearch__styles: 'sodo-search.min.css',
+  announcementBar__url: 'announcement-bar.min.js',
+  comments__url: 'comments-ui.min.js',
+  adminToolbar__url: 'admin-toolbar.min.js',
+  signupForm__url: 'signup-form.min.js',
+};
+const WIDGET_SWITCHES: Readonly<Record<string, boolean>> = {
+  client_sentry__disabled: true,
+  hostSettings__settingsOverrides__firstpromoter: false,
+  hostSettings__settingsOverrides__transistor: false,
+};
+
+/** The widget settings a customer's site is sent: its own origin for each front-end widget, and the switches. */
+export function customerWidgetSettings(siteUrl: string): Record<string, EnvironmentValue> {
+  const settings: Record<string, EnvironmentValue> = { ...WIDGET_SWITCHES };
+  for (const [key, file] of Object.entries(OWN_ORIGIN_WIDGET_FILES)) {
+    settings[key] = `${siteUrl}${WIDGET_ASSET_PATH_PREFIX}/${file}`;
+  }
+  return settings;
+}
+
 const MULTIPART_THRESHOLD_BYTES = 10485760;
 const MULTIPART_CHUNK_BYTES = 5242880;
 const QUARANTINE_PATH = '/var/lib/ghost/content/quarantine';
@@ -190,6 +222,10 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
   if (size === undefined) refuse('facts.size', 'the stack size is not in the register');
   else if (!SIZES.includes(size)) refuse('facts.size', 'the stack size is not a known size');
   if (!isText(facts.siteUrl)) refuse('facts.siteUrl', 'the site address is not in the register');
+  // A mail-on row names the same refusal below; a mail-off row needs a bare origin for its widget addresses.
+  else if (!isBareHttpsOrigin(facts.siteUrl) && row.mail !== true) {
+    refuse('facts.siteUrl', 'the site address is not an https origin with no path');
+  }
   if (!isText(facts.databaseHost))
     refuse('facts.databaseHost', 'the database host is not in the register');
   if (facts.databasePort === undefined)
@@ -240,6 +276,7 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     database__connection__user: facts.databaseUser as string,
     mail__from: facts.mailFrom as string,
     ...(mail && mailEnvironmentOf(siteDomain as string)),
+    ...customerWidgetSettings(facts.siteUrl as string),
     ...FIXED_ENVIRONMENT,
     ...secretReferencesOf(keys, mail),
   };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stackFromRow, type StackFacts } from '../../src/stackFromRow.js';
+import { customerWidgetSettings, stackFromRow, type StackFacts } from '../../src/stackFromRow.js';
 import type { RegisterEntry } from '../../src/ports.js';
 
 // The demo tenant's register row, as shared-infra's register.json holds it.
@@ -46,6 +46,7 @@ const demoBlock = {
   size: 'standard',
   mail: false,
   environment: {
+    ...customerWidgetSettings('https://demo-tenant.sites.publicpress.co.uk'),
     url: 'https://demo-tenant.sites.publicpress.co.uk',
     database__client: 'mysql',
     database__connection__host: '10.20.1.200',
