@@ -287,9 +287,13 @@ tenant's stack.
 EDGE1_IPV4=$(hcloud server ip edge1)
 DB1_PRIVATE_IP=$(hcloud server describe db1 -o format='{{(index .PrivateNet 0).IP}}')
 JUMP="ssh -i ~/.ssh/id_ed25519_hetzner -W %h:%p root@$EDGE1_IPV4"
-ssh -i ~/.ssh/id_ed25519_hetzner -o ProxyCommand="$JUMP" root@"$DB1_PRIVATE_IP" \
-  'MYSQL_PWD=<mysql root password> python3 /opt/branchleft/db/provision/provision_tenant_db.py <slug>'
+ssh -t -i ~/.ssh/id_ed25519_hetzner -o ProxyCommand="$JUMP" root@"$DB1_PRIVATE_IP" \
+  'read -rs MYSQL_PWD; export MYSQL_PWD; python3 /opt/branchleft/db/provision/provision_tenant_db.py <slug>; unset MYSQL_PWD'
 ```
+
+The command has no password in it: `read -rs` on db1 prompts for the MySQL root
+password, so type it at the prompt. Nothing lands in your shell history, in the
+remote process list, or in the remote shell's argv.
 
 It prints `password=<value>` **once**, and prints nothing about it on a re-run —
 `CREATE USER IF NOT EXISTS` is a no-op against an existing account. Capture it
