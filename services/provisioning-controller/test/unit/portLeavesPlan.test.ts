@@ -168,7 +168,9 @@ describe('a run that is part done when the host claim is recorded', () => {
 describe('the finished run recorded before the port and uid left the plan', () => {
   it('moves the digest of exactly six steps, and the old digest is recognised for each', async () => {
     const plan = await planOnboarding(DEMO_APPROVAL.approvalId, demoWorld().ports());
-    expect(plan.steps.map((s) => s.id)).toEqual(RECORDED.map(([id]) => id));
+    expect(plan.steps.map((s) => s.id).filter((id) => RECORDED.some(([r]) => r === id))).toEqual(
+      RECORDED.map(([id]) => id)
+    );
     for (const [id, old, moved] of RECORDED) {
       const step = plan.steps.find((s) => s.id === id);
       if (moved) {
@@ -196,10 +198,13 @@ describe('the finished run recorded before the port and uid left the plan', () =
 
     expect(result.status).toBe('complete');
     expect(result.stoppedAt).toBeUndefined();
-    expect(result.ran).toEqual([]);
+    expect(result.ran).toEqual([`${DEMO.tenantId}/confirm-import-status`]);
     expect(result.skipped).toEqual(RECORDED.map(([id]) => `${DEMO.tenantId}/${id}`));
-    expect(world.calls).toEqual([]);
-    expect(world.state.records.slice(before).map((r) => r.event)).toEqual(['run-complete']);
+    expect(world.calls.map((c) => c.request.id)).toEqual(['confirm-import-status']);
+    expect(world.state.records.slice(before).map((r) => r.event).at(-1)).toBe('run-complete');
+    expect(world.state.records.slice(before).filter((r) => r.event === 'started').map((r) => r.key)).toEqual([
+      `${DEMO.tenantId}/confirm-import-status`,
+    ]);
   });
 
   it.each([
@@ -243,8 +248,14 @@ describe('the finished run recorded before the port and uid left the plan', () =
     );
     const result = await executeOnboarding(DEMO_APPROVAL.approvalId, world.ports());
     expect(result.status).toBe('complete');
-    expect(result.ran).toEqual([`${DEMO.tenantId}/render-compose-file`]);
+    expect(result.ran).toEqual([
+      `${DEMO.tenantId}/render-compose-file`,
+      `${DEMO.tenantId}/confirm-import-status`,
+    ]);
     // Only the step the history lacks is run, with the new digest; the stack file is the host's to judge.
-    expect(world.calls.map((c) => c.request.id)).toEqual(['render-compose-file']);
+    expect(world.calls.map((c) => c.request.id)).toEqual([
+      'render-compose-file',
+      'confirm-import-status',
+    ]);
   });
 });

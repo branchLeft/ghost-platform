@@ -144,6 +144,7 @@ export class World {
         'storage-gateway': this.host('storage-gateway'),
         edge: this.host('edge'),
         dns: this.host('dns'),
+        'demo-host': this.host('demo-host'),
       },
       state: store,
       console: this.reporter(),
