@@ -348,14 +348,25 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   `{ "kind": "sites", "parent": "<domain>" }`, where the parent is a plain
   hostname with at least one dot (`hosts.example`, say). The target carries it
   as `sitesParent` and no `sendingDomain`. For such a host the scope of each
-  message is the sending name the spool signed the site in as, taken from the
-  message's `domain` field (the name the authenticated credential belongs to, set
-  by the spool and never by the sender), and only when that name is exactly one
-  label directly under the parent (`site-a.hosts.example`). Anything else (the
-  parent itself, two or more labels under it, a look-alike such as
-  `x.hosts.example.evil.example`, an empty or missing name) has no scope, so the
-  message is held. A From in another site's domain is `from-out-of-scope` and is
-  refused, as it would be for any other domain.
+  message is its credential name: the `domain` field, which is the name the
+  authenticated credential belongs to, set by the spool and never by the sender.
+  It must be exactly one label directly under the parent (`site-a.hosts.example`).
+  Any other credential name (the parent itself, two or more labels under it, a
+  look-alike such as `x.hosts.example.evil.example`, an empty or missing name) is
+  refused as `credential-out-of-scope`, not held.
+- **Registration rule for a sites host.** Each site is registered with one name
+  for three things: its credential name, its registered sender domain, and the
+  `From` it sends under. That name is `<site>.<parent>`, for example
+  `site-a.hosts.example`. Two ways to get it wrong, both final:
+  - A credential name of the wrong shape (see above) is refused as
+    `credential-out-of-scope`. The collector does not read the From.
+  - A credential name of the right shape, but a registered sender domain that is
+    a different name: the spool accepts the From, and the collector refuses it
+    as `from-out-of-scope`.
+  A refused message is acknowledged, counted under its reason and never sent or
+  retried. Correcting the registration later does not send it: the batch keeps
+  the name it was queued under. A customer with a domain of its own cannot be
+  served from a sites host yet; it needs a host of its own.
 - **What the sites check does not cover.** Whoever controls the whole host can
   make its spool sign any site in as any name under the parent, so the check
   limits a sender to the names under the parent, not to the one site that owns
@@ -386,7 +397,12 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   not read: a name that looks like an in-scope address does not make a message
   in scope.
 - **Refused as `from-out-of-scope`:** one readable mailbox in any other domain,
-  including another tenant's.
+  including another tenant's, and on a sites host a From in another site's
+  domain or in the parent's own.
+- **Refused as `credential-out-of-scope`:** only on a sites host, when the
+  message's credential name is not exactly one label under the parent. Its From
+  is never read. It ends the same way as any refusal (see below), so a
+  wrongly registered site cannot hold up the other sites' mail.
 - **A refusal** is permanent: the message is marked in the dedupe tracker, acked
   and never sent or retried, the same ending as a dropped recipient. It is not
   reported to the spool as a failed recipient, because that report suppresses the
@@ -394,12 +410,12 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   the message as accepted. It is counted in the failure counter under its reason.
   The log line (`header_from_refused`) carries the reason and the message id only:
   no host, recipient, subject, domain or address.
-- **No scope** (`from-scope-unknown`): a host whose descriptor names no sending
-  domain, a message on a sites host whose sending name is not one label under
-  the parent (see above), or a demo with no demo mail domain configured (logged once at start-up
-  as `demo_mail_domain_not_set`), has its mail held: left unacked, so the spool
-  offers it again once the descriptor or the setting is fixed. Nothing is lost
-  and nothing is sent.
+- **No scope** (`from-scope-unknown`): a target with no scope at all, a demo with
+  no demo mail domain configured (logged once at start-up as
+  `demo_mail_domain_not_set`), has its mail held: left unacked, so the spool offers
+  it again once the setting is fixed. Nothing is lost and nothing is sent. A held
+  message is re-offered every lease, so this is only for a host that can be fixed
+  at its descriptor or setting; a sites host never holds a message.
 - **What it does not cover.** `Reply-To` is not checked (a reply address outside
   the domain is ordinary). The Sieve check on mx1 and the DMARC policy of the main
   domain are separate, owner-chosen mitigations; this one is in code and does not
