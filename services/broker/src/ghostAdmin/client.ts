@@ -17,6 +17,7 @@ import { assertOwnerDueDiligenceEmail } from '../ownerDueDiligence.js';
 import { isAdminApiKey, type AdminKeyStore } from './keyStore.js';
 import { loopbackGhostTransport, type GhostResponse, type GhostTransport } from './request.js';
 import { adminApiToken } from './token.js';
+import type { SiteChoices } from './siteChoices.js';
 
 export const OWNER_NAME_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_OWNER_NAME';
 export const SITE_TITLE_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_SITE_TITLE';
@@ -57,6 +58,11 @@ export interface GhostAdminClientOptions {
   readonly nowMs?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly newPassword?: () => string;
+  /**
+   * Called with the setting's name only (never its value) when Ghost refuses a
+   * visitor's choice on a first build. The build carries on with the default.
+   */
+  readonly onChoiceRefused?: (setting: string) => void;
 }
 
 interface Target {
@@ -128,6 +134,9 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
   const sleep =
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const newPassword = options.newPassword ?? (() => randomBytes(32).toString('base64url'));
+  const onChoiceRefused =
+    options.onChoiceRefused ??
+    ((setting: string) => console.warn(`site choice not applied by Ghost: ${setting}`));
 
   function call(
     target: Target,
@@ -259,6 +268,33 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
   }
 
   /**
+   * Writes the visitor's choices on a first build, one setting per request so a
+   * refusal names its setting alone. A refused or unreadable choice keeps Ghost's
+   * default and is reported by name only; it never fails the build.
+   */
+  async function applyChoices(target: Target, key: string, choices: SiteChoices): Promise<void> {
+    const wanted: [string, string][] = [];
+    if (choices.accentColour !== undefined) wanted.push(['accent_color', choices.accentColour]);
+    if (choices.description !== undefined) wanted.push(['description', choices.description]);
+    for (const [name, value] of wanted) {
+      let applied = false;
+      try {
+        const res = await call(target, 'PUT', '/settings/', {
+          body: { settings: [{ key: name, value }] },
+          headers: { Authorization: `Ghost ${adminApiToken(key, Math.floor(nowMs() / 1000))}` },
+        });
+        const back = (
+          res.body as { settings?: { key: string; value: unknown }[] } | undefined
+        )?.settings?.find((s) => s.key === name)?.value;
+        applied = res.status === 200 && back === value;
+      } catch {
+        applied = false;
+      }
+      if (!applied) onChoiceRefused(name);
+    }
+  }
+
+  /**
    * Run on a first build only: deletes Ghost's "Coming soon" fixture post (a
    * post already gone is success) and sets the About page, which keeps its
    * slug, to the two placeholders the paid path sets. Never run on a later
@@ -356,7 +392,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
   }
 
   return {
-    async configure(baseUrl, descriptor, slot) {
+    async configure(baseUrl, descriptor, slot, choices) {
       const target: Target = {
         port: Number(new URL(baseUrl).port),
         siteHost: new URL(descriptor.siteUrl).host,
@@ -368,6 +404,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
         const key = await firstBuild(target, descriptor.ownerEmail);
         await options.keyStore.write(slot, key);
         await applySettings(target, slot, key, descriptor, true);
+        if (choices !== undefined) await applyChoices(target, key, choices);
         await replaceFixtureContent(target, slot, key);
         await ensureOwnerReader(target, slot, key);
         return;
