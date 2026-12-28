@@ -40,8 +40,8 @@ serves nothing until one arrives. It does **not** build:
   polls for that). `Policy.decide` can still return `'flag'`, for the
   advisory/text route, and the adapter fails loudly rather than guessing
   a behaviour if it ever sees one. The host's end of that channel, a
-  local socket, a durable queue and an inbound end the safety service dials,
-  is built in `verdict-host/` (`verdict-host/verdict-host.md`), with the
+  local socket, a durable queue and an inbound end on a unix socket that the
+  machine's listener reaches, is built in `verdict-host/` (`verdict-host/verdict-host.md`), with the
   decorator's transport in `src/socket-verdict-transport.js`
   (`src/verdict-socket.md`), which the entry file passes for `production`.
   Under `production` it asks about the picture's PDQ perceptual hash
