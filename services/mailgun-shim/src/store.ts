@@ -255,10 +255,9 @@ export interface RecordOutcomesResult {
 }
 
 /**
- * Storage seam for tenant keys, delivery events, suppressions and the durable
- * send queue: one SQLite file, single-instance by design. See store.md.
+ * What `registerTenantKeyed` did: wrote the row, found it already holding this
+ * credential, or found a different one and left it.
  */
-/** What `registerTenantKeyed` did: wrote the row, found it already holding this credential, or found a different one and left it. */
 export type KeyedRegistration = 'written' | 'unchanged' | 'different';
 
 export interface KeyedRegistrationInput {
@@ -271,6 +270,10 @@ export interface KeyedRegistrationInput {
   rotate: boolean;
 }
 
+/**
+ * Storage seam for tenant keys, delivery events, suppressions and the durable
+ * send queue: one SQLite file, single-instance by design. See store.md.
+ */
 export interface ShimStore {
   /**
    * `senderDomain` is required, never defaulted from `domain`; `null` only
