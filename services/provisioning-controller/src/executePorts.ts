@@ -54,6 +54,8 @@ export interface StateRecord {
   readonly inputDigest?: string;
   readonly attempt?: number;
   readonly reason?: string;
+  /** The tenant's slug, so an alert can name the customer. Absent when the register holds none. */
+  readonly tenantSlug?: string;
   /** Only on an `image-move` record: one step of a site's image rollout (see siteRollout.ts). */
   readonly imageMove?: ImageMove;
 }
