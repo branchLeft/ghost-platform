@@ -96,6 +96,8 @@ describe('run', () => {
     assert.equal(JSON.parse(h.written['a.json']).profile, 'platform');
     await main([...RUN, '--profile', 'stock', '--out', 'b.json'], h.deps);
     assert.equal(JSON.parse(h.written['b.json']).profile, 'stock');
+    await main([...RUN, '--profile', 'older-stack', '--out', 'c.json'], h.deps);
+    assert.equal(JSON.parse(h.written['c.json']).profile, 'older-stack');
     const bad = harness(goodImages);
     assert.equal(await main([...RUN, '--profile', 'odd'], bad.deps), EXIT.error);
     assert.deepEqual(bad.written, {});

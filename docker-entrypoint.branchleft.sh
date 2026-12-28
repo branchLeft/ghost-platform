@@ -8,6 +8,38 @@ set -e
 export server__port="${PORT:-2368}"
 export server__host="${SERVER_HOST:-0.0.0.0}"
 
+# --- Older storage settings -------------------------------------------------
+# A stack rendered before the scanning decorator names one adapter for every
+# feature (storage__active=S3Storage and storage__S3Storage__*). Put the same
+# values where the decorator reads them, for images, media and files, and drop
+# the old names. Nothing is guessed and nothing is waived: it acts only when no
+# feature names an adapter and the old prefix is the platform's own, and the
+# guard below still judges the result.
+# See docker-entrypoint.branchleft.md#older-storage-settings.
+adopt_older_storage_settings() {
+    [ "${storage__active:-}" = "S3Storage" ] || return 0
+    [ -z "${storage__images__adapter:-}${storage__media__adapter:-}${storage__files__adapter:-}" ] || return 0
+    [ "${storage__S3Storage__staticFileURLPrefix:-}" = "content/images" ] || return 0
+
+    for feature in images media files; do
+        export "storage__${feature}__adapter=ScanningStorageAdapter"
+        export "storage__${feature}__wraps=S3Storage"
+        export "storage__${feature}__quarantinePath=${GHOST_CONTENT:-/var/lib/ghost/content}/quarantine"
+        export "storage__${feature}__wrappedConfig__staticFileURLPrefix=content/${feature}"
+    done
+    for field in bucket region endpoint forcePathStyle cdnUrl multipartUploadThresholdBytes \
+        multipartChunkSizeBytes accessKeyId secretAccessKey; do
+        eval "value=\${storage__S3Storage__${field}:-}"
+        unset "storage__S3Storage__${field}"
+        [ -n "$value" ] || continue
+        for feature in images media files; do
+            export "storage__${feature}__wrappedConfig__${field}=${value}"
+        done
+    done
+    unset value storage__active storage__S3Storage__staticFileURLPrefix
+    echo "older storage settings read as the scanning decorator's, for images, media and files" >&2
+}
+
 # --- Storage-adapter fail-closed guard --------------------------------------
 # Refuses to boot into Ghost's server process unless every storage feature
 # (images, media, files) is configured through the scanning decorator over a
@@ -239,6 +271,7 @@ refresh_bundled_themes() {
 
 case "$*" in
     "node current/index.js"|"node "*"current/index.js"*)
+        adopt_older_storage_settings
         check_storage_feature images
         check_storage_feature media
         check_storage_feature files

@@ -37,6 +37,25 @@ prints a warning and leaves the old theme live; Ghost still starts. A symlinked
 theme, a theme the image does not bundle, and a copy whose credit partial is already
 the image's own are left alone. Tests: `themes/footer-credit/test_theme_refresh.py`.
 
+## Older storage settings
+
+A stack rendered before the scanning decorator holds one adapter for all three features:
+`storage__active=S3Storage` with `storage__S3Storage__*`. The guard below refuses that form. For such
+a stack the entrypoint first writes the same values where the decorator reads them, once per feature,
+and removes the old names, so Ghost sees what a stack rendered today gives it.
+
+- It acts only when `storage__active` is `S3Storage`, no feature names an adapter, and the old
+  `staticFileURLPrefix` is `content/images`. Any other mixture is left as it is, for the guard to
+  refuse.
+- The guard still runs on the result, so a stack with a missing bucket or address does not start.
+- New media and files are stored under `content/media` and `content/files`. Objects already in the
+  bucket are not moved, and their addresses do not change.
+- With no `verdictSource`, the decorator refuses every new upload, here as on any other stack.
+- No metrics file is configured, because such a stack mounts no metrics volume.
+
+`scripts/test_older_storage_settings.py` holds the result equal to the settings `render-core` writes
+for the same site today. Remove this step when no stack of the older form is left.
+
 ## Storage-adapter fail-closed guard
 
 Ghost's compiled defaults (`ghost/core/core/shared/config/defaults.json`)

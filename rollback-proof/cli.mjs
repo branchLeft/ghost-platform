@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Usage:
-//   node rollback-proof/cli.mjs run --old <image> --new <image> --mysql <image> [--profile platform|stock] [--out report.json]
+//   node rollback-proof/cli.mjs run --old <image> --new <image> --mysql <image> [--profile platform|stock|older-stack] [--out report.json]
 //   node rollback-proof/cli.mjs verify --report report.json --old <image> --new <image>
 // Exit 0 accepts the candidate, with or without warnings: a rollback check that
 // is red is a warning that names the rollback route (restore-from-backup), and
@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { assessReport, runProof } from './proof.mjs';
 import { annotation, summaryMarkdown, warningLines } from './warnings.mjs';
 
-const PROFILES = ['platform', 'stock'];
+const PROFILES = ['platform', 'stock', 'older-stack'];
 
 export const EXIT = Object.freeze({ accepted: 0, warned: 0, error: 1, refused: 2 });
 

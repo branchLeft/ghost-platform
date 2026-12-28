@@ -91,12 +91,16 @@ the release classifier and for a person.
 
 ## Running it
 
-    node rollback-proof/cli.mjs run --old <image> --new <image> --mysql <image> [--profile platform|stock] --out report.json
+    node rollback-proof/cli.mjs run --old <image> --new <image> --mysql <image> [--profile platform|stock|older-stack] --out report.json
     node rollback-proof/cli.mjs verify --report report.json --old <image> --new <image>
 
 `--profile platform` (the default) gives Ghost the storage settings the tenant
 image requires. `--profile stock` gives it none, for upstream Ghost images,
-which do not have the scanning storage adapter. The profile is recorded.
+which do not have the scanning storage adapter. `--profile older-stack` starts both images as a stack
+rendered before the scanning adapter does: one storage adapter named for every feature, the tenant's own
+user and limits, a read-only root and one content volume kept across the images.
+`scripts/test-storage-guard.sh` runs it on each tenant image, from the image such a stack runs now. The
+profile is recorded.
 
 Exit 0 accepts the candidate, clean (`accepted`) or with warnings (`warned`).
 Exit 2 refuses it. Exit 1 is an error (bad arguments, an unreadable record, a

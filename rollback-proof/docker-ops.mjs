@@ -37,11 +37,47 @@ const PLATFORM_STORAGE_ENV = Object.freeze({
   storage__files__quarantinePath: '/var/lib/ghost/content/quarantine',
 });
 
+// A tenant stack rendered before the scanning decorator: one adapter named for every feature, and
+// the container's own limits, with one content volume that outlives each image, as on its host.
+// The values are the reviewed copy's (render-core/test/tenant-zero/tenant-5.0.0/compose.yml), with
+// a bucket that does not exist: nothing here uploads.
+const OLDER_STACK_UID = '30001:30001';
+const OLDER_STACK_ENV = Object.freeze({
+  storage__active: 'S3Storage',
+  storage__S3Storage__bucket: 'no-such-bucket',
+  storage__S3Storage__region: 'auto',
+  storage__S3Storage__endpoint: 'https://storage.invalid',
+  storage__S3Storage__forcePathStyle: 'true',
+  storage__S3Storage__staticFileURLPrefix: 'content/images',
+  storage__S3Storage__cdnUrl: 'https://storage.invalid/no-such-bucket',
+  storage__S3Storage__multipartUploadThresholdBytes: '10485760',
+  storage__S3Storage__multipartChunkSizeBytes: '5242880',
+  storage__S3Storage__accessKeyId: 'not-a-key',
+  storage__S3Storage__secretAccessKey: 'not-a-secret',
+});
+const OLDER_STACK_LIMITS = Object.freeze([
+  ...['--user', OLDER_STACK_UID, '--init', '--read-only', '--cap-drop', 'ALL'],
+  ...['--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=128m'],
+  ...['--security-opt', 'no-new-privileges:true', '--pids-limit', '256'],
+  ...['--memory', '640m', '--memory-swap', '640m'],
+]);
+const PROFILE_ENV = Object.freeze({
+  platform: PLATFORM_STORAGE_ENV,
+  stock: {},
+  'older-stack': OLDER_STACK_ENV,
+});
+
 const suffix = () => `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+
+/** The volume as the host holds it: never filled from the image by Docker, so Ghost's own start fills it. */
+const contentMount = (volume) => [
+  '--mount',
+  `type=volume,src=${volume},dst=/var/lib/ghost/content,volume-nocopy`,
+];
 
 /** One Ghost colour on the shared MySQL, reached the way the edge would reach it. */
 class Colour extends GhostContainer {
-  static async start({ image, label, network, mysqlName, password, profile, log }) {
+  static async start({ image, label, network, mysqlName, password, profile, volume, log }) {
     const port = await reservePort();
     const name = `rollback-proof-${label}-${suffix()}`;
     const env = {
@@ -55,7 +91,7 @@ class Colour extends GhostContainer {
       privacy__useUpdateCheck: 'false',
       security__staffDeviceVerification: 'false',
       mail__transport: 'Direct',
-      ...(profile === 'platform' ? PLATFORM_STORAGE_ENV : {}),
+      ...PROFILE_ENV[profile],
     };
     const envArgs = Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
     docker(
@@ -68,6 +104,7 @@ class Colour extends GhostContainer {
       network,
       '-p',
       `127.0.0.1:${port}:2368`,
+      ...(volume ? [...OLDER_STACK_LIMITS, ...contentMount(volume)] : []),
       ...envArgs,
       image
     );
@@ -127,7 +164,8 @@ class Colour extends GhostContainer {
 }
 
 class Session {
-  constructor({ network, mysqlName, password, profile, log }) {
+  constructor({ network, mysqlName, password, profile, volume, log }) {
+    this.volume = volume;
     this.network = network;
     this.mysqlName = mysqlName;
     this.password = password;
@@ -137,6 +175,11 @@ class Session {
   }
 
   async startColour(image, label) {
+    if (this.volume && this.colours.length === 0) {
+      docker('volume', 'create', '--label', LABEL, this.volume);
+      const own = ['--user', '0:0', '--entrypoint', 'chown', '-v', `${this.volume}:/v`];
+      docker('run', '--rm', ...own, image, OLDER_STACK_UID, '/v');
+    }
     const colour = await Colour.start({
       image,
       label,
@@ -144,6 +187,7 @@ class Session {
       mysqlName: this.mysqlName,
       password: this.password,
       profile: this.profile,
+      volume: this.volume,
       log: this.log,
     });
     this.colours.push(colour);
@@ -164,6 +208,11 @@ class Session {
       } catch (err) {
         if (!goneIsFine(err)) failures.push(err.message);
       }
+    }
+    try {
+      if (this.volume) docker('volume', 'rm', '-f', this.volume);
+    } catch (err) {
+      failures.push(err.message);
     }
     try {
       docker('network', 'rm', this.network);
@@ -220,7 +269,8 @@ export function dockerOps({ profile = 'platform', log = () => {} } = {}) {
       const mysqlName = `rollback-proof-mysql-${id}`;
       const password = crypto.randomBytes(18).toString('hex');
       docker('network', 'create', network);
-      const session = new Session({ network, mysqlName, password, profile, log });
+      const volume = profile === 'older-stack' ? `rollback-proof-content-${id}` : undefined;
+      const session = new Session({ network, mysqlName, password, profile, volume, log });
       try {
         docker(
           'run',

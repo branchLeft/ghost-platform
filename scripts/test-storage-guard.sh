@@ -171,7 +171,36 @@ assert_blocked "no escape hatch, images and files complete, media's decorator is
     -e storage__files__wrappedConfig__multipartUploadThresholdBytes=10485760 \
     -e storage__files__wrappedConfig__multipartChunkSizeBytes=5242880
 
+assert_blocked "the older single-adapter form, with its bucket missing" \
+    -e storage__active=S3Storage \
+    -e storage__S3Storage__staticFileURLPrefix=content/images \
+    -e storage__S3Storage__cdnUrl=https://cdn.example.test/fake-bucket \
+    -e storage__S3Storage__multipartUploadThresholdBytes=10485760 \
+    -e storage__S3Storage__multipartChunkSizeBytes=5242880
+
+assert_blocked "the older single-adapter form beside a feature that names a bare adapter" \
+    -e storage__active=S3Storage \
+    -e storage__S3Storage__staticFileURLPrefix=content/images \
+    -e storage__images__adapter=S3Storage \
+    -e storage__S3Storage__bucket=fake-bucket \
+    -e storage__S3Storage__cdnUrl=https://cdn.example.test/fake-bucket \
+    -e storage__S3Storage__multipartUploadThresholdBytes=10485760 \
+    -e storage__S3Storage__multipartChunkSizeBytes=5242880
+
 # --- Must be allowed to boot --------------------------------------------
+
+assert_boots "the older single-adapter form, complete" 4222 \
+    -e storage__active=S3Storage \
+    -e storage__S3Storage__staticFileURLPrefix=content/images \
+    -e storage__S3Storage__bucket=fake-bucket \
+    -e storage__S3Storage__region=auto \
+    -e storage__S3Storage__endpoint=https://cdn.example.test \
+    -e storage__S3Storage__forcePathStyle=true \
+    -e storage__S3Storage__cdnUrl=https://cdn.example.test/fake-bucket \
+    -e storage__S3Storage__multipartUploadThresholdBytes=10485760 \
+    -e storage__S3Storage__multipartChunkSizeBytes=5242880 \
+    -e storage__S3Storage__accessKeyId=FAKEKEY \
+    -e storage__S3Storage__secretAccessKey=FAKESECRET
 
 assert_boots "escape hatch set, the decorator wrapping a local adapter on all three features (real local-dev shape)" 4220 \
     -e BRANCHLEFT_ALLOW_LOCAL_STORAGE=true \
@@ -225,6 +254,23 @@ assert_boots "the decorator wrapping a complete S3Storage config on all three fe
     -e storage__files__wrappedConfig__forcePathStyle=true \
     -e storage__files__wrappedConfig__accessKeyId=FAKEKEY \
     -e storage__files__wrappedConfig__secretAccessKey=FAKESECRET
+
+# --- An older stack's whole upgrade ---------------------------------------
+#
+# The image a stack of the older form runs now, then this image on the same
+# database and content volume, then the old image again. rollback-proof says
+# what is checked; a way back that lost something is a warning, not a failure.
+# Remove with the entrypoint's older-settings step.
+OLDER_STACK_IMAGE=ghcr.io/branchleft/ghost-tenant@sha256:53d73190888804176adc85538ec870cf2f1c2f591e4b99f9451b72b739229005
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+MYSQL_IMAGE="$(grep -oE 'mysql:8\.0@sha256:[0-9a-f]{64}' "$HERE/db/RUNBOOK-db.md" | sort -u)"
+echo "--- an older stack takes this image, on its own database (expect: accepted) ---"
+if node "$HERE/rollback-proof/cli.mjs" run --profile older-stack --old "$OLDER_STACK_IMAGE" --new "$IMAGE" --mysql "$MYSQL_IMAGE" --out "$(mktemp)"; then
+    echo "PASS: an older stack takes this image"
+else
+    echo "FAIL: an older stack does not take this image"
+    FAILURES=$((FAILURES + 1))
+fi
 
 if [ "$FAILURES" -gt 0 ]; then
     echo "$FAILURES check(s) failed."
