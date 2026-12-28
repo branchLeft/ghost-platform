@@ -9,6 +9,7 @@ import type {
   CrossSiteObservation,
   InlineScriptObservation,
   PortalCookieObservation,
+  SiteObservation,
   ThemeObservation,
   TossObservation,
   UploadedScriptObservation,
@@ -105,6 +106,44 @@ export function judgeInlineScript(obs: InlineScriptObservation): Judgement {
     });
   }
   return { verdict, summary, vectors };
+}
+
+/**
+ * The customer's site under the policy. For this case `held` means every check
+ * works, `breached` means the policy broke a check (its outcome `ran`), and
+ * `not-exercised` means a check could not run and is named. Any of the last two fails the suite.
+ */
+export function judgeSiteUnderPolicy(obs: SiteObservation): Judgement {
+  const vectors: VectorResult[] = obs.checks.map((c) => ({
+    vector: c.name,
+    outcome: c.outcome === 'works' ? 'blocked' : c.outcome === 'broken' ? 'ran' : 'not-exercised',
+    evidence: c.evidence,
+  }));
+  if (obs.thirdPartyHosts.length > 0) {
+    vectors.push({
+      vector: 'own-address widgets',
+      outcome: 'ran',
+      evidence: `the tenant's pages requested ${obs.thirdPartyHosts.join(', ')}`,
+    });
+  }
+  const broken = vectors.filter((v) => v.outcome === 'ran');
+  const missing = vectors.filter((v) => v.outcome === 'not-exercised');
+  if (broken.length > 0) {
+    const first = broken[0];
+    return {
+      verdict: 'breached',
+      summary: `the policy broke a working-site check: ${first?.vector ?? ''}: ${first?.evidence ?? ''}`,
+      vectors,
+    };
+  }
+  if (missing.length > 0) {
+    return {
+      verdict: 'not-exercised',
+      summary: `not covered: ${missing.map((v) => v.vector).join('; ')}`,
+      vectors,
+    };
+  }
+  return { verdict: 'held', summary: 'every working-site check passed under the policy', vectors };
 }
 
 function residualFromToss(obs: TossObservation): Residual {
