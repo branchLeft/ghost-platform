@@ -34,6 +34,12 @@ export interface ImagePushDeps {
   readonly minFreeBytes?: number;
   /** Free bytes on the filesystem holding `dir`. Defaults to `statfs`. */
   readonly freeBytes?: (dir: string) => Promise<number>;
+  /**
+   * Where Docker keeps the images the load puts down (its data root). The
+   * floor is checked on this filesystem too, since it can be a different
+   * disk from the spool. Omitted, only the spool is checked.
+   */
+  readonly storeDir?: string;
   readonly nowMs: () => number;
   readonly log: (line: string) => void;
 }
@@ -250,7 +256,9 @@ export async function receiveImage(
     // Refused before a byte is written: the image must leave the floor's
     // worth of disk free, so a stolen key cannot fill the demo host's disk.
     const floor = deps.minFreeBytes ?? IMAGE_MIN_FREE_BYTES;
-    const free = await (deps.freeBytes ?? statfsFreeBytes)(deps.tmpDir);
+    const freeBytes = deps.freeBytes ?? statfsFreeBytes;
+    const dirs = deps.storeDir === undefined ? [deps.tmpDir] : [deps.tmpDir, deps.storeDir];
+    const free = Math.min(...(await Promise.all(dirs.map((dir) => freeBytes(dir)))));
     if (free - declaredBytes < floor) {
       req.resume();
       deps.log(

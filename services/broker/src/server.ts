@@ -113,6 +113,8 @@ export function buildDeps(
     imagePush: {
       loader: imageLoader,
       tmpDir: config.imageTmpDir,
+      // Docker's data root: the disk the loaded image lands on, checked against the floor.
+      storeDir: '/var/lib/docker',
       maxBytes: config.imageMaxBytes,
       nowMs: config.nowMs,
       log: (line) => console.error(line),
