@@ -748,14 +748,16 @@ describe('the statements the command writes', () => {
     expect(rowSecurityEnabled({ enabled: true, forced: false }, [])).toBe(true);
   });
 
-  it('grants DELETE only on the two custom-domain tables and the slot binding, and no UPDATE on the register', () => {
+  it('grants DELETE only on the two custom-domain tables, the slot binding and the account requests, and no UPDATE on the register', () => {
     const all = manifest(14, 'portal').flatMap((o) => grantStatements(o, names, 14));
     // A tenant disconnects a domain by deleting its own rows; the provisioner
-    // deletes a slot binding only once its demo is PURGED (the reaper). Nothing else is deleted.
+    // deletes a slot binding only once its demo is PURGED (the reaper); the account maker deletes
+    // a request once it is answered. Nothing else is deleted.
     expect(all.filter((s) => s.includes('DELETE'))).toEqual([
       'GRANT DELETE, INSERT, SELECT ON TABLE portal.custom_domain_request TO "portal_tenant"',
       'GRANT DELETE, INSERT, SELECT ON TABLE portal.connected_domain TO "portal_tenant"',
       'GRANT DELETE ON TABLE portal.demo_slot_binding TO "portal_provisioner"',
+      'GRANT SELECT, DELETE ON TABLE portal.account_request TO "portal_account_maker"',
     ]);
     expect(all.filter((s) => s.includes('UPDATE'))).toEqual([
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.health_reading TO "portal_owner"',
