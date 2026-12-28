@@ -186,7 +186,7 @@ describe('the status keys the parser looks up match entryStatusKeys, both ways',
   // parseStatus builds its map inside itself, so a reply cannot show which keys it asked for. The
   // three call shapes below are the only places the status keys are looked up in the source.
   const source = readFileSync(new URL('../../src/tenantEntryHost.ts', import.meta.url), 'utf8');
-  const looked = [...source.matchAll(/(?:yes\(lines, |number\(|lines\.has\()'([^']+)'/g)].map(
+  const looked = [...source.matchAll(/(?:yes\(lines, |number\(|lines\.get\()'([^']+)'/g)].map(
     (match) => match[1] ?? ''
   );
 
