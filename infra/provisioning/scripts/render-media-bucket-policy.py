@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+from xml.etree import ElementTree
 
 from bucketpolicy import (
     BUCKET_CONFIGURATION_ACTIONS,
@@ -95,6 +96,29 @@ CONTROL_BUCKET = "branchleft-db-backups"
 # storage service rather than by an API caller, so a retention rule still
 # works.
 DELETE_ACTIONS = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+
+
+# The one home of the lifecycle rule, in the form the store itself takes, so the
+# same file can also be sent as it is. `aws s3api` takes JSON, so it is converted.
+LIFECYCLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "media-lifecycle.xml")
+
+
+def lifecycle_configuration(path: str = LIFECYCLE_PATH) -> dict[str, list[dict[str, object]]]:
+    """The rules of `path` as `aws s3api` JSON. An element that could reach a file in use is refused."""
+    rules: list[dict[str, object]] = []
+    for rule in ElementTree.parse(path).getroot():
+        out: dict[str, object] = {}
+        for element in rule:
+            if element.tag in ("ID", "Status"):
+                out[element.tag] = element.text or ""
+            elif element.tag == "Filter":
+                out[element.tag] = {"Prefix": element.findtext("Prefix", "")}
+            elif element.tag in ("NoncurrentVersionExpiration", "AbortIncompleteMultipartUpload"):
+                out[element.tag] = {child.tag: int(child.text or "") for child in element}
+            else:
+                raise PolicyInputError(f"{path}: a media lifecycle rule may not hold {element.tag}")
+        rules.append(out)
+    return {"Rules": rules}
 
 
 def media_bucket_name(slug: str) -> str:
@@ -257,6 +281,7 @@ def render_commands(
     policy = json.dumps(
         render_policy(slug, project_id, tenant_access_key, admin_access_key), indent=2
     )
+    lifecycle = json.dumps(lifecycle_configuration(), indent=2)
     return f"""\
 
 printf 'Access key id: '; read -r AWS_ACCESS_KEY_ID; export AWS_ACCESS_KEY_ID
@@ -275,17 +300,7 @@ s3 put-bucket-versioning --bucket {bucket} \\
   --versioning-configuration Status=Enabled
 
 cat > /tmp/{bucket}-lifecycle.json <<'LIFECYCLE'
-{{
-  "Rules": [
-    {{
-      "ID": "branchleft-media-retention",
-      "Status": "Enabled",
-      "Filter": {{"Prefix": ""}},
-      "NoncurrentVersionExpiration": {{"NoncurrentDays": 30}},
-      "AbortIncompleteMultipartUpload": {{"DaysAfterInitiation": 7}}
-    }}
-  ]
-}}
+{lifecycle}
 LIFECYCLE
 s3 put-bucket-lifecycle-configuration --bucket {bucket} \\
   --lifecycle-configuration file:///tmp/{bucket}-lifecycle.json

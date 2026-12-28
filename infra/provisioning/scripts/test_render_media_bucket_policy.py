@@ -11,6 +11,7 @@ import importlib.util
 import json
 import pathlib
 import re
+import tempfile
 import unittest
 from unittest import mock
 
@@ -443,6 +444,31 @@ class TestCommands(unittest.TestCase):
                 set(each) - {"ID", "Status", "Filter"},
                 {"NoncurrentVersionExpiration", "AbortIncompleteMultipartUpload"},
             )
+
+    def test_the_lifecycle_rule_is_the_one_in_its_file(self):
+        self.assertEqual(
+            policy_module.lifecycle_configuration(),
+            {
+                "Rules": [
+                    {
+                        "ID": "branchleft-media-retention",
+                        "Filter": {"Prefix": ""},
+                        "Status": "Enabled",
+                        "NoncurrentVersionExpiration": {"NoncurrentDays": 30},
+                        "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7},
+                    }
+                ]
+            },
+        )
+
+    def test_refuses_a_rule_that_could_delete_media_in_use(self):
+        text = pathlib.Path(policy_module.LIFECYCLE_PATH).read_text(encoding="utf-8")
+        for element in ("<Expiration><Days>30</Days></Expiration>", "<Transition><Days>1</Days></Transition>"):
+            with self.subTest(element=element), tempfile.TemporaryDirectory() as folder:
+                changed = pathlib.Path(folder, "rule.xml")
+                changed.write_text(text.replace("</Rule>", element + "</Rule>"), encoding="utf-8")
+                with self.assertRaises(bucketpolicy.PolicyInputError):
+                    policy_module.lifecycle_configuration(str(changed))
 
     def test_enables_versioning_before_the_lifecycle_rule(self):
         commands = policy_module.render_commands(
