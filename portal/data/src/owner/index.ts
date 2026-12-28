@@ -869,6 +869,40 @@ export class OwnerDb {
   }
 
   /**
+   * The names the customer chose for each of these tenants, keyed by tenant id: the site name
+   * and the publication name, each null when not yet given. A tenant the register does not hold
+   * is absent from the map. It writes nothing.
+   */
+  async namesOf(
+    tenantIds: readonly string[]
+  ): Promise<ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>> {
+    const ids = tenantIds.flatMap((id) => {
+      try {
+        return [parseTenantId(id)];
+      } catch {
+        return [];
+      }
+    });
+    if (ids.length === 0) return new Map();
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({
+          tenantId: tenantRegister.tenantId,
+          siteName: tenantRegister.tenantName,
+          publicationName: tenantRegister.publicationName,
+        })
+        .from(tenantRegister)
+        .where(inArray(tenantRegister.tenantId, ids));
+      return new Map(
+        rows.map((row) => [
+          row.tenantId,
+          { siteName: row.siteName, publicationName: row.publicationName },
+        ])
+      );
+    });
+  }
+
+  /**
    * What stands between the owner's Approve and this tenant, for the console to show and to
    * check before it asks the provisioning API: payment, sign-in and a free place, each worded by
    * a fixed state, and the list of rules that would refuse the approval now. It is the same rules
