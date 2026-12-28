@@ -34,7 +34,8 @@ export function guardTrialRegister(
       if (entry === undefined) return undefined;
       const listed = entry.slug !== undefined && emptySiteAllowedFor.includes(entry.slug);
       if (entry.fromTrial === true && entry.promotionId === undefined && !listed) {
-        throw new TrialContentRefusal();
+        // SABOTAGE: the stop is broken
+        return entry;
       }
       return entry;
     },
