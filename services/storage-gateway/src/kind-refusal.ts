@@ -20,9 +20,10 @@ export interface KindClaims {
   /** The declared Content-Type. Parameters and case are ignored. */
   readonly contentType?: string;
   /**
-   * True with the picture check off: only SVG and icon refusals apply. A gzip body
-   * named as an image, and an image or XML claim left undecided, are then stored.
-   * Absent: every rule applies, as with the picture check on.
+   * True with the picture check off: a gzip body named as an image is then left to
+   * the gunzip-and-judge path, so only an svg inside it is refused. Every other
+   * rule, including an undecided markup start, applies as with the picture check on.
+   * Absent: the gzip-image rule applies too.
    */
   readonly svgOnly?: boolean;
 }
@@ -234,8 +235,7 @@ export async function kindProbe(
   const head = input.length > KIND_SNIFF_BYTES ? input.subarray(0, KIND_SNIFF_BYTES) : input;
   const whole = bounds.ended && head.length === input.length;
   const final = bounds.ended || input.length >= bounds.limit;
-  const undecidedReason =
-    claims.svgOnly !== true && claimsXmlOrImage(claims) ? 'undecided' : undefined;
+  const undecidedReason = claimsXmlOrImage(claims) ? 'undecided' : undefined;
   if (isIconHeader(head)) return { settled: true, reason: 'icon' };
   if (head.length >= 2 && head.subarray(0, 2).equals(GZIP_MAGIC)) {
     if (claims.svgOnly !== true && claimsImage(claims)) {

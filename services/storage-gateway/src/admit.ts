@@ -33,17 +33,22 @@ export interface GatewayLogger {
 }
 
 /**
- * True when the request declares any Content-Encoding other than identity. Every header
- * line and every comma-separated token is checked, so a second line or a list cannot hide
- * an encoding behind a leading identity. Empty tokens and identity, in any letter case, are absent.
+ * True when the request declares a Content-Encoding other than identity, or with
+ * `anyEncoding` false, other than identity or gzip. Every header line and every
+ * comma-separated token is checked, so a second line or a list cannot hide an encoding
+ * behind a leading identity. Empty tokens and identity, in any letter case, are absent.
  */
-function declaresContentEncoding(headers: GatewayRequest['headers']): boolean {
+function declaresContentEncoding(
+  headers: GatewayRequest['headers'],
+  anyEncoding: boolean
+): boolean {
   const raw = headers['content-encoding'];
   const lines: readonly string[] = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
   return lines.some((line) =>
     line.split(',').some((token: string) => {
       const value = token.trim().toLowerCase();
-      return value !== '' && value !== 'identity';
+      if (value === '' || value === 'identity') return false;
+      return anyEncoding || value !== 'gzip';
     })
   );
 }
@@ -60,7 +65,7 @@ export interface AdmitDependencies {
   readonly limits?: TenantLimits;
   /**
    * True only with the picture check on. Off, admission refuses SVG and icon
-   * names and types but judges no content encoding.
+   * names and types, and any content encoding the bytes check cannot read.
    */
   readonly kindGate?: boolean;
 }
@@ -161,10 +166,11 @@ export async function admit(
   }
 
   // An SVG or icon upload is refused on every plan by its name or declared type,
-  // before any body is read. With the picture check on, a content-encoded upload
-  // is refused by its header too.
+  // before any body is read. A content encoding is refused by its header too: with
+  // the picture check on, any encoding; off, every encoding but gzip, which the
+  // bytes check reads (an svg inside it is refused there).
   if (routed.route.operation === 'PutObject') {
-    if (deps.kindGate === true && declaresContentEncoding(request.headers)) {
+    if (declaresContentEncoding(request.headers, deps.kindGate === true)) {
       return refuse('file-kind-refused', {
         keyId,
         folder,
