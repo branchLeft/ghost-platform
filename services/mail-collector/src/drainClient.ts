@@ -157,7 +157,11 @@ export function createDrainClient(opts: DrainClientOptions): DrainClient & Outco
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ outcomes }),
-      signal: signal ?? AbortSignal.timeout(opts.drainTimeoutMs),
+      // A stop's signal is combined with the timeout, never used alone: a
+      // report the server never answers must still give up.
+      signal: signal
+        ? anySignal([signal, AbortSignal.timeout(opts.drainTimeoutMs)])
+        : AbortSignal.timeout(opts.drainTimeoutMs),
     });
     if (!res.ok) {
       throw new Error(`POST ${target.baseUrl}/drain/outcomes -> ${res.status}`);
