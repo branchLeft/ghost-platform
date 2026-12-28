@@ -40,7 +40,9 @@ beforeAll(async () => {
       ownRequest: () => Promise.resolve(undefined),
       requestEnd: () => Promise.resolve({ demoId: 'unused' }),
       signUp: () => Promise.resolve('created'),
+      ...{ requestAccount: () => Promise.resolve() },
     },
+    ...{ acceptsAccount: () => false },
     choices: { themes: [], fonts: [], outletTypes: [] },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
   });
