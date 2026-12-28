@@ -68,6 +68,14 @@ describe('the listed admission test', () => {
     expect(await admit(request)).toBe(true);
   });
 
+  it('admits a listed address the session returns in capitals, as the list holds it in lower case', async () => {
+    const admit = listedAdmission({
+      session: () => Promise.resolve({ subject: 's3', address: 'Listed@Example.test' }),
+      acceptsAccount: accepts,
+    });
+    expect(await admit(request)).toBe(true);
+  });
+
   it('refuses a signed-out caller, and a signed-in address the list does not accept', async () => {
     const signedOut = listedAdmission({
       session: () => Promise.resolve(undefined),

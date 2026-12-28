@@ -1,0 +1,40 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { FrontDoorSession } from './app.js';
+import type { FrontDoorConfig } from './config.js';
+import { listedAdmission } from './audience.js';
+import { createRouter } from './router.js';
+
+/**
+ * What the route needs from the running process. Kept apart from main.ts, which
+ * starts the server when imported, so the audience wiring can be tested.
+ */
+export interface FrontDoorRouteDeps {
+  readonly session: (request: IncomingMessage) => Promise<FrontDoorSession | undefined>;
+  readonly signIn: (request: IncomingMessage, response: ServerResponse) => Promise<void>;
+  readonly frontDoor: (request: IncomingMessage, response: ServerResponse) => Promise<void>;
+  readonly callbackPath: string;
+  readonly onError: (line: string) => void;
+}
+
+/**
+ * The front door's request route, built from the loaded configuration. The setting
+ * `config.audience` decides the admission test: `listed` passes one, so a caller who
+ * is not signed in with a listed address is refused; `public` passes none.
+ */
+export function createFrontDoorRoute(config: FrontDoorConfig, deps: FrontDoorRouteDeps) {
+  return createRouter({
+    publicOrigin: config.publicOrigin,
+    callbackPath: deps.callbackPath,
+    signIn: deps.signIn,
+    frontDoor: deps.frontDoor,
+    onError: deps.onError,
+    admits:
+      config.audience === 'listed'
+        ? listedAdmission({
+            session: deps.session,
+            acceptsAccount: config.acceptsAccount,
+            onError: deps.onError,
+          })
+        : undefined,
+  });
+}
