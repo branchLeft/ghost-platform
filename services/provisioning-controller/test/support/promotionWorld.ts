@@ -115,6 +115,8 @@ export class PromotionWorld {
   /** A visitor writes to the demo as soon as it is open again. */
   visitorsWriteWhenOpen = false;
   markPromotedReply: string = 'promoted';
+  /** The demo's slot was reset after PROMOTED: no binding is found for the demo any more. */
+  bindingGone = false;
   /** The demo host answers this instead of a bundle (after it recorded the attempt and read the document). */
   exportOverride: (() => Reply & { bundle?: unknown }) | undefined;
   /** No broker client is passed at all. */
@@ -160,6 +162,14 @@ export class PromotionWorld {
       return 'refused';
     }
     const scripted = this.drainReplies.shift();
+    // `closed:unconfirmed`: the broker closes the demo and then fails to say so.
+    if (scripted?.startsWith('closed:')) {
+      if (this.demoOpen) {
+        this.demoOpen = false;
+        this.tick('demo-drained');
+      }
+      return scripted.slice('closed:'.length);
+    }
     if (scripted !== undefined) return scripted;
     if (this.demoOpen) {
       this.demoOpen = false;
@@ -345,7 +355,7 @@ export class PromotionWorld {
         record: async () => this.record(),
         // Both names of the demo's slot: the demo host's own and the broker's, and its hostname.
         demoBindingOf: async (demoId: string) => {
-          if (demoId !== DEMO_ID) throw new Error('no binding for this demo');
+          if (demoId !== DEMO_ID || this.bindingGone) throw new Error('no binding for this demo');
           return { exportSlot: EXPORT_SLOT, drainSlot: DRAIN_SLOT, hostname: DEMO_HOSTNAME };
         },
         demoSlotOf: async () => EXPORT_SLOT,
@@ -391,6 +401,7 @@ export class PromotionWorld {
           this.failedMarks.push([promotionId, step]);
           this.tick('marked-failed');
         },
+        isPromoted: async () => this.promoted,
         markPromoted: async () => {
           this.guard();
           if (world.markPromotedReply === 'promoted') {

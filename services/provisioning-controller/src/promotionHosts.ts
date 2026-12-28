@@ -115,6 +115,7 @@ export interface PromotionSource {
 
 export type LedgerStep =
   | 'import-key'
+  | 'drain-asked'
   | 'drain-demo'
   | 'export-demo'
   | 'bundle-stored'
@@ -155,6 +156,11 @@ export interface PromotionMarks {
   markFailed(promotionId: string, step: StepId): Promise<void>;
   /** The store's outcome: `promoted` or `already-promoted` succeed; anything else is a refusal. */
   markPromoted(promotionId: string): Promise<string>;
+  /**
+   * Whether the promotion is already recorded PROMOTED. A promoted promotion is finished: a rerun
+   * (after the demo's slot was reset, say) does nothing and is never marked failed.
+   */
+  isPromoted?(promotionId: string): Promise<boolean>;
 }
 
 /** The tenant host's import verbs, as shared-infra#1661 has them: JSON for `import-key` and `import-status`, a header line then the bytes for `import`. */
@@ -239,7 +245,9 @@ const lastIndexOf = (history: History, steps: readonly LedgerStep[]): number => 
 
 /** The last thing that changed whether the demo is closed. */
 const lastDrainFact = (history: History): AttemptEvent | undefined =>
-  history[lastIndexOf(history, ['drain-demo', 'undrain-pending', 'undrain', 'demo-gone'])];
+  history[
+    lastIndexOf(history, ['drain-asked', 'drain-demo', 'undrain-pending', 'undrain', 'demo-gone'])
+  ];
 
 /** Closed by this controller and not reopened since. */
 const isClosed = (history: History): boolean => lastDrainFact(history)?.step === 'drain-demo';
@@ -337,7 +345,8 @@ async function closeDemo(deps: PromotionDeps, request: StepRequest, id: Identity
  * later run sends it again first.
  */
 async function sendUndrain(deps: PromotionDeps, promotionId: string, history: History): Promise<void> {
-  const drained = history[lastIndexOf(history, ['drain-demo'])];
+  // What was asked of the broker counts as closed, whether or not the broker confirmed it.
+  const drained = history[lastIndexOf(history, ['drain-asked', 'drain-demo'])];
   if (deps.drain === undefined || drained === undefined) return;
   const slot = drained.drainSlot;
   const hostname = drained.hostname;
@@ -378,7 +387,7 @@ async function undrainAfterFailure(deps: PromotionDeps, promotionId: string): Pr
   const history = await deps.ledger.history(promotionId);
   if (hasStep(history, 'publish-attempt')) return;
   const last = lastDrainFact(history)?.step;
-  if (last !== 'drain-demo' && last !== 'undrain-pending') return;
+  if (last !== 'drain-asked' && last !== 'drain-demo' && last !== 'undrain-pending') return;
   await sendUndrain(deps, promotionId, history);
 }
 
@@ -410,6 +419,9 @@ async function serve(
   delegate: HostEntryPoint
 ): Promise<void> {
   const at = (): string => deps.now().toISOString();
+  const earlier = text(request.inputs['promotion_id']);
+  // Finished is finished: nothing is asked of a host or the broker again, and nothing is marked failed.
+  if (earlier !== undefined && (await deps.marks.isPromoted?.(earlier)) === true) return;
   const id = await identify(deps, request);
   const { promotionId } = id;
   if (request.id !== 'check-promotion') await settleUndrain(deps, promotionId);
@@ -433,6 +445,17 @@ async function serve(
     }
     case 'drain-demo': {
       const before = await deps.ledger.history(promotionId);
+      // Recorded before the first call: a broker that closes the demo and then fails to answer
+      // leaves the demo closed, and any later stop must still reopen it.
+      if (!isClosed(before) && lastDrainFact(before)?.step !== 'drain-asked') {
+        await deps.ledger.append({
+          promotionId,
+          step: 'drain-asked',
+          drainSlot: id.binding.drainSlot,
+          hostname: id.binding.hostname,
+          at: at(),
+        });
+      }
       await closeDemo(deps, request, id);
       if (!isClosed(before)) {
         await deps.ledger.append({
@@ -548,6 +571,7 @@ const isPromotionRequest = (request: StepRequest): boolean => text(request.input
 async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean> {
   const promotionId = text(request.inputs['promotion_id']);
   if (promotionId === undefined) return true;
+  if ((await deps.marks.isPromoted?.(promotionId)) === true) return true;
   const history = await deps.ledger.history(promotionId);
   switch (request.id) {
     case 'import-key':
