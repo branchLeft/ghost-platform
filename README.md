@@ -140,10 +140,13 @@ workflow lists. Each push that publishes signs the pushed digest with a
 keyless GitHub artifact attestation (SLSA build provenance, Sigstore
 public-good). Before it signs, the publish workflow scans the pushed digest with
 `branchLeft/github-workflows`' `image-scan.yml` (Grype, failing on any critical
-or high finding no valid exemption covers); an image that fails the scan is
-never signed. This repository keeps its exemptions in `.image-scan-exemptions.json`:
-a finding with no fix is added there through the exemption route, never by
-lowering the threshold. The signing
+or high finding no valid exemption covers, except a finding Grype states has no
+fix and no source lists as actively exploited, which is reported and does not
+block); an image that fails the scan is never signed. This repository keeps its
+exemptions in `.image-scan-exemptions.json`: an exemption never covers a finding
+that has a fix, and a finding that a source lists as actively exploited, or whose
+fix state is empty or unknown, is added there through the exemption route, never
+by lowering the threshold. The signing
 step, and the check that it verifies and that a wrong identity is rejected, is
 that repository's `attest-and-verify-image` action; both are pinned to its
 `v2.6.0` release and no copy lives here. To verify an image yourself, name it
