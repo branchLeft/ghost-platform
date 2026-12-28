@@ -82,6 +82,31 @@ export interface Restrictions {
   readonly disallowPublicOrgRegistration: boolean;
 }
 
+/** A member of the organisation the call is made in, with the roles it holds. */
+export interface ExistingMember {
+  readonly userId: string;
+  readonly roles: readonly string[];
+}
+
+/** A personal access token of a user. Its value is never listed, only its id and
+ * when it stops working. */
+export interface ExistingPat {
+  readonly id: string;
+  readonly expirationDate: string;
+}
+
+/** The instance's invitation code settings. The proto's JSON leaves out a value
+ * that is false or zero, so an absent field reads as that. */
+export interface InviteCodeGenerator {
+  readonly length: number;
+  /** The proto's duration, e.g. `259200s`. */
+  readonly expiry: string;
+  readonly includeLowerLetters: boolean;
+  readonly includeUpperLetters: boolean;
+  readonly includeDigits: boolean;
+  readonly includeSymbols: boolean;
+}
+
 /** What the reconciler needs from Zitadel, and no more. Every read is by
  * name or by owning organisation, never by a position in a list, and nothing
  * here deletes: removing a tenant's organisation is a decision for a person. */
@@ -136,6 +161,24 @@ export interface ZitadelClient {
   setLoginPolicy(policy: LoginPolicyFields): Promise<void>;
   getRestrictions(): Promise<Restrictions>;
   setRestrictions(restrictions: Restrictions): Promise<void>;
+  /** Makes a machine user (one that signs in with a key, never a password) in the
+   * organisation. */
+  createMachineUser(ownerOrgId: string, userName: string, name: string): Promise<{ id: string }>;
+  /** The member record of the user in this organisation, or null when there is none. */
+  findMember(orgId: string, userId: string): Promise<ExistingMember | null>;
+  addMember(orgId: string, userId: string, roles: readonly string[]): Promise<void>;
+  listPats(orgId: string, userId: string): Promise<readonly ExistingPat[]>;
+  /** Makes a personal access token. The value is returned once, here, and never again. */
+  createPat(
+    orgId: string,
+    userId: string,
+    expirationDate: string
+  ): Promise<{ tokenId: string; token: string }>;
+  /** Only ever called on a token this reconciler made for its own user. */
+  deletePat(orgId: string, userId: string, tokenId: string): Promise<void>;
+  getInviteCodeGenerator(): Promise<InviteCodeGenerator>;
+  /** Replaces the invitation code settings: the caller sends every field, as read. */
+  setInviteCodeGenerator(generator: InviteCodeGenerator): Promise<void>;
 }
 
 /** A person as the identity service holds them. The address is here so the one

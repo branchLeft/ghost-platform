@@ -33,6 +33,15 @@ points it at one.
   organisation. The tenant a request belongs to comes from its verified token and
   nothing else: the organisation it carries or, for a customer who signed up (all in
   the one prospect organisation), its subject.
+- **Where people land.** The default login policy sends someone who has signed in to
+  `https://<frontdoor hostname>/login`, the front door's own sign-in path, rather than
+  the sign-in service's admin page. Its registration is closed, and both are written
+  in one write that keeps every other field as it was read.
+- **A longer invitation code.** The instance's invitation code is twelve upper-case
+  letters and digits, or longer. Its expiry is left as it is.
+- **The program that makes accounts for strangers** (see "Accounts for strangers"): its
+  machine user `account-maker`, its one role, and a key in a file. Only when
+  `ZITADEL_ACCOUNT_KEY_FILE` is set; unset, none of the three is made.
 
 ## Hostnames are inputs
 
@@ -55,6 +64,11 @@ pnpm run build
 ZITADEL_URL=https://<identity hostname> ZITADEL_TOKEN_FILE=/path/to/token \
   node dist/cli.js config.json outputs.json
 ```
+
+`ZITADEL_ACCOUNT_KEY_FILE`, when set, is the file the program that makes accounts for
+strangers reads its key from; see "Accounts for strangers". It is used by the run and by
+`--check`; `--check` looks at the key file's size and reads the id beside it, and never
+reads or writes the key itself.
 
 ### Checking before a run
 
@@ -232,6 +246,25 @@ prospect organisation only:
 The program's own user needs the manager role `ORG_USER_MANAGER` in that organisation and
 no other. That role can also set any customer's password, so its key belongs to a program
 with no public address.
+
+The reconciler makes that user, when `ZITADEL_ACCOUNT_KEY_FILE` names a file:
+
+- **The user** is a machine user named `account-maker` in the prospect organisation. A
+  person under that name is an error that stops the run: it is never adopted.
+- **Its role** is `ORG_USER_MANAGER` and nothing else. A user holding other roles is
+  reported as drift, and no key is made or renewed for it.
+- **Its key** is a personal access token, valid for 90 days, written to the file
+  `ZITADEL_ACCOUNT_KEY_FILE` names, with mode 0600. The id of that token is written
+  beside it, in `<file>.id`; the id is not a secret. The token is never printed, never
+  in an error and never in the outputs file.
+
+The key is renewed when the file is absent or empty, when the id file names no token the
+service holds, when that token has 30 days or less left, or when any other token of the
+user is still held. A renewal writes a new key file and then the id file, each through
+a file beside it renamed over the old one, and removes the user's other tokens only after
+both. A run that stops part way is put right by the next run: while the key file and the
+id file disagree, another token is held, so the next run renews and removes the rest.
+Nothing removes the token the key file holds at any point.
 
 ## Outbound mail
 

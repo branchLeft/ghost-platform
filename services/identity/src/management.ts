@@ -2,9 +2,12 @@ import type {
   AttachClient,
   ExistingApplication,
   ExistingGrant,
+  ExistingMember,
+  ExistingPat,
   ExistingSmtp,
   ExistingUser,
   ExistingUserGrant,
+  InviteCodeGenerator,
   LoginPolicyFields,
   PersonContact,
   Restrictions,
@@ -101,6 +104,7 @@ function asStringArray(value: unknown): string[] {
 const INVITE_TEXT_PATH = '/admin/v1/text/message/invite_user/en';
 const LOGIN_POLICY_PATH = '/admin/v1/policies/login';
 const RESTRICTIONS_PATH = '/admin/v1/restrictions';
+const INVITE_CODE_PATH = '/admin/v1/secretgenerators/SECRET_GENERATOR_TYPE_INVITE_CODE';
 
 type LoginPolicyKind = 'boolean' | 'text' | 'duration' | 'passwordless';
 
@@ -583,5 +587,78 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         'PUT'
       );
     },
+    async createMachineUser(ownerOrgId, userName, name) {
+      const path = '/management/v1/users/machine';
+      const body = await call(
+        path,
+        { userName, name, accessTokenType: 'ACCESS_TOKEN_TYPE_BEARER' },
+        ownerOrgId
+      );
+      return { id: requireString(body, 'userId', path) };
+    },
+    async findMember(orgId, userId): Promise<ExistingMember | null> {
+      const path = '/management/v1/orgs/me/members/_search';
+      const matches = results(
+        await call(path, { queries: [{ userIdQuery: { userId } }] }, orgId),
+        path
+      ).filter((entry) => entry['userId'] === userId);
+      if (matches.length > 1) throw new ZitadelShapeError(path, `one member for the user`);
+      const entry = matches[0];
+      if (!entry) return null;
+      return { userId, roles: asStringArray(entry['roles']) };
+    },
+    async addMember(orgId, userId, roles) {
+      await call('/management/v1/orgs/me/members', { userId, roles }, orgId);
+    },
+    async listPats(orgId, userId): Promise<readonly ExistingPat[]> {
+      const path = `/management/v1/users/${encodeURIComponent(userId)}/pats/_search`;
+      return results(await call(path, {}, orgId), path).map((entry) => ({
+        id: requireString(entry, 'id', path),
+        expirationDate: requireString(entry, 'expirationDate', path),
+      }));
+    },
+    async createPat(orgId, userId, expirationDate) {
+      const path = `/management/v1/users/${encodeURIComponent(userId)}/pats`;
+      const body = await call(path, { expirationDate }, orgId);
+      return {
+        tokenId: requireString(body, 'tokenId', path),
+        token: requireString(body, 'token', path),
+      };
+    },
+    async deletePat(orgId, userId, tokenId) {
+      await call(
+        `/management/v1/users/${encodeURIComponent(userId)}/pats/${encodeURIComponent(tokenId)}`,
+        {},
+        orgId,
+        'DELETE'
+      );
+    },
+    async getInviteCodeGenerator(): Promise<InviteCodeGenerator> {
+      const path = INVITE_CODE_PATH;
+      const generator = asRecord(
+        (await call(path, undefined, undefined, 'GET'))['secretGenerator']
+      );
+      if (!generator) throw new ZitadelShapeError(path, 'secretGenerator');
+      return readInviteCodeGenerator(generator, path);
+    },
+    async setInviteCodeGenerator(generator) {
+      await call(INVITE_CODE_PATH, generator, undefined, 'PUT');
+    },
+  };
+}
+
+/** Only the fields the write takes are read; an absent one is its proto default. */
+function readInviteCodeGenerator(generator: Json, path: string): InviteCodeGenerator {
+  const flag = (key: string): boolean => generator[key] === true;
+  const length = generator['length'] === undefined ? 0 : Number(generator['length']);
+  if (!Number.isInteger(length) || length < 0) throw new ZitadelShapeError(path, 'a length');
+  const expiry = typeof generator['expiry'] === 'string' ? generator['expiry'] : '0s';
+  return {
+    length,
+    expiry,
+    includeLowerLetters: flag('includeLowerLetters'),
+    includeUpperLetters: flag('includeUpperLetters'),
+    includeDigits: flag('includeDigits'),
+    includeSymbols: flag('includeSymbols'),
   };
 }

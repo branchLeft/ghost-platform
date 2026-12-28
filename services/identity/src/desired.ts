@@ -72,6 +72,14 @@ export const SIGN_UP_FORMS_OFF: DesiredSignUp = {
   disallowPublicOrgRegistration: true,
 };
 
+/** The shortest invitation code: the one a person types from the invitation mail. */
+export const INVITE_CODE_MIN_LENGTH = 12;
+
+/** The name the program that makes strangers' accounts holds in the prospect organisation. */
+export const PROGRAM_USER_NAME = 'account-maker';
+/** Its one role there: it manages people in that organisation and nothing else. */
+export const PROGRAM_ROLE = 'ORG_USER_MANAGER';
+
 export interface DesiredState {
   readonly ownerOrgName: string;
   readonly tenantOrgs: readonly DesiredTenantOrg[];
@@ -82,6 +90,10 @@ export interface DesiredState {
   readonly applications: readonly DesiredApplication[];
   readonly grants: readonly DesiredGrant[];
   readonly signUp: DesiredSignUp;
+  /** Where the default login policy sends someone after sign-in: the front door's own
+   * sign-in path, so someone who has just chosen a password lands on the front door
+   * and not on the sign-in service's admin page. */
+  readonly loginRedirectUri: string;
   /** The instance's mail provider; absent when the configuration names none. */
   readonly smtp?: SmtpConfig;
 }
@@ -201,6 +213,22 @@ export function assertInvariants(state: DesiredState): void {
       problems.push(`tenant organisation ${grant.orgName} is granted the prospect role`);
     }
   }
+  const frontdoor = state.applications.find((app) => app.key === 'prospect');
+  if (frontdoor) {
+    const login = new URL(state.loginRedirectUri);
+    if (login.origin !== new URL(frontdoor.redirectUris[0] ?? '').origin) {
+      problems.push('the login redirect must be on the front door');
+    }
+    if (login.pathname !== '/login' || login.search !== '' || login.hash !== '') {
+      problems.push('the login redirect must be the front door /login path');
+    }
+    if (
+      login.protocol !== 'https:' &&
+      (!frontdoor.devMode || loopbackOriginProblem('login redirect', login.origin) !== null)
+    ) {
+      problems.push('the login redirect is not https outside local development');
+    }
+  }
   if (state.prospectOrgName === state.ownerOrgName || tenantNames.has(state.prospectOrgName)) {
     problems.push('the prospect organisation must be neither the owner organisation nor a tenant');
   }
@@ -273,6 +301,7 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
       roleKeys: [ROLE_TENANT_ADMIN],
     })),
     signUp: { ...SIGN_UP_FORMS_OFF },
+    loginRedirectUri: `${origin('frontdoor')}/login`,
     ...(config.smtp ? { smtp: config.smtp } : {}),
   };
   assertInvariants(state);

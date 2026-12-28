@@ -1,8 +1,11 @@
 import type {
   ExistingApplication,
   ExistingGrant,
+  ExistingMember,
+  ExistingPat,
   ExistingSmtp,
   ExistingUser,
+  InviteCodeGenerator,
   InviteText,
   LoginPolicyFields,
   Restrictions,
@@ -10,6 +13,58 @@ import type {
 } from '../src/client.js';
 import type { SmtpConfig } from '../src/config.js';
 import type { DesiredApplication } from '../src/desired.js';
+import type { KeyFiles } from '../src/keyFile.js';
+
+/** Counts the writes a test wants to stop after: once `limit` writes have been made,
+ * the next one is refused, as a run that stopped at that point would have it. */
+export class Ledger {
+  limit = Number.POSITIVE_INFINITY;
+  ops = 0;
+  tick(): void {
+    if (this.ops >= this.limit) throw new Error('stopped');
+    this.ops += 1;
+  }
+}
+
+/** The key's files in memory. A write is made only when the ledger lets it. */
+export class FakeKeyFiles implements KeyFiles {
+  files = new Map<string, { text: string; mode: number }>();
+  /** Every path whose text was read, in order. */
+  reads: string[] = [];
+  writes = 0;
+  readonly ledger: Ledger;
+  constructor(ledger: Ledger = new Ledger()) {
+    this.ledger = ledger;
+  }
+
+  size(path: string): number | null {
+    const file = this.files.get(path);
+    return file ? file.text.length : null;
+  }
+  read(path: string): string | null {
+    this.reads.push(path);
+    return this.files.get(path)?.text ?? null;
+  }
+  createExclusive(path: string, text: string, mode: number): void {
+    this.ledger.tick();
+    if (this.files.has(path)) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
+    this.writes += 1;
+    this.files.set(path, { text, mode });
+  }
+  rename(from: string, to: string): void {
+    this.ledger.tick();
+    const file = this.files.get(from);
+    if (!file) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    this.writes += 1;
+    this.files.delete(from);
+    this.files.set(to, file);
+  }
+  remove(path: string): void {
+    this.ledger.tick();
+    this.writes += 1;
+    this.files.delete(path);
+  }
+}
 
 /** A stand-in for Zitadel's default login policy, with every field present. */
 export const DEFAULT_LOGIN_POLICY: LoginPolicyFields = {
@@ -49,6 +104,22 @@ export class FakeZitadel implements ZitadelClient {
   failWrite: string | null = null;
   loginPolicy: LoginPolicyFields = { ...DEFAULT_LOGIN_POLICY };
   restrictions: Restrictions = { disallowPublicOrgRegistration: false };
+  /** Member records, by user id: the roles each holds in the prospect organisation. */
+  members = new Map<string, string[]>();
+  /** Personal access tokens, by user id. The value is what the key file holds. */
+  pats = new Map<string, (ExistingPat & { token: string })[]>();
+  /** A stand-in for Zitadel's default invitation code settings: six upper-case
+   * letters and digits, expiring in three days. */
+  inviteCode: InviteCodeGenerator = {
+    length: 6,
+    expiry: '259200s',
+    includeLowerLetters: false,
+    includeUpperLetters: true,
+    includeDigits: true,
+    includeSymbols: false,
+  };
+  /** Counts the writes a test stops after: see `Ledger`. */
+  ledger: Ledger = new Ledger();
   private counter = 0;
 
   private next(prefix: string): string {
@@ -181,6 +252,63 @@ export class FakeZitadel implements ZitadelClient {
     this.events.push('setRestrictions');
     if (this.failWrite === 'setRestrictions') throw new Error('refused');
     this.restrictions = { ...restrictions };
+  }
+  async createMachineUser(_owner: string, userName: string, name: string) {
+    this.ledger.tick();
+    this.writes += 1;
+    const id = this.next('user');
+    this.users.set(userName, {
+      id,
+      userName,
+      isHuman: false,
+      state: 'USER_STATE_ACTIVE',
+      email: null,
+      givenName: name,
+      familyName: '',
+    });
+    return { id };
+  }
+  async findMember(_org: string, userId: string): Promise<ExistingMember | null> {
+    const roles = this.members.get(userId);
+    return roles === undefined ? null : { userId, roles: [...roles] };
+  }
+  async addMember(_org: string, userId: string, roles: readonly string[]) {
+    this.ledger.tick();
+    this.writes += 1;
+    this.members.set(userId, [...roles]);
+  }
+  async listPats(_org: string, userId: string): Promise<readonly ExistingPat[]> {
+    return (this.pats.get(userId) ?? []).map(({ id, expirationDate }) => ({
+      id,
+      expirationDate,
+    }));
+  }
+  async createPat(_org: string, userId: string, expirationDate: string) {
+    this.ledger.tick();
+    this.writes += 1;
+    const tokenId = this.next('pat');
+    const token = `secret-${tokenId}-${this.counter}`;
+    this.pats.set(userId, [
+      ...(this.pats.get(userId) ?? []),
+      { id: tokenId, expirationDate, token },
+    ]);
+    return { tokenId, token };
+  }
+  async deletePat(_org: string, userId: string, tokenId: string) {
+    this.ledger.tick();
+    this.writes += 1;
+    this.pats.set(
+      userId,
+      (this.pats.get(userId) ?? []).filter((pat) => pat.id !== tokenId)
+    );
+  }
+  async getInviteCodeGenerator() {
+    return { ...this.inviteCode };
+  }
+  async setInviteCodeGenerator(generator: InviteCodeGenerator) {
+    this.writes += 1;
+    this.events.push('setInviteCodeGenerator');
+    this.inviteCode = { ...generator };
   }
 }
 

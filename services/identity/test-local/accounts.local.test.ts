@@ -8,6 +8,7 @@ import type { Account, AccountsClient } from '../src/accounts.js';
 import { validateConfig } from '../src/config.js';
 import { withConfirmedAddress } from '../src/confirmedAddress.js';
 import { desiredState, ROLE_PROSPECT } from '../src/desired.js';
+import { accountKeyOptions } from '../src/keyFile.js';
 import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
 import type { Outputs } from '../src/reconcile.js';
@@ -116,24 +117,14 @@ beforeAll(async () => {
     },
   });
   const smtpPassword = readSmtpPassword(file);
-  outputs = (await reconcile(admin, desiredState(config), { smtpPassword })).outputs;
+  // The reconciler makes the program's user, its role and its key, as it does on a host.
+  const keyFile = join(mkdtempSync(join(tmpdir(), 'proof-key-')), 'account-key');
+  const accountKey = accountKeyOptions(keyFile);
+  outputs = (await reconcile(admin, desiredState(config), { smtpPassword }, { accountKey }))
+    .outputs;
+  programToken = readFileSync(keyFile, 'utf8').trim();
 
   const { prospectOrgId, projectId } = outputs;
-  const machine = await api(
-    '/management/v1/users/machine',
-    {
-      userName: `account-maker-${randomUUID().slice(0, 8)}`,
-      name: 'account maker',
-      accessTokenType: 'ACCESS_TOKEN_TYPE_BEARER',
-    },
-    prospectOrgId
-  );
-  const userId = String(machine['userId']);
-  const member = { userId, roles: ['ORG_USER_MANAGER'] };
-  await api('/management/v1/orgs/me/members', member, prospectOrgId);
-  const expirationDate = '2030-01-01T00:00:00Z';
-  const pat = await api(`/management/v1/users/${userId}/pats`, { expirationDate }, prospectOrgId);
-  programToken = String(pat['token']);
   accounts = accountsClient({
     baseUrl: instanceUrl,
     token: () => programToken,

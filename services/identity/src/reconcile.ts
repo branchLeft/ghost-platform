@@ -1,6 +1,8 @@
+import { ensureAccountMaker } from './accountMaker.js';
 import type { ExistingSmtp, ZitadelClient } from './client.js';
-import { assertInvariants, ROLE_PROSPECT } from './desired.js';
+import { assertInvariants, INVITE_CODE_MIN_LENGTH, ROLE_PROSPECT } from './desired.js';
 import { ConfigError } from './errors.js';
+import type { AccountKeyOptions } from './keyFile.js';
 import { ensureOrg } from './organisation.js';
 import { isManaged, smtpDescription } from './smtp.js';
 import type { ApplicationKey, DesiredSignUp, DesiredState } from './desired.js';
@@ -54,12 +56,19 @@ export interface ReconcileSecrets {
   readonly smtpPassword?: string;
 }
 
+export interface ReconcileOptions {
+  /** The program that makes strangers' accounts: its user, role and key. Absent, none
+   * of the three is made, so a host that does not run the program gets no such user. */
+  readonly accountKey?: AccountKeyOptions;
+}
+
 /** Creates what is missing and leaves what exists alone. A second run against
  * an unchanged list performs no write. */
 export async function reconcile(
   client: ZitadelClient,
   desired: DesiredState,
-  secrets: ReconcileSecrets = {}
+  secrets: ReconcileSecrets = {},
+  options: ReconcileOptions = {}
 ): Promise<ReconcileResult> {
   assertInvariants(desired);
   if (desired.smtp && secrets.smtpPassword === undefined) {
@@ -75,8 +84,9 @@ export async function reconcile(
 
   // The sign-up settings come first: once the sign-in forms are off, no
   // organisation or user below can be made through them.
-  record(await ensureLoginPolicy(client, desired.signUp));
+  record(await ensureLoginPolicy(client, desired.signUp, desired.loginRedirectUri));
   record(await ensureRestrictions(client, desired.signUp));
+  record(await ensureInviteCode(client));
 
   const ownerOrg = await ensureOrg(client, desired.ownerOrgName, record);
   const ownerOrgId = ownerOrg.id;
@@ -169,6 +179,12 @@ export async function reconcile(
     });
   }
 
+  if (options.accountKey) {
+    for (const action of await ensureAccountMaker(client, prospectOrg.id, options.accountKey)) {
+      record(action);
+    }
+  }
+
   if (desired.smtp && secrets.smtpPassword !== undefined) {
     record(await ensureSmtp(client, desired.smtp, secrets.smtpPassword));
   }
@@ -204,18 +220,54 @@ function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
   );
 }
 
-/** Closes self-registration on the default login policy. The write replaces the
- * whole policy, so the caller's copy of the policy, as read, goes back with only
- * allowRegister changed. Organisations with a policy of their own are not
- * touched: none is made by this reconciler or by `attach`. */
-async function ensureLoginPolicy(client: ZitadelClient, signUp: DesiredSignUp): Promise<Action> {
+/** Closes self-registration on the default login policy and sends people who sign in
+ * to the front door's own sign-in path. The write replaces the whole policy, so the
+ * caller's copy of the policy, as read, goes back with only the two fields changed,
+ * in one write. Organisations with a policy of their own are not touched: none is made
+ * by this reconciler or by `attach`. */
+async function ensureLoginPolicy(
+  client: ZitadelClient,
+  signUp: DesiredSignUp,
+  loginRedirectUri: string
+): Promise<Action> {
   const name = 'default-login';
   const current = await client.getLoginPolicy();
-  if (current.allowRegister === signUp.allowRegister) {
+  if (
+    current.allowRegister === signUp.allowRegister &&
+    current.defaultRedirectUri === loginRedirectUri
+  ) {
     return { kind: 'policy', name, status: 'unchanged' };
   }
-  await client.setLoginPolicy({ ...current, allowRegister: signUp.allowRegister });
+  await client.setLoginPolicy({
+    ...current,
+    allowRegister: signUp.allowRegister,
+    defaultRedirectUri: loginRedirectUri,
+  });
   return { kind: 'policy', name, status: 'updated' };
+}
+
+/** The invitation code is what a person types from the invitation mail: upper-case
+ * letters and digits only, and at least INVITE_CODE_MIN_LENGTH long. A longer code is
+ * as wanted. The write sends every field as read, the expiry included. */
+async function ensureInviteCode(client: ZitadelClient): Promise<Action> {
+  const name = 'invite-code';
+  const current = await client.getInviteCodeGenerator();
+  const wanted =
+    current.length >= INVITE_CODE_MIN_LENGTH &&
+    current.includeUpperLetters &&
+    current.includeDigits &&
+    !current.includeLowerLetters &&
+    !current.includeSymbols;
+  if (wanted) return { kind: 'restriction', name, status: 'unchanged' };
+  await client.setInviteCodeGenerator({
+    ...current,
+    length: INVITE_CODE_MIN_LENGTH,
+    includeLowerLetters: false,
+    includeUpperLetters: true,
+    includeDigits: true,
+    includeSymbols: false,
+  });
+  return { kind: 'restriction', name, status: 'updated' };
 }
 
 async function ensureRestrictions(client: ZitadelClient, signUp: DesiredSignUp): Promise<Action> {

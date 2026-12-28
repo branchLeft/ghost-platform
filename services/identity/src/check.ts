@@ -2,8 +2,10 @@ import type { ZitadelClient } from './client.js';
 import type { DesiredState } from './desired.js';
 import { ConfigError } from './errors.js';
 import { ZitadelApiError, ZitadelShapeError, ZitadelTimeoutError } from './management.js';
+import { ProgramUserConflict } from './accountMaker.js';
+import { readOnlyKeyFiles } from './keyFile.js';
 import { reconcile } from './reconcile.js';
-import type { Action, ReconcileSecrets } from './reconcile.js';
+import type { Action, ReconcileOptions, ReconcileSecrets } from './reconcile.js';
 
 /** A check-only run of the reconciler: what a run would do, said per object,
  * with nothing changed in Zitadel, no identifiers file and no password file.
@@ -38,6 +40,9 @@ export const READS: ReadonlySet<string> = new Set([
   'findUser',
   'getLoginPolicy',
   'getRestrictions',
+  'findMember',
+  'listPats',
+  'getInviteCodeGenerator',
 ]);
 
 const DRY = 'dry:';
@@ -69,7 +74,9 @@ export function readOnlyClient(
       return async () => {
         made += 1;
         onWrite(name);
-        return { id: `${DRY}${made}`, clientId: `${DRY}${made}` };
+        // Every id-like answer a write can give, so the reconciler reads what it expects.
+        const id = `${DRY}${made}`;
+        return { id, clientId: id, userId: id, tokenId: id, token: id };
       };
     },
   });
@@ -100,6 +107,9 @@ export function unusable(error: unknown): { code: 2; problem: string } {
 
 function problemOf(error: unknown): { code: CheckCode; problem: string } {
   if (error instanceof ConfigError) return unusable(error);
+  // A person holds the program's name: that differs from what is wanted, it is not
+  // an unreadable instance.
+  if (error instanceof ProgramUserConflict) return { code: 3, problem: error.message };
   const why =
     error instanceof ZitadelApiError
       ? `HTTP ${error.status}`
@@ -114,11 +124,19 @@ function problemOf(error: unknown): { code: CheckCode; problem: string } {
 export async function checkReconcile(
   client: ZitadelClient,
   desired: DesiredState,
-  secrets: ReconcileSecrets
+  secrets: ReconcileSecrets,
+  options: ReconcileOptions = {}
 ): Promise<CheckReport> {
   const guarded = readOnlyClient(client, () => undefined);
+  // The key's files: only their size and the id file are read, and nothing is written.
+  const accountKey = options.accountKey
+    ? {
+        ...options.accountKey,
+        files: readOnlyKeyFiles(options.accountKey.files, () => undefined),
+      }
+    : undefined;
   try {
-    const result = await reconcile(guarded, desired, secrets);
+    const result = await reconcile(guarded, desired, secrets, { accountKey });
     const lines = result.actions.map(
       (action) => `${WORDS[action.status] ?? 'differs'} ${action.kind} ${nameOf(action)}`
     );

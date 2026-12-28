@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { checkReconcile, unusable } from './check.js';
 import { validateConfig } from './config.js';
 import { desiredState } from './desired.js';
+import { accountKeyOptions } from './keyFile.js';
 import { managementClient } from './management.js';
 import { reconcile } from './reconcile.js';
 import { withRegisterTenants } from './register.js';
@@ -22,6 +23,11 @@ import { readSmtpPassword } from './smtp.js';
  * a kind and a name per object, never a token, address or identifier. Exit 0:
  * everything is as wanted; 3: something would be created or differs; 4: the
  * instance could not be read; 2: the command line or configuration is unusable.
+ *
+ * `ZITADEL_ACCOUNT_KEY_FILE` names the file the program that makes strangers'
+ * accounts reads its key from. Set, the reconciler holds that program's user, its
+ * role and a renewed key in that file (and the id of the key beside it, in
+ * `<file>.id`); unset or empty, none of the three is made. The key is never printed.
  *
  * `--register=<file>` takes the tenant list from an export of the tenant
  * register (see `register.ts`) instead of the configuration, which must then
@@ -97,13 +103,14 @@ async function main(argv: readonly string[]): Promise<number> {
   const secrets = {
     ...(smtpPasswordFile ? { smtpPassword: readSmtpPassword(smtpPasswordFile) } : {}),
   };
+  const accountKey = accountKeyOptions(process.env['ZITADEL_ACCOUNT_KEY_FILE']);
   if (check) {
-    const report = await checkReconcile(client, desired, secrets);
+    const report = await checkReconcile(client, desired, secrets, { accountKey });
     process.stdout.write(report.text);
     if (report.problem !== undefined) process.stderr.write(`${report.problem}\n`);
     return report.code;
   }
-  const result = await reconcile(client, desired, secrets);
+  const result = await reconcile(client, desired, secrets, { accountKey });
   for (const action of result.actions) {
     const detail = action.detail ? ` (${action.detail})` : '';
     process.stdout.write(`${action.status.padEnd(9)} ${action.kind} ${action.name}${detail}\n`);
