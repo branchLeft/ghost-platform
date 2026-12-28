@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { GhostAdmin } from '../../test-support/ghost-admin.mjs';
 import {
   docker,
@@ -21,11 +22,10 @@ import {
   removeContainerProven,
   reservePort,
   runStep,
-  sleep,
 } from '../../test-support/image-harness.mjs';
 
-const IMAGE = process.env.IMAGE;
-if (!IMAGE) {
+const IMAGE: string = process.env.IMAGE ?? '';
+if (IMAGE === '') {
   throw new Error('IMAGE must name the built Ghost image, e.g. IMAGE=ghost-platform:ci');
 }
 
@@ -78,6 +78,8 @@ interface MailgunHit {
   readonly method: string;
   readonly path: string;
   readonly user: string;
+  // Whether the call carried the key the customer typed. The key itself is not kept.
+  readonly typedKey: boolean;
 }
 
 interface MailgunStandIn {
@@ -225,7 +227,7 @@ async function ownerWithTypedMailgun(
   email: string,
   customerBase: string
 ): Promise<AdminSession> {
-  const admin = new GhostAdmin(ghost) as AdminSession;
+  const admin = new GhostAdmin(ghost) as unknown as AdminSession;
   await admin.setupOwner({ email, password: PASSWORD, siteTitle: 'SITE_TITLE' });
   await admin.setSettings({
     mailgun_base_url: customerBase,
@@ -235,7 +237,13 @@ async function ownerWithTypedMailgun(
   const stored = await admin.settingsMap();
   assert.equal(stored.mailgun_base_url, customerBase, 'mailgun_base_url reads back as typed');
   assert.equal(stored.mailgun_domain, CUSTOMERS.domain, 'mailgun_domain reads back as typed');
-  assert.equal(stored.mailgun_api_key, CUSTOMERS.key, 'mailgun_api_key reads back as typed');
+  // Ghost hides a stored key when it is read back. Case 2 checks the key itself,
+  // where the message arrives.
+  assert.match(
+    String(stored.mailgun_api_key),
+    /^\u2022+$/,
+    'mailgun_api_key is stored, and hidden when read back'
+  );
   return admin;
 }
 
@@ -259,10 +267,11 @@ async function sendTestNewsletter(admin: AdminSession, slug: string): Promise<Ht
   return res;
 }
 
-function basicUser(header: string | undefined): string {
+function basicAuth(header: string | undefined): { user: string; typedKey: boolean } {
   const encoded = /^Basic (.+)$/.exec(header ?? '')?.[1];
-  if (encoded === undefined) return '(no basic auth)';
-  return Buffer.from(encoded, 'base64').toString('utf8').split(':')[0] ?? '';
+  if (encoded === undefined) return { user: '(no basic auth)', typedKey: false };
+  const [user = '', key] = Buffer.from(encoded, 'base64').toString('utf8').split(':');
+  return { user, typedKey: key === CUSTOMERS.key };
 }
 
 function reply(res: http.ServerResponse, status: number, body: unknown): void {
@@ -278,7 +287,7 @@ function startMailgunStandIn(label: string): Promise<MailgunStandIn> {
     req.resume();
     req.on('end', () => {
       const path = (req.url ?? '').split('?')[0] ?? '';
-      hits.push({ method: req.method ?? '', path, user: basicUser(req.headers.authorization) });
+      hits.push({ method: req.method ?? '', path, ...basicAuth(req.headers.authorization) });
       if (req.method === 'POST' && MESSAGES_PATH.test(path)) {
         reply(res, 200, { id: '<x@example.test>', message: 'Queued. Thank you.' });
       } else if (req.method === 'GET' && EVENTS_PATH.test(path)) {
@@ -498,6 +507,7 @@ describe('Whose Mailgun account a real Ghost sends with', () => {
         `/v3/${CUSTOMERS.domain}/messages`,
         'the message went to the typed domain'
       );
+      assert.ok(MESSAGES_TO(customersL)[0]?.typedKey, 'the message carried the typed key');
       assert.equal(MESSAGES_TO(oursL).length, 0, 'ours received nothing');
     }
   );
@@ -538,7 +548,10 @@ describe('Whose Mailgun account a real Ghost sends with', () => {
           `ours got ${MESSAGES_TO(oursL).length - oursBefore} new message(s)`,
           `the customer's got ${MESSAGES_TO(customersL).length - customersBefore} new message(s)`,
         ]);
-        assert.ok(arrived, `the SMTP sink never received the sign-up link: ${sent.status} ${sent.text}`);
+        assert.ok(
+          arrived,
+          `the SMTP sink never received the sign-up link: ${sent.status} ${sent.text}`
+        );
         assert.equal(
           smtpL.recipientDomains.slice(smtpBefore).at(-1),
           'example.test',
