@@ -402,7 +402,10 @@ function runQueued(key, task) {
   if (insideQueue.getStore() === key) return task();
   const tail = queueTails.get(key) ?? Promise.resolve();
   const run = tail.then(() => insideQueue.run(key, task));
-  queueTails.set(key, run.catch(() => {}));
+  queueTails.set(
+    key,
+    run.catch(() => {})
+  );
   return run;
 }
 
@@ -1390,8 +1393,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         return false;
       }
       try {
-        const bytes =
-          state.kind === 'bytes' ? state.bytes : await this.#quarantinedCopyBytes(copy);
+        const bytes = state.kind === 'bytes' ? state.bytes : await this.#quarantinedCopyBytes(copy);
         await this.#sealCopy(copy, record, item, bytes);
       } catch (error) {
         this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=keep`, error);

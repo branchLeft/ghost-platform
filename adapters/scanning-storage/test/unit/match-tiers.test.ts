@@ -614,7 +614,10 @@ describe('a verdict when the first copy its ledger lists is gone', () => {
   it('seals from the copy that can be read, and the others are still withheld', async () => {
     const { adapter } = build({ refuseDelete: true });
     // The same bytes at two paths of one family: the ledger lists the first one before the second.
-    await storeAll(adapter, PROCESSED, { key: `size/w600/${DAY}/photo.png`, bytes: PROCESSED.bytes });
+    await storeAll(adapter, PROCESSED, {
+      key: `size/w600/${DAY}/photo.png`,
+      bytes: PROCESSED.bytes,
+    });
     adapter.wrapped.files.delete(PROCESSED.key);
 
     const summary = await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
@@ -728,9 +731,11 @@ describe('a lift keeps an entry an upload adds while the copies are put back', (
     const ledgerFile = (await fs.readdir(quarantinePath))
       .filter((n) => n.endsWith(COPIES_SUFFIX))
       .map((n) => path.join(quarantinePath, n))
-      .find((f) => JSON.parse(fsSync.readFileSync(f, 'utf8')).copies.some(
-        (c: { path: string }) => c.path === PROCESSED.key || c.path.endsWith(PROCESSED.key)
-      )) as string;
+      .find((f) =>
+        JSON.parse(fsSync.readFileSync(f, 'utf8')).copies.some(
+          (c: { path: string }) => c.path === PROCESSED.key || c.path.endsWith(PROCESSED.key)
+        )
+      ) as string;
     const realSaveRaw = adapter.wrapped.saveRaw.bind(adapter.wrapped);
     let injected = false;
     adapter.wrapped.saveRaw = async (buffer: Buffer, target: string) => {
@@ -738,7 +743,11 @@ describe('a lift keeps an entry an upload adds while the copies are put back', (
         // An upload adds an entry to the same ledger while the lift is putting bytes back.
         injected = true;
         const ledger = JSON.parse(fsSync.readFileSync(ledgerFile, 'utf8'));
-        ledger.copies.push({ path: 'added-during-lift.png', digest: 'b'.repeat(64), askedAt: '2026-12-22T00:00:00Z' });
+        ledger.copies.push({
+          path: 'added-during-lift.png',
+          digest: 'b'.repeat(64),
+          askedAt: '2026-12-22T00:00:00Z',
+        });
         fsSync.writeFileSync(ledgerFile, JSON.stringify(ledger));
       }
       return realSaveRaw(buffer, target);
@@ -1441,9 +1450,9 @@ describe('a match overrides a lift', () => {
     expect(summary).toMatchObject({ withheld: 1, incomplete: 0 });
     expect(adapter.wrapped.files.get(PROCESSED.key)?.equals(blankPicture())).toBe(true);
     expect(readOnlyLedger().lifting).toBeUndefined();
-    expect(logged.some((l) => l.includes(`LIFT_STALE digest=${digestBytes(PROCESSED.bytes)}`))).toBe(
-      true
-    );
+    expect(
+      logged.some((l) => l.includes(`LIFT_STALE digest=${digestBytes(PROCESSED.bytes)}`))
+    ).toBe(true);
     expect(await adapter.liftFreeze(digestBytes(PROCESSED.bytes))).toBe('sealed');
   });
 
@@ -1533,8 +1542,7 @@ describe('a lift answers lifted only for what it can vouch for', () => {
     await storeAll(adapter, PROCESSED);
     await adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
     const realSaveRaw = adapter.wrapped.saveRaw.bind(adapter.wrapped);
-    adapter.wrapped.saveRaw = async (buffer, target) =>
-      realSaveRaw(buffer.subarray(0, 10), target);
+    adapter.wrapped.saveRaw = async (buffer, target) => realSaveRaw(buffer.subarray(0, 10), target);
 
     expect(await adapter.liftFreeze(digestBytes(PROCESSED.bytes))).toBe('incomplete');
     expect(isRefused(quarantinePath, digestBytes(PROCESSED.bytes))).toBe(true);
