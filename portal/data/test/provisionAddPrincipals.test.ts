@@ -496,9 +496,9 @@ describe('--add-principals on a real server', () => {
     expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
   });
 
-  it('creates the account maker on a server provisioned before migration 0034, with the password it is given, then grants it what the migration names', async () => {
+  it('creates the account maker on a server provisioned before migration 0037, with the password it is given, then grants it what the migration names', async () => {
     const older = await run({
-      migrations: readMigrations().filter((m) => m.tag < '0034_account_request'),
+      migrations: readMigrations().filter((m) => m.tag < '0037_account_request'),
     });
     expect(older.err).toEqual([]);
     expect(older.code).toBe(0);
@@ -523,7 +523,7 @@ describe('--add-principals on a real server', () => {
       expect.arrayContaining([
         `created portal_account_maker, ${ACCOUNT_MAKER}`,
         `${ACCOUNT_MAKER} created with the password it was given`,
-        'applied migration 0034_account_request',
+        'applied migration 0037_account_request',
         'post-check passed: the server matches the manifest',
         'portal principals complete',
       ])
