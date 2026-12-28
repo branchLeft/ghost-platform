@@ -169,18 +169,6 @@ const NOT_BUILT: Record<string, Excused> = {
     reason:
       'the host program refuses this name: its ENVIRONMENT_NAMES list does not hold it yet (another issue owns that list)',
   },
-  hostSettings__settingsOverrides__codeinjection_foot: {
-    render: 'value:',
-    builder: ABSENT,
-    reason:
-      'the host program refuses these names until its ENVIRONMENT_NAMES list holds them; the controller sets them after that',
-  },
-  hostSettings__settingsOverrides__codeinjection_head: {
-    render: 'value:',
-    builder: ABSENT,
-    reason:
-      'the host program refuses these names until its ENVIRONMENT_NAMES list holds them; the controller sets them after that',
-  },
 };
 
 /** The keys this builder and render-core set to different values for the same customer, and why. */

@@ -120,10 +120,16 @@ const WIDGET_SWITCHES: Readonly<Record<string, boolean>> = {
   hostSettings__settingsOverrides__firstpromoter: false,
   hostSettings__settingsOverrides__transistor: false,
 };
+/** The two site-wide code-injection boxes, pinned empty: no tenant script on the shared domain. */
+const CODE_INJECTION_PINS: Readonly<Record<string, string>> = {
+  hostSettings__settingsOverrides__codeinjection_foot: '',
+  hostSettings__settingsOverrides__codeinjection_head: '',
+};
 
-/** The widget settings a customer's site is sent: its own origin for each front-end widget, and the switches. */
+/** The widget settings a customer's site is sent: its own origin for each front-end widget, the switches,
+ * and the two code-injection pins. */
 export function customerWidgetSettings(siteUrl: string): Record<string, EnvironmentValue> {
-  const settings: Record<string, EnvironmentValue> = { ...WIDGET_SWITCHES };
+  const settings: Record<string, EnvironmentValue> = { ...WIDGET_SWITCHES, ...CODE_INJECTION_PINS };
   for (const [key, file] of Object.entries(OWN_ORIGIN_WIDGET_FILES)) {
     settings[key] = `${siteUrl}${WIDGET_ASSET_PATH_PREFIX}/${file}`;
   }
