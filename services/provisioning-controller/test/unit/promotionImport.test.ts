@@ -23,17 +23,17 @@ const RECORD: PromotionRecord = {
   consent: { id: 'cr-1', recorded_at: '2026-12-20T08:00:00Z', wording_version: 'v3' },
 };
 const INPUT = { demoSlot: 'demo-3', attemptId: ATTEMPT, recipient: KEY, now: NOW };
-const PROMO = { slug: 't1', promotionId: 'promo-abc-1' };
+const PROMO = { promotionId: 'promo-abc-1' };
 
 describe('approval document', () => {
   it('is built from the record and the attempt inputs, with the ten contract fields', () => {
     const doc = buildApprovalDocument(RECORD, INPUT);
     expect(Object.keys(doc).sort()).toEqual(
-      ['approval_id', 'approved_at', 'attempt_id', 'consent_record_id', 'consent_recorded_at', 'demo_id', 'demo_slug', 'expires_at', 'promotion_id', 'recipient'].sort()
+      ['approval_id', 'approved_at', 'attempt_id', 'consent_record_id', 'consent_recorded_at', 'demo_id', 'expires_at', 'promotion_id', 'recipient', 'slug'].sort()
     );
     expect(doc.promotion_id).toBe('promo-abc-1');
     expect(doc.consent_record_id).toBe('cr-1');
-    expect(doc.demo_slug).toBe('demo-3');
+    expect(doc.slug).toBe('demo-3');
   });
 
   it('expires at most 24 hours after now and after the approval', () => {
@@ -61,32 +61,33 @@ describe('approval document', () => {
 });
 
 describe('import-key reply', () => {
-  it('accepts a reply that names the slug, the promotion and one key', () => {
-    expect(parseImportKeyReply(`slug=t1\npromotion=promo-abc-1\npublic=${KEY}\n`, PROMO)).toBe(KEY);
+  it('is the public key alone, as shared-infra#1661 prints it', () => {
+    expect(parseImportKeyReply(`${KEY}\n`)).toBe(KEY);
   });
 
-  it('refuses another slug, another promotion, a bare key and a malformed key', () => {
-    expect(() => parseImportKeyReply(`slug=t2\npromotion=promo-abc-1\npublic=${KEY}\n`, PROMO)).toThrow(/key-slug-mismatch/);
-    expect(() => parseImportKeyReply(`slug=t1\npromotion=other\npublic=${KEY}\n`, PROMO)).toThrow(/key-promotion-mismatch/);
-    expect(() => parseImportKeyReply(KEY, PROMO)).toThrow(/key-slug-mismatch/);
-    expect(() => parseImportKeyReply('slug=t1\npromotion=promo-abc-1\npublic=age1bad\n', PROMO)).toThrow(/key-unreadable/);
+  it('refuses anything else: named fields, two lines, a malformed key, nothing', () => {
+    expect(() => parseImportKeyReply(`slug=t1\npromotion=promo-abc-1\npublic=${KEY}\n`)).toThrow(/key-unreadable/);
+    expect(() => parseImportKeyReply(`${KEY}\n${KEY}\n`)).toThrow(/key-unreadable/);
+    expect(() => parseImportKeyReply('age1bad\n')).toThrow(/key-unreadable/);
+    expect(() => parseImportKeyReply('')).toThrow(/key-unreadable/);
   });
 });
 
 describe('publication gate (import-status)', () => {
-  it('goes on only on passed for this slug and promotion', () => {
-    expect(() => assertImportAllowsPublish('slug=t1\npromotion=promo-abc-1\nstate=passed\n', PROMO)).not.toThrow();
-    expect(() => assertImportAllowsPublish('slug=t1\npromotion=promo-abc-1\nstate=awaiting\n', PROMO)).toThrow(/import-awaiting/);
-    expect(() => assertImportAllowsPublish('slug=t1\npromotion=promo-abc-1\nstate=failed\n', PROMO)).toThrow(/import-not-passed/);
+  it('goes on only on passed for this promotion', () => {
+    expect(() => assertImportAllowsPublish('state=passed promotion=promo-abc-1\n', PROMO)).not.toThrow();
+    expect(() => assertImportAllowsPublish('state=awaiting promotion=promo-abc-1\n', PROMO)).toThrow(/import-awaiting/);
+    expect(() => assertImportAllowsPublish('state=none\n', PROMO)).toThrow(/import-none/);
+    expect(() => assertImportAllowsPublish('state=failed promotion=promo-abc-1\n', PROMO)).toThrow(/status-unreadable/);
     expect(() => assertImportAllowsPublish('', PROMO)).toThrow(/status-unreadable/);
-    expect(() => assertImportAllowsPublish('slug=t1\npromotion=other\nstate=passed\n', PROMO)).toThrow(/status-mismatch/);
+    expect(() => assertImportAllowsPublish('state=passed promotion=other\n', PROMO)).toThrow(/status-mismatch/);
   });
 
-  it('for a direct sign-up needs record=none, and any record refuses', () => {
-    const direct = { slug: 't1', promotionId: undefined };
-    expect(() => assertImportAllowsPublish('record=none\n', direct)).not.toThrow();
-    expect(() => assertImportAllowsPublish('record=awaiting\n', direct)).toThrow(/direct-sign-up-has-record/);
-    expect(() => assertImportAllowsPublish('state=passed\n', direct)).toThrow(/direct-sign-up-has-record/);
+  it('for a direct sign-up needs state=none, and any record refuses', () => {
+    const direct = { promotionId: undefined };
+    expect(() => assertImportAllowsPublish('state=none\n', direct)).not.toThrow();
+    expect(() => assertImportAllowsPublish('state=awaiting promotion=x\n', direct)).toThrow(/direct-sign-up-has-record/);
+    expect(() => assertImportAllowsPublish('garbled\n', direct)).toThrow(/status-unreadable/);
   });
 });
 
@@ -104,7 +105,7 @@ describe('bundle receipt and import header', () => {
   });
 
   it('writes the five header fields the tenant host reads', () => {
-    const line = JSON.parse(importHeaderLine({ promotionId: 'promo-1', colour: 'a', demoOrigin: 'https://d.example', bytes })) as Record<string, unknown>;
+    const line = JSON.parse(importHeaderLine({ promotionId: 'promo-1', colour: 'a', demoOrigin: 'https://d.example.test', bytes })) as Record<string, unknown>;
     expect(Object.keys(line).sort()).toEqual(['colour', 'demo_origin', 'length', 'promotion', 'sha256']);
     expect(line['sha256']).toBe(sha);
   });

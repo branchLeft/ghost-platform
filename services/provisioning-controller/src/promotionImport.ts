@@ -5,8 +5,11 @@
  * - The promotion's one record is the controller's own promotion request (`request_id` is the
  *   promotion id). The approval document is filled from that record only; a field it lacks is
  *   refused by name, never invented and never taken from a caller.
- * - The one-time key is accepted only when the tenant host names this slug and promotion.
- * - Publication goes on only on `passed` for a promotion, or `record=none` for a direct sign-up.
+ * - The one-time key is the one public key the tenant host prints (shared-infra#1661 prints that alone).
+ * - Publication goes on only on `passed` for this promotion; the host's answer is
+ *   `state=<none|awaiting|passed> [promotion=<id>]` on one line.
+ * - Every field name and format is what shared-infra#1660 and #1661 really accept: the contract
+ *   tests run what is built here through rules copied from those two programs.
  *
  * Errors carry a fixed reason and, where a field is missing, its name. Never a value.
  */
@@ -15,6 +18,7 @@ import { createHash } from 'node:crypto';
 
 /** The steps this module serves, in plan order. The other steps of the order are plan steps only. */
 export const IMPORT_STEP_IDS = [
+  'check-promotion',
   'import-key',
   'drain-demo',
   'export-demo',
@@ -24,7 +28,7 @@ export const IMPORT_STEP_IDS = [
 
 /** The fields the approval document carries, in the contract's order. Exactly these, none empty. */
 export const APPROVAL_DOCUMENT_FIELDS = [
-  'demo_slug',
+  'slug',
   'demo_id',
   'promotion_id',
   'attempt_id',
@@ -43,9 +47,24 @@ export const MAX_APPROVAL_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
 
 const DEMO_SLOT = /^demo-[0-9]{1,2}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ATTEMPT = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 const AGE_RECIPIENT = /^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/;
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+/** A time as the store writes it (milliseconds allowed); it goes out as whole seconds. */
+const INSTANT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d{1,9})?Z$/;
+/** The demo host's rule for a promotion id (export_entry.py) and the tenant host's (tenant entry): both must take it. */
+const PROMOTION_ID_DEMO = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
+const PROMOTION_ID_TENANT = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const RECORD_ID = /^[A-Za-z0-9][A-Za-z0-9._#/:-]{0,127}$/;
+const TENANT_SLUG = /^[a-z]([a-z0-9-]{0,24}[a-z0-9])?$/;
+const SITE_URL = /^https:\/\/[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
+const HEADER_LIMIT = 1024;
+
+/** Whether a promotion id is one both host programs accept. */
+export const isPromotionId = (value: string): boolean =>
+  PROMOTION_ID_DEMO.test(value) && PROMOTION_ID_TENANT.test(value);
+
+/** Whether a name is one the tenant host takes as a slug. */
+export const isTenantSlug = (value: string): boolean => TENANT_SLUG.test(value);
 
 /**
  * The controller's promotion request, as the approval needs it. `consent` is recorded with the
@@ -114,7 +133,7 @@ export function promotionRecordOf(request: StoredPromotionRequest): PromotionRec
 }
 
 export interface ApprovalDocument {
-  readonly demo_slug: string;
+  readonly slug: string;
   readonly demo_id: string;
   readonly promotion_id: string;
   readonly attempt_id: string;
@@ -134,26 +153,30 @@ export interface AttemptInput {
   readonly now: Date;
 }
 
-function instant(value: string, field: string): Date {
-  if (!INSTANT.test(value)) throw new ImportRefusal('bad-instant', [field]);
-  const at = new Date(value);
+/** A time read from the record, as a Date and as the whole-second text that goes out. */
+function instant(value: string, field: string): { at: Date; text: string } {
+  const match = INSTANT.exec(value);
+  if (match === null) throw new ImportRefusal('bad-instant', [field]);
+  const text = `${match[1]}Z`;
+  const at = new Date(text);
   if (Number.isNaN(at.getTime())) throw new ImportRefusal('bad-instant', [field]);
-  return at;
+  return { at, text };
+}
+
+/** What the record alone says, checked whole: the approval, its consent, every identifier. */
+export interface CheckedRecord {
+  readonly approvalId: string;
+  readonly approvedAt: { at: Date; text: string };
+  readonly consentId: string;
+  readonly consentAt: { at: Date; text: string };
 }
 
 /**
- * The approval document, built from the promotion record and the attempt inputs only. The expiry
- * is the earlier of 24 hours from now and 24 hours from the approval.
- *
+ * Everything about a promotion request that can refuse it before anything is deployed or closed.
  * Throws `ImportRefusal`: `not-approved`; `row-incomplete` naming `approval`; `consent-missing`
- * naming `consent` when the record has none; `bad-field`, `bad-attempt`, `bad-key`; `bad-instant`;
- * `not-yet-approved`; `bad-document` (consent after approval); `expired` (the approval is more than
- * 24 hours old).
+ * naming `consent`; `bad-field` naming the field; `bad-instant`; `bad-document` (consent after approval).
  */
-export function buildApprovalDocument(
-  record: PromotionRecord,
-  input: AttemptInput
-): ApprovalDocument {
+export function checkPromotionRecord(record: PromotionRecord): CheckedRecord {
   if (record.state !== 'approved') throw new ImportRefusal('not-approved');
   if (record.approval === null) throw new ImportRefusal('row-incomplete', ['approval']);
   const consent = record.consent;
@@ -166,89 +189,111 @@ export function buildApprovalDocument(
   ) {
     throw new ImportRefusal('consent-missing', ['consent']);
   }
-  if (!DEMO_SLOT.test(input.demoSlot)) throw new ImportRefusal('bad-field', ['demo_slug']);
-  if (!UUID.test(input.attemptId)) throw new ImportRefusal('bad-attempt');
-  if (!AGE_RECIPIENT.test(input.recipient)) throw new ImportRefusal('bad-key');
-
+  if (!isPromotionId(record.request_id)) throw new ImportRefusal('bad-field', ['promotion_id']);
+  if (!RECORD_ID.test(record.demo_id)) throw new ImportRefusal('bad-field', ['demo_id']);
+  if (!RECORD_ID.test(record.approval.approval_id)) throw new ImportRefusal('bad-field', ['approval_id']);
+  if (!RECORD_ID.test(consent.id)) throw new ImportRefusal('bad-field', ['consent_record_id']);
   const approvedAt = instant(record.approval.approved_at, 'approved_at');
   const consentAt = instant(consent.recorded_at, 'consent_recorded_at');
-  const now = input.now.getTime();
-  if (approvedAt.getTime() > now) throw new ImportRefusal('not-yet-approved');
-  if (consentAt.getTime() > approvedAt.getTime()) throw new ImportRefusal('bad-document');
-  const windowEnd = approvedAt.getTime() + MAX_APPROVAL_WINDOW_MS;
+  if (consentAt.at.getTime() > approvedAt.at.getTime()) throw new ImportRefusal('bad-document');
+  return { approvalId: record.approval.approval_id, approvedAt, consentId: consent.id, consentAt };
+}
+
+/**
+ * The approval document, built from the promotion record and the attempt inputs only. The expiry
+ * is the earlier of 24 hours from now and 24 hours from the approval. Every time goes out as whole
+ * seconds (the demo host refuses milliseconds).
+ *
+ * Throws `ImportRefusal`: what `checkPromotionRecord` throws, and `bad-field` (`slug`), `bad-attempt`,
+ * `bad-key`, `not-yet-approved`, `expired` (the approval is more than 24 hours old).
+ */
+export function buildApprovalDocument(
+  record: PromotionRecord,
+  input: AttemptInput
+): ApprovalDocument {
+  const checked = checkPromotionRecord(record);
+  if (!DEMO_SLOT.test(input.demoSlot)) throw new ImportRefusal('bad-field', ['slug']);
+  if (!ATTEMPT.test(input.attemptId)) throw new ImportRefusal('bad-attempt');
+  if (!AGE_RECIPIENT.test(input.recipient)) throw new ImportRefusal('bad-key');
+
+  // Whole seconds, rounded down, so a time never moves later than it was.
+  const now = Math.floor(input.now.getTime() / 1000) * 1000;
+  const approved = checked.approvedAt.at.getTime();
+  if (approved > now) throw new ImportRefusal('not-yet-approved');
+  const windowEnd = approved + MAX_APPROVAL_WINDOW_MS;
   if (windowEnd <= now) throw new ImportRefusal('expired');
   const expiresAt = new Date(Math.min(now + MAX_APPROVAL_WINDOW_MS, windowEnd));
 
   return {
-    demo_slug: input.demoSlot,
+    slug: input.demoSlot,
     demo_id: record.demo_id,
     promotion_id: record.request_id,
     attempt_id: input.attemptId,
-    consent_record_id: consent.id,
-    consent_recorded_at: consent.recorded_at,
-    approval_id: record.approval.approval_id,
-    approved_at: record.approval.approved_at,
+    consent_record_id: checked.consentId,
+    consent_recorded_at: checked.consentAt.text,
+    approval_id: checked.approvalId,
+    approved_at: checked.approvedAt.text,
     recipient: input.recipient,
     expires_at: expiresAt.toISOString().replace(/\.\d{3}Z$/, 'Z'),
   };
 }
 
-/** The `key=value` lines of a host's answer. A line with no `=` is ignored. */
-function fieldsOf(stdout: string): Map<string, string> {
-  const found = new Map<string, string>();
-  for (const line of stdout.split('\n')) {
-    const at = line.indexOf('=');
-    if (at > 0) found.set(line.slice(0, at), line.slice(at + 1));
-  }
-  return found;
-}
-
 /**
- * The one-time public key from `import-key`. Accepted only when the host names the slug and the
- * promotion it was asked for, and the key is one well-formed age recipient.
+ * The one-time public key from `import-key`: the host prints the key alone, one line. Anything
+ * else is refused unread.
  */
-export function parseImportKeyReply(
-  stdout: string,
-  expect: { readonly slug: string; readonly promotionId: string }
-): string {
-  const found = fieldsOf(stdout);
-  if (found.get('slug') !== expect.slug) throw new ImportRefusal('key-slug-mismatch');
-  if (found.get('promotion') !== expect.promotionId) {
-    throw new ImportRefusal('key-promotion-mismatch');
+export function parseImportKeyReply(stdout: string): string {
+  const lines = stdout.split('\n');
+  const key = lines[0] ?? '';
+  if (lines.length !== 2 || lines[1] !== '' || !AGE_RECIPIENT.test(key)) {
+    throw new ImportRefusal('key-unreadable');
   }
-  const key = found.get('public');
-  if (key === undefined || !AGE_RECIPIENT.test(key)) throw new ImportRefusal('key-unreadable');
   return key;
 }
 
+/** What the tenant host's `import-status` says about the record for a slug. */
+export type ImportState = 'none' | 'awaiting' | 'passed';
+
 /**
- * Publication's gate, from the host's `import-status` answer. A promotion needs `state=passed` for
- * this slug and promotion; a direct sign-up needs `record=none`, and any record refuses. Anything
- * else, including an answer the controller cannot read, refuses.
+ * Reads `state=none`, or `state=<awaiting|passed> promotion=<id>`, on one line. A reply of any
+ * other shape is unreadable, and a record for another promotion is a mismatch: both are refused.
+ */
+export function parseImportStatus(stdout: string, promotionId: string): ImportState {
+  const lines = stdout.split('\n');
+  if (lines.length !== 2 || lines[1] !== '') throw new ImportRefusal('status-unreadable');
+  const words = (lines[0] ?? '').split(' ');
+  if (words.length === 1 && words[0] === 'state=none') return 'none';
+  const state = words[0];
+  const promotion = words[1];
+  if (
+    words.length !== 2 ||
+    (state !== 'state=awaiting' && state !== 'state=passed') ||
+    promotion === undefined ||
+    !promotion.startsWith('promotion=')
+  ) {
+    throw new ImportRefusal('status-unreadable');
+  }
+  if (promotion.slice('promotion='.length) !== promotionId) throw new ImportRefusal('status-mismatch');
+  return state === 'state=passed' ? 'passed' : 'awaiting';
+}
+
+/**
+ * Publication's gate, from the host's `import-status` answer. A promotion needs `passed` for this
+ * promotion; a direct sign-up needs `state=none`, and any record refuses. Anything else, including
+ * an answer the controller cannot read, refuses.
  */
 export function assertImportAllowsPublish(
   stdout: string,
-  expect: { readonly slug: string; readonly promotionId: string | undefined }
+  expect: { readonly promotionId: string | undefined }
 ): void {
-  const found = fieldsOf(stdout);
   if (expect.promotionId === undefined) {
-    if (found.get('record') === 'none') return;
-    if (found.has('record') || found.has('state')) {
-      throw new ImportRefusal('direct-sign-up-has-record');
-    }
+    if (stdout === 'state=none\n') return;
+    if (stdout.startsWith('state=')) throw new ImportRefusal('direct-sign-up-has-record');
     throw new ImportRefusal('status-unreadable');
   }
-  if (found.get('slug') === undefined || found.get('promotion') === undefined) {
-    throw new ImportRefusal('status-unreadable');
-  }
-  if (found.get('slug') !== expect.slug || found.get('promotion') !== expect.promotionId) {
-    throw new ImportRefusal('status-mismatch');
-  }
-  const state = found.get('state');
+  const state = parseImportStatus(stdout, expect.promotionId);
   if (state === 'passed') return;
-  if (state === 'awaiting') throw new ImportRefusal('import-awaiting');
-  if (state === undefined) throw new ImportRefusal('status-unreadable');
-  throw new ImportRefusal('import-not-passed');
+  throw new ImportRefusal(state === 'awaiting' ? 'import-awaiting' : 'import-none');
 }
 
 /**
@@ -275,6 +320,11 @@ export function importHeaderLine(fields: {
   readonly demoOrigin: string;
   readonly bytes: Uint8Array;
 }): string {
+  if (!PROMOTION_ID_TENANT.test(fields.promotionId)) throw new ImportRefusal('bad-field', ['promotion']);
+  if (!SITE_URL.test(fields.demoOrigin)) throw new ImportRefusal('bad-field', ['demo_origin']);
+  if (fields.bytes.byteLength <= 0 || fields.bytes.byteLength > MAX_BUNDLE_BYTES) {
+    throw new ImportRefusal('bundle-length');
+  }
   const header = {
     promotion: fields.promotionId,
     colour: fields.colour,
@@ -282,7 +332,9 @@ export function importHeaderLine(fields: {
     sha256: createHash('sha256').update(fields.bytes).digest('hex'),
     length: fields.bytes.byteLength,
   };
-  return `${JSON.stringify(header)}\n`;
+  const line = `${JSON.stringify(header)}\n`;
+  if (Buffer.byteLength(line, 'utf8') > HEADER_LIMIT) throw new ImportRefusal('bad-field', ['header']);
+  return line;
 }
 
 /**

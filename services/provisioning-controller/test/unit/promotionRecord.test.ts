@@ -73,7 +73,7 @@ describe('the controller promotion record (PROMOTED)', () => {
 
 describe('the approval document is read from the stored request', () => {
   const stored = (consent: StoredPromotionRequest['consent']): StoredPromotionRequest => ({
-    request_id: 'promo-1',
+    request_id: 'promo-0001',
     tenant_id: 't-1',
     demo_id: 'demo-uuid-1',
     state: 'approved',
@@ -86,7 +86,7 @@ describe('the approval document is read from the stored request', () => {
     const doc = buildApprovalDocument(promotionRecordOf(stored(CONSENT)), input);
     expect(doc.consent_record_id).toBe(CONSENT.id);
     expect(doc.consent_recorded_at).toBe(CONSENT.recorded_at);
-    expect(doc.promotion_id).toBe('promo-1');
+    expect(doc.promotion_id).toBe('promo-0001');
   });
 
   it('a request with no consent field is refused by name', () => {
