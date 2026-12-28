@@ -322,6 +322,8 @@ def render_slot_body(slot: str, edge: Mapping[str, Any]) -> list[str]:
     max_size = edge.get("requestBodyMaxSize")
     _require(isinstance(max_size, str) and BODY_SIZE_PATTERN.match(max_size) is not None,
              f"requestBodyMaxSize {max_size!r} is not a Caddy size")
+    _require(body_limit_bytes(max_size) > 0,
+             f"requestBodyMaxSize {max_size!r} is zero, which Caddy reads as no limit")
     if body_limit_bytes(max_size) > body_limit_bytes(DEMO_BODY_LIMIT):
         max_size = DEMO_BODY_LIMIT
     csp = edge.get("contentSecurityPolicy")

@@ -113,9 +113,9 @@ render_demo_site.py --base BASE --site 0=EDGE0.json --site 1=EDGE1.json \
   (`10MiB`, the owner's "10 MB" in binary units). A descriptor's smaller limit is
   kept as written (`5MiB` stays `5MiB`); a larger one, such as the tenant's `64MiB`,
   is rendered as `10MiB`. Either unit family is compared in bytes, so `10MB` is kept
-  as `10MB`. A value that is not a Caddy size is refused, as before. The renderer's
-  tests check the text; Caddy's own reading of the unit is checked only by the
-  Docker-backed adapt test, which was not run here.
+  as `10MB`. A value that is not a Caddy size is refused, and so is zero,
+  which Caddy reads as no limit. `AdminRefusalCaddyTests` checks the byte count
+  Caddy itself makes of the unit.
 - **`nosniff` on every response** (`X-Content-Type-Options`, deferred `>`
   form), so an extension the refusal does not list, served as `text/plain`,
   is not sniffed into script. The slot's `header` block does not reach an
