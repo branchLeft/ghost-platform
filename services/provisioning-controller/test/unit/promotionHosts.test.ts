@@ -7,14 +7,18 @@ import { PromotionWorld, KEY, PROMO, SITE, TENANT_ID } from '../support/promotio
 
 // The promotion's steps one at a time, on the stand-in hosts of `promotionWorld.ts`.
 
-const req = (id: StepRequest['id'], inputs: Record<string, string> = { slot: SITE, promotion_id: PROMO }): StepRequest => ({
+const req = (
+  id: StepRequest['id'],
+  inputs: Record<string, string> = { slot: SITE, promotion_id: PROMO }
+): StepRequest => ({
   key: `${TENANT_ID}/${id}`,
   id,
   idempotencyKey: `${TENANT_ID}/${id}@x`,
   inputs,
 });
 const host = (world: PromotionWorld): HostEntryPoint => world.ports().hosts['app-host'];
-const step = (world: PromotionWorld, id: StepRequest['id']): Promise<void> => host(world).run(req(id));
+const step = (world: PromotionWorld, id: StepRequest['id']): Promise<void> =>
+  host(world).run(req(id));
 
 /** Brings a world to the point just before the export: awaiting record, key, drain. */
 async function readyToExport(world: PromotionWorld): Promise<void> {
@@ -31,12 +35,16 @@ describe('promotion steps', () => {
     await expect(ports['app-host'].run(req('import-key'))).rejects.toThrow(/switched off/);
     await expect(ports['app-host'].run(req('publish-hostnames'))).rejects.toThrow(/switched off/);
     // A direct sign-up's publication is not a promotion's: it goes through as it always did.
-    await expect(ports['app-host'].run(req('publish-hostnames', { slot: SITE }))).resolves.toBeUndefined();
+    await expect(
+      ports['app-host'].run(req('publish-hostnames', { slot: SITE }))
+    ).resolves.toBeUndefined();
   });
 
   it('a direct sign-up asks no host a promotion step, so a stray one is refused before any send', async () => {
     const world = new PromotionWorld();
-    await expect(host(world).run(req('confirm-import-status', { slot: SITE }))).rejects.toThrow(/not-a-promotion/);
+    await expect(host(world).run(req('confirm-import-status', { slot: SITE }))).rejects.toThrow(
+      /not-a-promotion/
+    );
     expect(world.calls('tenant ')).toEqual([]);
   });
 
@@ -51,7 +59,9 @@ describe('promotion steps', () => {
   it('publication goes on only on passed; awaiting stops and marks the promotion failed', async () => {
     const world = new PromotionWorld();
     await readyToExport(world);
-    await expect(step(world, 'confirm-import-status')).rejects.toThrow(/stale-import|import-awaiting/);
+    await expect(step(world, 'confirm-import-status')).rejects.toThrow(
+      /stale-import|import-awaiting/
+    );
     expect(world.failedMarks).toEqual([[PROMO, 'confirm-import-status']]);
     expect(world.demoOpen).toBe(true);
   });
@@ -68,7 +78,10 @@ describe('promotion steps', () => {
   it('the approval document comes from the record and the attempt only, never the request', async () => {
     const world = new PromotionWorld();
     await readyToExport(world);
-    await host(world).run({ ...req('export-demo'), inputs: { slot: SITE, promotion_id: PROMO, demo_id: 'evil', slug: 'demo-9' } });
+    await host(world).run({
+      ...req('export-demo'),
+      inputs: { slot: SITE, promotion_id: PROMO, demo_id: 'evil', slug: 'demo-9' },
+    });
     const doc = JSON.parse(world.documents[0]?.raw ?? '{}') as Record<string, string>;
     expect(doc['demo_id']).toBe('demo-id-7');
     expect(doc['slug']).toBe('demo-3');
@@ -82,9 +95,13 @@ describe('promotion steps', () => {
     world.busyExports = 1;
     await expect(step(world, 'export-demo')).rejects.toThrow(/busy/);
     await step(world, 'export-demo');
-    const attempts = world.ledger.filter((e) => e.step === 'export-demo').map((e) => e['attemptId']);
+    const attempts = world.ledger
+      .filter((e) => e.step === 'export-demo')
+      .map((e) => e['attemptId']);
     expect(new Set(attempts).size).toBe(2);
-    expect(world.log.indexOf('write:ledger:export-demo')).toBeLessThan(world.log.indexOf('write:attempt-recorded'));
+    expect(world.log.indexOf('write:ledger:export-demo')).toBeLessThan(
+      world.log.indexOf('write:attempt-recorded')
+    );
   });
 
   it('no bundle byte is written to a record, and the spool copy goes once the import has passed', async () => {
@@ -102,7 +119,12 @@ describe('promotion steps', () => {
     const world = new PromotionWorld();
     await readyToExport(world);
     const bytes = new TextEncoder().encode('BUNDLE-v1');
-    world.exportOverride = () => ({ code: 0, stdout: '', stderr: '', bundle: { length: bytes.byteLength, sha256: '0'.repeat(64), bytes } });
+    world.exportOverride = () => ({
+      code: 0,
+      stdout: '',
+      stderr: '',
+      bundle: { length: bytes.byteLength, sha256: '0'.repeat(64), bytes },
+    });
     await expect(step(world, 'export-demo')).rejects.toThrow(/bundle-sha256/);
     expect(world.spool.size).toBe(0);
   });
@@ -117,19 +139,27 @@ describe('promotion steps', () => {
   it('a demo host that refuses the verb is a permanent refusal with its reason', async () => {
     const world = new PromotionWorld();
     await readyToExport(world);
-    world.exportOverride = () => ({ code: 2, stdout: '', stderr: 'branchleft-export-entry: refused reason=not-enabled\n' });
+    world.exportOverride = () => ({
+      code: 2,
+      stdout: '',
+      stderr: 'branchleft-export-entry: refused reason=not-enabled\n',
+    });
     await expect(step(world, 'export-demo')).rejects.toThrow(/not-enabled/);
   });
 
   it('record-promoted marks PROMOTED only when the import, the first dump and the publish are recorded', async () => {
     const world = new PromotionWorld();
     await readyToExport(world);
-    await expect(step(world, 'record-promoted')).rejects.toThrow(/step-not-recorded \(confirm-import-status\)/);
+    await expect(step(world, 'record-promoted')).rejects.toThrow(
+      /step-not-recorded \(confirm-import-status\)/
+    );
     expect(world.promoted).toBe(false);
   });
 
   it('an ImportRefusal carries only its reason and field names', () => {
-    expect(new ImportRefusal('key-unreadable').message).toBe('promotion import refused: key-unreadable');
+    expect(new ImportRefusal('key-unreadable').message).toBe(
+      'promotion import refused: key-unreadable'
+    );
     expect(createHash('sha256').update('x').digest('hex')).toHaveLength(64);
   });
 });

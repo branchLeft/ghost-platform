@@ -8,9 +8,17 @@ import {
 } from '../../src/promotionImport.js';
 
 const NOW = new Date('2026-12-20T10:00:00Z');
-const CONSENT = { id: '11111111-2222-4333-8444-555555555555', recorded_at: '2026-12-20T09:00:00Z', wording_version: 'essentials-upgrade-v1' };
+const CONSENT = {
+  id: '11111111-2222-4333-8444-555555555555',
+  recorded_at: '2026-12-20T09:00:00Z',
+  wording_version: 'essentials-upgrade-v1',
+};
 
-function storeWithApprovedRequest(): { store: ProvisioningStore; requestId: string; tenantId: string } {
+function storeWithApprovedRequest(): {
+  store: ProvisioningStore;
+  requestId: string;
+  tenantId: string;
+} {
   let n = 0;
   const store = new ProvisioningStore({
     now: () => NOW,
@@ -29,7 +37,10 @@ function storeWithApprovedRequest(): { store: ProvisioningStore; requestId: stri
 describe('the controller promotion record (PROMOTED)', () => {
   it('a pending request is refused and nothing is recorded', () => {
     let n = 0;
-    const store = new ProvisioningStore({ now: () => NOW, newId: () => `00000000-0000-4000-8000-00000000000${n++}` });
+    const store = new ProvisioningStore({
+      now: () => NOW,
+      newId: () => `00000000-0000-4000-8000-00000000000${n++}`,
+    });
     store.seedDemoTenant('t', 'LIVE');
     const created = store.createRequest('t', 'essentials');
     if (created.kind !== 'recorded') throw new Error('no request');
@@ -80,7 +91,12 @@ describe('the approval document is read from the stored request', () => {
     approval: { approval_id: 'ap-1', approved_at: '2026-12-20T09:30:00Z' },
     ...(consent !== undefined && { consent }),
   });
-  const input = { demoSlot: 'demo-3', attemptId: '123e4567-e89b-42d3-a456-426614174000', recipient: `age1${'q'.repeat(58)}`, now: NOW };
+  const input = {
+    demoSlot: 'demo-3',
+    attemptId: '123e4567-e89b-42d3-a456-426614174000',
+    recipient: `age1${'q'.repeat(58)}`,
+    now: NOW,
+  };
 
   it('a request with consent reads into an approval document', () => {
     const doc = buildApprovalDocument(promotionRecordOf(stored(CONSENT)), input);

@@ -77,7 +77,8 @@ export function exportParseDocument(
   if (JSON.stringify(keys) !== JSON.stringify([...DOCUMENT_KEYS].sort())) return no('bad-document');
   if (doc['slug'] !== request.slot || doc['demo_id'] !== record.demoId) return no('wrong-demo');
   if (doc['attempt_id'] !== request.attempt) return no('wrong-attempt');
-  if (typeof doc['recipient'] !== 'string' || !RECIPIENT.test(doc['recipient'])) return no('bad-key');
+  if (typeof doc['recipient'] !== 'string' || !RECIPIENT.test(doc['recipient']))
+    return no('bad-key');
   for (const [name, pattern] of [
     ['promotion_id', EXPORT_PROMOTION],
     ['consent_record_id', ID],
@@ -135,7 +136,9 @@ export function tenantParseRequest(verb: string, slug: string): Verdict {
 }
 
 /** `read_payload` with `text_field(payload, "promotion", PROMOTION_PATTERN)`. */
-export function tenantParsePromotionPayload(payload: Readonly<Record<string, unknown>> | undefined): Verdict {
+export function tenantParsePromotionPayload(
+  payload: Readonly<Record<string, unknown>> | undefined
+): Verdict {
   if (payload === undefined) return no('payload-keys');
   const keys = Object.keys(payload);
   if (keys.length !== 1 || keys[0] !== 'promotion') return no('payload-keys');
@@ -154,10 +157,14 @@ export function tenantParseImportHeader(line: string): Verdict {
   } catch {
     return no('header-json');
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return no('header-keys');
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    return no('header-keys');
   const header = parsed as Record<string, unknown>;
   const keys = Object.keys(header).sort();
-  if (JSON.stringify(keys) !== JSON.stringify(['colour', 'demo_origin', 'length', 'promotion', 'sha256'])) {
+  if (
+    JSON.stringify(keys) !==
+    JSON.stringify(['colour', 'demo_origin', 'length', 'promotion', 'sha256'])
+  ) {
     return no('header-keys');
   }
   if (header['colour'] !== 'a' && header['colour'] !== 'b') return no('field-colour');
@@ -167,7 +174,12 @@ export function tenantParseImportHeader(line: string): Verdict {
   if (!text('demo_origin', SITE_URL)) return no('field-demo_origin');
   if (!text('sha256', SHA256_HEX)) return no('field-sha256');
   const length = header['length'];
-  if (typeof length !== 'number' || !Number.isInteger(length) || length <= 0 || length > MAX_BUNDLE_BYTES) {
+  if (
+    typeof length !== 'number' ||
+    !Number.isInteger(length) ||
+    length <= 0 ||
+    length > MAX_BUNDLE_BYTES
+  ) {
     return no('field-length');
   }
   return ok;

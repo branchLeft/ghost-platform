@@ -184,7 +184,11 @@ const SPECS: readonly StepSpec[] = [
     entryPoint: 'controller',
     scope: 'setup',
     dependsOn: [],
-    inputs: (e) => ({ ...slotOf(e), ...promotionOf(e), backups: e.backups === false ? 'off' : 'on' }),
+    inputs: (e) => ({
+      ...slotOf(e),
+      ...promotionOf(e),
+      backups: e.backups === false ? 'off' : 'on',
+    }),
     promotionOnly: true,
   },
   {

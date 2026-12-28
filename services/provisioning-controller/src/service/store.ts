@@ -345,7 +345,8 @@ export class ProvisioningStore {
     const existing = this.requests.get(requestId);
     if (existing === undefined || this.refused(existing.tenant_id)) return { kind: 'no-request' };
     if (this.promoted.has(requestId)) return { kind: 'already-promoted' };
-    if (existing.state !== 'approved' || existing.approval === null) return { kind: 'not-approved' };
+    if (existing.state !== 'approved' || existing.approval === null)
+      return { kind: 'not-approved' };
     this.promoted.add(requestId);
     try {
       this.persist();

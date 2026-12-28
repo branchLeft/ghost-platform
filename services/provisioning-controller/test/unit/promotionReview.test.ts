@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { buildSteps } from '../../src/plan.js';
 import { ImportRefusal } from '../../src/promotionImport.js';
 import { guardPromotionRegister } from '../../src/promotionRegister.js';
-import { DEMO_HOSTNAME, DRAIN_SLOT, ENTRY, PROMO, PromotionWorld, RECORD, TENANT_ID } from '../support/promotionWorld.js';
+import {
+  DEMO_HOSTNAME,
+  DRAIN_SLOT,
+  ENTRY,
+  PROMO,
+  PromotionWorld,
+  RECORD,
+  TENANT_ID,
+} from '../support/promotionWorld.js';
 
 // The reviewer's cases on ghost-platform#1530 at d16db375, each as one run through the real executor
 // with stand-in hosts. Each is red at d16db375 and green after the fix.
@@ -66,7 +74,10 @@ describe('2. a promotion needs a first backup, and nothing is undrained once pub
   it('a refused PROMOTED after publishing leaves the demo drained and is named', async () => {
     const w = new PromotionWorld();
     w.markPromotedReply = 'refused';
-    expect(await w.run()).toMatchObject({ status: 'stopped', stoppedAt: { key: `${TENANT_ID}/record-promoted` } });
+    expect(await w.run()).toMatchObject({
+      status: 'stopped',
+      stoppedAt: { key: `${TENANT_ID}/record-promoted` },
+    });
     expect(w.published).toBe(true);
     expect(w.demoOpen).toBe(false);
     expect(w.calls('undrain ')).toEqual([]);

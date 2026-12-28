@@ -30,7 +30,9 @@ describe(`demo host rules (export_entry.py at ${EXPORT_ENTRY_SOURCE_HEAD.slice(0
   const command = { slot: 'demo-3', attempt: ATTEMPT };
 
   it('the document built from a store record (milliseconds in its times) is accepted', () => {
-    expect(exportParseDocument(document(), command, { demoId: DEMO_ID }, NOW)).toMatchObject({ ok: true });
+    expect(exportParseDocument(document(), command, { demoId: DEMO_ID }, NOW)).toMatchObject({
+      ok: true,
+    });
   });
 
   it('the document has the field `slug` and none of the old name', () => {
@@ -59,7 +61,12 @@ describe(`demo host rules (export_entry.py at ${EXPORT_ENTRY_SOURCE_HEAD.slice(0
   it('the rules do refuse what they should (the copy is live)', () => {
     const doc = JSON.parse(document()) as Record<string, string>;
     const send = (changed: Record<string, unknown>) =>
-      exportParseDocument(JSON.stringify({ ...doc, ...changed }), command, { demoId: DEMO_ID }, NOW);
+      exportParseDocument(
+        JSON.stringify({ ...doc, ...changed }),
+        command,
+        { demoId: DEMO_ID },
+        NOW
+      );
     expect(send({ approved_at: '2026-12-20T09:00:00.123Z' })).toMatchObject({ ok: false });
     expect(send({ demo_slug: 'demo-3' })).toMatchObject({ ok: false });
     expect(send({ slug: 'demo-4' })).toMatchObject({ ok: false, reason: 'wrong-demo' });
@@ -76,18 +83,32 @@ describe(`tenant host rules (branchleft_tenant_entry.py at ${TENANT_ENTRY_SOURCE
 
   it('the promotion id the controller uses is accepted by both hosts', () => {
     expect(tenantParsePromotionPayload({ promotion: PROMO })).toMatchObject({ ok: true });
-    expect(tenantParsePromotionPayload({ promotion: PROMO, slug: SITE })).toMatchObject({ ok: false });
+    expect(tenantParsePromotionPayload({ promotion: PROMO, slug: SITE })).toMatchObject({
+      ok: false,
+    });
   });
 
   it('the import header the controller builds is accepted', () => {
     const bytes = new TextEncoder().encode('BUNDLE-v1');
-    const line = importHeaderLine({ promotionId: PROMO, colour: 'a', demoOrigin: 'https://demo3.example.test', bytes });
+    const line = importHeaderLine({
+      promotionId: PROMO,
+      colour: 'a',
+      demoOrigin: 'https://demo3.example.test',
+      bytes,
+    });
     expect(tenantParseImportHeader(line)).toMatchObject({ ok: true });
   });
 
   it('an origin the host would refuse is refused before it is sent', () => {
     const bytes = new TextEncoder().encode('BUNDLE-v1');
-    expect(() => importHeaderLine({ promotionId: PROMO, colour: 'a', demoOrigin: 'https://demo3.example.test/', bytes })).toThrow(/demo_origin/);
+    expect(() =>
+      importHeaderLine({
+        promotionId: PROMO,
+        colour: 'a',
+        demoOrigin: 'https://demo3.example.test/',
+        bytes,
+      })
+    ).toThrow(/demo_origin/);
   });
 
   it('import-key: the reply is the public key alone, and that is what the controller reads', () => {
@@ -97,10 +118,22 @@ describe(`tenant host rules (branchleft_tenant_entry.py at ${TENANT_ENTRY_SOURCE
   });
 
   it('import-status: `state=passed promotion=ID` on one line is read, and only for this promotion', () => {
-    expect(() => assertImportAllowsPublish(tenantStatusLine('passed', PROMO), { promotionId: PROMO })).not.toThrow();
-    expect(() => assertImportAllowsPublish(tenantStatusLine('awaiting', PROMO), { promotionId: PROMO })).toThrow(/import-awaiting/);
-    expect(() => assertImportAllowsPublish(tenantStatusLine('passed', 'another-promotion'), { promotionId: PROMO })).toThrow(/status-mismatch/);
-    expect(() => assertImportAllowsPublish('state=none\n', { promotionId: PROMO })).toThrow(/import-none/);
-    expect(() => assertImportAllowsPublish('garbled\n', { promotionId: PROMO })).toThrow(/status-unreadable/);
+    expect(() =>
+      assertImportAllowsPublish(tenantStatusLine('passed', PROMO), { promotionId: PROMO })
+    ).not.toThrow();
+    expect(() =>
+      assertImportAllowsPublish(tenantStatusLine('awaiting', PROMO), { promotionId: PROMO })
+    ).toThrow(/import-awaiting/);
+    expect(() =>
+      assertImportAllowsPublish(tenantStatusLine('passed', 'another-promotion'), {
+        promotionId: PROMO,
+      })
+    ).toThrow(/status-mismatch/);
+    expect(() => assertImportAllowsPublish('state=none\n', { promotionId: PROMO })).toThrow(
+      /import-none/
+    );
+    expect(() => assertImportAllowsPublish('garbled\n', { promotionId: PROMO })).toThrow(
+      /status-unreadable/
+    );
   });
 });
