@@ -154,8 +154,10 @@ class WildcardSiteTests(unittest.TestCase):
         for slot in ("0", "1"):
             section = "\n".join(slot_section(text, slot))
             with self.subTest(slot=slot):
-                # Three POST matchers: the members import (two) and the theme refusal.
-                self.assertEqual(section.count("method POST"), 3)
+                # Three POST matchers for the members import (two) and the theme refusal,
+                # plus two for each admin row that refuses POST.
+                admin_post_rows = sum("POST" in row.methods for row in rds.DEMO_ADMIN_REFUSALS)
+                self.assertEqual(post_matchers(section), 3 + 2 * admin_post_rows)
                 self.assertIn("respond @membersImportByPath 403", section)
                 self.assertIn("respond @membersImportByPattern 403", section)
                 self.assertIn('>X-Robots-Tag "noindex, nofollow"', section)
@@ -217,7 +219,8 @@ class MembersUploadTests(unittest.TestCase):
 
     def test_post_is_refused_by_both_matchers(self):
         text = block()
-        self.assertEqual(text.count("method POST"), 3)
+        admin_post_rows = sum("POST" in row.methods for row in rds.DEMO_ADMIN_REFUSALS)
+        self.assertEqual(post_matchers(text), 3 + 2 * admin_post_rows)
         self.assertIn("respond @membersImportByPath 403", text)
         self.assertIn("respond @membersImportByPattern 403", text)
 
@@ -250,9 +253,13 @@ class MembersUploadTests(unittest.TestCase):
     def test_get_is_not_matched(self):
         # The start page is the one route that matches GET and HEAD; the upload
         # refusal's own matchers must not.
-        text = block().replace("method GET HEAD", "")
-        self.assertNotIn("method GET", text)
-        self.assertNotIn("method HEAD", text)
+        text = block()
+        for name in ("@membersImportByPath {", "@membersImportByPattern {"):
+            with self.subTest(matcher=name):
+                body = text.split(name)[1].split("}")[0]
+                self.assertIn("method POST", body)
+                self.assertNotIn("GET", body)
+                self.assertNotIn("HEAD", body)
 
 
 class ThemeInstallTests(unittest.TestCase):
@@ -307,6 +314,199 @@ class ThemeInstallTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertNotIn(path, self.TENANT_EDGE_GLOBS)
+
+
+A = rds.AdminRefusal
+# The listed rows, in order. A row removed from DEMO_ADMIN_REFUSALS turns
+# test_the_rows_are_the_listed_addresses red.
+EXPECTED_ADMIN_REFUSALS = (
+    A("db-content", ("GET", "POST"), "/db"),
+    A("posts-csv-import", ("POST",), "/posts/upload"),
+    A("routes-file-upload", ("POST",), "/settings/routes/yaml"),
+    A("redirects-file-upload", ("POST",), "/redirects/upload"),
+    A("integrations", ("POST", "PUT", "DELETE"), "/integrations"),
+    A("integration", ("POST", "PUT", "DELETE"), "/integrations/*"),
+    A("integration-api-key-refresh", ("POST",), "/integrations/*/api_key/*/refresh"),
+    A("webhooks", ("POST", "PUT", "DELETE"), "/webhooks"),
+    A("webhook", ("POST", "PUT", "DELETE"), "/webhooks/*"),
+    A("db-media-inline", ("POST",), "/db/media/inline"),
+    A("db-delete-all", ("DELETE",), "/db"),
+    A("db-backup", ("POST",), "/db/backup"),
+    A("exports", ("POST", "GET"), "/exports"),
+    A("exports-download", ("POST", "GET"), "/exports/download"),
+    A("slack-test", ("POST",), "/slack/test"),
+    A("members-stripe-connect", ("GET",), "/members/stripe_connect"),
+)
+ROUTE_FIXTURE = pathlib.Path(__file__).parent / "ghost-admin-routes-v6.78.0.txt"
+# Method and address pairs the listed rows name that Ghost does not route.
+# They are refused as listed; this set keeps the fixture test honest about them.
+NOT_GHOST_ROUTES = {
+    ("PUT", "/integrations"), ("DELETE", "/integrations"), ("POST", "/integrations/*"),
+    ("PUT", "/webhooks"), ("DELETE", "/webhooks"), ("POST", "/webhooks/*"),
+    ("GET", "/exports"), ("POST", "/exports/download"),
+}
+ADMIN_MATCHER = "@adminRefusal"
+ADMIN_ROOTS = ("/ghost/api/admin", "/ghost/api/v4/admin", "/ghost/api/canary/admin")
+
+
+def ghost_routes() -> set[tuple[str, str]]:
+    """(method, path) pairs from the committed Ghost v6.78.0 route fixture, with
+    Express's :name segments written as *."""
+    routes: set[tuple[str, str]] = set()
+    for line in ROUTE_FIXTURE.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        method, path = line.split(" ", 1)
+        routes.add((method, re.sub(r":[A-Za-z_]+", "*", path)))
+    return routes
+
+
+def respond_matchers(text: str) -> dict[str, tuple[list[str] | None, list[str], list[str]]]:
+    """Each named matcher that is followed by a 403, as (methods, globs, regexps).
+    Methods None means every method."""
+    found: dict[str, list[Any]] = {}
+    current: str | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if current is None:
+            if line.startswith("@") and line.endswith("{"):
+                current = line.split()[0]
+                found[current] = [None, [], []]
+            continue
+        if line == "}":
+            current = None
+        elif line.startswith("method "):
+            found[current][0] = line.split()[1:]
+        elif line.startswith("path_regexp "):
+            found[current][2].append(line[len("path_regexp "):])
+        elif line.startswith("path "):
+            found[current][1].extend(line.split()[1:])
+    return {name: (v[0], v[1], v[2]) for name, v in found.items() if f"respond {name} 403" in text}
+
+
+def refused(text: str, method: str, path: str, prefix: str = "@") -> bool:
+    """Whether a 403 matcher with this prefix answers the request. Caddy's `path`
+    is a case-insensitive whole-path match where `*` spans any text; regexps are
+    searched as written."""
+    for name, (methods, globs, regexps) in respond_matchers(text).items():
+        if not name.startswith(prefix):
+            continue
+        if methods is not None and method not in methods:
+            continue
+        if any(re.fullmatch(".*".join(re.escape(p) for p in g.split("*")), path, re.IGNORECASE)
+               for g in globs):
+            return True
+        if any(re.search(p, path) for p in regexps):
+            return True
+    return False
+
+
+def post_matchers(text: str) -> int:
+    """How many matcher lines list POST among their methods, wherever it sits in the list."""
+    return sum(1 for line in text.splitlines()
+               if line.strip().startswith("method ") and "POST" in line.split()[1:])
+
+
+def listed_addresses(path: str) -> list[str]:
+    """Concrete requests for one row's path: each root (plain and versioned),
+    with and without a trailing slash, in lower and upper case."""
+    concrete = path.replace("*", "abc")
+    out = []
+    for root in ADMIN_ROOTS:
+        for tail in ("", "/"):
+            address = root + concrete + tail
+            out += [address, address.upper()]
+    return out
+
+
+class AdminRefusalTests(unittest.TestCase):
+    """The Ghost Admin API addresses refused on every demo site.
+    Asserted on the rendered text, as the members and theme refusals are."""
+
+    def setUp(self):
+        self.text = caddyfile()
+
+    def test_the_rows_are_the_listed_addresses(self):
+        self.assertEqual(rds.DEMO_ADMIN_REFUSALS, EXPECTED_ADMIN_REFUSALS)
+
+    def test_every_listed_address_with_every_listed_method_is_refused(self):
+        for row in EXPECTED_ADMIN_REFUSALS:
+            for method in row.methods:
+                for address in listed_addresses(row.path):
+                    with self.subTest(row=row.name, method=method, address=address):
+                        self.assertTrue(refused(self.text, method, address, prefix=ADMIN_MATCHER))
+
+    def test_an_unlisted_method_on_a_listed_path_passes(self):
+        for method, address in (
+            ("GET", "/ghost/api/admin/posts/upload"),
+            ("PUT", "/ghost/api/admin/db/"),
+            ("PATCH", "/ghost/api/admin/integrations/abc"),
+            ("GET", "/ghost/api/admin/webhooks/abc"),
+            ("POST", "/ghost/api/admin/members/stripe_connect"),
+        ):
+            with self.subTest(method=method, address=address):
+                self.assertFalse(refused(self.text, method, address))
+
+    def test_kept_open_addresses_pass(self):
+        for method, address in (
+            ("GET", "/ghost/api/admin/integrations/"),
+            ("GET", "/ghost/api/admin/integrations/abc"),
+            ("GET", "/ghost/api/admin/webhooks"),
+            ("GET", "/ghost/api/admin/posts/export/"),
+            ("GET", "/ghost/api/admin/members/upload/"),
+            ("GET", "/ghost/api/admin/settings/"),
+            ("GET", "/ghost/api/admin/settings/routes/yaml"),
+            ("GET", "/ghost/api/admin/oembed"),
+        ):
+            with self.subTest(method=method, address=address):
+                self.assertFalse(refused(self.text, method, address))
+
+    def test_ordinary_admin_work_passes(self):
+        for method, address in (
+            ("POST", "/ghost/api/admin/posts/"),
+            ("POST", "/ghost/api/admin/images/upload/"),
+            ("POST", "/ghost/api/admin/session/"),
+            ("GET", "/ghost/api/admin/settings/"),
+        ):
+            with self.subTest(method=method, address=address):
+                self.assertFalse(refused(self.text, method, address))
+
+    def test_a_path_must_match_whole(self):
+        for method, address in (
+            ("POST", "/ghost/api/admin/integrations-foo"),
+            ("POST", "/ghost/api/admin/posts/uploads"),
+            ("POST", "/ghost/api/admin/webhooks2"),
+            ("POST", "/ghost/api/admin/db/media/inlinex"),
+            ("DELETE", "/ghost/api/admin/db/backups"),
+            ("GET", "/ghost/api/admin/exports/downloadx"),
+        ):
+            with self.subTest(method=method, address=address):
+                self.assertFalse(refused(self.text, method, address))
+
+    def test_the_refusals_sit_after_forward_auth_and_before_the_upstream(self):
+        lines = [line.strip() for line in slot_section(caddyfile(), "0")]
+        refusal_lines = [i for i, line in enumerate(lines) if line.startswith(f"respond {ADMIN_MATCHER}")]
+        self.assertEqual(len(refusal_lines), 2 * len(EXPECTED_ADMIN_REFUSALS))
+        auth =next(i for i, line in enumerate(lines) if line.startswith("forward_auth"))
+        upstream = lines.index("import slot0-upstream")
+        self.assertLess(auth, min(refusal_lines))
+        self.assertLess(max(refusal_lines), upstream)
+
+    def test_the_fixture_has_every_listed_address(self):
+        paths = {path for _method, path in ghost_routes()}
+        for row in EXPECTED_ADMIN_REFUSALS:
+            with self.subTest(row=row.name):
+                self.assertIn(row.path, paths)
+
+    def test_each_listed_method_is_a_ghost_route_or_named_as_not_one(self):
+        routes = ghost_routes()
+        for row in EXPECTED_ADMIN_REFUSALS:
+            for method in row.methods:
+                with self.subTest(row=row.name, method=method):
+                    self.assertTrue((method, row.path) in routes or (method, row.path) in NOT_GHOST_ROUTES)
+        for pair in NOT_GHOST_ROUTES:
+            with self.subTest(pair=pair):
+                self.assertNotIn(pair, routes)
 
 
 class UploadGuardTests(unittest.TestCase):
