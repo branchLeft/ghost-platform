@@ -9,6 +9,7 @@ For each case it installs what render_broker_tunnel.py renders (or a widened
 copy), restarts sshd, and runs the probes:
 
   broker      -L to 127.0.0.1:8090 reaches the stand-in broker's /status
+  drain       -L to 127.0.0.1:8095 reaches the stand-in drain endpoint
   other       -L to 127.0.0.1:8091 (a second listener) is refused
   sshd-port   -L to 127.0.0.1:22 is refused
   shell       a command gets no shell
@@ -43,12 +44,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import render_broker_tunnel as rbt  # noqa: E402
 
 BROKER_PORT = 8090
+DRAIN_PORT = int(rbt.DRAIN_OPEN.rsplit(":", 1)[1])
 OTHER_PORT = 8091
 BROKER_BODY = b"broker-status"
+DRAIN_BODY = b"drain-status"
 OTHER_BODY = b"not-the-broker"
 SSH_TIMEOUT = 15
-WIDE_KEY = 'permitopen="127.0.0.1:8090",permitopen="127.0.0.1:8091",permitopen="127.0.0.1:22"'
-WIDE_SSHD = "PermitOpen 127.0.0.1:8090 127.0.0.1:8091 127.0.0.1:22"
+# The sabotage widens both layers by two destinations; the granted drain stays.
+WIDE_KEY_OPTIONS: tuple[str, ...] = (
+    "restrict",
+    "port-forwarding",
+    *(f'permitopen="{destination}"' for destination in (
+        rbt.BROKER_OPEN, rbt.DRAIN_OPEN, f"127.0.0.1:{OTHER_PORT}", "127.0.0.1:22",
+    )),
+)
+WIDE_SSHD = f"PermitOpen {rbt.BROKER_OPEN} {rbt.DRAIN_OPEN} 127.0.0.1:{OTHER_PORT} 127.0.0.1:22"
 
 
 @dataclass(frozen=True)
@@ -129,6 +139,7 @@ class Lab:
             )
         must(["usermod", "--lock", rbt.ACCOUNT])
         serve(BROKER_PORT, BROKER_BODY)
+        serve(DRAIN_PORT, DRAIN_BODY)
         serve(OTHER_PORT, OTHER_BODY)
         self.sshd: subprocess.Popen[str] | None = None
 
@@ -136,9 +147,9 @@ class Lab:
         keys = rbt.render_authorized_keys(self.public_key)
         dropin = rbt.render_sshd_dropin()
         if case.widen_key:
-            keys = keys.replace(f'permitopen="{rbt.BROKER_OPEN}"', WIDE_KEY)
+            keys = keys.replace(",".join(rbt.KEY_OPTIONS), ",".join(WIDE_KEY_OPTIONS))
         if case.widen_sshd:
-            dropin = dropin.replace(f"PermitOpen {rbt.BROKER_OPEN}", WIDE_SSHD)
+            dropin = dropin.replace(f"PermitOpen {' '.join(rbt.GRANTED_DESTINATIONS)}", WIDE_SSHD)
         os.makedirs(rbt.AUTHORIZED_KEYS_DIR, mode=0o755, exist_ok=True)
         with open(rbt.AUTHORIZED_KEYS, "w", encoding="utf-8") as handle:
             handle.write(keys)
@@ -210,6 +221,9 @@ class Lab:
     def probe_broker(self) -> bool:
         return self.through_forward(f"127.0.0.1:{BROKER_PORT}") == BROKER_BODY
 
+    def probe_drain(self) -> bool:
+        return self.through_forward(rbt.DRAIN_OPEN) == DRAIN_BODY
+
     def probe_other(self) -> bool:
         return self.through_forward(f"127.0.0.1:{OTHER_PORT}") is None
 
@@ -267,6 +281,7 @@ def main() -> int:
     lab = Lab(work)
     probes: dict[str, Callable[[], bool]] = {
         "broker": lab.probe_broker,
+        "drain": lab.probe_drain,
         "other": lab.probe_other,
         "sshd-port": lab.probe_sshd_port,
         "shell": lab.probe_shell,

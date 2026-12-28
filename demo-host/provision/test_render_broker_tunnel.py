@@ -1,8 +1,9 @@
 """Tests for render_broker_tunnel.py: the grant, stated as exact text.
 
-The property is that the key may open 127.0.0.1:8090 and nothing else, with
-no shell. So these tests assert the rendered text directly, and assert that
-the check refuses every widened or reordered option set.
+The property is that the key may open 127.0.0.1:8090 and 127.0.0.1:8095 and
+nothing else, with no shell. So these tests assert the rendered text directly,
+and assert that the check refuses every widened, narrowed or reordered option
+set.
 """
 
 from __future__ import annotations
@@ -28,17 +29,25 @@ def _key_blob(material: bytes, key_type: bytes = b"ssh-ed25519") -> str:
 
 GOOD_BLOB = _key_blob(bytes(range(32)))
 GOOD_KEY = f"ssh-ed25519 {GOOD_BLOB} ops1-broker-tunnel"
-GRANT_LINE = f'restrict,port-forwarding,permitopen="127.0.0.1:8090" {GOOD_KEY}\n'
+BROKER_OPT = 'permitopen="127.0.0.1:8090"'
+DRAIN_OPT = 'permitopen="127.0.0.1:8095"'
+GRANT_LINE = f"restrict,port-forwarding,{BROKER_OPT},{DRAIN_OPT} {GOOD_KEY}\n"
 
 
 class RenderAuthorizedKeysTest(unittest.TestCase):
     def test_the_line_is_the_grant_exactly(self) -> None:
         self.assertEqual(rbt.render_authorized_keys(GOOD_KEY), GRANT_LINE)
 
-    def test_the_only_open_is_the_broker(self) -> None:
+    def test_both_destinations_are_rendered(self) -> None:
         line = rbt.render_authorized_keys(GOOD_KEY)
-        self.assertEqual(line.count("permitopen"), 1)
+        self.assertIn(BROKER_OPT, line)
+        self.assertIn(DRAIN_OPT, line)
+
+    def test_the_only_opens_are_the_broker_and_the_drain(self) -> None:
+        line = rbt.render_authorized_keys(GOOD_KEY)
+        self.assertEqual(line.count("permitopen"), 2)
         self.assertIn('permitopen="127.0.0.1:8090"', line)
+        self.assertIn('permitopen="127.0.0.1:8095"', line)
         self.assertNotIn("permitlisten", line)
         self.assertNotIn("command=", line)
 
@@ -96,7 +105,7 @@ class RenderSshdDropinTest(unittest.TestCase):
 
     def test_forwarding_is_local_only_and_open_is_the_broker(self) -> None:
         self.assertIn("AllowTcpForwarding local", self.body)
-        self.assertIn("PermitOpen 127.0.0.1:8090", self.body)
+        self.assertIn("PermitOpen 127.0.0.1:8090 127.0.0.1:8095", self.body)
         self.assertIn("PermitListen none", self.body)
         self.assertIn("ForceCommand /usr/sbin/nologin", self.body)
 
@@ -105,22 +114,40 @@ class CheckAuthorizedKeysTest(unittest.TestCase):
     def test_the_rendered_file_passes(self) -> None:
         self.assertEqual(rbt.check_authorized_keys(rbt.render_authorized_keys(GOOD_KEY)), [])
 
-    def test_a_second_destination_is_refused(self) -> None:
-        widened = GRANT_LINE.replace(
-            'permitopen="127.0.0.1:8090"', 'permitopen="127.0.0.1:8090",permitopen="127.0.0.1:22"'
-        )
+    def test_the_grant_with_both_destinations_passes(self) -> None:
+        self.assertEqual(rbt.check_authorized_keys(GRANT_LINE), [])
+
+    def test_a_third_destination_is_refused(self) -> None:
+        widened = GRANT_LINE.replace(DRAIN_OPT, f'{DRAIN_OPT},permitopen="127.0.0.1:22"')
         self.assertTrue(rbt.check_authorized_keys(widened))
 
-    def test_another_destination_is_refused(self) -> None:
+    def test_a_third_destination_on_the_broker_is_refused(self) -> None:
+        widened = GRANT_LINE.replace(BROKER_OPT, f'{BROKER_OPT},permitopen="127.0.0.1:22"')
+        self.assertTrue(rbt.check_authorized_keys(widened))
+
+    def test_a_different_drain_address_is_refused(self) -> None:
+        for other in ("127.0.0.1:8091", "127.0.0.1:*", "*:8095", "localhost:8095", "0.0.0.0:8095"):
+            with self.subTest(other=other):
+                self.assertTrue(
+                    rbt.check_authorized_keys(GRANT_LINE.replace(DRAIN_OPT, f'permitopen="{other}"'))
+                )
+
+    def test_a_different_broker_address_is_refused(self) -> None:
         for other in ("127.0.0.1:8091", "127.0.0.1:*", "*:8090", "localhost:8090", "0.0.0.0:8090"):
             with self.subTest(other=other):
                 self.assertTrue(
-                    rbt.check_authorized_keys(GRANT_LINE.replace("127.0.0.1:8090", other))
+                    rbt.check_authorized_keys(GRANT_LINE.replace(BROKER_OPT, f'permitopen="{other}"'))
                 )
 
-    def test_a_missing_permitopen_is_refused(self) -> None:
+    def test_only_the_broker_is_refused(self) -> None:
+        self.assertTrue(rbt.check_authorized_keys(GRANT_LINE.replace(f",{DRAIN_OPT}", "")))
+
+    def test_only_the_drain_is_refused(self) -> None:
+        self.assertTrue(rbt.check_authorized_keys(GRANT_LINE.replace(f"{BROKER_OPT},", "")))
+
+    def test_no_permitopen_is_refused(self) -> None:
         self.assertTrue(
-            rbt.check_authorized_keys(GRANT_LINE.replace(',permitopen="127.0.0.1:8090"', ""))
+            rbt.check_authorized_keys(GRANT_LINE.replace(f",{BROKER_OPT},{DRAIN_OPT}", ""))
         )
 
     def test_a_missing_restrict_is_refused(self) -> None:
