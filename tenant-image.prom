@@ -1,6 +1,6 @@
 # HELP ghost_platform_tenant_image_info The newest tenant image digest that passed the scan and was attested.
 # TYPE ghost_platform_tenant_image_info gauge
-ghost_platform_tenant_image_info{digest="sha256:21e26d99ac67ab76e9c6c4db32d7e3212ba1b7d85744c931ddfd5edff092a1e9"} 1
+ghost_platform_tenant_image_info{digest="sha256:45963de51bc98dd2f29f2c4f0a950eb3470be7232d6ec302cf2a0614d94bbdc1"} 1
 # HELP ghost_platform_tenant_image_last_success_timestamp_seconds Unix time of the run that recorded it.
 # TYPE ghost_platform_tenant_image_last_success_timestamp_seconds gauge
-ghost_platform_tenant_image_last_success_timestamp_seconds 1798463015
+ghost_platform_tenant_image_last_success_timestamp_seconds 1798464605
