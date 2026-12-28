@@ -482,6 +482,7 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         FRONTDOOR_ISSUER_URL: idp.issuer,
         FRONTDOOR_OUTPUTS_FILE: outputs,
         FRONTDOOR_DATABASE_URL_FILE: prospectDatabase,
+        FRONTDOOR_AUDIENCE: 'public',
       },
     };
     const portal = startApp(target, tenant);
