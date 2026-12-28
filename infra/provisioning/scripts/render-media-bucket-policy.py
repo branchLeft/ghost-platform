@@ -101,22 +101,29 @@ DELETE_ACTIONS = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
 # The one home of the lifecycle rule, in the form the store itself takes, so the
 # same file can also be sent as it is. `aws s3api` takes JSON, so it is converted.
 LIFECYCLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "media-lifecycle.xml")
+LIFECYCLE_ELEMENTS = frozenset({
+    "LifecycleConfiguration", "Rule", "ID", "Status", "Filter", "Prefix",
+    "NoncurrentVersionExpiration", "NoncurrentDays",
+    "AbortIncompleteMultipartUpload", "DaysAfterInitiation",
+})
 
 
 def lifecycle_configuration(path: str = LIFECYCLE_PATH) -> dict[str, list[dict[str, object]]]:
-    """The rules of `path` as `aws s3api` JSON. An element that could reach a file in use is refused."""
+    """The rules of `path` as `aws s3api` JSON. Any element not listed above, at any depth, is refused."""
+    root = ElementTree.parse(path).getroot()
+    unknown = {element.tag for element in root.iter()} - LIFECYCLE_ELEMENTS
+    if unknown:
+        raise PolicyInputError(f"{path}: a media lifecycle rule may not hold {', '.join(sorted(unknown))}")
     rules: list[dict[str, object]] = []
-    for rule in ElementTree.parse(path).getroot():
+    for rule in root:
         out: dict[str, object] = {}
         for element in rule:
             if element.tag in ("ID", "Status"):
                 out[element.tag] = element.text or ""
             elif element.tag == "Filter":
                 out[element.tag] = {"Prefix": element.findtext("Prefix", "")}
-            elif element.tag in ("NoncurrentVersionExpiration", "AbortIncompleteMultipartUpload"):
-                out[element.tag] = {child.tag: int(child.text or "") for child in element}
             else:
-                raise PolicyInputError(f"{path}: a media lifecycle rule may not hold {element.tag}")
+                out[element.tag] = {child.tag: int(child.text or "") for child in element}
         rules.append(out)
     return {"Rules": rules}
 

@@ -463,10 +463,16 @@ class TestCommands(unittest.TestCase):
 
     def test_refuses_a_rule_that_could_delete_media_in_use(self):
         text = pathlib.Path(policy_module.LIFECYCLE_PATH).read_text(encoding="utf-8")
-        for element in ("<Expiration><Days>30</Days></Expiration>", "<Transition><Days>1</Days></Transition>"):
+        for before, element in (
+            ("</Rule>", "<Expiration><Days>30</Days></Expiration>"),
+            ("</Rule>", "<Transition><Days>1</Days></Transition>"),
+            ("</Rule>", "<NoncurrentVersionTransition><NoncurrentDays>1</NoncurrentDays></NoncurrentVersionTransition>"),
+            ("</Filter>", "<Tag><Key>a</Key><Value>b</Value></Tag>"),
+            ("</NoncurrentVersionExpiration>", "<Expiration>1</Expiration>"),
+        ):
             with self.subTest(element=element), tempfile.TemporaryDirectory() as folder:
                 changed = pathlib.Path(folder, "rule.xml")
-                changed.write_text(text.replace("</Rule>", element + "</Rule>"), encoding="utf-8")
+                changed.write_text(text.replace(before, element + before), encoding="utf-8")
                 with self.assertRaises(bucketpolicy.PolicyInputError):
                     policy_module.lifecycle_configuration(str(changed))
 
