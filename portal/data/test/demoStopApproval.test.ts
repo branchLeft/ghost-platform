@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProvisionerDb } from '../src/provisioner/index.js';
 import { demoStopRequest, moveApproval } from '../src/schema.js';
 import { createFixture, rootMessage, signUpFromTrial, type Fixture } from './helpers.js';
+import { attemptAgainstDemoLock } from './demoStopLock.js';
 
 // A move approval and the owner's stop exclude each other: the trigger
 // move_approval_stop_guard and claimStop share one advisory lock per demo.
@@ -74,6 +75,29 @@ describe('a move approval and the owner stop exclude each other', () => {
     const claimed = claim.status === 'fulfilled' && claim.value === true;
     const approved = approval.status === 'fulfilled';
     expect(claimed && approved).toBe(false);
+  });
+
+  it('holds an approval insert while another session holds the demo lock, then lets it through', async () => {
+    const { tenantId, demoId } = await trial(3, 'lock-approval');
+    const attempt = await attemptAgainstDemoLock(fx.admin, demoId, () => approve(tenantId, demoId));
+    expect(attempt.settledWhileHeld, 'the approval insert must wait for the demo lock').toBe(false);
+    expect(
+      attempt.outcome.status,
+      'the approval insert must settle once the lock is released'
+    ).toBe('fulfilled');
+  });
+
+  it('holds a stop claim while another session holds the demo lock, then lets it through', async () => {
+    const { demoId } = await trial(4, 'lock-claim');
+    await askStop(demoId);
+    const attempt = await attemptAgainstDemoLock(fx.admin, demoId, () =>
+      provisioner.claimStop(demoId, '4')
+    );
+    expect(attempt.settledWhileHeld, 'claimStop must wait for the demo lock').toBe(false);
+    expect(attempt.outcome, 'claimStop must settle once the lock is released').toEqual({
+      status: 'fulfilled',
+      value: true,
+    });
   });
 
   it('grants no role EXECUTE on the guard function', async () => {
