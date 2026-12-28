@@ -1,10 +1,15 @@
 """Proof that .github/CODEOWNERS owns only what is truly the owner's.
 
-The rule (owner ruling of 2 Dec 2026): the owner is a required reviewer only
-for GitHub workflows and actions (their lines are unchanged by the trim), CODEOWNERS and ruleset payloads, trust roots
-(the digest-only merge gate script, the approval register, licences), scan and standards exemptions, agent
-instructions, and human-facing prose. Everything else lands on an agent review
-and green CI.
+The rule (owner rulings of 2 Dec and 27 Dec 2026): the owner is a required
+reviewer only for workflows that are not ordinary, every file under
+.github/actions/ and .github/scripts/, CODEOWNERS and ruleset payloads, trust
+roots (the digest-only merge gate script, the approval register, licences), scan
+and standards exemptions, agent instructions, and human-facing prose. Everything
+else, ordinary CI included, lands on an agent review and green CI.
+
+Which workflows are ordinary is judged by the standards gate "workflow owner
+scope"; this test does not repeat that judgement. It holds the samples and the
+shape of the lines.
 
 Run from infra/provisioning. CODEOWNERS_FILE names another file to check.
 """
@@ -108,29 +113,37 @@ def load_rules(path: pathlib.Path = CODEOWNERS_FILE) -> list[Rule]:
 # ---------------------------------------------------------------------------
 
 SAMPLES: tuple[tuple[str, bool, str], ...] = (
-    # 1. Workflows and actions: owned as before this trim. The rest of .github/ has no owner.
+    # 1. Workflows: ordinary ones are released. Actions: owned by folder.
     (".github/CODEOWNERS", True, "this file"),
-    (".github/workflows/build.yml", True, "required check: docker build"),
-    (".github/workflows/infra-tenant-ci.yml", True, "required check: Tenant type check"),
-    (".github/workflows/repo-tooling-ci.yml", True, "required check: Format and lint"),
-    (".github/workflows/digest-line-scope.yml", True, "required check: Digest-only line scope"),
-    (".github/workflows/standards.yml", True, "required check (SYNC-1 tail)"),
-    (".github/workflows/docs-lint.yml", True, "required check (SYNC-1 tail)"),
-    (".github/actions/setup-pnpm-node/action.yml", True, "local action"),
-    (".github/workflows/infra-hosts-ci.yml", True, "environment-gated apply"),
-    (".github/workflows/infra-demo-host-ci.yml", True, "environment-gated apply"),
-    (".github/workflows/mollie-test-charge.yml", True, "test charge"),
-    (".github/workflows/promote-candidate.yml", True, "signs the promotion attestation"),
-    (".github/workflows/registry-push.yml", True, "scans and attests the tenant image"),
-    (".github/workflows/odask-image.yml", True, "image workflow"),
-    (".github/workflows/publish-ring-controller.yml", True, "package publish"),
-    (".github/workflows/codeql.yml", True, "grants a write permission"),
+    (".github/workflows/digest-line-scope.yml", True, "triggers on pull_request_target"),
+    (".github/workflows/standards.yml", True, "runs the standards gates"),
+    (".github/workflows/docs-lint.yml", True, "held by the SYNC-1 tail"),
+    (".github/workflows/infra-hosts-ci.yml", True, "secrets and environment"),
+    (".github/workflows/infra-demo-host-ci.yml", True, "secrets and environment"),
+    (".github/workflows/mollie-test-charge.yml", True, "test key and environment"),
+    (".github/workflows/live-journey.yml", True, "environment"),
+    (".github/workflows/promote-candidate.yml", True, "write grants"),
+    (".github/workflows/registry-push.yml", True, "write grants"),
+    (".github/workflows/odask-image.yml", True, "write grants"),
+    (".github/workflows/publish-ring-controller.yml", True, "no top-level permissions block"),
+    (".github/workflows/codeql.yml", True, "security-events write"),
     (".github/workflows/image-mirror.yml", True, "writes packages"),
-    (".github/workflows/pulumi-drift-check.yml", True, "holds the plan environments' credentials"),
-    (".github/workflows/broker-ci.yml", True, "component CI; interim, until secrets move"),
-    (".github/workflows/gate-set-ci.yml", True, "CI of a gate; interim, until secrets move"),
-    (".github/workflows/a-new-workflow.yml", True, "a new workflow is owned"),
+    (".github/workflows/portal-apps-journey.yml", True, "triggers on workflow_run"),
+    (".github/workflows/pulumi-drift-check.yml", True, "plan credentials"),
+    (".github/workflows/build.yml", False, "ordinary CI: docker build"),
+    (".github/workflows/infra-tenant-ci.yml", False, "ordinary CI: Tenant type check"),
+    (".github/workflows/repo-tooling-ci.yml", False, "ordinary CI: Format and lint"),
+    (".github/workflows/infra-provisioning-scripts-ci.yml", False, "ordinary: runs this test, holds nothing"),
+    (".github/workflows/image-scan-exemption-lapse.yml", False, "ordinary: read only, no secret"),
+    (".github/workflows/broker-ci.yml", False, "ordinary CI"),
+    (".github/workflows/gate-set-ci.yml", False, "ordinary CI"),
+    (".github/workflows/portal-apps-ci.yml", False, "ordinary CI"),
+    (".github/workflows/image-mirror-ci.yml", False, "ordinary CI"),
+    (".github/workflows/release-record-ci.yml", False, "ordinary CI"),
+    (".github/workflows/a-new-workflow.yml", False, "no line until the gate asks for one"),
+    (".github/actions/setup-pnpm-node/action.yml", True, "runs inside jobs that hold secrets"),
     (".github/actions/a-new-action/action.yml", True, "a new action is owned"),
+    (".github/actions/a-new-action/run.sh", True, "a file an action runs"),
     (".github/image-mirror/images.json", True, "list the credentialed mirror reads"),
     (".github/workflows/README-generate-lockfile.md", False, "engineering doc"),
     (".github/dependabot.yml", False, "update settings: no owner"),
@@ -139,7 +152,9 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     # 3. Trust roots.
     ("scripts/digest-line-scope.js", True, "the script behind the digest-only merge gate"),
     ("scripts/pulumi_drift_verdict.py", True, "decides each stack's drift verdict in credentialed jobs"),
-    ("scripts/release_commit.py", True, "commits the release with the release App key"),
+    ("scripts/release_commit.py", False, "release bookkeeping script"),
+    ("services/broker/src/controlPlaneDemoOwnerCopy.ts", True, "sends the viewing passphrase to the owner"),
+    ("services/broker/src/controlPlaneDemoOwnerCopy.md", False, "engineering doc"),
     ("scripts/pulumi_drift_verdict.md", False, "engineering doc"),
     ("registers/private-tenant-plan.json", True, "owner's approval register"),
     ("LICENSE", True, "legal text"),
@@ -291,124 +306,42 @@ class OwnsTheSamples(CodeownersCase):
                 self.assertIsNotNone(owning_rule(self.rules, sample))
 
 
-_DEPLOY_GATE_MARKERS = (
-    re.compile(r"^\s+environment:", re.MULTILINE),
-    re.compile(r"attest-and-verify-image|attest-build-provenance|actions/attest"),
-)
-_REQUIRED_JOB_NAMES = (
-    "docker build",
-    "Tenant type check",
-    "Format and lint",
-    "Digest-only line scope",
-)
+_OWNED_FOLDERS = (".github/actions", ".github/scripts")
 
 
-class GateWorkflowsKeepTheirOwner(CodeownersCase):
-    """A workflow that gates a deploy or emits a required check must stay owned.
+class CiLinesHaveTheRuledShape(CodeownersCase):
+    """Actions and CI scripts are owned by folder, workflows file by file."""
 
-    The sample table names examples; this reads every workflow, so a new one that
-    adds an environment gate, an attestation or a required job name cannot be
-    released by a name the lines above do not match.
-    """
-
-    def _workflows(self) -> list[pathlib.Path]:
-        found = sorted((REPO / ".github" / "workflows").glob("*.yml"))
-        self.assertGreater(len(found), 10, "no workflows found to check")
-        return found
-
-    def test_every_environment_gated_or_attesting_workflow_is_owned(self) -> None:
-        unowned = [
-            f".github/workflows/{path.name}"
-            for path in self._workflows()
-            if any(m.search(path.read_text(encoding="utf-8")) for m in _DEPLOY_GATE_MARKERS)
-            and owning_rule(self.rules, f".github/workflows/{path.name}") is None
+    def test_every_file_in_the_owned_folders_is_owned(self) -> None:
+        files = [
+            path.relative_to(REPO).as_posix()
+            for folder in _OWNED_FOLDERS
+            for path in sorted((REPO / folder).rglob("*"))
+            if not path.is_dir()
         ]
-        self.assertEqual(
-            unowned,
-            [],
-            "\nThese workflows hold an environment gate or sign an attestation, so a "
-            "change to one can weaken a deploy gate. Own them:\n" + "\n".join(unowned),
-        )
+        self.assertGreater(len(files), 0, "no action files found to check")
+        unowned = [rel for rel in files if owning_rule(self.rules, rel) is None]
+        self.assertEqual(unowned, [], "\nThese need their folder line:\n" + "\n".join(unowned))
 
-    def test_every_required_check_is_emitted_by_an_owned_workflow(self) -> None:
-        for name in _REQUIRED_JOB_NAMES:
-            emitters = [
-                path.name
-                for path in self._workflows()
-                if re.search(rf"^    name: {re.escape(name)}\s*$", path.read_text(encoding="utf-8"), re.MULTILINE)
-            ]
-            with self.subTest(check=name):
-                self.assertTrue(emitters, f"no workflow emits the required check {name!r}")
-                for workflow in emitters:
-                    self.assertIsNotNone(
-                        owning_rule(self.rules, f".github/workflows/{workflow}"),
-                        f"{workflow} emits the required check {name!r} and is not owned",
-                    )
+    def test_no_line_picks_out_a_file_inside_the_owned_folders(self) -> None:
+        inside = [
+            rule.pattern
+            for rule in self.rules
+            for folder in _OWNED_FOLDERS
+            if rule.pattern.lstrip("/").startswith(f"{folder}/")
+            and rule.pattern != f"/{folder}/"
+        ]
+        self.assertEqual(inside, [], "the folder line is the only line for these")
 
-
-def hold_reasons(text: str, is_action: bool) -> list[str]:
-    """Why a workflow or action file stays owned, read from its own text.
-
-    A file stays owned when it names a secret other than GITHUB_TOKEN, carries
-    an environment, grants any write permission, has no explicit permissions
-    block, or declares secrets on workflow_call.
-    """
-    out: list[str] = []
-    if (
-        re.search(r"(?<![\w-])secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_]", text)
-        or re.search(r"(?<![\w-])secrets\[", text)
-        or re.search(r"secrets:\s*inherit", text)
-    ):
-        out.append("secrets")
-    if re.search(r"^\s+environment:", text, re.M):
-        out.append("environment")
-    if re.search(r"^\s+[a-z-]+:\s*write\s*(#.*)?$", text, re.M) or re.search(
-        r"permissions:\s*write-all", text
-    ):
-        out.append("write permission")
-    if re.search(r"workflow_call:", text) and re.search(r"^\s{4}secrets:\s*$", text, re.M):
-        out.append("workflow_call secrets")
-    if not is_action and not re.search(r"^permissions:", text, re.M):
-        start = re.search(r"^jobs:\s*$", text, re.M)
-        body = text[start.end() :] if start else ""
-        pattern = r"^  (?=[A-Za-z0-9_.-]+:\s*(?:#.*)?$)"
-        jobs = re.split(pattern, body, flags=re.M)[1:]
-        if not jobs or any(not re.search(r"^    permissions:", job, re.M) for job in jobs):
-            out.append("no permissions block")
-    return out
-
-
-class WorkflowsHeldByTheRule(CodeownersCase):
-    """Every workflow or local action that matches the hold rule must be owned."""
-
-    def test_the_rule_reads_the_cases_it_names(self) -> None:
-        cases = {
-            "a secret": ("env:\n  T: ${{ secrets.TOKEN }}\n", "secrets"),
-            "an environment": ("jobs:\n  a:\n    environment: prod\n", "environment"),
-            "a write": ("permissions:\n  contents: write\n", "write permission"),
-            "no block": ("on: push\njobs:\n  a:\n    runs-on: x\n", "no permissions block"),
-        }
-        for name, (text, reason) in cases.items():
-            with self.subTest(case=name):
-                self.assertIn(reason, hold_reasons(text, False))
-        plain = "env:\n  T: ${{ secrets.GITHUB_TOKEN }}\npermissions: {}\n"
-        self.assertEqual(hold_reasons(plain, False), [])
-
-    def test_every_matching_workflow_is_owned(self) -> None:
-        files = sorted((REPO / ".github" / "workflows").glob("*.y*ml"))
-        files += sorted((REPO / ".github" / "actions").glob("*/action.y*ml"))
-        self.assertGreater(len(files), 10, "no workflows found to check")
-        unowned: list[str] = []
-        for file in files:
-            rel = file.relative_to(REPO).as_posix()
-            reasons = hold_reasons(file.read_text(encoding="utf-8"), "/actions/" in rel)
-            if reasons and owning_rule(self.rules, rel) is None:
-                unowned.append(f"{rel} ({', '.join(reasons)})")
-        self.assertEqual(
-            unowned,
-            [],
-            "\nThese workflows match the hold rule, so they stay owned:\n" + "\n".join(unowned),
-        )
+    def test_workflows_are_owned_one_existing_file_per_line(self) -> None:
+        wrong = [
+            rule.pattern
+            for rule in self.rules
+            if rule.owned
+            and rule.pattern.startswith("/.github/workflows")
+            and ("*" in rule.pattern or not (REPO / rule.pattern.lstrip("/")).is_file())
+        ]
+        self.assertEqual(wrong, [], "a wide line would own ordinary CI; a stale one owns nothing")
 
     def test_no_script_shadows_the_standard_library(self) -> None:
         """The mirror runs `python3 scripts/<name>.py`, which puts scripts/ first on
