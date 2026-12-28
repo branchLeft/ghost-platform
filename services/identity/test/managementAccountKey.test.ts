@@ -30,7 +30,9 @@ const BASE = 'http://zitadel.test';
 describe('the program user and its role', () => {
   it('makes a machine user with a bearer token type in the organisation, and returns its id', async () => {
     const { client, calls } = harness({ userId: 'u-1' });
-    expect(await client.createMachineUser('org-1', 'account-maker', 'account maker')).toEqual({
+    expect(
+      await client.createMachineUser('org-1', 'account-maker', 'account maker', 'managed')
+    ).toEqual({
       id: 'u-1',
     });
     expect(calls[0]).toMatchObject({
@@ -40,6 +42,7 @@ describe('the program user and its role', () => {
       body: {
         userName: 'account-maker',
         name: 'account maker',
+        description: 'managed',
         accessTokenType: 'ACCESS_TOKEN_TYPE_BEARER',
       },
     });
@@ -47,7 +50,9 @@ describe('the program user and its role', () => {
 
   it('refuses a machine user answer with no id', async () => {
     const { client } = harness({});
-    await expect(client.createMachineUser('org-1', 'a', 'b')).rejects.toThrow(ZitadelShapeError);
+    await expect(client.createMachineUser('org-1', 'a', 'b', 'c')).rejects.toThrow(
+      ZitadelShapeError
+    );
   });
 
   it('finds the member record of the user, or none', async () => {

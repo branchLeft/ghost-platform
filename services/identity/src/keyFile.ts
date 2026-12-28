@@ -1,6 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import {
+  closeSync,
+  constants,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 
 /** The file system the program's key touches. It is passed in so the sequence can be
  * tested without a disk. The reconciler never reads the key's own text: only its
@@ -10,8 +19,11 @@ export interface KeyFiles {
   size(path: string): number | null;
   /** The file's text, or null when there is no file. */
   read(path: string): string | null;
-  /** Creates a file that must not exist yet, with this mode, and writes the text. */
-  createExclusive(path: string, text: string, mode: number): void;
+  /** Creates an empty file that must not exist yet, with this mode. */
+  createExclusive(path: string, mode: number): void;
+  /** Writes `text` into a file made by `createExclusive`, flushes it to disk and
+   * closes it. The file is never followed through a link. */
+  writeSynced(path: string, text: string): void;
   /** Replaces `to` with `from` in one step. */
   rename(from: string, to: string): void;
   /** Removes a file this program made; a file that is not there is not an error. */
@@ -23,8 +35,6 @@ export interface AccountKeyOptions {
   readonly path: string;
   readonly files: KeyFiles;
   readonly now: () => Date;
-  /** A random string for the names of the files written beside the key. */
-  readonly random: () => string;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -35,6 +45,10 @@ const KEY_MODE = 0o600;
 
 /** The file that names the token the key file holds. */
 export const idPathOf = (keyPath: string): string => `${keyPath}.id`;
+
+/** The one temporary name every write beside the key uses. It is fixed, so a run
+ * killed part way leaves at most one file to find and remove. */
+export const tempPathOf = (keyPath: string): string => `${keyPath}.tmp`;
 
 const isMissing = (error: unknown): boolean =>
   error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -58,20 +72,25 @@ export function nodeKeyFiles(): KeyFiles {
         throw error;
       }
     },
-    createExclusive(path, text, mode) {
+    createExclusive(path, mode) {
+      // Nothing is created when this fails, so there is nothing to clean up.
+      closeSync(openSync(path, 'wx', mode));
+    },
+    writeSynced(path, text) {
+      // O_NOFOLLOW: a link planted at the name is refused, never written through.
+      const fd = openSync(path, constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW);
       try {
-        writeFileSync(path, text, { flag: 'wx', mode });
-      } catch (error) {
-        // A file that already existed is not ours to remove. Anything else may be
-        // part-written, and a part-written file would hold a token.
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') rmSync(path, { force: true });
-        throw error;
+        writeFileSync(fd, text);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
       }
     },
     rename(from, to) {
       renameSync(from, to);
     },
     remove(path) {
+      // Removes a link itself, never what it points at.
       rmSync(path, { force: true });
     },
   };
@@ -85,7 +104,6 @@ export function accountKeyOptions(path: string | undefined): AccountKeyOptions |
     path,
     files: nodeKeyFiles(),
     now: () => new Date(),
-    random: () => randomBytes(8).toString('hex'),
   };
 }
 
@@ -95,44 +113,39 @@ export function readOnlyKeyFiles(real: KeyFiles, onWrite: () => void): KeyFiles 
     size: (path) => real.size(path),
     read: (path) => real.read(path),
     createExclusive: () => onWrite(),
+    writeSynced: () => onWrite(),
     rename: () => onWrite(),
     remove: () => onWrite(),
   };
 }
 
-/** Writes `text` to `path` through a new file beside it, then renames that file over
- * `path`. The old file is either whole or replaced, never half written. */
-export function replaceFile(
-  files: KeyFiles,
-  path: string,
-  text: string,
-  random: () => string
-): void {
-  const temp = join(dirname(path), `.${basename(path)}.${random()}.tmp`);
-  files.createExclusive(temp, text, KEY_MODE);
+/** Starts a write beside the key. A leftover of the temporary name is removed first: a
+ * killed run may have left one, and it may hold a token. Nothing is written here, so
+ * the caller may run this before it asks the service for a token. */
+export function beginWrite(files: KeyFiles, keyPath: string): void {
+  files.remove(tempPathOf(keyPath));
+  files.createExclusive(tempPathOf(keyPath), KEY_MODE);
+}
+
+/** Removes the temporary file after a write that will not happen. If this removal
+ * fails too, the error that stopped the write is the one the caller reports. */
+export function abandonWrite(files: KeyFiles, keyPath: string): void {
   try {
-    files.rename(temp, path);
-  } catch (error) {
-    // The temporary file holds the token: it must not outlive a failed rename. If
-    // this removal fails too, the error that stopped the write is the one reported.
-    try {
-      files.remove(temp);
-    } catch {
-      // See above.
-    }
-    throw error;
+    files.remove(tempPathOf(keyPath));
+  } catch {
+    // See above.
   }
 }
 
-/** Puts a new token in place. The key file is replaced first, then the id file: the
- * caller removes the user's other tokens only after this returns. */
-export function installKey(
-  files: KeyFiles,
-  path: string,
-  token: string,
-  tokenId: string,
-  random: () => string
-): void {
-  replaceFile(files, path, `${token}\n`, random);
-  replaceFile(files, idPathOf(path), `${tokenId}\n`, random);
+/** Writes `text` into the temporary file begun by `beginWrite`, then renames it over
+ * `to`. The old file is either whole or replaced, never half written. */
+export function commitWrite(files: KeyFiles, keyPath: string, to: string, text: string): void {
+  try {
+    files.writeSynced(tempPathOf(keyPath), text);
+    files.rename(tempPathOf(keyPath), to);
+  } catch (error) {
+    // The temporary file may hold the token: it must not outlive a failed write.
+    abandonWrite(files, keyPath);
+    throw error;
+  }
 }

@@ -194,6 +194,58 @@ describe('managementClient', () => {
     );
   });
 
+  it('reads a machine user’s description and state, and a human has none', async () => {
+    const { client } = harness(() => ({
+      body: {
+        result: [
+          {
+            id: 'm1',
+            userName: 'account-maker',
+            state: 'USER_STATE_ACTIVE',
+            machine: { name: 'account maker', description: 'branchleft-managed' },
+          },
+        ],
+      },
+    }));
+    expect(await client.findUser('org', 'account-maker')).toEqual({
+      id: 'm1',
+      userName: 'account-maker',
+      isHuman: false,
+      state: 'USER_STATE_ACTIVE',
+      description: 'branchleft-managed',
+      email: null,
+      givenName: '',
+      familyName: '',
+    });
+    const { client: other } = harness(() => ({
+      body: { result: [{ id: 'h1', userName: 'a', state: 'USER_STATE_INACTIVE', human: {} }] },
+    }));
+    expect(await other.findUser('org', 'a')).toMatchObject({
+      isHuman: true,
+      state: 'USER_STATE_INACTIVE',
+      description: '',
+    });
+  });
+
+  it('turns a malformed answer into the shape error, with none of the answer in it', async () => {
+    // Made at run time from parts, so no secret scanner reads it in the source.
+    const secret = ['pat', 'MADE', 'UP', '4242'].join('-');
+    const client = clientWith(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        // Node's own parse error quotes the text it fails on.
+        JSON.parse(`{"token": "${secret}", broken`);
+        return {};
+      },
+    }));
+    const error = await failureOf(client.createOrg('x'));
+    expect(error).toBeInstanceOf(ZitadelShapeError);
+    expect((error as Error).message).not.toContain(secret);
+    expect(String((error as Error).stack)).not.toContain(secret);
+    expect(String((error as { cause?: unknown }).cause ?? '')).not.toContain(secret);
+  });
+
   it('re-reads the token on every request', async () => {
     let n = 0;
     const seen: string[] = [];

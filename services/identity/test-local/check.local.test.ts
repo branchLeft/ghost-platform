@@ -122,6 +122,7 @@ describe('a check-only run on a real Zitadel', () => {
     expect(lines.filter((l) => !l.startsWith('would-create '))).toEqual([
       'differs policy default-login',
       'differs restriction public-org-registration',
+      'differs restriction invite-code',
     ]);
     expect(lines).toContain('would-create organisation tenant-checkone');
     expect(await newestEvent()).toBe(before.event);

@@ -33,6 +33,8 @@ export interface ExistingUser {
   readonly userName: string;
   readonly isHuman: boolean;
   readonly state: string;
+  /** A machine user's description; empty for a human, and for one with none. */
+  readonly description: string;
   readonly email: string | null;
   readonly givenName: string;
   readonly familyName: string;
@@ -162,8 +164,13 @@ export interface ZitadelClient {
   getRestrictions(): Promise<Restrictions>;
   setRestrictions(restrictions: Restrictions): Promise<void>;
   /** Makes a machine user (one that signs in with a key, never a password) in the
-   * organisation. */
-  createMachineUser(ownerOrgId: string, userName: string, name: string): Promise<{ id: string }>;
+   * organisation, with this description. */
+  createMachineUser(
+    ownerOrgId: string,
+    userName: string,
+    name: string,
+    description: string
+  ): Promise<{ id: string }>;
   /** The member record of the user in this organisation, or null when there is none. */
   findMember(orgId: string, userId: string): Promise<ExistingMember | null>;
   addMember(orgId: string, userId: string, roles: readonly string[]): Promise<void>;

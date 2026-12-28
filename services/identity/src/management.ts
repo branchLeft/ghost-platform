@@ -202,6 +202,17 @@ async function untilAnswered<T>(
   }
 }
 
+/** A body that is not JSON becomes the shape error. Node's parse error quotes part of
+ * the body, which may be a token, so it is dropped rather than wrapped. */
+async function readJson(response: { json(): Promise<unknown> }, path: string): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new ZitadelShapeError(path, 'a JSON object');
+    throw error;
+  }
+}
+
 /** One call to the service: a POST unless said otherwise, in the organisation named. */
 export type Call = (path: string, body: unknown, orgId?: string, method?: string) => Promise<Json>;
 
@@ -226,7 +237,9 @@ export function caller(options: ManagementOptions): Call {
       })
     );
     if (!response.ok) throw new ZitadelApiError(response.status, path);
-    const parsed = asRecord(await untilAnswered(signal, path, timeoutMs, () => response.json()));
+    const parsed = asRecord(
+      await untilAnswered(signal, path, timeoutMs, () => readJson(response, path))
+    );
     if (!parsed) throw new ZitadelShapeError(path, 'a JSON object');
     return parsed;
   };
@@ -457,11 +470,14 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
       const human = asRecord(entry['human']);
       const profile = asRecord(human?.['profile']);
       const email = asRecord(human?.['email']);
+      // Zitadel carries a machine user's description under `machine`, not at the top.
+      const machine = asRecord(entry['machine']);
       return {
         id: requireString(entry, 'id', path),
         userName,
         isHuman: human !== null,
         state: typeof entry['state'] === 'string' ? entry['state'] : '',
+        description: typeof machine?.['description'] === 'string' ? machine['description'] : '',
         email: typeof email?.['email'] === 'string' ? email['email'] : null,
         givenName: typeof profile?.['firstName'] === 'string' ? profile['firstName'] : '',
         familyName: typeof profile?.['lastName'] === 'string' ? profile['lastName'] : '',
@@ -587,11 +603,11 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         'PUT'
       );
     },
-    async createMachineUser(ownerOrgId, userName, name) {
+    async createMachineUser(ownerOrgId, userName, name, description) {
       const path = '/management/v1/users/machine';
       const body = await call(
         path,
-        { userName, name, accessTokenType: 'ACCESS_TOKEN_TYPE_BEARER' },
+        { userName, name, description, accessTokenType: 'ACCESS_TOKEN_TYPE_BEARER' },
         ownerOrgId
       );
       return { id: requireString(body, 'userId', path) };

@@ -4,29 +4,27 @@ import * as committed from '../src/check.js';
 import { validateConfig } from '../src/config.js';
 import { desiredState, PROGRAM_ROLE, PROGRAM_USER_NAME } from '../src/desired.js';
 import type { AccountKeyOptions } from '../src/keyFile.js';
-import { idPathOf, KEY_LIFETIME_MS } from '../src/keyFile.js';
+import { idPathOf, KEY_LIFETIME_MS, tempPathOf } from '../src/keyFile.js';
+import { ZitadelApiError } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
 import type { ReconcileOptions } from '../src/reconcile.js';
+import { MANAGED_MARK } from '../src/smtp.js';
 import { FakeKeyFiles, FakeZitadel, HOSTNAMES, Ledger, TWO_TENANTS } from './fakes.js';
 
 const KEY = '/keys/account-key';
 const ID = idPathOf(KEY);
+const TEMP = tempPathOf(KEY);
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2027-01-01T00:00:00Z');
 
 const desired = () => desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }));
 
-/** A clock the test moves, and random names that never repeat. */
+/** A clock the test moves. */
 function keyOptions(files: FakeKeyFiles, clock: { now: Date }): AccountKeyOptions {
-  let counter = 0;
   return {
     path: KEY,
     files,
     now: () => clock.now,
-    random: () => {
-      counter += 1;
-      return `r${counter}`;
-    },
   };
 }
 
@@ -210,6 +208,7 @@ describe('the program user, its role and its key', () => {
       userName: PROGRAM_USER_NAME,
       isHuman: true,
       state: 'USER_STATE_ACTIVE',
+      description: '',
       email: null,
       givenName: 'A',
       familyName: 'B',
@@ -238,6 +237,137 @@ describe('the program user, its role and its key', () => {
     expect(fake.members.get(id)).toEqual([PROGRAM_ROLE, 'ORG_OWNER']);
     expect(files.writes).toBe(fileWrites);
     expect(fake.pats.get(id)?.length ?? 0).toBe(pats);
+  });
+
+  it('marks the machine user it makes with the managed mark', async () => {
+    const { fake, options } = harness();
+    await reconcile(fake, desired(), {}, withKey(options));
+    expect(fake.users.get(PROGRAM_USER_NAME)?.description).toBe(MANAGED_MARK);
+  });
+
+  it('adopts nothing: an unmarked machine user is drift, and no role or key is made for it', async () => {
+    const { fake, files, options } = harness();
+    // The prospect organisation must exist before the user is looked for in it.
+    await reconcile(fake, desired());
+    fake.users.set(PROGRAM_USER_NAME, {
+      id: 'machine-9',
+      userName: PROGRAM_USER_NAME,
+      isHuman: false,
+      state: 'USER_STATE_ACTIVE',
+      description: '',
+      email: null,
+      givenName: 'A',
+      familyName: '',
+    });
+    const result = await reconcile(fake, desired(), {}, withKey(options));
+    expect(result.drift).toBe(true);
+    expect(result.actions.find((a) => a.name === PROGRAM_USER_NAME)?.status).toBe('drift');
+    expect(result.actions.find((a) => a.name === `${PROGRAM_USER_NAME} key`)?.status).toBe('drift');
+    expect(fake.members.has('machine-9')).toBe(false);
+    expect(fake.pats.size).toBe(0);
+    expect(files.writes).toBe(0);
+  });
+
+  it('treats a marked user that is not active as drift, and renews no key', async () => {
+    const { fake, files, options, clock } = harness();
+    await reconcile(fake, desired(), {}, withKey(options));
+    const user = fake.users.get(PROGRAM_USER_NAME)!;
+    fake.users.set(PROGRAM_USER_NAME, { ...user, state: 'USER_STATE_INACTIVE' });
+    // Past the renewal point: an active user would be renewed now.
+    clock.now = new Date(NOW.getTime() + 60 * DAY);
+    const token = fake.pats.get(user.id)![0]!.token;
+    const fileWrites = files.writes;
+    const result = await reconcile(fake, desired(), {}, withKey(options));
+    expect(result.actions.find((a) => a.name === PROGRAM_USER_NAME)?.status).toBe('drift');
+    expect(result.actions.find((a) => a.name === `${PROGRAM_USER_NAME} key`)?.status).toBe('drift');
+    expect(files.writes).toBe(fileWrites);
+    expect(fake.pats.get(user.id)?.[0]?.token).toBe(token);
+  });
+
+  it('removes a leftover of the temporary name, from a killed run, on the next renewal', async () => {
+    const { fake, files, options, clock } = harness();
+    await reconcile(fake, desired(), {}, withKey(options));
+    files.files.set(TEMP, { text: 'LEFTOVER\n', mode: 0o600 });
+    clock.now = new Date(NOW.getTime() + 60 * DAY);
+    await reconcile(fake, desired(), {}, withKey(options));
+    expect(files.files.has(TEMP)).toBe(false);
+    expect([...files.files.values()].some((file) => file.text.includes('LEFTOVER'))).toBe(false);
+    assertKeyMatchesService(fake, files);
+  });
+
+  it('makes no token when the key file cannot be created', async () => {
+    const { fake, files, options } = harness();
+    files.refuseCreate = true;
+    await expect(reconcile(fake, desired(), {}, withKey(options))).rejects.toThrow('denied');
+    expect(fake.pats.size).toBe(0);
+  });
+
+  /** Renews a key whose one stale token is answered by a removal that fails with `status`. */
+  async function renewWithDeleteAnswered(status: number) {
+    const { fake, files, options, clock } = harness();
+    await reconcile(fake, desired(), {}, withKey(options));
+    clock.now = new Date(NOW.getTime() + 60 * DAY);
+    fake.deletePat = async (_org, user, tokenId) => {
+      // A 404 means the token is already gone: the service no longer holds it.
+      if (status === 404) {
+        fake.pats.set(
+          user,
+          (fake.pats.get(user) ?? []).filter((pat) => pat.id !== tokenId)
+        );
+      }
+      throw new ZitadelApiError(status, '/management/v1/users/x/pats/y');
+    };
+    return { fake, files, options };
+  }
+
+  it('treats a stale token already gone (404) as removed', async () => {
+    const { fake, files, options } = await renewWithDeleteAnswered(404);
+    await reconcile(fake, desired(), {}, withKey(options));
+    assertKeyMatchesService(fake, files);
+  });
+
+  it('fails on a removal answered with any other error', async () => {
+    const { fake, options } = await renewWithDeleteAnswered(500);
+    await expect(reconcile(fake, desired(), {}, withKey(options))).rejects.toBeInstanceOf(
+      ZitadelApiError
+    );
+  });
+
+  it('stopped at any step of a renewal of an existing key, the key file still holds a token the service holds, and the next run repairs it', async () => {
+    /** A first run makes the key; the clock then moves so that a renewal is due. */
+    const setUp = async (ledger: Ledger) => {
+      const fake = new FakeZitadel();
+      fake.ledger = ledger;
+      const files = new FakeKeyFiles(ledger);
+      const clock = { now: NOW };
+      const options = keyOptions(files, clock);
+      await reconcile(fake, desired(), {}, withKey(options));
+      clock.now = new Date(NOW.getTime() + 60 * DAY);
+      ledger.ops = 0;
+      return { fake, files, options };
+    };
+    const counted = new Ledger();
+    const probe = await setUp(counted);
+    await reconcile(probe.fake, desired(), {}, withKey(probe.options));
+    const total = counted.ops;
+    expect(total).toBeGreaterThan(4);
+
+    const problems: string[] = [];
+    for (let stopAfter = 0; stopAfter < total; stopAfter += 1) {
+      const ledger = new Ledger();
+      const { fake, files, options } = await setUp(ledger);
+      ledger.limit = stopAfter;
+      await reconcile(fake, desired(), {}, withKey(options)).catch(() => undefined);
+      ledger.limit = Number.POSITIVE_INFINITY;
+      const keyToken = files.files.get(KEY)?.text.trim() ?? '';
+      const held = (fake.pats.get(userIdOf(fake)) ?? []).map((pat) => pat.token);
+      if (!held.includes(keyToken))
+        problems.push(`after ${stopAfter} steps the key's token is gone`);
+      await reconcile(fake, desired(), {}, withKey(options));
+      assertKeyMatchesService(fake, files);
+      expect(files.files.has(TEMP), `temporary file after ${stopAfter} steps`).toBe(false);
+    }
+    expect(problems).toEqual([]);
   });
 
   it('makes no user, role or key when the key variable is absent', async () => {
@@ -277,6 +407,27 @@ describe('--check with the key option', () => {
     expect(report.text).not.toContain('secret-');
   });
 
+  it('reports an unmarked machine user as drift, exit 3, and writes nothing', async () => {
+    const { fake, files, options } = harness();
+    await reconcile(fake, desired());
+    fake.users.set(PROGRAM_USER_NAME, {
+      id: 'machine-9',
+      userName: PROGRAM_USER_NAME,
+      isHuman: false,
+      state: 'USER_STATE_ACTIVE',
+      description: '',
+      email: null,
+      givenName: 'A',
+      familyName: '',
+    });
+    const writes = fake.writes;
+    const report = await committed.checkReconcile(fake, desired(), {}, withKey(options));
+    expect(report.code).toBe(3);
+    expect(report.text).toContain('differs user account-maker');
+    expect(fake.writes).toBe(writes);
+    expect(files.writes).toBe(0);
+  });
+
   it('says what would be made on an empty instance, and exits 3', async () => {
     const { fake, files, options } = harness();
     const report = await committed.checkReconcile(fake, desired(), {}, withKey(options));
@@ -298,6 +449,7 @@ describe('--check with the key option', () => {
       userName: PROGRAM_USER_NAME,
       isHuman: true,
       state: 'USER_STATE_ACTIVE',
+      description: '',
       email: null,
       givenName: 'A',
       familyName: 'B',

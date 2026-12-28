@@ -32,6 +32,8 @@ export class FakeKeyFiles implements KeyFiles {
   /** Every path whose text was read, in order. */
   reads: string[] = [];
   writes = 0;
+  /** When set, creating a file is refused, as a directory the process cannot write to would. */
+  refuseCreate = false;
   readonly ledger: Ledger;
   constructor(ledger: Ledger = new Ledger()) {
     this.ledger = ledger;
@@ -45,11 +47,19 @@ export class FakeKeyFiles implements KeyFiles {
     this.reads.push(path);
     return this.files.get(path)?.text ?? null;
   }
-  createExclusive(path: string, text: string, mode: number): void {
+  createExclusive(path: string, mode: number): void {
     this.ledger.tick();
+    if (this.refuseCreate) throw Object.assign(new Error('denied'), { code: 'EACCES' });
     if (this.files.has(path)) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
     this.writes += 1;
-    this.files.set(path, { text, mode });
+    this.files.set(path, { text: '', mode });
+  }
+  writeSynced(path: string, text: string): void {
+    this.ledger.tick();
+    const file = this.files.get(path);
+    if (!file) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    this.writes += 1;
+    this.files.set(path, { text, mode: file.mode });
   }
   rename(from: string, to: string): void {
     this.ledger.tick();
@@ -253,7 +263,7 @@ export class FakeZitadel implements ZitadelClient {
     if (this.failWrite === 'setRestrictions') throw new Error('refused');
     this.restrictions = { ...restrictions };
   }
-  async createMachineUser(_owner: string, userName: string, name: string) {
+  async createMachineUser(_owner: string, userName: string, name: string, description: string) {
     this.ledger.tick();
     this.writes += 1;
     const id = this.next('user');
@@ -262,6 +272,7 @@ export class FakeZitadel implements ZitadelClient {
       userName,
       isHuman: false,
       state: 'USER_STATE_ACTIVE',
+      description,
       email: null,
       givenName: name,
       familyName: '',

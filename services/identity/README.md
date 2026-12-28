@@ -214,7 +214,8 @@ edit there.
 
 - **The login policy write replaces the whole policy.** The reconciler reads it and
   sends back every request field exactly as read (the list is typed over every
-  field of the policy), changing only `allowRegister`. Fields the read carries that
+  field of the policy), changing `allowRegister` and the landing page
+  (`defaultRedirectUri`, set to the login's redirect URI). Fields the read carries that
   the request does not take (details, isDefault, the second and multi factors, the
   identity providers) are not sent.
 - **The restriction write sends only its flag.** An absent allowed-languages list
@@ -249,8 +250,11 @@ with no public address.
 
 The reconciler makes that user, when `ZITADEL_ACCOUNT_KEY_FILE` names a file:
 
-- **The user** is a machine user named `account-maker` in the prospect organisation. A
-  person under that name is an error that stops the run: it is never adopted.
+- **The user** is a machine user named `account-maker` in the prospect organisation,
+  made with the managed mark (`branchleft-managed`) as its description. A person under
+  that name stops the run. A machine user under that name without the mark, or one that
+  is not active, is reported as drift: it is never adopted, and no role or key is made
+  for it.
 - **Its role** is `ORG_USER_MANAGER` and nothing else. A user holding other roles is
   reported as drift, and no key is made or renewed for it.
 - **Its key** is a personal access token, valid for 90 days, written to the file
@@ -264,7 +268,18 @@ user is still held. A renewal writes a new key file and then the id file, each t
 a file beside it renamed over the old one, and removes the user's other tokens only after
 both. A run that stops part way is put right by the next run: while the key file and the
 id file disagree, another token is held, so the next run renews and removes the rest.
-Nothing removes the token the key file holds at any point.
+Nothing removes the token the key file holds at any point. Every write beside the key
+uses one fixed temporary name, `<file>.tmp`; a leftover of it from a killed run is removed
+before the next write. A token is asked for only once that file exists, so an unwritable
+directory makes no token. A removal the service answers with 404 counts as done.
+
+**Mount the directory, not the file.** The key is replaced by a rename, and a rename over
+a single mounted file fails. Mount the directory that holds the key file into the program
+that reads it.
+
+**A key is renewed only when this program runs.** Nothing renews it on a timer. Something
+must run the program at least once in the last 30 days of a key's life, or the key expires
+unrenewed.
 
 ## Outbound mail
 

@@ -1,8 +1,17 @@
 import type { ZitadelClient } from './client.js';
 import { PROGRAM_ROLE, PROGRAM_USER_NAME } from './desired.js';
-import { idPathOf, installKey, KEY_LIFETIME_MS, RENEW_WITHIN_MS } from './keyFile.js';
+import {
+  abandonWrite,
+  beginWrite,
+  commitWrite,
+  idPathOf,
+  KEY_LIFETIME_MS,
+  RENEW_WITHIN_MS,
+} from './keyFile.js';
 import type { AccountKeyOptions } from './keyFile.js';
+import { ZitadelApiError } from './management.js';
 import type { Action } from './reconcile.js';
+import { isManaged, MANAGED_MARK } from './smtp.js';
 
 /** Raised when a person, not this reconciler, holds the program's user name. It is
  * never adopted: the run stops. The message names no value. */
@@ -17,6 +26,7 @@ export class ProgramUserConflict extends Error {
 
 const ROLE_NAME = `${PROGRAM_USER_NAME} role`;
 const KEY_NAME = `${PROGRAM_USER_NAME} key`;
+const ACTIVE_STATE = 'USER_STATE_ACTIVE';
 
 /** Makes the program's machine user in the prospect organisation, gives it its one role,
  * and keeps a token for it in the key file. Each step is a `user` action. */
@@ -30,10 +40,29 @@ export async function ensureAccountMaker(
   let userId: string;
   if (existing) {
     if (existing.isHuman) throw new ProgramUserConflict();
+    // A machine user this reconciler did not make, or one that is not active, is
+    // reported as drift and changes nothing: no role, no key.
+    const problem = !isManaged(existing.description)
+      ? 'not made by this reconciler, so not adopted'
+      : existing.state !== ACTIVE_STATE
+        ? `state is ${existing.state || 'unknown'}, not active`
+        : null;
+    if (problem !== null) {
+      actions.push({ kind: 'user', name: PROGRAM_USER_NAME, status: 'drift', detail: problem });
+      actions.push({
+        kind: 'user',
+        name: KEY_NAME,
+        status: 'drift',
+        detail: 'not made while the user differs',
+      });
+      return actions;
+    }
     userId = existing.id;
     actions.push({ kind: 'user', name: PROGRAM_USER_NAME, status: 'unchanged' });
   } else {
-    userId = (await client.createMachineUser(orgId, PROGRAM_USER_NAME, 'account maker')).id;
+    userId = (
+      await client.createMachineUser(orgId, PROGRAM_USER_NAME, 'account maker', MANAGED_MARK)
+    ).id;
     actions.push({ kind: 'user', name: PROGRAM_USER_NAME, status: 'created' });
   }
 
@@ -77,7 +106,7 @@ async function ensureKey(
   userId: string,
   options: AccountKeyOptions
 ): Promise<Action> {
-  const { path, files, random } = options;
+  const { path, files } = options;
   const now = options.now();
   const held = await client.listPats(orgId, userId);
   const keySize = files.size(path);
@@ -97,11 +126,28 @@ async function ensureKey(
 
   const fresh = keySize === null && idText === null;
   const expirationDate = new Date(now.getTime() + KEY_LIFETIME_MS).toISOString();
-  const made = await client.createPat(orgId, userId, expirationDate);
+  // The file is made before the service is asked for a token: if it cannot be made,
+  // no token is made.
+  beginWrite(files, path);
+  let made: { tokenId: string; token: string };
+  try {
+    made = await client.createPat(orgId, userId, expirationDate);
+  } catch (error) {
+    abandonWrite(files, path);
+    throw error;
+  }
   // The key file and then the id file are replaced; only after that may a token go.
-  installKey(files, path, made.token, made.tokenId, random);
+  commitWrite(files, path, path, `${made.token}\n`);
+  beginWrite(files, path);
+  commitWrite(files, path, idPathOf(path), `${made.tokenId}\n`);
   for (const stale of await client.listPats(orgId, userId)) {
-    if (stale.id !== made.tokenId) await client.deletePat(orgId, userId, stale.id);
+    if (stale.id === made.tokenId) continue;
+    try {
+      await client.deletePat(orgId, userId, stale.id);
+    } catch (error) {
+      // Already gone: the goal of removing it is met.
+      if (!(error instanceof ZitadelApiError && error.status === 404)) throw error;
+    }
   }
   return {
     kind: 'user',
