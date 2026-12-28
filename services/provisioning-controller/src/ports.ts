@@ -88,6 +88,12 @@ export interface RegisterEntry {
    * direct sign-up, and absence is the only thing that makes the import steps not apply.
    */
   readonly promotionId?: string;
+  /**
+   * A real customer that came from a trial (the register links a demo). Absent for a direct
+   * sign-up and for every demo slot. Read only to refuse an empty site; never a plan input, so it
+   * changes no step's inputs or digest.
+   */
+  readonly fromTrial?: true;
 }
 
 export const MEDIA_MODES = ['gateway', 's3'] as const;
