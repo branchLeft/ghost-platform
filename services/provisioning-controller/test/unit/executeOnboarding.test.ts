@@ -1,4 +1,3 @@
-import { RUN_STEP_IDS } from '../support/directSteps.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ApprovalRequiredError,
@@ -13,8 +12,8 @@ import {
 import { APPROVAL, ENTRY, World } from '../support/doubles.js';
 
 const key = (id: string): string => `${ENTRY.tenantId}/${id}`;
-const ALL_KEYS = RUN_STEP_IDS.map(key);
-const FULL_RUN_APPENDS = RUN_STEP_IDS.length * 2 + (STEP_IDS.length - RUN_STEP_IDS.length) + 1;
+const ALL_KEYS = STEP_IDS.map(key);
+const FULL_RUN_APPENDS = STEP_IDS.length * 2 + 1;
 
 describe('executeOnboarding: a normal run', () => {
   it('runs every planned step once, in dependency order, from the approval alone', async () => {
@@ -28,7 +27,6 @@ describe('executeOnboarding: a normal run', () => {
     expect(result.skipped).toEqual([]);
     expect(world.calls.map((c) => c.request.key)).toEqual(ALL_KEYS);
     for (const step of plan.steps) {
-      if (step.notApplicable !== undefined) continue;
       const call = world.calls.find((c) => c.request.key === step.key);
       expect(call?.entryPoint).toBe(step.entryPoint);
       expect(call?.request.inputs).toEqual(step.inputs);
@@ -64,8 +62,8 @@ describe('executeOnboarding: a normal run', () => {
     const types = world.events.map((e) => e.type);
     expect(types[0]).toBe('run-started');
     expect(types.at(-1)).toBe('run-complete');
-    expect(types.filter((t) => t === 'step-started')).toHaveLength(RUN_STEP_IDS.length);
-    expect(types.filter((t) => t === 'step-complete')).toHaveLength(RUN_STEP_IDS.length);
+    expect(types.filter((t) => t === 'step-started')).toHaveLength(STEP_IDS.length);
+    expect(types.filter((t) => t === 'step-complete')).toHaveLength(STEP_IDS.length);
     world.events.forEach((event, i) => {
       if (event.type === 'step-complete') {
         expect(world.completeAtReport[i]).toContain(event.key);
@@ -80,8 +78,8 @@ describe('executeOnboarding: a normal run', () => {
     const again = await executeOnboarding(APPROVAL.approvalId, world.ports());
     expect(again.status).toBe('complete');
     expect(again.ran).toEqual([]);
-    expect(again.skipped).toEqual(STEP_IDS.map(key));
-    expect(world.calls).toHaveLength(RUN_STEP_IDS.length);
+    expect(again.skipped).toEqual(ALL_KEYS);
+    expect(world.calls).toHaveLength(STEP_IDS.length);
   });
 
   it('carries completed steps across a fresh approval for the same tenant', async () => {
@@ -115,7 +113,7 @@ describe('executeOnboarding: a killed run', () => {
       const resumed = await executeOnboarding(APPROVAL.approvalId, world.ports());
 
       expect(resumed.status).toBe('complete');
-      for (const k of completeAtKill) expect(resumed.skipped).toContain(k);
+      expect(resumed.skipped).toEqual(completeAtKill);
       expect([...world.state.completeKeys()].sort()).toEqual([...ALL_KEYS].sort());
       for (const done of completeAtKill) expect(world.callCount(done)).toBe(1);
       for (const other of ALL_KEYS.filter((k) => !completeAtKill.includes(k))) {
@@ -139,7 +137,7 @@ describe('executeOnboarding: a killed run', () => {
     const runs = world.calls.filter((c) => c.request.key === first);
     expect(runs).toHaveLength(2);
     expect(runs[0]?.request.idempotencyKey).toBe(runs[1]?.request.idempotencyKey);
-    expect(world.calls).toHaveLength(RUN_STEP_IDS.length + 1);
+    expect(world.calls).toHaveLength(STEP_IDS.length + 1);
   });
 
   it('acts on nothing when the record that precedes it cannot be written', async () => {
@@ -342,7 +340,6 @@ describe('executeOnboarding: a register that changes during a run', () => {
     const first = await executeOnboarding(APPROVAL.approvalId, world.ports());
     expect(first.status).toBe('complete');
     for (const step of plan.steps) {
-      if (step.notApplicable !== undefined) continue;
       const call = world.calls.find((c) => c.request.key === step.key);
       expect(call?.request.idempotencyKey).toBe(`${step.key}@${step.inputDigest}`);
     }
@@ -481,8 +478,8 @@ describe('executeOnboarding: a console that never answers', () => {
       reportTimeoutMs: 5,
     });
     expect(result.status).toBe('complete');
-    expect(world.calls).toHaveLength(RUN_STEP_IDS.length);
-    expect(result.reportFailures).toBeGreaterThan(RUN_STEP_IDS.length);
+    expect(world.calls).toHaveLength(STEP_IDS.length);
+    expect(result.reportFailures).toBeGreaterThan(STEP_IDS.length);
   }, 3000);
 
   it('does not widen the revocation window: the next gate check still runs while the console hangs', async () => {
@@ -506,9 +503,9 @@ describe('executeOnboarding: a console that never answers', () => {
       void executeOnboarding(APPROVAL.approvalId, world.ports()).then(() => {
         finished = true;
       });
-      await vi.advanceTimersByTimeAsync(2000 * (FULL_RUN_APPENDS + 4));
+      await vi.advanceTimersByTimeAsync(2000 * (STEP_IDS.length * 2 + 4));
       expect(finished).toBe(true);
-      expect(world.calls).toHaveLength(RUN_STEP_IDS.length);
+      expect(world.calls).toHaveLength(STEP_IDS.length);
     } finally {
       vi.useRealTimers();
     }
@@ -535,7 +532,7 @@ describe('executeOnboarding: the console', () => {
     world.consoleFails = true;
     const result = await executeOnboarding(APPROVAL.approvalId, world.ports());
     expect(result.status).toBe('complete');
-    expect(result.reportFailures).toBeGreaterThan(RUN_STEP_IDS.length);
-    expect(world.state.completeKeys()).toHaveLength(RUN_STEP_IDS.length);
+    expect(result.reportFailures).toBeGreaterThan(STEP_IDS.length);
+    expect(world.state.completeKeys()).toHaveLength(STEP_IDS.length);
   });
 });

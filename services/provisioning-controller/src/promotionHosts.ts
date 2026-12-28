@@ -162,15 +162,8 @@ async function serve(deps: PromotionDeps, request: StepRequest): Promise<void> {
   const promotionId = text(request.inputs['promotion_id']);
   const at = (): string => deps.now().toISOString();
   if (NOT_BUILT.has(request.id)) throw new ImportRefusal('not-built', [request.id]);
-  if (promotionId === undefined) {
-    // Only the status check runs for a direct sign-up; the other steps are not applicable.
-    if (request.id !== 'confirm-import-status') {
-      throw new ImportRefusal('not-a-promotion', [request.id]);
-    }
-    const reply = tenantOk(await deps.tenant.send('import-status', slot), 'import-status');
-    assertImportAllowsPublish(reply.stdout, { slug: slot, promotionId: undefined });
-    return;
-  }
+  // A direct sign-up has no promotion steps in its plan, so none is asked of any host.
+  if (promotionId === undefined) throw new ImportRefusal('not-a-promotion', [request.id]);
   switch (request.id) {
     case 'import-key': {
       await requirePromotion(deps, promotionId);
