@@ -1156,6 +1156,23 @@ def _dial_addresses(node: Any) -> set[str]:
     return found
 
 
+def _health_addresses(node: Any) -> set[str]:
+    """Every address an active health check in an adapted config asks: the host of
+    each upstream with the check's own `port`, which no `dial` names."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        port = node.get("health_checks", {}).get("active", {}).get("port")
+        if port:
+            for upstream in node.get("upstreams", []):
+                found.add(f"{upstream['dial'].rpartition(':')[0]}:{port}")
+        for value in node.values():
+            found |= _health_addresses(value)
+    elif isinstance(node, list):
+        for item in node:
+            found |= _health_addresses(item)
+    return found
+
+
 def _stub_server(listen: str, body: str) -> dict[str, Any]:
     """A server that answers 200 with `body` to every request. It stands in for the
     gate's verify address or the Ghost upstream, in the same container as Caddy."""
@@ -1217,24 +1234,31 @@ class AdminRefusalCaddyTests(unittest.TestCase):
         for index, address in enumerate(sorted(_dial_addresses(config))):
             body = "GATE-OK" if address == rds.GATE_UPSTREAM else cls.REACHED
             servers[f"stub{index}"] = _stub_server(address, body)
+        # Without an answer here Caddy takes the slot for down and answers 503.
+        for index, address in enumerate(sorted(_health_addresses(config))):
+            servers[f"health{index}"] = _stub_server(address, "HEALTHY")
         cls._serving = contextlib.ExitStack()
         cls._serving.enter_context(caddy_serving(config, cls.port))
-        cls._wait_until_listening()
+        cls._wait_until_forwarding()
 
     @classmethod
     def tearDownClass(cls):
         cls._serving.close()
 
     @classmethod
-    def _wait_until_listening(cls) -> None:
+    def _wait_until_forwarding(cls) -> None:
+        """Until an ordinary request reaches the stub, so past the first health check."""
         deadline = time.monotonic() + 30
+        last: object = None
         while time.monotonic() < deadline:
             try:
-                cls._send("GET", "/")
-                return
-            except OSError:
-                time.sleep(0.5)
-        raise AssertionError("the Caddy did not start listening")
+                last = cls._send("GET", "/ghost/api/admin/settings/")
+                if last == (200, cls.REACHED):
+                    return
+            except OSError as error:
+                last = error
+            time.sleep(0.5)
+        raise AssertionError(f"the Caddy did not start forwarding: {last}")
 
     @classmethod
     def _send(cls, method: str, raw_path: str) -> tuple[int, str]:
