@@ -51,6 +51,8 @@ export interface Rig {
   readonly moves: ApprovedMove[];
   /** Every tenant the console marked paid, with the reference it was given, in order. */
   readonly paid: { tenantId: string; reference: string }[];
+  /** Every invoice reference the console recorded when an invoice was sent, in order. */
+  readonly references: { tenantId: string; reference: string }[];
   /** A browser signed in to the console as the owner. */
   ownerBrowser(): Promise<Browser>;
   /** A POST with this console's origin, as a form submit from its own page. */
@@ -168,6 +170,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   const recorded: Rig['recorded'] = [];
   const moves: ApprovedMove[] = [];
   const paid: Rig['paid'] = [];
+  const references: Rig['references'] = [];
   const issuer = new FakeIssuer();
   const build = options.build ?? createOwnerConsole;
   const console_ = await serve((origin) =>
@@ -217,6 +220,10 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
             ? Promise.resolve({})
             : options.markPaid(tenantId, reference);
         },
+        recordReference: (tenantId: string, reference: string) => {
+          references.push({ tenantId, reference });
+          return Promise.resolve({});
+        },
         demoRequest:
           options.demoRequest ??
           ((demoId: string) =>
@@ -256,6 +263,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     recorded,
     moves,
     paid,
+    references,
     async ownerBrowser() {
       const browser = new Browser(console_.origin);
       const token = mint({ org: OWNER_ORG, client: CLIENT_CONSOLE, role: 'owner' });
