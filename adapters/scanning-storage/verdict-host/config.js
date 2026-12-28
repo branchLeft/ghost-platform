@@ -45,6 +45,23 @@ function requireIdentity(env, name) {
   return Number(value);
 }
 
+// The slot a batch is named for. A batch name is `<slot>.<32 hex>` and must fit
+// the 16 to 128 character pattern the verdict body reads, so a slot may be at
+// most 95 characters (95 + 1 + 32 = 128). Unset keeps the bare 32 hex form.
+const BATCH_SLOT_PATTERN = /^[A-Za-z0-9._-]+$/;
+const BATCH_SLOT_MAX_LENGTH = 95;
+
+function readBatchSlot(env) {
+  const raw = env.VERDICT_HOST_BATCH_SLOT;
+  if (raw === undefined) return undefined;
+  if (!BATCH_SLOT_PATTERN.test(raw) || raw.length > BATCH_SLOT_MAX_LENGTH) {
+    throw new VerdictHostConfigError(
+      `VERDICT_HOST_BATCH_SLOT must be 1 to ${BATCH_SLOT_MAX_LENGTH} characters from letters, digits, dot, underscore and hyphen`
+    );
+  }
+  return raw;
+}
+
 const TLS_MODE_PINNED_PRIVATE = 'pinned-private';
 
 // Plain HTTP is served on a loopback address only: the safety service accepts
@@ -153,6 +170,7 @@ function readConfig(env) {
     askWaitMs: wholeNumber(env, 'VERDICT_HOST_ASK_WAIT_MS', 1000),
     maxQueued: wholeNumber(env, 'VERDICT_HOST_MAX_QUEUED', 10_000),
     replayWindowSeconds: wholeNumber(env, 'VERDICT_HOST_REPLAY_WINDOW_SECONDS', 60, { max: 3600 }),
+    batchSlot: readBatchSlot(env),
   };
 }
 

@@ -28,6 +28,7 @@ async function startVerdictHost(config, { logger = console, now = Date.now, egre
     reofferDelayMs: config.reofferDelayMs,
     verdictTtlMs: config.verdictTtlMs,
     maxQueued: config.maxQueued,
+    batchSlot: config.batchSlot,
     logger,
   }).open();
 

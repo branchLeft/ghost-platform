@@ -63,6 +63,7 @@ class VerdictQueue extends EventEmitter {
   #verdictTtlMs;
   #maxQueued;
   #compactAfter;
+  #batchSlot;
   #logger;
   #fd = null;
   #appends = 0;
@@ -81,6 +82,7 @@ class VerdictQueue extends EventEmitter {
     verdictTtlMs = DEFAULT_VERDICT_TTL_MS,
     maxQueued = DEFAULT_MAX_QUEUED,
     compactAfter = DEFAULT_COMPACT_AFTER,
+    batchSlot = undefined,
     logger = console,
   } = {}) {
     super();
@@ -105,6 +107,7 @@ class VerdictQueue extends EventEmitter {
     this.#verdictTtlMs = verdictTtlMs;
     this.#maxQueued = maxQueued;
     this.#compactAfter = compactAfter;
+    this.#batchSlot = batchSlot;
     this.#logger = logger;
   }
 
@@ -186,7 +189,8 @@ class VerdictQueue extends EventEmitter {
       if (item.batch === null && item.notBefore <= now) hashes.push(hash);
     }
     if (hashes.length === 0) return null;
-    const batch = crypto.randomBytes(16).toString('hex');
+    const random = crypto.randomBytes(16).toString('hex');
+    const batch = this.#batchSlot === undefined ? random : `${this.#batchSlot}.${random}`;
     this.#batches.set(batch, { hashes, expiresAt: now + this.#leaseMs });
     for (const hash of hashes) this.#items.get(hash).batch = batch;
     return { batch, hashes: [...hashes] };

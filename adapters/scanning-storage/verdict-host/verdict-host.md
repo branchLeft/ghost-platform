@@ -108,6 +108,12 @@ reports it.
 - **The poll.** Held up to 30 seconds. It answers with at most 500 hashes under
   a fresh batch name, or an empty list. A caller that goes away is not served.
   A batch is a lease of 120 seconds.
+- **The batch name.** Thirty-two hex characters. When `VERDICT_HOST_BATCH_SLOT`
+  is set, the name is that slot name, a dot, then the same 32 hex characters.
+  The slot name is 1 to 95 characters from letters, digits, dot, underscore and
+  hyphen, so the whole name fits the 16 to 128 character pattern. A value that
+  does not fit is refused at start. This is a naming convention of the host;
+  the wire does not change.
 - **The verdicts.** A batch is answered once. 204 takes it; 409 means the lease
   is over or the batch is unknown; 400 means the body did not read. The reader
   is strict: a wrong version, a missing or extra field, or one bad entry makes
