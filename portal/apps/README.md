@@ -514,7 +514,7 @@ key to the sign-in service's management side. Whose request is stored is set by
 | ----------------- | ---------------------------------------------------------------------------------- |
 | not set, or empty | nobody's                                                                           |
 | `listed`          | exactly the addresses in `FRONTDOOR_ACCOUNT_LIST_FILE`, one on each line           |
-| `everyone`        | anybody's; not before requests are limited by source, email domain and address      |
+| `everyone`        | anybody's; not before requests are limited by source, email domain and address     |
 
 Any other value stops the process at start. An address that is not accepted is
 never stored, logged or sent to the database. Every well-formed request gets the

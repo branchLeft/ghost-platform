@@ -222,8 +222,8 @@ prospect organisation only:
   given `prospect`, and sent one invitation. Choosing a password from its link confirms
   the address.
 - An account is removed only when it carries the mark, its address is not confirmed and
-  the service says there is no way to sign in to it. The address is read again just before,
-  for someone who is finishing the account at that moment. An answer that does not say is
+  the service says there is no way to sign in to it. The account is read again just before,
+  for someone who is finishing it at that moment. An answer that does not say is
   an error, and nothing is removed.
 
 The program's own user needs the manager role `ORG_USER_MANAGER` in that organisation and

@@ -204,8 +204,10 @@ describe('removing an account nobody finished', () => {
     }
   });
 
-  it('leaves one confirmed since it was read, and asks that last', async () => {
-    const human = { email: { email: ADDRESS, isVerified: true } };
+  it.each([
+    ['confirmed', { email: { email: ADDRESS, isVerified: true } }],
+    ['given a password', { email: { email: ADDRESS }, passwordChanged: '2026-12-01T00:00:00Z' }],
+  ])('leaves one %s since it was read, and asks that last', async (_what, human) => {
     const { client, routes } = service({ [NOW]: { user: { human } } });
     expect(await client.removeUnfinished(UNFINISHED)).toBe(false);
     expect(routes().at(-1)).toBe(NOW);
