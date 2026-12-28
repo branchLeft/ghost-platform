@@ -832,28 +832,18 @@ async function verifyControllerLogin(
           await asController(tx);
           await probe.read(tx);
         });
-        await expectOutcome(
-          pool,
-          `${who} inserts into ${name}`,
-          PERMISSION_DENIED,
-          async (tx) => {
-            await asController(tx);
-            await probe.insert(tx);
-          }
-        );
+        await expectOutcome(pool, `${who} inserts into ${name}`, PERMISSION_DENIED, async (tx) => {
+          await asController(tx);
+          await probe.insert(tx);
+        });
         await expectOutcome(pool, `${who} updates ${name}`, PERMISSION_DENIED, async (tx) => {
           await asController(tx);
           await probe.update(tx);
         });
-        await expectOutcome(
-          pool,
-          `${who} deletes from ${name}`,
-          PERMISSION_DENIED,
-          async (tx) => {
-            await asController(tx);
-            await probe.remove(tx);
-          }
-        );
+        await expectOutcome(pool, `${who} deletes from ${name}`, PERMISSION_DENIED, async (tx) => {
+          await asController(tx);
+          await probe.remove(tx);
+        });
       }
     },
     password

@@ -302,9 +302,16 @@ describe('the provisioning lifecycle', () => {
     const strip = (lines: string[]): string[] =>
       lines.filter(
         (line) =>
-          ![TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, PROVISIONING_API, MIGRATOR].some(
-            (login) => line.startsWith(`${login} `)
-          )
+          ![
+            TENANT,
+            OWNER,
+            PROVISIONER,
+            PROSPECT,
+            CONTROLLER,
+            DOCUMENTS_READER,
+            PROVISIONING_API,
+            MIGRATOR,
+          ].some((login) => line.startsWith(`${login} `))
       );
     expect(strip(after)).toEqual(strip(before));
     expect(after).not.toEqual(before);
@@ -358,9 +365,16 @@ describe('the provisioning lifecycle', () => {
     const strip = (lines: string[]): string[] =>
       lines.filter(
         (line) =>
-          ![TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, PROVISIONING_API, MIGRATOR].some(
-            (login) => line.startsWith(`${login} `)
-          )
+          ![
+            TENANT,
+            OWNER,
+            PROVISIONER,
+            PROSPECT,
+            CONTROLLER,
+            DOCUMENTS_READER,
+            PROVISIONING_API,
+            MIGRATOR,
+          ].some((login) => line.startsWith(`${login} `))
       );
     expect(strip(await stateSnapshot())).toEqual(strip(state));
 
