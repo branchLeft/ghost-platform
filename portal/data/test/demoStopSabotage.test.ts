@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SLOT_COUNT } from '../src/demoStates.js';
 import type * as ProvisionerModule from '../src/provisioner/index.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
+import { OwnerDb } from '../src/owner/index.js';
+import type { MoveApprovalInput } from '../src/owner/moveApproval.js';
 import { demoStopRequest, moveApproval } from '../src/schema.js';
 import { attemptAgainstDemoLock } from './demoStopLock.js';
 import { createFixture, rootMessage, signUpFromTrial, type Fixture } from './helpers.js';
@@ -35,6 +37,7 @@ type Provisioning = typeof ProvisionerModule;
 
 let fx: Fixture;
 let provisioner: ProvisionerDb;
+let owner: OwnerDb;
 /** Cycles through the valid slots, as demoStop.test.ts does. */
 let nextSlot = 0;
 function takeSlot(): number {
@@ -46,6 +49,7 @@ function takeSlot(): number {
 beforeAll(async () => {
   fx = await createFixture();
   provisioner = new ProvisionerDb(fx.provisioner);
+  owner = new OwnerDb(fx.owner);
 }, 60000);
 
 afterAll(async () => {
@@ -53,11 +57,11 @@ afterAll(async () => {
   cleanupSabotageTmp();
 });
 
-async function approve(tenantId: string, demoId: string): Promise<void> {
+async function approve(tenantId: string, demoId: string, requestId = randomUUID()): Promise<void> {
   const now = new Date(Math.floor(Date.now() / 1000) * 1000);
   await fx.adminDb.insert(moveApproval).values({
     approvalId: randomUUID(),
-    requestId: randomUUID(),
+    requestId,
     tenantId,
     demoId,
     consentId: randomUUID(),
@@ -68,6 +72,23 @@ async function approve(tenantId: string, demoId: string): Promise<void> {
     signature: null,
     state: 'live',
   });
+}
+
+/** A renewal of the request's approval, written the way the owner's writer writes one. */
+function renewalOf(tenantId: string, demoId: string, requestId: string): MoveApprovalInput {
+  const now = new Date(Math.floor(Date.now() / 1000) * 1000);
+  return {
+    approvalId: randomUUID(),
+    requestId,
+    tenantId,
+    demoId,
+    consentId: randomUUID(),
+    consentRecordedAt: new Date(now.getTime() - 60_000),
+    consentWordingVersion: 'v1',
+    approvedAt: now,
+    expiresAt: new Date(now.getTime() + 3_600_000),
+    signature: null,
+  };
 }
 
 async function askStop(demoId: string): Promise<void> {
@@ -237,6 +258,28 @@ describe('the trigger guard, sabotaged one at a time on the fixture database', (
             attempt.settledWhileHeld,
             'the trigger must take the demo lock before it checks for a stop'
           ).toBe(false);
+        }
+      )
+    );
+  });
+
+  it('RED (f): the trigger that refuses every demo with a stop refuses a renewal the product accepts', async () => {
+    await goesRed(/must accept a renewed approval once the demo has an earlier approval/, () =>
+      withGuard(
+        'AND NOT EXISTS (SELECT 1 FROM portal.move_approval a WHERE a.demo_id = NEW.demo_id)',
+        'AND TRUE',
+        async () => {
+          const demo = await liveDemo('sabotage-f');
+          const requestId = randomUUID();
+          await approve(demo.tenantId, demo.demoId, requestId);
+          await askStop(demo.demoId);
+          const renewal = await owner
+            .recordMoveApproval(renewalOf(demo.tenantId, demo.demoId, requestId))
+            .then((ended) => ({ ended }), rootMessage);
+          expect(
+            renewal,
+            'the trigger must accept a renewed approval once the demo has an earlier approval, though it has a stop'
+          ).toEqual({ ended: 1 });
         }
       )
     );

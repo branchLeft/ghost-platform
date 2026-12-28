@@ -1284,7 +1284,7 @@ export const FUNCTIONS: Record<
     since: DEMO_STOP_APPROVAL,
     definer: true,
     fingerprint:
-      'src=157c6d4a03d9caa2d4def7ec9afa6583ad9ba384ac70360def3aa41ec32afd5d lang=plpgsql ' +
+      'src=638610426ce20347c010aeca125061dbbfeaeadea11f7881f162d6d25b948597 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.tenant_register_promotion_guard()': {

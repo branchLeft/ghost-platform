@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProvisionerDb } from '../src/provisioner/index.js';
-import { demoStopRequest, moveApproval } from '../src/schema.js';
+import { OwnerDb } from '../src/owner/index.js';
+import type { MoveApprovalInput } from '../src/owner/moveApproval.js';
+import { demoStateEvent, demoStopRequest, moveApproval } from '../src/schema.js';
 import { createFixture, rootMessage, signUpFromTrial, type Fixture } from './helpers.js';
 import { attemptAgainstDemoLock } from './demoStopLock.js';
 
@@ -11,10 +13,12 @@ import { attemptAgainstDemoLock } from './demoStopLock.js';
 
 let fx: Fixture;
 let provisioner: ProvisionerDb;
+let owner: OwnerDb;
 
 beforeAll(async () => {
   fx = await createFixture();
   provisioner = new ProvisionerDb(fx.provisioner);
+  owner = new OwnerDb(fx.owner);
 }, 60000);
 
 afterAll(async () => {
@@ -32,10 +36,10 @@ async function askStop(demoId: string): Promise<void> {
 }
 
 /** Writes one live move approval for the demo, straight into the table: the trigger is what is under test. */
-async function approve(tenantId: string, demoId: string): Promise<void> {
+async function approve(tenantId: string, demoId: string, requestId = randomUUID()): Promise<void> {
   await fx.adminDb.insert(moveApproval).values({
     approvalId: randomUUID(),
-    requestId: randomUUID(),
+    requestId,
     tenantId,
     demoId,
     consentId: randomUUID(),
@@ -48,6 +52,25 @@ async function approve(tenantId: string, demoId: string): Promise<void> {
   });
 }
 
+/**
+ * A renewal of the request's approval, written the way the product writes one: the owner's writer
+ * ends the request's live approval and inserts the new one in the same transaction.
+ */
+function renewalOf(tenantId: string, demoId: string, requestId: string): MoveApprovalInput {
+  return {
+    approvalId: randomUUID(),
+    requestId,
+    tenantId,
+    demoId,
+    consentId: randomUUID(),
+    consentRecordedAt: new Date('2026-12-22T09:00:00Z'),
+    consentWordingVersion: 'v1',
+    approvedAt: new Date('2026-12-22T10:00:00Z'),
+    expiresAt: new Date('2026-12-23T10:00:00Z'),
+    signature: null,
+  };
+}
+
 describe('a move approval and the owner stop exclude each other', () => {
   it('refuses an approval for a demo whose stop was claimed', async () => {
     const { tenantId, demoId } = await trial(0, 'stop-claimed-first');
@@ -55,6 +78,42 @@ describe('a move approval and the owner stop exclude each other', () => {
     expect(await provisioner.claimStop(demoId, '0')).toBe(true);
     // The database's own message, under the ORM's wrapper.
     const refusal = await approve(tenantId, demoId).then(() => 'approved', rootMessage);
+    expect(refusal).toMatch(/has a stop/);
+  });
+
+  it('accepts a renewed approval for a demo whose stop came after its first approval', async () => {
+    const { tenantId, demoId } = await trial(5, 'renewed-after-stop');
+    const requestId = randomUUID();
+    await approve(tenantId, demoId, requestId);
+    await askStop(demoId);
+    expect(await provisioner.claimStop(demoId, '5')).toBe(false);
+    const renewal = await owner
+      .recordMoveApproval(renewalOf(tenantId, demoId, requestId))
+      .then((ended) => ({ ended }), rootMessage);
+    expect(
+      renewal,
+      'the trigger must accept a renewed approval once the demo has an earlier approval, though it has a stop'
+    ).toEqual({ ended: 1 });
+  });
+
+  it('still refuses an approval for a KILLED demo, even one that had an earlier approval', async () => {
+    const { tenantId, demoId } = await trial(1, 'killed-after-approval');
+    const requestId = randomUUID();
+    await approve(tenantId, demoId, requestId);
+    const latest = await provisioner.currentState(demoId);
+    if (latest === undefined) throw new Error('the trial has no state event');
+    // markKilled refuses a demo with an approval, so the KILLED event is written straight into the table.
+    await fx.adminDb.insert(demoStateEvent).values({
+      demoId,
+      sequence: latest.sequence + 1,
+      previousSequence: latest.sequence,
+      fromState: latest.toState,
+      toState: 'KILLED',
+      extensionDays: 0,
+    });
+    const refusal = await owner
+      .recordMoveApproval(renewalOf(tenantId, demoId, requestId))
+      .then(() => 'approved', rootMessage);
     expect(refusal).toMatch(/has a stop/);
   });
 
