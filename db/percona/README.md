@@ -19,13 +19,16 @@ Everything else is inherited: `ENTRYPOINT`, `CMD`, `EXPOSE`, `VOLUME`, and
 
 ## The scan and the exemptions
 
-The scan is the shared `image-scan.yml` at the v2.5.0 release, on the pushed
+The scan is the shared `image-scan.yml` at the v2.6.0 release, on the pushed
 digest. It blocks on any Critical or High finding that no valid exemption
-covers, and the threshold cannot be set from this repository.
+covers, except a finding Grype states has no fix and no source lists as actively
+exploited, which is reported and does not block. The threshold cannot be set from
+this repository.
 
-After the changes the image has no Critical finding. Each High finding that has
-no published fix is an entry in `/.image-scan-exemptions.json` naming the finding, the package and the
-image, with the reason it is not reachable, a grant date and an expiry 30 days later.
+After the changes the image has no Critical finding. Each High finding the scan
+blocks (one a source lists as actively exploited, or whose fix state is empty or
+unknown) is an entry in `/.image-scan-exemptions.json` naming the finding, the
+package and the image, with the reason it is not reachable, a grant date and an expiry 30 days later.
 CODEOWNERS routes that file to the admin team. An exemption covers a finding
 only while it has no fix; the day UBI ships one the gate blocks and the image is
 rebuilt, which the `workflow_dispatch` trigger is for. A rebuild is also how the
