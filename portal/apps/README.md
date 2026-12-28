@@ -535,7 +535,7 @@ accounts nobody finished within 7 days. Runs must not overlap.
 | was sent a link in the last 10 minutes      | nothing is sent                                         |
 | was sent one before that and did not use it | a new account and one email; the old link stops working |
 | is one the sign-in service will not have    | nothing is sent                                         |
-| is a test address, on `.invalid`            | an account; its link is kept for the test, never sent   |
+| is a test address, on `.invalid`            | an account; its link is kept for the test, not sent     |
 
 A request that fails waits for the next pass, and is deleted once it has failed for a
 day. Settings, all required: `ACCOUNTS_ISSUER_URL`, `ACCOUNTS_OUTPUTS_FILE`,

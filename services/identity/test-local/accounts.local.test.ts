@@ -170,7 +170,7 @@ describe('an account made for a stranger', () => {
     });
   });
 
-  it('sends no email for a test address, and the link it hands over opens the page', async () => {
+  it('sends no invitation for a test address, and the link it hands over opens the page', async () => {
     const person = { ...newPerson(), address: `run-${randomUUID().slice(0, 8)}@proof.invalid` };
     const links: string[] = [];
     const keep = async (link: string): Promise<void> => void links.push(link);
@@ -235,18 +235,21 @@ describe('an account made for a stranger', () => {
 });
 
 describe('the list of people', () => {
-  it('has the oldest first, even one that changed after the others were made', async () => {
-    const people = [newPerson(), newPerson(), newPerson()];
-    const ids: string[] = [];
-    for (const person of people) {
-      await accounts.make(person);
-      ids.push((await made(person.address)).id);
+  it('has the oldest first, whatever their ids', async () => {
+    // The service sorts by id when it is not told otherwise, so the ids run the other way.
+    const run = randomUUID().slice(0, 8);
+    const ids = ['c', 'b', 'a'].map((letter) => `${letter}-${run}`);
+    for (const userId of ids) {
+      const { address, givenName, familyName } = newPerson();
+      await api('/v2/users/human', {
+        userId,
+        organization: { orgId: outputs.prospectOrgId },
+        username: address,
+        profile: { givenName, familyName },
+        email: { email: address, returnCode: {} },
+      });
+      await made(address);
     }
-    // Finishing an account rewrites its row, so the order the rows lie in is no longer their age.
-    await finish(ids[0]!);
-    await until('the confirmed address', async () =>
-      (await accounts.find(people[0]!.address))?.confirmed === true ? true : undefined
-    );
     const listed = await admin.listHumanUserIds(outputs.prospectOrgId);
     expect(listed.filter((id) => ids.includes(id))).toEqual(ids);
   });

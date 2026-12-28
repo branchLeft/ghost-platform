@@ -110,7 +110,7 @@ async function handle(
   { accounts, keepTestLink, nowMs }: AccountPassDeps
 ): Promise<Outcome> {
   const { address } = request;
-  // Nobody has an address on `.invalid`, so mail to one is never sent.
+  // Nobody has an address on `.invalid`, so an invitation to one is kept and not sent.
   const test = isReservedTestAddress(address);
   if (test && classifyArrivalAddress(address) !== 'reserved') return 'refused';
   const existing = await accounts.find(address);
