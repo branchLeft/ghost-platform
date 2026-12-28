@@ -114,9 +114,8 @@ decides the rest: `storage__<feature>__tier`.
 - **What this does not cover.** A video in a container the detector does not
   recognise is not recognised as video, and it is not an image either, so it
   is refused as a file that is not an image on demo and Essentials, and stored
-  unchecked on Professional. Video is not checked by content on any tier. Theme files are screened by `screenTree()` as
-  before and are not treated as media uploads, so the gate does not apply to
-  them. Scanning non-image files for content is not done on any tier.
+  unchecked on Professional. Video is not checked by content on any tier. Theme trees are not treated as media uploads, so
+  the gate does not apply to them. Scanning non-image files for content is not done on any tier.
 
 ## Theme uploads
 
