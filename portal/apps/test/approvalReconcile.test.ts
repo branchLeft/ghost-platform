@@ -1,3 +1,4 @@
+import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import { createFixture, TENANT_A, type Fixture, seedApproval } from '../../data/test/helpers.js';
@@ -81,7 +82,7 @@ async function approveThenOpenQueue(build?: typeof createOwnerConsole): Promise<
     recordApproval: writer.write,
     ...(build === undefined ? {} : { build }),
   });
-  rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+  rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
   const browser = await rig.ownerBrowser();
   const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
   expect(reply.status).toBe(400);
@@ -133,7 +134,7 @@ describe('an approval the database write lost reaches the table', () => {
   it('on the timer’s pass, with no page opened, and a repeated pass writes it once', async () => {
     const writer = losing(1);
     rig = await startRig({ registered: [TENANT_A], recordApproval: writer.write });
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     await rig.post(await rig.ownerBrowser(), '/requests/approve', { request_id: requestId(1) });
     expect(await rows()).toHaveLength(0);
 
@@ -153,7 +154,7 @@ describe('an approval the database write lost reaches the table', () => {
   it('while the database stays down it is tried again each pass, and the owner is told it is unrecorded', async () => {
     const writer = losing(3);
     rig = await startRig({ registered: [TENANT_A], recordApproval: writer.write });
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await rig.ownerBrowser();
     await rig.post(browser, '/requests/approve', { request_id: requestId(1) }); // lost 1
     const queue = await browser.request('/requests'); // lost 2
@@ -170,7 +171,7 @@ describe('an approval the database write lost reaches the table', () => {
   it('and a request approved twice, with the first write lost, is one row', async () => {
     const writer = losing(1);
     rig = await startRig({ registered: [TENANT_A], recordApproval: writer.write });
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await rig.ownerBrowser();
     await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     await rig.post(browser, '/requests/approve', { request_id: requestId(1) });

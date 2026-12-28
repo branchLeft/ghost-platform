@@ -1,3 +1,4 @@
+import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Browser } from './browser.js';
 import { mint } from './idp.js';
@@ -11,7 +12,7 @@ afterEach(async () => {
 
 const up = async (): Promise<Rig> => {
   rig = await startRig();
-  rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+  rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
   return rig;
 };
 

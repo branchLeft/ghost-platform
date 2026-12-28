@@ -1,3 +1,4 @@
+import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   OWNER_CREDENTIAL,
@@ -32,9 +33,9 @@ describe('the owner console request queue', () => {
 
   it("lists the mock's pending requests, oldest first, each with its id, tier and time", async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     r.mock.store.createRequest(TENANT_ONE, 'professional-enquiry');
-    r.mock.store.createRequest(TENANT_THREE, 'essentials');
+    r.mock.store.createRequest(TENANT_THREE, 'essentials', ESSENTIALS_CONSENT);
     const page = await (await r.ownerBrowser()).request('/requests');
     const body = page.body;
     const [first, second, third] = [requestId(1), requestId(2), requestId(3)].map((id) =>
@@ -53,7 +54,7 @@ describe('the owner console request queue', () => {
 
   it('pressing Approve once approves the request in the mock and removes it from the queue', async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await r.ownerBrowser();
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(303);
@@ -70,7 +71,7 @@ describe('the owner console request queue', () => {
 
   it('a double submit and a replayed POST leave one approval and the same page', async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await r.ownerBrowser();
     const both = await Promise.all([
       r.post(browser, '/requests/approve', { request_id: requestId(1) }),
@@ -91,7 +92,7 @@ describe('the owner console request queue', () => {
 
   it('answers a placeholder line for an id that is not a request, and approves nothing', async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await r.ownerBrowser();
     for (const id of [requestId(99), 'not-a-uuid', '../tenants', '']) {
       const reply = await r.post(browser, '/requests/approve', { request_id: id });
@@ -120,7 +121,7 @@ describe('the owner console request queue', () => {
 
   it('a console holding the wrong credential approves nothing and shows a fixed error', async () => {
     const r = await up({ consoleCredential: 'TEST_WRONG_CREDENTIAL' });
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await r.ownerBrowser();
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(400);
@@ -167,7 +168,7 @@ describe('the owner console request queue', () => {
 
   it('refuses an approval posted from another origin, and approves nothing', async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await r.ownerBrowser();
     const reply = await browser.request('/requests/approve', {
       method: 'POST',
@@ -183,10 +184,10 @@ describe('the owner console request queue', () => {
 
   it('keeps every user-visible string a placeholder', async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await r.ownerBrowser();
     await r.post(browser, '/requests/approve', { request_id: requestId(1) });
-    r.mock.store.createRequest(TENANT_ONE, 'essentials');
+    r.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
     const pages = ['/requests', '/requests/not-found', '/requests/not-approvable'];
     for (const path of pages) {
       const text = (await browser.request(path)).body

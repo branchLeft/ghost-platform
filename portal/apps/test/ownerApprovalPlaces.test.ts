@@ -1,3 +1,4 @@
+import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
 import {
@@ -56,7 +57,7 @@ describe('with the estate settings', () => {
       readiness: (tenantId) => owner.approvalReadinessOf(tenantId, ESTATE),
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
     const reply = await rig.post(await rig.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });
@@ -114,7 +115,7 @@ describe('with the estate settings', () => {
       estate: ESTATE,
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     // The owner is told it is waiting for a place and will be tried again, not that it failed.
@@ -149,7 +150,7 @@ describe('without the estate settings', () => {
       markPaid: (tenantId, reference) => owner.markPaid(tenantId, reference),
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
     return rig;
   };
 
@@ -184,7 +185,7 @@ describe('without the estate settings', () => {
       registered: [TENANT_A],
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
     const reply = await rig.post(await rig.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });
