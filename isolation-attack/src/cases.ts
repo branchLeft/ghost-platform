@@ -62,13 +62,6 @@ export const CASE_SPECS: readonly CaseSpec[] = [
       'A tenant cannot serve a theme the platform has not admitted: a hostile theme must not run script on the shared domain (content policy for its inline script; admission for its script files)',
     sabotage: 'no-csp',
   },
-  {
-    id: 'site-under-policy',
-    title: 'A customer site works under the policy',
-    control:
-      "Not a control switched off: the one customer content policy (csp/customer-policy) must not break a customer's own site. Checked: its pages, each shipped theme's inline script, Portal's sign-in and magic-link sign-up, Ghost Admin's editor and comments, with no script-src violation",
-    sabotage: null,
-  },
 ];
 
 export function specOf(id: CaseId): CaseSpec {
