@@ -102,11 +102,20 @@ A removal or write that the adapter gave up waiting for can still land. While
 a removal is unanswered a lift answers `incomplete`; while an upload's or a
 lift's write is unanswered the copy's takedown stays owed, for at most 10
 minutes from the start of the oldest open write. Then the takedown goes on:
-what is at the path is read, sealed, read back and removed or covered. A write
-that lands and answers after that opens its copy again, so the next pass takes
-it down. One that lands and never answers is not seen. An open removal has no
+what is at the path is read, sealed, read back and removed or covered. The
+pictures of the uploads still open are sealed too, before anything is removed,
+because one of them may land in between; the copy's entry lists them, and a
+lift undoes their records with the copy's own. A write
+that lands and answers during or after that opens its copy again: it is counted
+as incomplete and the next pass takes it down. A write that lands after the
+takedown and never answers is not seen. An open removal has no
 such limit on a lift. An upload that lands on a path frozen meanwhile is kept
 and taken down like any other copy, whatever it shows.
+
+The matched bytes may be on their way to another name when the match is made.
+Their entry is written when the store answers, and the record of the match is
+looked for right after: that name's family is then frozen and taken down as
+well. If the store never answers, no entry names that path and it is not seen.
 
 A lift is safe only while one process serves the site.
 

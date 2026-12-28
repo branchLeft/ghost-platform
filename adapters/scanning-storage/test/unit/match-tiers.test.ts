@@ -1854,3 +1854,317 @@ describe('nothing that lands late stays served on a frozen path', () => {
     });
   });
 });
+
+describe('a write that lands around a takedown leaves nothing served, and nothing unkept', () => {
+  const clean = pngBytes('clean-new-picture');
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const servedAt = (wrapped: Wrapped, key: string, bytes: Buffer) =>
+    wrapped.files.get(key)?.equals(bytes) === true;
+
+  // Another adapter over the same folder and store, whose first pass has run.
+  async function nextPass(from: Adapter, options: Parameters<typeof build>[0] = {}) {
+    const next = build({ refuseDelete: true, ...options });
+    next.adapter.wrapped.files = from.wrapped.files;
+    await waitUntil(() => openFrozenFamilies(quarantinePath, next.adapter.owner).length === 0);
+    return next;
+  }
+
+  // The nth read of the store gives what was there, and `open` lets a held
+  // write land and answer before the reader goes on.
+  function landDuringRead(wrapped: Wrapped, nth: number, open: () => void): () => number {
+    const real = wrapped.read.bind(wrapped);
+    let reads = 0;
+    wrapped.read = async (options) => {
+      const bytes = await real(options);
+      reads += 1;
+      if (reads === nth) {
+        open();
+        await pause(5);
+      }
+      return bytes;
+    };
+    return () => reads;
+  }
+
+  // An upload to `key` whose write the store never answers. It lands when
+  // `until` settles, or at once.
+  async function uploadNeverAnswered(adapter: Adapter, key: string, until?: Promise<void>) {
+    const { wrapped } = adapter;
+    const real = wrapped.saveRaw.bind(wrapped);
+    wrapped.saveRaw = async (buffer, target) => {
+      if (!buffer.equals(clean)) return real(buffer, target);
+      if (until) await until;
+      await real(buffer, target);
+      return new Promise<string>(() => undefined);
+    };
+    await adapter.saveRaw(clean, key).catch(() => 'given up');
+    await pause(20);
+  }
+
+  it.each([undefined, 1])(
+    'a lift write that lands while a pass takes the copy down is taken down in turn (ceiling %s)',
+    async (openWriteCeilingMs) => {
+      const first = build({ refuseDelete: true, writeTimeoutMs: 20 });
+      await storeAll(first.adapter, PROCESSED);
+      await first.adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+      const slow = gate();
+      const { wrapped } = first.adapter;
+      holdWrite(wrapped, PROCESSED.bytes, slow.wait);
+      expect(await first.adapter.liftFreeze(digestBytes(PROCESSED.bytes))).toBe('incomplete');
+      await pause(5);
+      const second = build({ refuseDelete: true, openWriteCeilingMs });
+      second.adapter.wrapped.files = wrapped.files;
+      const reads = landDuringRead(second.adapter.wrapped, 1, slow.open);
+      await waitUntil(() => reads() === 1);
+      await waitUntil(() => servedAt(wrapped, PROCESSED.key, PROCESSED.bytes));
+      await waitUntil(() => second.logged.some((l) => /step=reopened/.test(l)));
+
+      await nextPass(first.adapter);
+
+      expect(servedAt(wrapped, PROCESSED.key, PROCESSED.bytes)).toBe(false);
+    }
+  );
+
+  it('an exact match overrides a lift whose write lands during the takedown, and counts it', async () => {
+    const { adapter, logged } = build({ refuseDelete: true, writeTimeoutMs: 20 });
+    await storeAll(adapter, PROCESSED);
+    await adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+    const slow = gate();
+    holdWrite(adapter.wrapped, PROCESSED.bytes, slow.wait);
+    expect(await adapter.liftFreeze(digestBytes(PROCESSED.bytes))).toBe('incomplete');
+    // The first read is the verdict's own, the second the takedown's.
+    landDuringRead(adapter.wrapped, 2, slow.open);
+
+    const summary = await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+
+    expect(summary).toMatchObject({ withheld: 0, incomplete: 1 });
+    expect(logged.some((l) => /step=reopened/.test(l))).toBe(true);
+    // Its own next pass takes it down, with no wait for the timer.
+    await waitUntil(() => openFrozenFamilies(quarantinePath, adapter.owner).length === 0);
+    expect(servedAt(adapter.wrapped, PROCESSED.key, PROCESSED.bytes)).toBe(false);
+  });
+
+  it('a lift write of one copy that lands while the freeze is on the next copy is taken down', async () => {
+    const { adapter } = build({ refuseDelete: true, writeTimeoutMs: 100, openWriteCeilingMs: 1 });
+    await storeAll(adapter, PROCESSED, ORIGINAL);
+    await adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+    const slow = gate();
+    holdWrite(adapter.wrapped, PROCESSED.bytes, slow.wait);
+    expect(await adapter.liftFreeze(digestBytes(PROCESSED.bytes))).toBe('incomplete');
+    const real = adapter.wrapped.read.bind(adapter.wrapped);
+    adapter.wrapped.read = async (options) => {
+      if (options.path === ORIGINAL.key) {
+        slow.open();
+        await pause(5);
+      }
+      return real(options);
+    };
+
+    await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+
+    await nextPass(adapter);
+    expect(servedAt(adapter.wrapped, PROCESSED.key, PROCESSED.bytes)).toBe(false);
+  });
+
+  it.each(['saveRaw', 'saveRaw, answered with an error', 'save'])(
+    'the matched bytes being written under another name by %s when the match arrives come down',
+    async (route) => {
+      const { adapter, verdicts } = build({ refuseDelete: true });
+      const slow = gate();
+      const { wrapped } = adapter;
+      let reached: Promise<void>;
+      let upload: Promise<string>;
+      if (route === 'save') {
+        const store = wrapped as Wrapped & {
+          save(file: unknown, dir?: string): Promise<string>;
+        };
+        const real = store.save.bind(store);
+        const began = gate();
+        reached = began.wait;
+        store.save = async (file, dir) => {
+          began.open();
+          await slow.wait;
+          const url = await real(file, dir);
+          wrapped.files.set(wrapped.urlToPath(url), PROCESSED.bytes);
+          return url;
+        };
+        const file = path.join(tmpDir, 'upload.png');
+        await fs.writeFile(file, PROCESSED.bytes);
+        upload = adapter.save({ name: 'upload.png', path: file, type: 'image/png' }, DAY);
+      } else {
+        reached = holdWrite(wrapped, PROCESSED.bytes, slow.wait, route !== 'saveRaw');
+        upload = adapter.saveRaw(PROCESSED.bytes, OTHER.key);
+      }
+      await reached;
+      verdicts.refuse.set(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+      await expect(adapter.saveRaw(PROCESSED.bytes, PROCESSED.key)).rejects.toThrow();
+      slow.open();
+      await upload.catch(() => 'failed');
+
+      expect(ledgerFiles()).toHaveLength(1);
+      expect(readOnlyLedger().frozen).toMatchObject({ tier: 'two' });
+      const held = () => [...wrapped.files.values()].some((b) => b.equals(PROCESSED.bytes));
+      await waitUntil(() => !held());
+    }
+  );
+
+  it('an upload that landed and was never answered is kept and covered past the ceiling', async () => {
+    const first = build({ refuseDelete: true, writeTimeoutMs: 20 });
+    await storeAll(first.adapter, PROCESSED, ORIGINAL);
+    await uploadNeverAnswered(first.adapter, ORIGINAL.key);
+    const second = build({ refuseDelete: true, openWriteCeilingMs: 10 });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+
+    const summary = await second.adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+
+    expect(summary).toMatchObject({ copies: 2, withheld: 2, incomplete: 0 });
+    expect(servedAt(first.adapter.wrapped, ORIGINAL.key, clean)).toBe(false);
+    expect(await quarantined()).toContain(digestBytes(clean));
+    expect(readRefusal(quarantinePath, digestBytes(clean))).toMatchObject({ tier: 'two' });
+  });
+
+  it('a verdict on bytes an unanswered upload has replaced seals nothing and says so', async () => {
+    const first = build({ refuseDelete: true, writeTimeoutMs: 20 });
+    await storeAll(first.adapter, ORIGINAL);
+    await uploadNeverAnswered(first.adapter, ORIGINAL.key);
+
+    await expect(
+      first.adapter.applyVerdict(digestBytes(ORIGINAL.bytes), NEAR_CSAM)
+    ).rejects.toThrow('not the digest');
+
+    expect(isRefused(quarantinePath, digestBytes(ORIGINAL.bytes))).toBe(false);
+    expect(readOnlyLedger().frozen).toBeUndefined();
+  });
+
+  it.each(['during the removal', 'after the read, and answers'])(
+    'an upload past the ceiling that lands %s is kept before it is removed, and a lift undoes both',
+    async (moment) => {
+      const first = build({ writeTimeoutMs: 20 });
+      await storeAll(first.adapter, ORIGINAL);
+      const slow = gate();
+      const { wrapped } = first.adapter;
+      if (moment === 'during the removal') {
+        await uploadNeverAnswered(first.adapter, ORIGINAL.key, slow.wait);
+      } else {
+        holdWrite(wrapped, clean, slow.wait);
+        await first.adapter.saveRaw(clean, ORIGINAL.key).catch(() => 'given up');
+        await pause(20);
+      }
+      const second = build({ openWriteCeilingMs: 10 });
+      const store = second.adapter.wrapped;
+      store.files = wrapped.files;
+      if (moment === 'during the removal') {
+        const real = store.delete.bind(store);
+        store.delete = async (name, dir) => {
+          slow.open();
+          await pause(5);
+          return real(name, dir);
+        };
+      } else landDuringRead(store, 2, slow.open);
+
+      await second.adapter.applyVerdict(digestBytes(ORIGINAL.bytes), NEAR_CSAM);
+
+      await waitUntil(() => openFrozenFamilies(quarantinePath, second.adapter.owner).length === 0);
+      expect(store.files.has(ORIGINAL.key)).toBe(false);
+      for (const bytes of [ORIGINAL.bytes, clean]) {
+        expect(await quarantined()).toContain(digestBytes(bytes));
+        expect(isRefused(quarantinePath, digestBytes(bytes))).toBe(true);
+      }
+
+      expect(await second.adapter.liftFreeze(digestBytes(ORIGINAL.bytes))).toBe('lifted');
+      const back = moment === 'during the removal' ? ORIGINAL.bytes : clean;
+      expect(store.files.get(ORIGINAL.key)?.equals(back)).toBe(true);
+      for (const bytes of [ORIGINAL.bytes, clean]) {
+        expect(isRefused(quarantinePath, digestBytes(bytes))).toBe(false);
+      }
+      expect(readOnlyLedger().frozen).toBeUndefined();
+    }
+  );
+
+  it('an upload past the ceiling that cannot be kept stops the removal', async () => {
+    const first = build({ writeTimeoutMs: 20 });
+    await storeAll(first.adapter, ORIGINAL);
+    await uploadNeverAnswered(first.adapter, ORIGINAL.key, new Promise(() => undefined));
+    // A directory where its bytes would be kept: they cannot be written.
+    await fs.mkdir(path.join(quarantinePath, digestBytes(clean)), { recursive: true });
+    const second = build({ openWriteCeilingMs: 10 });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+
+    const summary = await second.adapter.applyVerdict(digestBytes(ORIGINAL.bytes), NEAR_CSAM);
+
+    expect(summary).toMatchObject({ withheld: 0, incomplete: 1 });
+    expect(second.adapter.wrapped.deleted).toEqual([]);
+    expect(second.logged.some((l) => /step=keep/.test(l))).toBe(true);
+  });
+
+  it('a match whose record a lift removed has a record of its own bytes again', async () => {
+    const { adapter, verdicts, metrics } = build({ refuseDelete: true });
+    await storeAll(adapter, ORIGINAL);
+    const digest = digestBytes(PROCESSED.bytes);
+    verdicts.refuse.set(digest, NEAR_CSAM);
+    // Called between the upload's seal and its freeze: where a lift can end.
+    metrics.recordRefusal = () => {
+      fsSync.rmSync(path.join(quarantinePath, `${digest}${REFUSED_SUFFIX}`));
+      fsSync.rmSync(path.join(quarantinePath, digest));
+    };
+
+    await expect(adapter.saveRaw(PROCESSED.bytes, PROCESSED.key)).rejects.toThrow();
+
+    expect(readRefusal(quarantinePath, digest)).toMatchObject({
+      tier: 'one',
+      classification: 'csam',
+      matchType: 'near',
+    });
+    expect(fsSync.readFileSync(path.join(quarantinePath, digest)).equals(PROCESSED.bytes)).toBe(
+      true
+    );
+  });
+
+  it('a lift does not finish while another name of the same bytes froze beside it', async () => {
+    const { adapter } = build({ refuseDelete: true });
+    const { wrapped } = adapter;
+    await storeAll(adapter, PROCESSED);
+    const digest = digestBytes(PROCESSED.bytes);
+    const slow = gate();
+    const reached = holdWrite(wrapped, PROCESSED.bytes, slow.wait);
+    const upload = adapter.saveRaw(PROCESSED.bytes, OTHER.key);
+    await reached;
+    await adapter.applyVerdict(digest, NEAR_CSAM);
+    // The upload lands while the lift reads the path it is about to restore.
+    landDuringRead(wrapped, 1, slow.open);
+
+    expect(await adapter.liftFreeze(digest)).toBe('incomplete');
+    await upload;
+    await waitUntil(() => openFrozenFamilies(quarantinePath, adapter.owner).length === 0);
+
+    expect(await adapter.liftFreeze(digest)).toBe('lifted');
+    for (const key of [PROCESSED.key, OTHER.key]) {
+      expect(servedAt(wrapped, key, PROCESSED.bytes)).toBe(true);
+    }
+  });
+
+  it('a held upload refused after a lift removed its record has a record again', async () => {
+    const unavailable = [digestBytes(PROCESSED.bytes)];
+    const { adapter, verdicts } = build({ refuseDelete: true, unavailable });
+    await storeAll(adapter, ORIGINAL);
+    const digest = digestBytes(PROCESSED.bytes);
+    await adapter.saveRaw(PROCESSED.bytes, PROCESSED.key);
+    // The first line of the freeze is logged after the seal: a lift ends there.
+    const holder = adapter as unknown as { logger: { error: (...args: unknown[]) => void } };
+    const real = holder.logger.error;
+    let removed = false;
+    holder.logger.error = (...args) => {
+      if (!removed && String(args[0]).includes('MATCH tier=')) {
+        removed = true;
+        fsSync.rmSync(path.join(quarantinePath, `${digest}${REFUSED_SUFFIX}`));
+      }
+      real(...args);
+    };
+
+    verdicts.deliverVerdict(digest, NEAR_CSAM);
+
+    await waitUntil(() => removed);
+    await waitUntil(() => isRefused(quarantinePath, digest));
+    expect(readRefusal(quarantinePath, digest)).toMatchObject({ tier: 'one', matchType: 'near' });
+  });
+});
