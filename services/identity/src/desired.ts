@@ -54,7 +54,6 @@ export interface DesiredGrant {
   readonly roleKeys: readonly string[];
 }
 
-
 export interface DesiredState {
   readonly ownerOrgName: string;
   readonly tenantOrgs: readonly DesiredTenantOrg[];
