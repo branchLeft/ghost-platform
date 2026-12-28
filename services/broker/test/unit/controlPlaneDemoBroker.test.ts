@@ -310,6 +310,7 @@ describe('checkKey against the real broker', () => {
     const before = await brokerSnapshot(b);
     expect(await tunnel.checkKey()).toEqual({ kind: 'accepted' });
     expect(await brokerSnapshot(b)).toEqual(before);
+    expect(b.logs).toEqual([]);
     expect(await tunnel.status(SLOT)).toEqual({ phase: 'free', healthy: false });
   });
 
@@ -323,5 +324,6 @@ describe('checkKey against the real broker', () => {
     const before = await brokerSnapshot(b);
     expect(await stranger.checkKey()).toEqual({ kind: 'refused' });
     expect(await brokerSnapshot(b)).toEqual(before);
+    expect(b.logs).toEqual([expect.stringMatching(/^refused POST \/reconcile: /)]);
   });
 });

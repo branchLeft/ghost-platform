@@ -120,6 +120,8 @@ export interface TestBroker {
   readonly drainFlagDir: string;
   readonly slotsPath: string;
   readonly nowMs: () => number;
+  /** Every line the broker wrote to its journal. */
+  readonly logs: readonly string[];
   readonly processStartSeconds: number;
   setNowMs(value: number): void;
   signedFetch(
@@ -311,6 +313,7 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
   const drainFlags: DrainFlagStore = createDrainFlagStore(drainFlagDir);
   const drainReporter = createControllableDrainReporter(drainFlags);
 
+  const logs: string[] = [];
   const deps: BrokerDeps = {
     auth: {
       verifyKey: keyPair.publicKeyRaw,
@@ -358,8 +361,8 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
     slotLock: createSlotLock(),
     drainPollTimeoutMs: 300,
     nowMs: () => nowMs,
-    log: () => {
-      /* silenced in tests */
+    log: (line) => {
+      logs.push(line);
     },
   };
 
@@ -388,6 +391,7 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
     drainFlagDir,
     slotsPath,
     nowMs: () => nowMs,
+    logs,
     processStartSeconds,
     setNowMs: (value) => {
       nowMs = value;
