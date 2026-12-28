@@ -11,12 +11,12 @@
 // start when SHIM_DRAIN_PORT is set with no host, never falling back to every
 // interface. (The shim also refuses a hostname or a wildcard; that classifier is
 // not copied, render-core's posture check owns the rendered value.) Node built-ins only.
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 
 const KEYS = process.env.SHIM_KEYS_PATH || '/data/keys.json';
-const DRAIN_TOKEN = process.env.SHIM_DRAIN_TOKEN;
 const DRAIN_PORT = process.env.SHIM_DRAIN_PORT;
 const DRAIN_HOST = process.env.SHIM_DRAIN_HOST;
 if (DRAIN_PORT && !DRAIN_HOST) {
@@ -24,6 +24,31 @@ if (DRAIN_PORT && !DRAIN_HOST) {
     'SHIM_DRAIN_HOST is required when SHIM_DRAIN_PORT is set: the drain listener binds one address, never every interface\n'
   );
   process.exit(1);
+}
+// The drain token, as the shim takes it: exactly one of the raw SHIM_DRAIN_TOKEN or
+// its SHA-256 as lowercase hex in SHIM_DRAIN_TOKEN_SHA256. The bearer is digested
+// and compared in constant time, as services/mailgun-shim/src/drainAuth.ts does.
+const RAW_TOKEN = process.env.SHIM_DRAIN_TOKEN || undefined;
+const TOKEN_SHA256 = process.env.SHIM_DRAIN_TOKEN_SHA256 || undefined;
+if ((RAW_TOKEN === undefined) === (TOKEN_SHA256 === undefined)) {
+  process.stderr.write(
+    'Set exactly one of SHIM_DRAIN_TOKEN and SHIM_DRAIN_TOKEN_SHA256 (both are set, or neither)\n'
+  );
+  process.exit(1);
+}
+if (TOKEN_SHA256 !== undefined && !/^[0-9a-f]{64}$/.test(TOKEN_SHA256)) {
+  process.stderr.write(
+    'SHIM_DRAIN_TOKEN_SHA256 must be 64 lowercase hexadecimal characters (a SHA-256 digest)\n'
+  );
+  process.exit(1);
+}
+const digestOf = (value) => crypto.createHash('sha256').update(value).digest();
+const EXPECTED_DIGEST =
+  TOKEN_SHA256 === undefined ? digestOf(RAW_TOKEN) : Buffer.from(TOKEN_SHA256, 'hex');
+function drainAuthorised(header) {
+  const bearer = /^Bearer (.*)$/.exec(header || '')?.[1];
+  if (bearer === undefined) return false;
+  return crypto.timingSafeEqual(digestOf(bearer), EXPECTED_DIGEST);
 }
 const queue = [];
 let nextId = 1;
@@ -142,7 +167,7 @@ const drainServer = http.createServer((req, res) => {
     res.setHeader('content-type', 'text/plain');
     return res.end(`mailgun_shim_undrained_recipients ${queue.length}\n`);
   }
-  if (req.headers.authorization !== `Bearer ${DRAIN_TOKEN}`) {
+  if (!drainAuthorised(req.headers.authorization)) {
     res.writeHead(401);
     return res.end();
   }

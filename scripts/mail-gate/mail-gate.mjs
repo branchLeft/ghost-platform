@@ -18,7 +18,7 @@ import {
 
 // The pinned digest the demo host's spool runs (scripts/test-demo-mail-spool.sh).
 export const PINNED_SPOOL =
-  'ghcr.io/branchleft/mailgun-shim:a2c3a9b391fddd535c63487c38d1df8b4dde1879@sha256:b66568f4d81ddfc902878dbc8512a402d59dce686ec536541b5c555a50e978ec';
+  'ghcr.io/branchleft/mailgun-shim:02f1abd42cee2064d16ceaeb76a45fc719e57775@sha256:42220a0003cbe13f5f397ee9948f6bd28b6c72f23edcb81c2c12a2f9b396d689';
 // The gate's own drain network and the spool's address on it. The spool's drain
 // listener binds that one address (SHIM_DRAIN_HOST), as production's does.
 // Separate from production's subnet (render-core's MAIL_SPOOL_DRAIN_SUBNET) on
@@ -155,7 +155,9 @@ export function spoolRunArgs({ spool, net, token, drainPort, spoolImage }) {
     '-e',
     'SHIM_DB_PATH=/data/spool.sqlite',
     '-e',
-    `SHIM_DRAIN_TOKEN=${token}`,
+    // The shim takes the drain token as its SHA-256 only; the gate keeps the token itself
+    // for its own bearer calls to /drain.
+    `SHIM_DRAIN_TOKEN_SHA256=${crypto.createHash('sha256').update(token).digest('hex')}`,
     // The shim releases mail at 50 messages an hour by default, so each message after
     // the first waits 72 s. The gate needs three released (the owner's welcome mail,
     // the magic link, the newsletter), which takes about 144 s and misses the drain
