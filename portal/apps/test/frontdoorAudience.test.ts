@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import type { IncomingMessage } from 'node:http';
+import { listedAdmission, parseAudience } from '../src/frontdoor/audience.js';
+import { loadFrontDoorConfig } from '../src/frontdoor/config.js';
+import { ConfigError } from '../src/shell/config.js';
+
+const request = {} as IncomingMessage;
+const outputs = JSON.stringify({
+  ownerOrgId: 'org-owner',
+  projectId: 'project-1',
+  tenantOrgIds: {},
+  clientIds: { prospect: 'client-prospect' },
+  prospectOrgId: 'org-prospect',
+});
+const read = (path: string): string => {
+  if (path === '/outputs.json') return outputs;
+  if (path === '/db-url') return 'postgres://login@db/portal\n';
+  throw new Error('ENOENT');
+};
+const BASE = {
+  FRONTDOOR_OUTPUTS_FILE: '/outputs.json',
+  FRONTDOOR_PUBLIC_ORIGIN: 'https://signup.example.test',
+  FRONTDOOR_ISSUER_URL: 'https://id.example.test',
+  FRONTDOOR_DATABASE_URL_FILE: '/db-url',
+};
+
+describe('FRONTDOOR_AUDIENCE', () => {
+  it('is listed when unset or set to listed, and public only when set to public', () => {
+    expect(parseAudience({})).toBe('listed');
+    expect(parseAudience({ FRONTDOOR_AUDIENCE: 'listed' })).toBe('listed');
+    expect(parseAudience({ FRONTDOOR_AUDIENCE: 'public' })).toBe('public');
+  });
+
+  it('stops start-up on any other value, naming the variable and never the value', () => {
+    for (const value of ['', 'Public', 'everyone', 'open', ' public']) {
+      let thrown: unknown;
+      try {
+        parseAudience({ FRONTDOOR_AUDIENCE: value });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(ConfigError);
+      expect((thrown as Error).message).toBe(
+        "FRONTDOOR_AUDIENCE must be 'listed' or 'public'"
+      );
+    }
+    expect(() => loadFrontDoorConfig({ ...BASE, FRONTDOOR_AUDIENCE: 'open' }, read)).toThrow(
+      ConfigError
+    );
+  });
+
+  it('is part of the loaded configuration, defaulting to listed', () => {
+    expect(loadFrontDoorConfig(BASE, read).audience).toBe('listed');
+    expect(
+      loadFrontDoorConfig({ ...BASE, FRONTDOOR_AUDIENCE: 'public' }, read).audience
+    ).toBe('public');
+  });
+});
+
+describe('the listed admission test', () => {
+  const accepts = (address: string): boolean => address === 'listed@example.test';
+
+  it('admits only a signed-in session whose address the account list accepts', async () => {
+    const admit = listedAdmission({
+      session: () => Promise.resolve({ subject: 's1', address: 'listed@example.test' }),
+      acceptsAccount: accepts,
+    });
+    expect(await admit(request)).toBe(true);
+  });
+
+  it('refuses a signed-out caller, and a signed-in address the list does not accept', async () => {
+    const signedOut = listedAdmission({
+      session: () => Promise.resolve(undefined),
+      acceptsAccount: accepts,
+    });
+    const unlisted = listedAdmission({
+      session: () => Promise.resolve({ subject: 's2', address: 'other@example.test' }),
+      acceptsAccount: accepts,
+    });
+    expect(await signedOut(request)).toBe(false);
+    expect(await unlisted(request)).toBe(false);
+  });
+
+  it('refuses, and logs only the error name, when the session cannot be read', async () => {
+    const lines: string[] = [];
+    const admit = listedAdmission({
+      session: () => Promise.reject(new TypeError('secret detail')),
+      acceptsAccount: () => true,
+      onError: (line) => lines.push(line),
+    });
+    expect(await admit(request)).toBe(false);
+    expect(lines).toEqual(['frontdoor.audience TypeError']);
+  });
+});

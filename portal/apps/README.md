@@ -516,6 +516,15 @@ imported by tests only), never a hand-rolled fetch.
 
 ## Asking for an account
 
+`FRONTDOOR_AUDIENCE` sets who may reach the front door at all. Unset or `listed`:
+every route, `/account` included, answers a bare 404 unless the caller is signed in
+with a verified address that `FRONTDOOR_ACCOUNTS` accepts. `/healthz` and the
+sign-in start and return paths always answer. `public` serves the front door to
+anybody, as before. Any other value stops the process at start. The gate is
+`createRouter`'s `admits` option, set in `src/frontdoor/main.ts`; its test is
+`test/frontdoorAudienceRoutes.test.ts`, and `test/frontdoorAudienceSabotage.test.ts`
+removes the gate to show that test goes red.
+
 `/account` on the front door is for someone who is not signed in. It stores a
 request (`portal.account_request`) and makes no account: the front door holds no
 key to the sign-in service's management side. Whose request is stored is set by
@@ -562,6 +571,7 @@ PORTAL_TRUSTED_PROXIES, CONSOLE_TRUSTED_PROXIES   optional: switch on the sign-i
 CONSOLE_PROVISIONING_URL, CONSOLE_PROVISIONING_CREDENTIAL_FILE   optional together: the request queue (below)
 CONSOLE_PLACEMENT_FILE   optional: the estate's placement settings; an approval then also places a new tenant (below)
 PORTAL_ALLOW_PLACEHOLDER_COPY   optional, 1 or 0: a ring under inspection may show unfilled copy (see "Why FirstPromoter and Transistor are off")
+FRONTDOOR_AUDIENCE   optional: `listed` (the default, also when unset) or `public`; see below
 ```
 
 `*_OUTPUTS_FILE` is the identity reconciler's `outputs.json`, read at start: the client
