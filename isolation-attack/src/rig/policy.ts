@@ -1,7 +1,10 @@
-// The content policy the edge serves, rendered by render-core's own
-// `renderEdgeSiteBlock` from the script hashes derived off the tenant's clean
-// pages, exactly as the shipped path does. Never a policy written here.
+// The content policy the rig's edge serves to each customer site: the exact
+// `policy` value of csp/customer-policy/customer-policy.json, the same value the
+// customer edge sends. `customerPolicy()` reads it. The derivation below
+// (render-core's `renderEdgeSiteBlock` from hashes derived off a tenant's pages)
+// is kept for the render-core tests; the rig no longer serves it.
 
+import { readFileSync } from 'node:fs';
 import { renderEdgeSiteBlock } from '../../../render-core/src/edge.ts';
 import { deriveThemeCsp } from '../../../csp/derive/derive-script-hashes.mjs';
 import { fetchLike } from '../http.ts';
@@ -37,6 +40,21 @@ const LIMITS = {
 export interface RenderedPolicy {
   readonly mode: 'enforcing' | 'report-only';
   readonly value: string;
+}
+
+const CUSTOMER_POLICY_FILE = new URL(
+  '../../../csp/customer-policy/customer-policy.json',
+  import.meta.url
+);
+
+/** The one policy every customer site is served, read from the file the build check also reads. */
+export function customerPolicy(): RenderedPolicy {
+  const parsed = JSON.parse(readFileSync(CUSTOMER_POLICY_FILE, 'utf-8')) as { policy?: unknown };
+  const value = parsed.policy;
+  if (typeof value !== 'string' || !value.startsWith("script-src 'self' 'sha256-")) {
+    throw new Error('customer-policy.json carries no `policy` value with the theme hashes');
+  }
+  return { mode: 'enforcing', value };
 }
 
 export function renderPolicy(themeCsp: ThemeCsp): RenderedPolicy {

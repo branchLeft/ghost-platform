@@ -14,6 +14,7 @@ import { attackInlineScript } from './attacks/inlineScript.ts';
 import { attackPortalHostCookies } from './attacks/portalHostCookies.ts';
 import { attackThemeScript } from './attacks/themeScript.ts';
 import { attackUploadedScript } from './attacks/uploadedScript.ts';
+import { siteUnderPolicy } from './attacks/siteUnderPolicy.ts';
 import { CASE_SPECS, specOf } from './cases.ts';
 import { GhostAdmin } from './ghostAdmin.ts';
 import { http } from './http.ts';
@@ -46,6 +47,7 @@ import {
   judgeCrossSite,
   judgeInlineScript,
   judgePortalHostCookies,
+  judgeSiteUnderPolicy,
   judgeThemeScript,
   judgeUploadedScript,
 } from './verdicts.ts';
@@ -222,6 +224,7 @@ const DRIVERS: Record<Exclude<CaseId, 'theme-script'>, Driver> = {
   'portal-host-cookies': async (w) => judgePortalHostCookies(await attackPortalHostCookies(w)),
   'cookie-bomb': async (w) => judgeCookieBomb(await attackCookieBomb(w)),
   'cross-site-request': async (w) => judgeCrossSite(await attackCrossSite(w)),
+  'site-under-policy': async (w) => judgeSiteUnderPolicy(await siteUnderPolicy(w)),
 };
 
 let themeCounter = 0;
@@ -309,6 +312,9 @@ export async function runSuite(target: Target, log: Log): Promise<RunResult> {
     // The hostile theme changes what tenant B serves, so it goes last.
     log('case theme-script, controls in place');
     green.set('theme-script', await driverOf('theme-script')(world));
+    // The customer's site under the policy: green only, it has no control to switch off.
+    log('case site-under-policy, controls in place');
+    green.set('site-under-policy', await driverOf('site-under-policy')(world));
     await sabotage({ mode: 'no-csp', ids: ['theme-script'] });
 
     const cases: CaseResult[] = CASE_SPECS.map((spec) => {
