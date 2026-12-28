@@ -186,14 +186,21 @@ export function authenticateImagePush(
   req: IncomingMessage,
   headers: { readonly digest: string; readonly size: string }
 ): ImageAuthResult {
-  const result = verifyRequest(
-    auth,
-    req.method ?? '',
-    IMAGE_PUSH_PATH,
-    authHeaders(req),
-    imagePushManifest(headers.digest, headers.size)
-  );
-  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  const method = req.method ?? '';
+  const manifest = imagePushManifest(headers.digest, headers.size);
+  const result = verifyRequest(auth, method, IMAGE_PUSH_PATH, authHeaders(req), manifest);
+  if (result.ok) return { ok: true };
+  if (auth.imageVerifyKey !== undefined) {
+    const imageOnly = verifyRequest(
+      { ...auth, verifyKey: auth.imageVerifyKey },
+      method,
+      IMAGE_PUSH_PATH,
+      authHeaders(req),
+      manifest
+    );
+    if (imageOnly.ok) return { ok: true };
+  }
+  return { ok: false, reason: result.reason };
 }
 
 /**

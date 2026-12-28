@@ -3,6 +3,11 @@ import { verifySignature } from './signing.js';
 
 export interface AuthDeps {
   readonly verifyKey: Buffer;
+  /**
+   * A second public key, accepted only by `authenticateImagePush` (POST /image). Every other
+   * route verifies with `verifyKey` alone, so this key cannot make or reset anything.
+   */
+  readonly imageVerifyKey?: Buffer;
   readonly replayWindowSeconds: number;
   readonly nonces: NonceStore;
   /** See `config.ts`: captured once at process start, never from a request. */

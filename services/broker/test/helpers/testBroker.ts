@@ -240,6 +240,8 @@ function createControllableEmailBatchChecker(): ControllableEmailBatchChecker {
 }
 
 export interface TestBrokerOptions {
+  /** A second, image-only public key (32 raw bytes). Accepted on POST /image and nowhere else. */
+  readonly imageKey?: Buffer;
   /** Lets a test interpose on the real dependencies, e.g. to observe on-disk state at each await. */
   readonly wrapDeps?: (deps: BrokerDeps) => BrokerDeps;
 }
@@ -284,6 +286,7 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
   const deps: BrokerDeps = {
     auth: {
       verifyKey: keyPair.publicKeyRaw,
+      ...(options.imageKey === undefined ? {} : { imageVerifyKey: options.imageKey }),
       replayWindowSeconds: 60,
       nonces: createInMemoryNonceStore(60_000),
       processStartSeconds,
