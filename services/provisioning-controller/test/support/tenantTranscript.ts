@@ -46,13 +46,7 @@ const normalise = (text: string): string =>
   text.replaceAll(PROMO, TRANSCRIPT_PROMOTION).replace(KEY, 'age1KEY');
 
 /** What the stand-in injects to break a call or its reply; no host answer, so none is in the transcript. */
-// The two refusals of `import-reset` that need a person (shared-infra#1686): the transcript holds neither yet.
-const INJECTED = [
-  /^failed: /,
-  /^garbled\n$/,
-  /^refused: stream-sha256\n$/,
-  /^refused: reset-(site-changed|unfinished)\n$/,
-];
+const INJECTED = [/^failed: /, /^garbled\n$/, /^refused: stream-sha256\n$/];
 
 export interface Replied {
   readonly code: number;

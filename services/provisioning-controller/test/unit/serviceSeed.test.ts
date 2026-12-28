@@ -70,16 +70,19 @@ describe('the seed of promotion requests', () => {
     expect(second.tickets).toEqual(first.tickets);
   });
 
-  it('never overwrites an approval the seed would otherwise recreate', () => {
+  it('holds a seeded Essentials request with no consent, so it cannot be approved, and a second seed changes nothing', () => {
     rig = makeRig();
     const seed = writeSeed(ESSENTIALS_A);
     const first = boot(seed, []);
     const [request] = first.store.snapshot().requests;
-    first.store.approve(request?.request_id ?? '', 'signup-address@example.test');
+    expect(first.store.approve(request?.request_id ?? '', 'signup-address@example.test')).toEqual({
+      kind: 'consent-missing',
+    });
     const after = boot(seed, []).store.snapshot().requests;
     expect(after).toHaveLength(1);
-    expect(after[0]?.state).toBe('approved');
-    expect(after[0]?.approval).not.toBeNull();
+    expect(after[0]?.state).toBe('pending');
+    expect(after[0]?.consent).toBeNull();
+    expect(after[0]?.approval).toBeNull();
   });
 
   it('records nothing for a tenant the register does not name, and says so by code', () => {

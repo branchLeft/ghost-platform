@@ -23,6 +23,7 @@ import {
 } from '../support/serviceHarness.js';
 import { StateFileError } from '../../src/service/stateFile.js';
 import { readDemoRegister } from '../../src/service/demoRegister.js';
+import { CONSENT } from './consentRecord.js';
 
 let rig: Rig;
 beforeEach(() => {
@@ -38,7 +39,8 @@ const JSON_HEADER = { 'content-type': 'application/json' };
 // A synthetic address: the owner console sends the verified sign-up address with an Essentials approve.
 const APPROVE_BODY = JSON.stringify({ signup_address: 'signup-address@example.test' });
 const oj = (): Record<string, string> => ({ ...o(), ...JSON_HEADER });
-const ask = (tier: string): string => JSON.stringify({ tier });
+const ask = (tier: string): string =>
+  JSON.stringify(tier === 'essentials' ? { tier, consent: CONSENT } : { tier });
 
 describe('the real service keeps what it was told', () => {
   it('walks the journey and keeps every answer across a restart', async () => {

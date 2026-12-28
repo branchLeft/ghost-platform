@@ -20,6 +20,7 @@ import {
   startMock,
   type RunningMock,
 } from '../support/mockHarness.js';
+import { CONSENT } from './consentRecord.js';
 
 let running: RunningMock | undefined;
 
@@ -107,7 +108,7 @@ describe('every contact request at every tier is a ticket', () => {
     const asked = await createPromotionRequest({
       client: clientWith(baseUrl, TENANT_A_CREDENTIAL),
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     expect(asked.response?.status).toBe(201);
     const tickets = await owned(baseUrl);
@@ -125,7 +126,11 @@ describe('every contact request at every tier is a ticket', () => {
   it('records no second ticket when the same Essentials request is asked for again', async () => {
     const { baseUrl } = await up();
     const client = clientWith(baseUrl, TENANT_A_CREDENTIAL);
-    const options = { client, path: { tenant: TENANT_A }, body: { tier: 'essentials' } } as const;
+    const options = {
+      client,
+      path: { tenant: TENANT_A },
+      body: { tier: 'essentials', consent: CONSENT },
+    } as const;
     await createPromotionRequest(options);
     await createPromotionRequest(options);
     expect(await owned(baseUrl)).toHaveLength(1);
@@ -137,7 +142,7 @@ describe('every contact request at every tier is a ticket', () => {
     await createPromotionRequest({
       client,
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     const other = await createPromotionRequest({
       client,
@@ -154,7 +159,7 @@ describe('every contact request at every tier is a ticket', () => {
     await createPromotionRequest({
       client: clientWith(baseUrl, TENANT_B_CREDENTIAL),
       path: { tenant: TENANT_B },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     await raise(baseUrl, ENQUIRY);
     const tickets = await owned(baseUrl);
@@ -168,7 +173,7 @@ describe('every contact request at every tier is a ticket', () => {
     const asked = await createPromotionRequest({
       client: clientWith(baseUrl, TENANT_A_CREDENTIAL),
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     // Two demos took ids 1 and 2 at start; the first request is the next id.
     expect(asked.data?.request_id).toBe('00000000-0000-4000-8000-000000000003');

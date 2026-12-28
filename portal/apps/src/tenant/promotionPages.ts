@@ -1,4 +1,5 @@
 import { escapeHtml } from '../shell/html.js';
+import type { ConsentWording } from './consentWording.js';
 import { MAX_CONTACT_LENGTH, MAX_MESSAGE_CHARACTERS } from './supportValidation.js';
 
 /** Where each screen of the promotion journey is served and where it posts. */
@@ -14,14 +15,17 @@ export const PROFESSIONAL_SENT_PATH = '/professional/sent';
 export const PROFESSIONAL_LIMITED_PATH = '/professional/limited';
 
 /**
- * The Essentials request: one button and no field. The tenant is the signed-in
- * session's and the tier is fixed by the route, so there is nothing to type.
+ * The Essentials request: one box the customer ticks, its words, and one
+ * button. The box is not ticked in advance. The tenant is the signed-in
+ * session's and the tier is fixed by the route, so there is nothing else to type.
  */
-export function renderEssentialsForm(thirdPartyOffLine = ''): string {
+export function renderEssentialsForm(wording: ConsentWording, thirdPartyOffLine = ''): string {
   return (
     '<h1>ESSENTIALS_TITLE</h1>' +
     thirdPartyOffLine +
     `<form method="post" action="${escapeHtml(ESSENTIALS_SEND_PATH)}">` +
+    `<p><label><input type="checkbox" name="consent" value="yes"> ${escapeHtml(wording.sentence)}</label></p>` +
+    `<p>${escapeHtml(wording.line)}</p>` +
     '<p><button type="submit">REQUEST_ESSENTIALS</button></p></form>'
   );
 }

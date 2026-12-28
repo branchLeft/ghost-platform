@@ -27,7 +27,7 @@ function storeWithApprovedRequest(): {
   });
   const tenantId = 'tenant-1';
   store.seedDemoTenant(tenantId, 'LIVE');
-  const created = store.createRequest(tenantId, 'essentials');
+  const created = store.createRequest(tenantId, 'essentials', CONSENT);
   if (created.kind !== 'recorded') throw new Error('no request');
   const approved = store.approve(created.request.request_id, 'owner@example.test');
   if (approved.kind !== 'approved') throw new Error('not approved');

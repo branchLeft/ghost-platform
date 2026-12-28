@@ -6,6 +6,7 @@ import { UNCONFIGURED_GATE, type DocumentsGate } from '../../src/service/documen
 import { OWNER_CREDENTIAL, TENANT_A, TENANT_B, raw, startMock } from '../support/mockHarness.js';
 import type { RunningMock } from '../support/mockHarness.js';
 import * as real from '../support/serviceHarness.js';
+import { CONSENT } from './consentRecord.js';
 
 // The owner's approval starts a promotion, and the first thing the controller
 // checks after it, before it records anything, is that the tenant has accepted
@@ -57,7 +58,11 @@ async function started(
   tier: 'essentials' | 'professional-enquiry' = 'essentials'
 ) {
   running = await startMock({ documents: gate });
-  const created = running.mock.store.createRequest(TENANT_A, tier);
+  const created = running.mock.store.createRequest(
+    TENANT_A,
+    tier,
+    tier === 'essentials' ? CONSENT : undefined
+  );
   if (created.kind !== 'recorded') throw new Error('no request');
   return { baseUrl: running.baseUrl, id: created.request.request_id, store: running.mock.store };
 }
@@ -163,7 +168,7 @@ describe('a deployment with no documents gate configured', () => {
     const rig = real.makeRig();
     try {
       const service = await rig.start({ documents: UNCONFIGURED_GATE });
-      const created = service.service.store.createRequest(real.TENANT_A, 'essentials');
+      const created = service.service.store.createRequest(real.TENANT_A, 'essentials', CONSENT);
       if (created.kind !== 'recorded') throw new Error('no request');
       const refused = await approve(
         service.baseUrl,
@@ -200,7 +205,7 @@ describe('the documents gate on the real service', () => {
     try {
       const steer = steerable({ [real.TENANT_A]: ['terms'] });
       let service = await rig.start({ documents: steer.gate });
-      const created = service.service.store.createRequest(real.TENANT_A, 'essentials');
+      const created = service.service.store.createRequest(real.TENANT_A, 'essentials', CONSENT);
       if (created.kind !== 'recorded') throw new Error('no request');
       const id = created.request.request_id;
       const refused = await approve(service.baseUrl, id, real.OWNER_CREDENTIAL);

@@ -110,7 +110,8 @@ export const zErrorCode = z.enum([
     'illegal-transition',
     'ticket-limit',
     'documents-not-accepted',
-    'documents-gate-not-configured'
+    'documents-gate-not-configured',
+    'consent-missing'
 ]);
 
 export const zErrorBody = z.object({
@@ -127,16 +128,12 @@ export const zProblemBody = z.object({
     title: z.string()
 });
 
-export const zPromotionRequestState = z.enum(['pending', 'approved']);
+export const zPromotionRequestState = z.enum(['pending', 'approved', 'failed']);
 
 /**
  * `essentials` asks for the Essentials tier. `professional-enquiry` opens the dialogue about the Professional tier and promotes nothing.
  */
 export const zPromotionTier = z.enum(['essentials', 'professional-enquiry']);
-
-export const zCreatePromotionRequest = z.object({
-    tier: zPromotionTier
-});
 
 export const zTenantState = z.enum(['provisioning', 'live']);
 
@@ -185,6 +182,20 @@ export const zApproval = z.object({
     tenant_id: zUuid
 });
 
+/**
+ * The customer's consent to one exact text, as the portal recorded it. The portal makes `id` and `recorded_at`; a browser's own values are never used.
+ */
+export const zConsentRecord = z.object({
+    id: zUuid,
+    recorded_at: z.iso.datetime(),
+    wording_version: z.string().min(1).max(64)
+});
+
+export const zCreatePromotionRequest = z.object({
+    consent: zConsentRecord.optional(),
+    tier: zPromotionTier
+});
+
 export const zDemo = z.object({
     address: z.string().nullable(),
     demo_id: zUuid,
@@ -206,9 +217,20 @@ export const zDepartureList = z.object({
     items: z.array(zDeparture)
 });
 
+export const zPromotionFailure = z.object({
+    failed_at: z.iso.datetime(),
+    reason: z.string(),
+    step: z.string()
+});
+
 export const zPromotionRequest = z.object({
     approval: zApproval.nullable(),
+    consent: zConsentRecord.nullable(),
     demo_id: zUuid,
+    earlier_approvals: z.array(zApproval),
+    earlier_failures: z.array(zPromotionFailure),
+    failure: zPromotionFailure.nullable(),
+    repeat_consents: z.array(zConsentRecord),
     request_id: zUuid,
     requested_at: z.iso.datetime(),
     state: zPromotionRequestState,

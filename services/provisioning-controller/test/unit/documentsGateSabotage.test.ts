@@ -9,6 +9,7 @@ import { loadDocumentsGate } from '../../src/service/documentsGateLoader.js';
 import { createHandlers } from '../../src/service/handlers.js';
 import { OWNER_CREDENTIAL, TENANT_A, raw } from '../support/mockHarness.js';
 import { clearMutants, importSabotaged } from '../support/sabotage.js';
+import { CONSENT } from './consentRecord.js';
 
 // Sabotage: the approval's call to the documents gate is what stops a tenant
 // that has not accepted from being promoted. Remove the call and the promotion
@@ -40,7 +41,7 @@ async function approveUnaccepted(
 }> {
   const store = new MockStore();
   store.seedDemoTenant(TENANT_A);
-  const created = store.createRequest(TENANT_A, 'essentials');
+  const created = store.createRequest(TENANT_A, 'essentials', CONSENT);
   if (created.kind !== 'recorded') throw new Error('no request');
   const handlers = make(
     store,

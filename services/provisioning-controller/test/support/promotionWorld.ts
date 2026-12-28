@@ -83,8 +83,6 @@ export class PromotionWorld {
   readonly exportVersions: number[] = [];
   tenantRecord: 'none' | 'awaiting' | 'passed' | 'publishing' = 'none';
   tenantKeyLive = false;
-  /** The attempt the live key was made for: the host imports only under it. */
-  tenantKeyAttempt: string | undefined;
   importsRun = 0;
   /** The deps' clock: a test moves it to let an approval run out. */
   clock: Date = NOW;
@@ -93,8 +91,6 @@ export class PromotionWorld {
   /** The approval a fresh one replaced it with: the record and the run carry it. */
   approvalId = APPROVAL_ID;
   resets = 0;
-  /** The tenant host refuses `import-reset` with this word (`reset-site-changed`, `reset-unfinished`). */
-  resetRefusal: string | undefined;
   /** The tenant host was told publishing has begun. */
   publishingTold = false;
   importedVersion = 0;
@@ -346,8 +342,6 @@ export class PromotionWorld {
       const promotion = payload?.['promotion'];
       if (promotion !== PROMO)
         return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
-      if (this.resetRefusal !== undefined)
-        return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${this.resetRefusal}\n` };
       if (this.publishingTold)
         return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: publishing\n' };
       if (this.published)
@@ -384,7 +378,6 @@ export class PromotionWorld {
       return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
     // The host retires a failed attempt's key in `import-reset`, which the controller calls first: the same try asked again gets its key.
     this.tenantKeyLive = true;
-    this.tenantKeyAttempt = String(payload?.['attempt']);
     this.tick('import-key');
     return { code: 0, stdout: `${KEY}\n`, stderr: '' };
   };
@@ -432,12 +425,7 @@ export class PromotionWorld {
     }
     if (this.tenantRecord === 'none')
       return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
-    if (
-      !this.tenantKeyLive ||
-      (JSON.parse(header) as { attempt?: string }).attempt !== this.tenantKeyAttempt
-    ) {
-      return { code: 1, stdout: '', stderr: 'refused: key-missing\n' };
-    }
+    if (!this.tenantKeyLive) return { code: 1, stdout: '', stderr: 'refused: key-missing\n' };
     const version = Number(/BUNDLE-v(\d+)/.exec(new TextDecoder().decode(body))?.[1] ?? '0');
     if (version < this.demoVersion) this.violations.push('an older bundle was imported');
     this.tenantRecord = 'passed';

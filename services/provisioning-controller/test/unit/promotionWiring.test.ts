@@ -13,6 +13,10 @@ import {
   type HostEntryPoint,
   type StepRequest,
 } from '../../src/index.js';
+import type { PromotionRequests } from '../../src/promotionWiring.js';
+import { promotionMarks } from '../../src/promotionStores.js';
+import { ProvisioningStore } from '../../src/service/store.js';
+import { CONSENT } from './consentRecord.js';
 import { APPROVAL } from '../support/doubles.js';
 import { DEMO_HOSTNAME, DRAIN_SLOT, PROMO, PromotionWorld } from '../support/promotionWorld.js';
 import { Workdir } from '../support/workdir.js';
@@ -279,5 +283,55 @@ describe('1. a direct sign-up approved through the store runs as on main, with t
     expect(world.calls('export-approved')).toEqual([]);
     expect(world.calls('tenant ')).toEqual([]);
     expect(world.published).toBe(true);
+  });
+});
+
+/** The store as the promotion's requests, for a test: the deployment's route stands here. */
+const storeAsRequests = (store: ProvisioningStore): PromotionRequests => ({
+  record: () => undefined,
+  approvedFor: () => undefined,
+  demoAddress: () => undefined,
+  markPromoted: (id) => store.markPromoted(id).kind,
+  isPromoted: (id) => store.isPromoted(id),
+  markFailed: (id, step, reason) => store.markFailed(id, step, reason).kind,
+});
+
+describe('the failed mark goes to the store, and a promoted request is never marked failed', () => {
+  const TENANT_UUID = '11111111-1111-4111-8111-111111111111';
+  function approved(): { store: ProvisioningStore; id: string } {
+    const store = new ProvisioningStore({ newId: () => crypto.randomUUID() });
+    store.seedDemoTenant(TENANT_UUID, 'LIVE');
+    const made = store.createRequest(TENANT_UUID, 'essentials', CONSENT);
+    if (made.kind !== 'recorded') throw new Error('not recorded');
+    store.approve(made.request.request_id, 'signup@example.test');
+    return { store, id: made.request.request_id };
+  }
+
+  it('a failed promotion is `failed` in the store with its step and reason', async () => {
+    const { store, id } = approved();
+    const marks = promotionMarks(storeAsRequests(store));
+    await marks.markFailed(id, 'export-demo', 'demo-gone');
+    expect(store.getRequest(id)).toMatchObject({
+      state: 'failed',
+      approval: null,
+      failure: { step: 'export-demo', reason: 'demo-gone' },
+    });
+  });
+
+  it('a promoted request stays promoted and approved when a late failure is marked', async () => {
+    const { store, id } = approved();
+    const marks = promotionMarks(storeAsRequests(store));
+    expect(await marks.markPromoted(id)).toBe('promoted');
+    await marks.markFailed(id, 'export-demo', 'demo-gone');
+    expect(store.getRequest(id)).toMatchObject({ state: 'approved', failure: null });
+    expect(store.isPromoted(id)).toBe(true);
+  });
+
+  it('through a real run, the step that stopped and a short word reach the mark', async () => {
+    const world = new PromotionWorld();
+    world.garbleStatusAfterImport = 'always';
+    await world.runWith(wiredPorts(world, configIn(dir)));
+    expect(world.failedMarks).toHaveLength(1);
+    expect(world.failedMarks[0]?.[1]).toMatch(/^[a-z-]+:[a-z-]+$/);
   });
 });

@@ -1,5 +1,7 @@
 import type { TenantKind, TenantScope } from 'ghost-platform-portal-data/tenant';
 import type { NavItem } from '../shell/html.js';
+import { randomUUID } from 'node:crypto';
+import { currentConsentWording, CONSENT_WORDING_VERSION } from './consentWording.js';
 import { PromotionError } from './promotionError.js';
 import {
   ESSENTIALS_OPEN_PATH,
@@ -70,17 +72,24 @@ export function createEssentialsRoutes(
   const pages: Record<string, PromotionPage> = {
     [ESSENTIALS_PATH]: async (scope) =>
       (await readKind(reader, scope)) === 'DEMO'
-        ? renderEssentialsForm(thirdPartyOff?.onboardingLine())
+        ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
         : renderNotForThisTenant(),
     [ESSENTIALS_SENT_PATH]: async () => renderEssentialsSent(),
     [ESSENTIALS_OPEN_PATH]: async () => renderEssentialsOtherRequestOpen(),
     [ESSENTIALS_UNAVAILABLE_PATH]: async () => renderEssentialsUnavailable(),
   };
   const actions: Record<string, PromotionAction> = {
-    [ESSENTIALS_SEND_PATH]: async (scope) => {
+    [ESSENTIALS_SEND_PATH]: async (scope, _identity, form) => {
       const tenant = scope.tenantId;
+      // Only the box is read. The consent's id and time are made here, never taken from the browser.
+      if (form.get('consent') !== 'yes') throw new PromotionError('CONSENT_NOT_GIVEN');
       if ((await readKind(reader, scope)) !== 'DEMO') throw new PromotionError('NOT_A_DEMO');
-      return LANDING[await requestPromotion(settings, tenant, 'essentials')];
+      const consent = {
+        id: randomUUID(),
+        recorded_at: new Date().toISOString(),
+        wording_version: CONSENT_WORDING_VERSION,
+      };
+      return LANDING[await requestPromotion(settings, tenant, 'essentials', consent)];
     },
   };
   return { nav: [{ label: 'NAV_ESSENTIALS', href: ESSENTIALS_PATH }], pages, actions };

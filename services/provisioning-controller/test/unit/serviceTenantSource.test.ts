@@ -18,6 +18,7 @@ import {
   type Rig,
   type RunningService,
 } from '../support/serviceHarness.js';
+import { CONSENT } from './consentRecord.js';
 
 /**
  * The real service with its tenants read from the portal database: a customer
@@ -79,7 +80,7 @@ const JSON_HEADER = { 'content-type': 'application/json' };
 const t = (credential: string): Record<string, string> => ({ 'x-tenant-credential': credential });
 const o = (): Record<string, string> => ({ 'x-owner-credential': OWNER_CREDENTIAL });
 const o2 = (value: string): Record<string, string> => ({ 'x-owner-credential': value });
-const ASK = JSON.stringify({ tier: 'essentials' });
+const ASK = JSON.stringify({ tier: 'essentials', consent: CONSENT });
 // A synthetic address: the console sends the verified sign-up address with an Essentials approve.
 const ADDRESS = 'someone.private@example.test';
 const APPROVE = JSON.stringify({ signup_address: ADDRESS });
