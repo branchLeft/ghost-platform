@@ -19,6 +19,8 @@ import type { Json, ManagementOptions } from './management.js';
 /** Marks an account this program made. Only an account that carries it is ever removed. */
 const MADE_BY_REQUEST = 'made-by-account-request';
 const USERS = '/management/v1/users/_search';
+/** The longest user name the service has; it answers a search for a longer one with an error. */
+const USER_NAME_MAX = 200;
 
 export interface AccountsOptions extends ManagementOptions {
   /** The organisation prospects sign up into. */
@@ -107,8 +109,22 @@ export function accountsClient(options: AccountsOptions): AccountsClient {
     return methods !== undefined && !(Array.isArray(methods) && methods.length === 0);
   }
 
+  /**
+   * Read at the last moment: this one read makes the service bring its list up to date first,
+   * while the others may be a moment behind a person who is finishing the account now.
+   */
+  async function confirmedNow(id: string): Promise<boolean> {
+    const path = `/v2/users/${encodeURIComponent(id)}`;
+    const person = asRecord((await call(path, undefined, orgId, 'GET'))['user']);
+    const email = asRecord(asRecord(person?.['human'])?.['email']);
+    if (email === null) throw new ZitadelShapeError(path, 'an email');
+    return email['isVerified'] !== undefined && email['isVerified'] !== false;
+  }
+
   return {
     async find(address) {
+      // Nobody can have it. Making it is then refused, which ends the request.
+      if ([...address].length > USER_NAME_MAX) return null;
       const queries = [
         { userNameQuery: { userName: address, method: 'TEXT_QUERY_METHOD_EQUALS' } },
       ];
@@ -151,6 +167,7 @@ export function accountsClient(options: AccountsOptions): AccountsClient {
     },
     async removeUnfinished({ id, confirmed }) {
       if (confirmed || !(await madeHere(id)) || (await canSignIn(id))) return false;
+      if (await confirmedNow(id)) return false;
       await call(user(id), {}, orgId, 'DELETE');
       return true;
     },

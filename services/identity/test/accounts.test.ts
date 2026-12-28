@@ -43,6 +43,7 @@ const ANSWERS: Record<string, Answer> = {
     result: [{ key: 'made-by-account-request', value: 'eWVz' }],
   },
   [`GET /v2/users/${ID}/authentication_methods`]: { details: {} },
+  [`GET /v2/users/${ID}`]: { user: { human: { email: { email: ADDRESS } } } },
   [`DELETE /management/v1/users/${ID}`]: {},
 };
 
@@ -142,6 +143,14 @@ describe('finding an account', () => {
     expect(await client.find('other@example.test')).toBeNull();
   });
 
+  it('finds nobody for a name longer than the service has, without asking it', async () => {
+    const { client, routes } = service();
+    expect(await client.find(`${'a'.repeat(188)}@example.test`)).toBeNull();
+    expect(routes()).toEqual([]);
+    await client.find(`${'a'.repeat(187)}@example.test`);
+    expect(routes()).toHaveLength(1);
+  });
+
   it('lists only the old ones nobody confirmed', async () => {
     const at = (id: string, creationDate: string, isEmailVerified?: boolean) =>
       listed({ id, details: { creationDate }, human: { email: { isEmailVerified } } });
@@ -163,6 +172,7 @@ describe('finding an account', () => {
 describe('removing an account nobody finished', () => {
   const REMOVE = `DELETE /management/v1/users/${ID}`;
   const METHODS = `GET /v2/users/${ID}/authentication_methods`;
+  const NOW = `GET /v2/users/${ID}`;
 
   it('removes one this program made that nobody can sign in to', async () => {
     const { client, calls, routes } = service();
@@ -194,9 +204,16 @@ describe('removing an account nobody finished', () => {
     }
   });
 
-  it('removes nothing when the service does not say how the person signs in', async () => {
+  it('leaves one confirmed since it was read, and asks that last', async () => {
+    const human = { email: { email: ADDRESS, isVerified: true } };
+    const { client, routes } = service({ [NOW]: { user: { human } } });
+    expect(await client.removeUnfinished(UNFINISHED)).toBe(false);
+    expect(routes().at(-1)).toBe(NOW);
+  });
+
+  it.each([METHODS, NOW])('removes nothing when %s gives no answer', async (route) => {
     for (const answer of [{}, 500]) {
-      const { client, routes } = service({ [METHODS]: answer });
+      const { client, routes } = service({ [route]: answer });
       await expect(client.removeUnfinished(UNFINISHED)).rejects.toThrow();
       expect(routes()).not.toContain(REMOVE);
     }
