@@ -137,13 +137,29 @@ export function tenantParseRequest(verb: string, slug: string): Verdict {
 
 /** `read_payload` with `text_field(payload, "promotion", PROMOTION_PATTERN)`. */
 export function tenantParsePromotionPayload(
-  payload: Readonly<Record<string, unknown>> | undefined
+  payload: Readonly<Record<string, unknown>> | undefined,
+  verb: string = 'import-status'
 ): Verdict {
+  // `import-status` reads no document (the host's transcript: stdin null).
+  if (verb === 'import-status') return payload === undefined ? ok : no('payload-keys');
   if (payload === undefined) return no('payload-keys');
-  const keys = Object.keys(payload);
-  if (keys.length !== 1 || keys[0] !== 'promotion') return no('payload-keys');
+  const keys = Object.keys(payload).sort();
+  // `import-key` names the attempt too (shared-infra#1686: `promotion` and `attempt`, `approved_at` optional).
+  const allowed =
+    verb === 'import-key'
+      ? [
+          ['attempt', 'promotion'],
+          ['approved_at', 'attempt', 'promotion'],
+        ]
+      : [['promotion']];
+  if (!allowed.some((a) => JSON.stringify(a) === JSON.stringify(keys))) return no('payload-keys');
   const value = payload['promotion'];
   if (typeof value !== 'string' || !TENANT_PROMOTION.test(value)) return no('field-promotion');
+  if (
+    verb === 'import-key' &&
+    !(typeof payload['attempt'] === 'string' && TENANT_ATTEMPT.test(payload['attempt']))
+  )
+    return no('field-attempt');
   return ok;
 }
 
@@ -163,7 +179,7 @@ export function tenantParseImportHeader(line: string): Verdict {
   const keys = Object.keys(header).sort();
   if (
     JSON.stringify(keys) !==
-    JSON.stringify(['colour', 'demo_origin', 'length', 'promotion', 'sha256'])
+    JSON.stringify(['attempt', 'colour', 'demo_origin', 'length', 'promotion', 'sha256'])
   ) {
     return no('header-keys');
   }
@@ -171,6 +187,7 @@ export function tenantParseImportHeader(line: string): Verdict {
   const text = (name: string, pattern: RegExp): boolean =>
     typeof header[name] === 'string' && pattern.test(header[name] as string);
   if (!text('promotion', TENANT_PROMOTION)) return no('field-promotion');
+  if (!text('attempt', TENANT_ATTEMPT)) return no('field-attempt');
   if (!text('demo_origin', SITE_URL)) return no('field-demo_origin');
   if (!text('sha256', SHA256_HEX)) return no('field-sha256');
   const length = header['length'];
@@ -185,6 +202,9 @@ export function tenantParseImportHeader(line: string): Verdict {
   return ok;
 }
 
+/** The tenant host's attempt pattern: one try at one promotion's import. */
+export const TENANT_ATTEMPT = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
 /** What `import-key` prints: the public key alone, one line. */
 export function tenantKeyReply(stdout: string): string | undefined {
   const lines = stdout.split('\n');
@@ -193,7 +213,10 @@ export function tenantKeyReply(stdout: string): string | undefined {
 }
 
 /** What `import-status` prints: `state=none`, or `state=<awaiting|passed> promotion=<id>`. */
-export function tenantStatusLine(state: 'none' | 'awaiting' | 'passed', promotion: string): string {
+export function tenantStatusLine(
+  state: 'none' | 'awaiting' | 'passed' | 'publishing',
+  promotion: string
+): string {
   return state === 'none' ? 'state=none\n' : `state=${state} promotion=${promotion}\n`;
 }
 

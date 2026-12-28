@@ -14,6 +14,7 @@ export const SSH_ENTRY_VERBS = [
   'key',
   'owner',
   'prefetch',
+  'await-import',
 ] as const;
 export type SshEntryVerb = (typeof SSH_ENTRY_VERBS)[number];
 

@@ -33,5 +33,5 @@ export async function planOnboarding(
   const bad = invalidFields(entry);
   if (bad.length > 0) throw new RegisterEntryInvalidError(entry.tenantId, bad);
 
-  return { approvalId, tenantId: entry.tenantId, steps: buildSteps(entry) };
+  return { approvalId, tenantId: entry.tenantId, steps: buildSteps(entry, approvalId) };
 }

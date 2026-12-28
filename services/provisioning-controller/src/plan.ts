@@ -232,7 +232,8 @@ const SPECS: readonly StepSpec[] = [
     entryPoint: 'app-host',
     scope: 'setup',
     dependsOn: ['render-host-secrets'],
-    inputs: slotOf,
+    // A promotion's site carries its id here: the host writes its awaiting-import record before the stack.
+    inputs: (e) => ({ ...slotOf(e), ...promotionOf(e) }),
     formerly: PORT_AND_UID,
   },
   {
@@ -373,12 +374,16 @@ export const digestOf = (inputs: StepInputs): string => {
   return createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
 };
 
-export function buildSteps(entry: RegisterEntry): PlannedStep[] {
-  return buildFromSpecs(entry, SPECS);
+export function buildSteps(entry: RegisterEntry, approvalId?: string): PlannedStep[] {
+  return buildFromSpecs(entry, SPECS, approvalId);
 }
 
 /** The one place a step's key, order, reason and digest are made, for any list of specs. */
-export function buildFromSpecs(entry: RegisterEntry, all: readonly StepSpec[]): PlannedStep[] {
+export function buildFromSpecs(
+  entry: RegisterEntry,
+  all: readonly StepSpec[],
+  approvalId?: string
+): PlannedStep[] {
   // A direct sign-up has no promotion: its steps are the others, with their dependencies on the
   // promotion's steps dropped, so its plan, requests and order are the plan without the promotion.
   const promoted = entry.promotionId !== undefined;
@@ -393,6 +398,10 @@ export function buildFromSpecs(entry: RegisterEntry, all: readonly StepSpec[]): 
         spec.placeholders !== undefined && { placeholders: spec.placeholders }),
     };
     const prior = priorInputs(entry, spec, inputs);
+    // A move's steps carry the approval the run is under, so a step can check it is still the live one. It is
+    // sent with the request and left out of the digest: a fresh approval must be able to run the steps an older one completed.
+    const carried: StepInputs =
+      promoted && approvalId !== undefined ? { ...inputs, approval_id: approvalId } : inputs;
     return {
       key: `${entry.tenantId}/${spec.id}`,
       id: spec.id,
@@ -403,7 +412,7 @@ export function buildFromSpecs(entry: RegisterEntry, all: readonly StepSpec[]): 
         ...spec.dependsOn,
         ...(promoted && spec.promotionDependsOn !== undefined ? spec.promotionDependsOn : []),
       ].filter((dep) => present.has(dep)),
-      inputs,
+      inputs: carried,
       ...(reason !== undefined && { notApplicable: reason }),
       inputDigest: digestOf(inputs),
       ...(prior !== undefined && { priorDigest: digestOf(prior) }),

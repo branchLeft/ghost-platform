@@ -12,6 +12,7 @@ import {
   type ParsedEdgeEntry,
 } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
+import { parsePromotionConfig, type PromotionConfig } from './promotionConfig.js';
 
 /** What one deployment decides: where the files are and which program serves each entry point. */
 export interface RunConfig {
@@ -32,6 +33,8 @@ export interface RunConfig {
   readonly edgeEntry?: ParsedEdgeEntry;
   readonly retry?: RetryPolicy;
   readonly reportTimeoutMs?: number;
+  /** Present only when the promotion switch is on (`promotion.enabled: true`). Absent, nothing of it runs. */
+  readonly promotion?: PromotionConfig;
 }
 
 export class RunConfigError extends Error {
@@ -53,6 +56,7 @@ const TOP_KEYS = [
   'edgeEntry',
   'retry',
   'reportTimeoutMs',
+  'promotion',
 ];
 const MAX_TIMEOUT_MS = 3_600_000;
 
@@ -190,6 +194,11 @@ export function parseRunConfig(value: unknown): RunConfig {
     problems.push('reportTimeoutMs is not a whole number');
   }
 
+  const promotion =
+    value['promotion'] === undefined
+      ? undefined
+      : parsePromotionConfig(value['promotion'], problems);
+
   if (problems.length > 0) throw new RunConfigError(problems);
   return {
     stateFile: value['stateFile'] as string,
@@ -204,5 +213,6 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(edge !== undefined && { edgeEntry: edge }),
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
+    ...(promotion !== undefined && { promotion }),
   };
 }

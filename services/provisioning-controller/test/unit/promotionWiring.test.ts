@@ -1,0 +1,283 @@
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  ENTRY_EXIT,
+  EXIT,
+  TenantEntryHost,
+  runCli,
+  type EntryReply,
+  type EntryTransport,
+  type EntryVerb,
+  type HostEntryPoint,
+  type StepRequest,
+} from '../../src/index.js';
+import { APPROVAL } from '../support/doubles.js';
+import { DEMO_HOSTNAME, DRAIN_SLOT, PROMO, PromotionWorld } from '../support/promotionWorld.js';
+import { Workdir } from '../support/workdir.js';
+import { configIn, wiredPorts } from '../support/wiredPromotion.js';
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'pc-wired-'));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe('a whole move through the real wiring, with stand-in hosts that keep state', () => {
+  it('goes from an approved request to PROMOTED, once, with the demo and the site never both open', async () => {
+    const world = new PromotionWorld();
+    const config = configIn(dir);
+    expect(await world.runWith(wiredPorts(world, config))).toMatchObject({ status: 'complete' });
+    expect(world.promoted).toBe(true);
+    expect(world.published).toBe(true);
+    expect(world.importsRun).toBe(1);
+    expect(world.invariants()).toEqual([]);
+    // The real parts were used: the broker was asked over its routes with the demo's slot and hostname, and the ledger is a file.
+    expect(world.calls('drain ')[0]).toBe(`drain ${DRAIN_SLOT} ${DEMO_HOSTNAME} ${PROMO}`);
+    expect(existsSync(join(config.promotionDir, `ledger-${PROMO}.jsonl`))).toBe(true);
+    // Run again: finished is finished, nothing is asked of any host.
+    const before = world.log.length;
+    expect(await world.runWith(wiredPorts(world, config))).toMatchObject({ status: 'complete' });
+    expect(world.log.slice(before).filter((l) => !l.startsWith('write:'))).toEqual([]);
+  });
+
+  it('with a death in the middle, a second run carries on from the files and ends PROMOTED, or stops with the demo open', async () => {
+    // Where the demo is closed, found on a run with no death.
+    const probe = new PromotionWorld();
+    await probe.runWith(wiredPorts(probe, configIn(mkdtempSync(join(tmpdir(), 'pc-probe-')))));
+    const closedAt =
+      probe.log.filter((l) => l.startsWith('write:')).indexOf('write:demo-drained') + 1;
+    const total = probe.writes;
+    expect(closedAt).toBeGreaterThan(0);
+    for (let at = 1; at <= total; at += 1) {
+      const root = mkdtempSync(join(tmpdir(), 'pc-death-'));
+      try {
+        const world = new PromotionWorld();
+        const config = configIn(root);
+        world.deathAt = at;
+        expect(await world.runWith(wiredPorts(world, config))).toBe('died');
+        world.revive();
+        await world.runWith(wiredPorts(world, config));
+        expect(world.invariants(), `death after write ${String(at)}`).toEqual([]);
+        expect(world.promoted || world.demoOpen, `death after write ${String(at)}`).toBe(true);
+        if (at === closedAt) {
+          // Died with the demo closed and the broker's answer not yet written: it carries on to the end.
+          expect(world.promoted).toBe(true);
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+});
+
+/** A stand-in tenant host that keeps its claim and refuses `await-import` once a stack is in place. */
+class Host implements EntryTransport {
+  readonly sent: Array<{ verb: EntryVerb; payload: unknown }> = [];
+  claimed = false;
+  secrets = false;
+  stack = false;
+  async send(
+    verb: EntryVerb,
+    _slug: string,
+    payload?: Readonly<Record<string, unknown>>
+  ): Promise<EntryReply> {
+    this.sent.push({ verb, payload });
+    const ok = (stdout = ''): EntryReply => ({ code: 0, stdout, stderr: '' });
+    if (verb === 'status') {
+      return ok(
+        this.claimed
+          ? `claimed-here=yes\nuid=30000\nport_a=40000\nport_b=40001\nport_health=40002\nvolumes=yes\nsecrets=${this.secrets ? 'yes' : 'no'}\nstack=${this.stack ? 'yes' : 'no'}\nenabled=no\nslot=no\n`
+          : 'claimed-here=no\n'
+      );
+    }
+    if (verb === 'claim') {
+      this.claimed = true;
+      return ok('claimed uid=30000 port_a=40000 port_b=40001 port_health=40002\n');
+    }
+    if (verb === 'secrets') {
+      this.secrets = true;
+      return ok('written\n');
+    }
+    if (verb === 'await-import') {
+      if (this.stack)
+        return { code: ENTRY_EXIT.refused, stdout: '', stderr: 'refused: stack-exists\n' };
+      return ok('awaiting\n');
+    }
+    if (verb === 'stack') {
+      this.stack = true;
+      return ok('compose.yml written\n');
+    }
+    return ok();
+  }
+}
+
+const fallback: HostEntryPoint = { run: async () => undefined };
+const inputs = {
+  secrets: async () => ({ template: 'A=\n', values: { A: 'x' } }),
+  stack: async () => ({
+    size: 'standard' as const,
+    mail: true,
+    environment: { url: 'https://site.example.test' },
+  }),
+  deployKey: async () => 'k',
+  owner: async () => ({
+    colour: 'a' as const,
+    name: 'n',
+    siteUrl: 'https://site.example.test',
+    siteTitle: 't',
+  }),
+};
+const step = (id: StepRequest['id'], extra: Record<string, unknown>): StepRequest => ({
+  key: `t/${id}`,
+  id,
+  idempotencyKey: `t/${id}@d`,
+  inputs: { slot: 'site-a', ...extra },
+});
+
+describe('await-import is sent before the stack, for a promotion only', () => {
+  it('a promotion’s site gets it after the claim and secrets and before the stack', async () => {
+    const host = new Host();
+    const adapter = new TenantEntryHost({ transport: host, inputs, fallback });
+    await adapter.run(step('render-host-secrets', {}));
+    await adapter.run(step('render-compose-file', { promotion_id: PROMO }));
+    expect(host.sent.map((s) => s.verb).filter((v) => v !== 'status')).toEqual([
+      'claim',
+      'secrets',
+      'await-import',
+      'stack',
+    ]);
+    expect(host.sent.find((s) => s.verb === 'await-import')?.payload).toEqual({ promotion: PROMO });
+  });
+
+  it('a direct sign-up sends exactly what it always sent', async () => {
+    const host = new Host();
+    const adapter = new TenantEntryHost({ transport: host, inputs, fallback });
+    await adapter.run(step('render-host-secrets', {}));
+    await adapter.run(step('render-compose-file', {}));
+    expect(host.sent.map((s) => s.verb).filter((v) => v !== 'status')).toEqual([
+      'claim',
+      'secrets',
+      'stack',
+    ]);
+  });
+});
+
+describe('the switch', () => {
+  let work: Workdir;
+  beforeEach(async () => {
+    work = await Workdir.create();
+  });
+  afterEach(async () => {
+    await work.remove();
+  });
+
+  const run = async (config: string) => {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const code = await runCli(['--config', config, '--approval-id', APPROVAL.approvalId], {
+      stdout: (l) => stdout.push(l),
+      stderr: (l) => stderr.push(l),
+      env: { PATH: process.env['PATH'] },
+    });
+    return { code, stdout, stderr };
+  };
+  const plan = async (config: string) => {
+    const stdout: string[] = [];
+    const code = await runCli(['--config', config, '--plan'], {
+      stdout: (l) => stdout.push(l),
+      stderr: () => undefined,
+      env: { PATH: process.env['PATH'] },
+    });
+    return { code, stdout };
+  };
+
+  it('off: the start-up, the plan and the host requests of a direct sign-up are the same with the section absent, off, or off with its other settings left unset', async () => {
+    const results: Array<{ plan: string[]; calls: string[]; code: number }> = [];
+    for (const section of [
+      undefined,
+      { enabled: false },
+      { enabled: false, promotionDir: 'not-absolute' },
+    ]) {
+      const w = await Workdir.create();
+      try {
+        const config = await w.deployment(section === undefined ? {} : { promotion: section });
+        const planned = await plan(config);
+        const ran = await (async () => {
+          const stdout: string[] = [];
+          const code = await runCli(['--config', config, '--approval-id', APPROVAL.approvalId], {
+            stdout: (l) => stdout.push(l),
+            stderr: () => undefined,
+            env: { PATH: process.env['PATH'] },
+          });
+          return code;
+        })();
+        const calls = (await w.calledIds()).slice();
+        results.push({ plan: planned.stdout, calls, code: ran });
+      } finally {
+        await w.remove();
+      }
+    }
+    expect(results[0]?.code).toBe(EXIT.complete);
+    expect(results[1]).toEqual(results[0]);
+    expect(results[2]).toEqual(results[0]);
+    expect(results[0]?.calls).not.toContain('check-promotion');
+  });
+
+  it('on: every missing setting is named, and the controller does not start', async () => {
+    for (const key of ['promotionDir', 'brokerUrl', 'brokerKeyFile', 'bindingsFile']) {
+      const w = await Workdir.create();
+      try {
+        const section: Record<string, unknown> = { ...configIn(w.dir), enabled: true };
+        delete section[key];
+        const out = await (async () => {
+          const config = await w.deployment({ promotion: section });
+          const stderr: string[] = [];
+          const code = await runCli(['--config', config, '--approval-id', APPROVAL.approvalId], {
+            stdout: () => undefined,
+            stderr: (l) => stderr.push(l),
+            env: { PATH: process.env['PATH'] },
+          });
+          return { code, stderr: stderr.join('\n') };
+        })();
+        expect(out.code, key).toBe(EXIT.usage);
+        expect(out.stderr, key).toContain(`promotion.${key}`);
+        expect(await w.calledIds()).toEqual([]);
+      } finally {
+        await w.remove();
+      }
+    }
+  });
+
+  it('on with every setting but no tenant or demo transport from the deployment: refuses, and runs nothing', async () => {
+    const config = await work.deployment({ promotion: { ...configIn(work.dir), enabled: true } });
+    const out = await run(config);
+    expect(out.code).toBe(EXIT.usage);
+    expect(out.stderr.join('\n')).toContain('promotion');
+    expect(await work.calledIds()).toEqual([]);
+  });
+});
+
+describe('1. a direct sign-up approved through the store runs as on main, with the switch on', () => {
+  it('a request that names a demo with no hostname refuses by name, and is never taken for a direct sign-up', async () => {
+    const world = new PromotionWorld();
+    world.entry = { ...world.entry, promotionId: undefined };
+    const ports = wiredPorts(world, configIn(dir), { demoAddress: () => undefined });
+    await expect(world.runWith(ports)).rejects.toThrow(/promotion-id-not-set/);
+    expect(world.calls('drain ')).toEqual([]);
+    expect(world.calls('export-approved')).toEqual([]);
+    expect(world.published).toBe(false);
+  });
+
+  it('a request that names no demo is not a move: no guard refusal, no broker, no demo host, no import', async () => {
+    const world = new PromotionWorld();
+    world.entry = { ...world.entry, promotionId: undefined };
+    const ports = wiredPorts(world, configIn(dir), { approvedFor: () => undefined });
+    expect(await world.runWith(ports)).toMatchObject({ status: 'complete' });
+    expect(world.calls('drain ')).toEqual([]);
+    expect(world.calls('export-approved')).toEqual([]);
+    expect(world.calls('tenant ')).toEqual([]);
+    expect(world.published).toBe(true);
+  });
+});

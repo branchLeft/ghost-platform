@@ -9,7 +9,7 @@ import { PromotionWorld, KEY, PROMO, SITE, TENANT_ID } from '../support/promotio
 
 const req = (
   id: StepRequest['id'],
-  inputs: Record<string, string> = { slot: SITE, promotion_id: PROMO }
+  inputs: Record<string, string> = { slot: SITE, promotion_id: PROMO, approval_id: 'approval-1' }
 ): StepRequest => ({
   key: `${TENANT_ID}/${id}`,
   id,
@@ -80,7 +80,13 @@ describe('promotion steps', () => {
     await readyToExport(world);
     await host(world).run({
       ...req('export-demo'),
-      inputs: { slot: SITE, promotion_id: PROMO, demo_id: 'evil', slug: 'demo-9' },
+      inputs: {
+        slot: SITE,
+        promotion_id: PROMO,
+        approval_id: 'approval-1',
+        demo_id: 'evil',
+        slug: 'demo-9',
+      },
     });
     const doc = JSON.parse(world.documents[0]?.raw ?? '{}') as Record<string, string>;
     expect(doc['demo_id']).toBe('demo-id-7');

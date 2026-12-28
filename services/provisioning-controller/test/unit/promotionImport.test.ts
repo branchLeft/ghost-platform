@@ -152,16 +152,18 @@ describe('bundle receipt and import header', () => {
     ).toThrow(/bundle-sha256/);
   });
 
-  it('writes the five header fields the tenant host reads', () => {
+  it('writes the six header fields the tenant host reads', () => {
     const line = JSON.parse(
       importHeaderLine({
         promotionId: 'promo-1',
+        attempt: 'attempt-1',
         colour: 'a',
         demoOrigin: 'https://d.example.test',
         bytes,
       })
     ) as Record<string, unknown>;
     expect(Object.keys(line).sort()).toEqual([
+      'attempt',
       'colour',
       'demo_origin',
       'length',

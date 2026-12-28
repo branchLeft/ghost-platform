@@ -82,7 +82,9 @@ describe(`tenant host rules (branchleft_tenant_entry.py at ${TENANT_ENTRY_SOURCE
   });
 
   it('the promotion id the controller uses is accepted by both hosts', () => {
-    expect(tenantParsePromotionPayload({ promotion: PROMO })).toMatchObject({ ok: true });
+    expect(tenantParsePromotionPayload({ promotion: PROMO }, 'import-publishing')).toMatchObject({
+      ok: true,
+    });
     expect(tenantParsePromotionPayload({ promotion: PROMO, slug: SITE })).toMatchObject({
       ok: false,
     });
@@ -92,6 +94,7 @@ describe(`tenant host rules (branchleft_tenant_entry.py at ${TENANT_ENTRY_SOURCE
     const bytes = new TextEncoder().encode('BUNDLE-v1');
     const line = importHeaderLine({
       promotionId: PROMO,
+      attempt: 'attempt-1',
       colour: 'a',
       demoOrigin: 'https://demo3.example.test',
       bytes,
@@ -104,6 +107,7 @@ describe(`tenant host rules (branchleft_tenant_entry.py at ${TENANT_ENTRY_SOURCE
     expect(() =>
       importHeaderLine({
         promotionId: PROMO,
+        attempt: 'attempt-1',
         colour: 'a',
         demoOrigin: 'https://demo3.example.test/',
         bytes,
