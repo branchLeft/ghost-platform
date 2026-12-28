@@ -271,6 +271,10 @@ export type QueuedMailItem = {
 };
 
 export type ReconcileRequest = {
+    /**
+     * The demo's UUID (lower case). The broker writes it into the slot record that the export reads. A caller that does not send it still gets a reconcile; that slot's record has no `demo_id`, and an export of it refuses by name.
+     */
+    demoId?: string;
     descriptor: TenantDescriptor;
     slot: SlotName;
 };

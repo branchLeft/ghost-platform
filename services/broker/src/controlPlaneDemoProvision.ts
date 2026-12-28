@@ -191,7 +191,7 @@ async function attemptOnce(
   // resend is never a refusal and never a reset: the slot is ours and busy.
   const lockedUntil = deps.nowMs() + deps.provisionTimeoutMs;
   let resent = 0;
-  let reply = await deps.broker.reconcile(slot, descriptor);
+  let reply = await deps.broker.reconcile(slot, descriptor, demoId);
   for (;;) {
     if (reply.kind === 'unanswered' && resent < deps.resendLimit) {
       resent += 1;
@@ -202,7 +202,7 @@ async function attemptOnce(
     } else {
       break;
     }
-    reply = await deps.broker.reconcile(slot, descriptor);
+    reply = await deps.broker.reconcile(slot, descriptor, demoId);
   }
   if (reply.kind === 'refused') {
     deps.log(`provision slot ${slot}: reconcile refused (${reply.status})`);

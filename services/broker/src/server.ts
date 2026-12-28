@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { publishSlotRecords } from './slotRecords.js';
 import { mkdir } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -206,6 +208,16 @@ export async function main(): Promise<Server> {
       }),
     }
   );
+  // The slot records are rebuilt from the state the recovery just settled, so a
+  // crash between a state write and its record write cannot leave the export a stale file.
+  await publishSlotRecords({
+    stateDir: config.stateDir,
+    recordsDir: join(config.stateDir, 'records'),
+    slotLiterals: config.slotLiterals,
+    appPortBase: config.appPortBase,
+    freshColour: 'a',
+    now: () => new Date(),
+  });
 
   const renderer = await loadPlugin('BROKER_RENDERER_MODULE', process.env, isRenderer);
   const adminApi = await loadPlugin('BROKER_ADMIN_API_MODULE', process.env, isAdminApiClient);
