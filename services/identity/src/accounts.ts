@@ -21,6 +21,8 @@ const MADE_BY_REQUEST = 'made-by-account-request';
 const USERS = '/management/v1/users/_search';
 /** The longest user name the service has; it answers a search for a longer one with an error. */
 const USER_NAME_MAX = 200;
+/** The service's own page for an invitation: the one its email links to. */
+const INVITATION_PAGE = '/ui/login/user/invite';
 
 export interface AccountsOptions extends ManagementOptions {
   /** The organisation prospects sign up into. */
@@ -51,8 +53,11 @@ export interface AccountsClient {
    * invitation: choosing a password from its link is what confirms the address. False when the
    * service will not have the address, now or later: it is somebody's user name in another
    * organisation, or not a name it allows.
+   *
+   * With `keepLink` nothing is sent: it is given the link instead, for a test address, whose
+   * mail nobody receives. The link is as good as a password; never log it.
    */
-  make(account: NewAccount): Promise<boolean>;
+  make(account: NewAccount, keepLink?: (link: string) => Promise<void>): Promise<boolean>;
   /**
    * Removes an account this program made and nobody has finished. False, and nothing removed,
    * when it is confirmed, can be signed in to, or was made some other way.
@@ -144,7 +149,7 @@ export function accountsClient(options: AccountsOptions): AccountsClient {
       }
       return old;
     },
-    async make({ address, givenName, familyName }) {
+    async make({ address, givenName, familyName }, keepLink) {
       const projectGrantId = await projectGrant();
       const path = '/v2/users/human';
       let id: string;
@@ -164,7 +169,21 @@ export function accountsClient(options: AccountsOptions): AccountsClient {
       }
       const role = { projectId, projectGrantId, roleKeys: [ROLE_PROSPECT] };
       await call(`${user(id)}/grants`, role, orgId);
-      await call(`/v2/users/${encodeURIComponent(id)}/invite_code`, { sendCode: {} });
+      const invitation = `/v2/users/${encodeURIComponent(id)}/invite_code`;
+      if (keepLink === undefined) {
+        await call(invitation, { sendCode: {} });
+        return true;
+      }
+      const code = requireString(
+        await call(invitation, { returnCode: {} }),
+        'inviteCode',
+        invitation
+      );
+      const link = new URL(INVITATION_PAGE, options.baseUrl);
+      link.search = String(
+        new URLSearchParams({ userID: id, loginname: address, code, orgID: orgId })
+      );
+      await keepLink(link.href);
       return true;
     },
     async removeUnfinished({ id, confirmed }) {

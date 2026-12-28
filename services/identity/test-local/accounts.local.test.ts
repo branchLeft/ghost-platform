@@ -170,6 +170,27 @@ describe('an account made for a stranger', () => {
     });
   });
 
+  it('sends no email for a test address, and the link it hands over opens the page', async () => {
+    const person = { ...newPerson(), address: `run-${randomUUID().slice(0, 8)}@proof.invalid` };
+    const links: string[] = [];
+    const keep = async (link: string): Promise<void> => void links.push(link);
+    expect(await accounts.make(person, keep)).toBe(true);
+    const link = new URL(links[0] ?? '');
+    const page = await fetch(link);
+    expect(page.status).toBe(200);
+    const verificationCode = link.searchParams.get('code') ?? '';
+    expect(verificationCode).not.toBe('');
+    expect(await page.text()).toContain(verificationCode);
+
+    const { id } = await made(person.address);
+    await api(`/v2/users/${id}/invite_code/verify`, { verificationCode });
+    await until('the confirmed address', async () =>
+      (await accounts.find(person.address))?.confirmed === true ? true : undefined
+    );
+    await sleep(8000);
+    expect(mailsTo(person.address)).toBe(0);
+  });
+
   it('is removed while unfinished, which frees its address for a new one', async () => {
     const person = newPerson();
     await accounts.make(person);
@@ -210,6 +231,24 @@ describe('an account made for a stranger', () => {
       email: { email: address, returnCode: {} },
     });
     expect(await accounts.removeUnfinished(await made(address))).toBe(false);
+  });
+});
+
+describe('the list of people', () => {
+  it('has the oldest first, even one that changed after the others were made', async () => {
+    const people = [newPerson(), newPerson(), newPerson()];
+    const ids: string[] = [];
+    for (const person of people) {
+      await accounts.make(person);
+      ids.push((await made(person.address)).id);
+    }
+    // Finishing an account rewrites its row, so the order the rows lie in is no longer their age.
+    await finish(ids[0]!);
+    await until('the confirmed address', async () =>
+      (await accounts.find(people[0]!.address))?.confirmed === true ? true : undefined
+    );
+    const listed = await admin.listHumanUserIds(outputs.prospectOrgId);
+    expect(listed.filter((id) => ids.includes(id))).toEqual(ids);
   });
 });
 

@@ -2,7 +2,9 @@ import type {
   AccountMakerDb,
   WaitingAccountRequest,
 } from 'ghost-platform-portal-data/account-maker';
+import { classifyArrivalAddress } from 'ghost-platform-broker/demo-arrival';
 import type { AccountsClient } from 'ghost-platform-identity/dist/index.js';
+import { isReservedTestAddress } from 'ghost-platform-portal-data/reserved-test-address';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -19,6 +21,8 @@ export const UNFINISHED_KEPT_MS = 7 * DAY_MS;
 export interface AccountPassDeps {
   readonly requests: Pick<AccountMakerDb, 'waiting' | 'remove'>;
   readonly accounts: AccountsClient;
+  /** Keeps the link for an address on `.invalid`, where the test that asked for it reads it. */
+  readonly keepTestLink: (address: string, link: string) => Promise<void>;
   readonly nowMs: () => number;
   readonly log: (line: string) => void;
 }
@@ -31,7 +35,7 @@ type Outcome =
   | 'known'
   /** A link went out moments ago, for an earlier request. */
   | 'recent'
-  /** The log-in service will not have the address. */
+  /** The log-in service will not have the address, or it is a test address no link is kept for. */
   | 'refused'
   /** Made for this very request by a pass that stopped half-way. It is tried again. */
   | 'later';
@@ -65,7 +69,7 @@ export async function runAccountPass(deps: AccountPassDeps): Promise<AccountPass
 
   for (const request of await requests.waiting(REQUESTS_PER_PASS)) {
     try {
-      const outcome = await handle(request, accounts, nowMs());
+      const outcome = await handle(request, deps);
       if (outcome !== 'later') await requests.remove(request.address);
       counts[outcome] += 1;
     } catch (error) {
@@ -103,16 +107,20 @@ export async function runAccountPass(deps: AccountPassDeps): Promise<AccountPass
  */
 async function handle(
   request: WaitingAccountRequest,
-  accounts: AccountsClient,
-  now: number
+  { accounts, keepTestLink, nowMs }: AccountPassDeps
 ): Promise<Outcome> {
-  const existing = await accounts.find(request.address);
+  const { address } = request;
+  // Nobody has an address on `.invalid`, so mail to one is never sent.
+  const test = isReservedTestAddress(address);
+  if (test && classifyArrivalAddress(address) !== 'reserved') return 'refused';
+  const existing = await accounts.find(address);
   if (existing !== null) {
     const made = existing.createdAt.getTime();
-    if (now - made < LINK_EVERY_MS) {
+    if (nowMs() - made < LINK_EVERY_MS) {
       return made < request.requestedAt.getTime() ? 'recent' : 'later';
     }
     if (!(await accounts.removeUnfinished(existing))) return 'known';
   }
-  return (await accounts.make(request)) ? 'made' : 'refused';
+  const keep = test ? (link: string) => keepTestLink(address, link) : undefined;
+  return (await accounts.make(request, keep)) ? 'made' : 'refused';
 }

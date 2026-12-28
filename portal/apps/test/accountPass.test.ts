@@ -29,6 +29,7 @@ async function pass(waiting: WaitingAccountRequest[], service: Partial<AccountsC
   const did: string[] = [];
   const deleted: string[] = [];
   const lines: string[] = [];
+  const kept: string[] = [];
   let limit = 0;
   const accounts: AccountsClient = {
     find: () => Promise.resolve(null),
@@ -50,19 +51,24 @@ async function pass(waiting: WaitingAccountRequest[], service: Partial<AccountsC
     },
     accounts: {
       ...accounts,
-      make: (person) => {
+      make: async (person, keepLink) => {
         did.push(`make ${person.address}`);
-        return accounts.make(person);
+        await keepLink?.('LINK');
+        return accounts.make(person, keepLink);
       },
       removeUnfinished: (one) => {
         did.push(`remove ${one.id}`);
         return accounts.removeUnfinished(one);
       },
     },
+    keepTestLink: (address, link) => {
+      kept.push(`${address} ${link}`);
+      return Promise.resolve();
+    },
     nowMs: () => NOW,
     log: (line) => lines.push(line),
   });
-  return { counts, did, deleted, lines, limit };
+  return { counts, did, deleted, lines, limit, kept };
 }
 
 const down = () => Promise.reject(new Error(`no answer about ${ADDRESS}`));
@@ -116,6 +122,25 @@ describe('a request for an account', () => {
     const make = () => Promise.resolve(false);
     const { counts, deleted } = await pass([request()], { make });
     expect(deleted).toEqual([ADDRESS]);
+    expect(counts.refused).toBe(1);
+  });
+});
+
+describe('a request for a test address', () => {
+  it('has its link kept, and a real one never has', async () => {
+    const test = 'run-1@journey.invalid';
+    const real = ["o'brien@example.test", 'someone@invalid.example.test'];
+    const { counts, kept, lines } = await pass([test, ...real].map((one) => request(0, one)));
+    expect(kept).toEqual([`${test} LINK`]);
+    expect(counts.made).toBe(3);
+    expect(lines.join()).not.toMatch(/LINK|run-1/);
+  });
+
+  it('is deleted, with no account made, when no link could be kept for it', async () => {
+    const odd = "o'run@journey.invalid";
+    const { counts, did, deleted } = await pass([request(0, odd)]);
+    expect(did).toEqual([]);
+    expect(deleted).toEqual([odd]);
     expect(counts.refused).toBe(1);
   });
 });

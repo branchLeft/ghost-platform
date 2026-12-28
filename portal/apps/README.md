@@ -535,12 +535,14 @@ accounts nobody finished within 7 days. Runs must not overlap.
 | was sent a link in the last 10 minutes      | nothing is sent                                         |
 | was sent one before that and did not use it | a new account and one email; the old link stops working |
 | is one the sign-in service will not have    | nothing is sent                                         |
+| is a test address, on `.invalid`            | an account; its link is kept for the test, never sent   |
 
 A request that fails waits for the next pass, and is deleted once it has failed for a
 day. Settings, all required: `ACCOUNTS_ISSUER_URL`, `ACCOUNTS_OUTPUTS_FILE`,
-`ACCOUNTS_DATABASE_URL_FILE` (the `portal_account_maker_login`) and
-`ACCOUNTS_TOKEN_FILE` (its key to the sign-in service, read for each call). Exit status:
-0 every step went through, 1 one failed, 2 a setting is unusable. The log has counts and
+`ACCOUNTS_DATABASE_URL_FILE` (the `portal_account_maker_login`), `ACCOUNTS_TOKEN_FILE`
+(its key to the sign-in service, read for each call) and `ACCOUNTS_TEST_MAIL_DIR` (the
+test mail sink the trial worker also writes to; a test run reads its link there). Exit
+status: 0 every step went through, 1 one failed, 2 a setting is unusable. The log has counts and
 the names of errors, never an address, a name or an id.
 
 ## Running

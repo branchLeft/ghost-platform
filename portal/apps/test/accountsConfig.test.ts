@@ -14,6 +14,7 @@ const ENV: Record<string, string> = {
   ACCOUNTS_ISSUER_URL: 'https://id.example.test',
   ACCOUNTS_DATABASE_URL_FILE: '/run/database-url',
   ACCOUNTS_TOKEN_FILE: '/run/token',
+  ACCOUNTS_TEST_MAIL_DIR: '/run/test-mail',
 };
 const read =
   (outputs: unknown = OUTPUTS) =>
@@ -26,6 +27,7 @@ describe('the settings of the program that makes accounts', () => {
       databaseUrl: 'postgres://SECRET',
       issuerUrl: 'https://id.example.test',
       tokenFile: '/run/token',
+      testMailDir: '/run/test-mail',
       orgId: 'PROSPECT_ORG',
       projectId: 'PROJECT',
     });
