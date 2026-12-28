@@ -84,7 +84,7 @@ history or the process list. `--key-stdin VALUE` and any other stray argument ar
 refused without being echoed. Standard input is read up to 128 bytes and then
 stopped. It must hold one key of 43 URL-safe characters, the shape the platform's
 controller makes (`GHOST_BULK_EMAIL_API_KEY`: 32 random bytes in base64url), with
-one trailing newline allowed and nothing else. Anything else exits 1 and changes
+one trailing newline allowed and nothing else. Anything else exits 2 and changes
 nothing.
 
 Nothing is printed that holds the key. The caller already has it.
@@ -93,7 +93,7 @@ Nothing is printed that holds the key. The caller already has it.
   `--lease` is given) the same lease: exit 0, nothing written, one line saying it
   is already registered. The key is checked with the store's own scrypt comparison
   (`keyMatchesSync`), not by comparing text.
-- Same name but a different key, sender or lease, without `--rotate`: exit 1,
+- Same name but a different key, sender or lease, without `--rotate`: exit 3,
   nothing changes. A repeat that omits `--lease` does not compare the lease,
   matching how an omitted lease is kept on a write.
 - `--rotate` replaces the row, as `register` always has.
@@ -101,3 +101,23 @@ Nothing is printed that holds the key. The caller already has it.
 The check and the write run in one IMMEDIATE transaction (store.md#keyed-registration),
 so a second run at the same moment cannot slip a row in between them, and a crash
 leaves no partial row. Calls without `--key-stdin` are unchanged.
+
+## Exit codes
+
+`register --key-stdin` exits with one of these, so a caller decides by the number alone.
+Only exit 1 is worth trying again. Exit 2 and 3 cannot change by trying again.
+
+| Exit | Meaning | Examples |
+|---|---|---|
+| 0 | Written, or unchanged | A new row; a repeat with the same key, sender, local part and lease |
+| 1 | Failed, try again | An unexpected error, such as a locked database; the rows kept changing while it registered |
+| 2 | A wrong call, or a wrong key | An argument not expected; a word that starts with `--key` other than `--key-stdin`, in either form; a bad domain, sender, local part or lease; standard input missing, too long or not the platform's key shape |
+| 3 | Refused, and retrying will not help | A different key, sender or lease for a live name without `--rotate`; the key already bound to another name; the sender address already claimed by another name |
+
+The old form (`register` without `--key-stdin`) keeps its codes: exit 1 for its refusals
+and its errors. A word that starts with `--key` is a wrong call in either form, so exit 2.
+Its callers in this repository (the demo host, the drain proof) read its output and
+treat any non-zero status as a failure; none of them reads 2 or 3.
+
+A word that starts with `--key` is refused whatever it holds: `--key-stdin=VALUE`,
+`--key=VALUE` and `--key VALUE` are all refused, and no message prints the word or its value.

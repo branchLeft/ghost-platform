@@ -119,7 +119,7 @@ describe('runCli register --key-stdin', () => {
       piped(`${generateApiKey()}\n`)
     );
 
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(2);
     expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
     expect(everythingPrinted(outcome)).not.toContain(key);
   });
@@ -131,7 +131,7 @@ describe('runCli register --key-stdin', () => {
       piped(`${key}\n`)
     );
 
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(2);
     expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
     expect(everythingPrinted(outcome)).not.toContain(key);
   });
@@ -139,7 +139,7 @@ describe('runCli register --key-stdin', () => {
   it('refuses empty input and input of only a newline, with exactly the shape refusal', async () => {
     for (const input of ['', '\n']) {
       const outcome = await run(registerArgs(), piped(input));
-      expect(outcome.code).toBe(1);
+      expect(outcome.code).toBe(2);
       expect(outcome.stderr).toEqual([SHAPE_REFUSAL]);
       expect(outcome.stdout).toEqual([]);
       expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
@@ -154,11 +154,11 @@ describe('runCli register --key-stdin', () => {
     ['a leading space', ` ${generateApiKey()}\n`],
     ['a last character outside the platform shape', `${'A'.repeat(42)}B\n`],
   ])(
-    'refuses %s with exit 1, registers nothing, and echoes none of the input',
+    'refuses %s with exit 2, registers nothing, and echoes none of the input',
     async (_label, input) => {
       const outcome = await run(registerArgs(), piped(input));
 
-      expect(outcome.code).toBe(1);
+      expect(outcome.code).toBe(2);
       expect(outcome.stderr).toEqual([SHAPE_REFUSAL]);
       expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
       expect(everythingPrinted(outcome)).not.toContain(input.trim());
@@ -176,14 +176,14 @@ describe('runCli register --key-stdin', () => {
 
     const outcome = await run(registerArgs(), endless());
 
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(2);
     expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
     expect(chunksRead).toBeLessThan(5);
   });
 
   it('refuses when standard input is absent', async () => {
     const outcome = await run(registerArgs());
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(2);
     expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
   });
 
@@ -192,7 +192,7 @@ describe('runCli register --key-stdin', () => {
       ['register', DOMAIN, '--sender-domain', 'Not A Domain', '--key-stdin'],
       piped(`${generateApiKey()}\n`)
     );
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(2);
     expect(await look((s) => s.tenantExists(DOMAIN))).toBe(false);
   });
 
@@ -216,7 +216,7 @@ describe('runCli register --key-stdin', () => {
     const newKey = generateApiKey();
     const outcome = await run(registerArgs(), piped(newKey));
 
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(3);
     expect(outcome.stderr.join('\n')).toMatch(/--rotate/);
     expect(everythingPrinted(outcome)).not.toContain(newKey);
     expect(await look((s) => s.verifyTenant(DOMAIN, oldKey))).not.toBeNull();
@@ -232,7 +232,7 @@ describe('runCli register --key-stdin', () => {
       piped(key)
     );
 
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(3);
     expect(await look((s) => s.listTenants())).toEqual([
       { domain: DOMAIN, senderDomain: SENDER, senderLocalPart: null },
     ]);
@@ -244,7 +244,7 @@ describe('runCli register --key-stdin', () => {
 
     const outcome = await run(registerArgs('--sender-local-part', 'hello'), piped(key));
 
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(3);
     expect((await look((s) => s.listTenants()))[0]?.senderLocalPart).toBe('noreply');
   });
 
@@ -267,7 +267,7 @@ describe('runCli register --key-stdin', () => {
 
     const outcome = await run(registerArgs('--lease', '01HZX0000000000000000000BB'), piped(key));
 
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(3);
   });
 
   it('does not compare the lease when the repeat call gives none', async () => {
@@ -285,7 +285,7 @@ describe('runCli register --key-stdin', () => {
 
     const outcome = await run(registerArgs('--lease', '01HZX0000000000000000000AA'), piped(key));
 
-    expect(outcome.code).toBe(1);
+    expect(outcome.code).toBe(3);
   });
 });
 

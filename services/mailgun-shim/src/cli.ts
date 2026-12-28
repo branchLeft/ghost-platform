@@ -99,6 +99,15 @@ function reportRefusal(err: unknown, io: CliIO): number {
   throw err;
 }
 
+/**
+ * Exit codes of `register --key-stdin`: a caller tells "refused" from "try again" by the
+ * number alone. See cli.md#exit-codes. The old form keeps exit 1 for its refusals.
+ */
+export const EXIT_WRITTEN_OR_UNCHANGED = 0;
+export const EXIT_FAILED_TRY_AGAIN = 1;
+export const EXIT_WRONG_CALL = 2;
+export const EXIT_REFUSED = 3;
+
 const KEY_STDIN_VALUE_FLAGS = ['--sender-domain', '--sender-local-part', '--lease'];
 const KEY_STDIN_SWITCHES = ['--rotate', '--key-stdin'];
 
@@ -116,18 +125,16 @@ async function registerFromStdin(
   const usage =
     'Usage: register <credential-domain> --sender-domain <domain> [--sender-local-part <local-part>] [--lease <lease-id>] [--rotate] --key-stdin';
   const domain = rest[0];
-  for (let i = 1; i < rest.length;) {
+  for (let i = 1; i < rest.length; ) {
     const word = rest[i] ?? '';
     if (KEY_STDIN_SWITCHES.includes(word)) {
       i += 1;
     } else if (KEY_STDIN_VALUE_FLAGS.includes(word)) {
       i += 2;
     } else {
-      io.stderr(
-        'Refused: an argument was not expected. A key is never an argument: pipe it on standard input.'
-      );
+      io.stderr('Refused: an argument was not expected. A key is never an argument: pipe it on standard input.');
       io.stderr(usage);
-      return 1;
+      return EXIT_WRONG_CALL;
     }
   }
   const senderDomainIndex = rest.indexOf('--sender-domain');
@@ -150,7 +157,7 @@ async function registerFromStdin(
     (leaseIndex !== -1 && (lease === undefined || !isLeaseId(lease)))
   ) {
     io.stderr(usage);
-    return 1;
+    return EXIT_WRONG_CALL;
   }
   const rotate = rest.includes('--rotate');
 
@@ -161,7 +168,7 @@ async function registerFromStdin(
     io.stderr(
       'Refused: standard input must hold one key of 43 URL-safe characters, then at most one newline. Nothing was registered.'
     );
-    return 1;
+    return EXIT_WRONG_CALL;
   }
 
   const store = openStore();
@@ -177,24 +184,26 @@ async function registerFromStdin(
         rotate,
       });
     } catch (err) {
-      return reportRefusal(err, io);
+      if (err instanceof TenantRegistrationRefused) {
+        io.stderr(`Refused: ${err.message} Nothing was changed.`);
+        return EXIT_REFUSED;
+      }
+      throw err;
     }
     if (outcome === 'different') {
       io.stderr(
-        `Tenant ${domain} is already registered with a different key, sender or lease. Pass --rotate to replace it.`
+        `Refused: ${domain} is already registered with a different key, sender or lease. Nothing was changed. Pass --rotate to replace it.`
       );
-      return 1;
+      return EXIT_REFUSED;
     }
     if (outcome === 'unchanged') {
-      io.stdout(
-        `Tenant ${domain} is already registered with this key, sender and lease. Nothing changed.`
-      );
-      return 0;
+      io.stdout(`Tenant ${domain} is already registered with this key, sender and lease. Nothing changed.`);
+      return EXIT_WRITTEN_OR_UNCHANGED;
     }
     io.stdout(
       `Registered ${domain} (sender: ${senderLocalPart ? `${senderLocalPart}@` : 'any local part at '}${senderDomain}).`
     );
-    return 0;
+    return EXIT_WRITTEN_OR_UNCHANGED;
   } finally {
     store.close();
   }
@@ -215,6 +224,12 @@ export async function runCli(
 
   switch (command) {
     case 'register': {
+      // Any word that starts with --key, other than --key-stdin on its own, is a wrong call in
+      // either form: the old form would ignore it and print a key of its own. Never echoed.
+      if (rest.some((word) => word.startsWith('--key') && word !== '--key-stdin')) {
+        io.stderr('Refused: the key option is not in the form this command takes. Nothing was registered.');
+        return EXIT_WRONG_CALL;
+      }
       if (rest.includes('--key-stdin')) return registerFromStdin(rest, openStore, io);
       const domain = rest[0];
       const senderDomainIndex = rest.indexOf('--sender-domain');
@@ -505,9 +520,16 @@ function main(): void {
     stderr: (line) => process.stderr.write(line + '\n'),
     stdin: process.stdin,
   };
-  void runCli(process.argv.slice(2), () => createSqliteStore(dbPath), io).then((code) => {
-    process.exitCode = code;
-  });
+  void runCli(process.argv.slice(2), () => createSqliteStore(dbPath), io).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    () => {
+      // An unexpected error: failed, try again. Its detail is not printed, in case it holds a value.
+      process.stderr.write('Failed: try again.\n');
+      process.exitCode = EXIT_FAILED_TRY_AGAIN;
+    }
+  );
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
