@@ -276,6 +276,12 @@ export const zDemoRequest = z.object({
     slot: zSlotName
 });
 
+export const zDemoUndrainRetry = z.object({
+    error: z.string(),
+    phase: zPhase,
+    slot: zSlotName
+});
+
 export const zDemoUndrainSuccess = z.object({
     phase: zPhase,
     released: z.boolean(),

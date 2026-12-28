@@ -60,8 +60,9 @@ export type DemoDrainReply =
 /**
  * What `/demo-undrain` said. `released` only when this call cleared a drain the
  * same promotion made; `not-held` when the slot has no such drain (nothing was
- * touched). `refused` covers another promotion's drain, held evidence and a
- * slot that is not running on the drained colour.
+ * touched). `locked` is also a 503: the drain was cleared but the slot record was
+ * not written, so ask again. `refused` covers another promotion's drain, held
+ * evidence and a slot that is not running on the drained colour.
  */
 export type DemoUndrainReply =
   'released' | 'not-held' | 'locked' | 'mismatch' | 'refused' | 'unanswered';
@@ -242,6 +243,8 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
         if (body['released'] === true) return 'released';
         if (body['released'] === false) return 'not-held';
       }
+      // 503: the drain was cleared but the slot record was not written; ask again.
+      if (response.status === 503 && isRecord(body) && body['slot'] === slot) return 'locked';
       if (isLockedConflict(response.status, body)) return 'locked';
       if (isConflict(response.status, body, 'wrong-demo')) return 'mismatch';
       return 'refused';

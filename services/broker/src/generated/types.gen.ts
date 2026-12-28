@@ -105,6 +105,12 @@ export type DemoRequest = {
     slot: SlotName;
 };
 
+export type DemoUndrainRetry = {
+    error: string;
+    phase: Phase;
+    slot: SlotName;
+};
+
 export type DemoUndrainSuccess = {
     phase: Phase;
     /**
@@ -538,6 +544,10 @@ export type DemoUndrainSlotErrors = {
      * `slot` is missing, not a string, not shaped like a slot name, or not one of the host's enumerated slot literals.
      */
     422: ErrorBody;
+    /**
+     * The drain was cleared but the slot record could not be written, so the export still refuses this slot until a retry writes it. Ask again.
+     */
+    503: DemoUndrainRetry;
 };
 
 export type DemoUndrainSlotError = DemoUndrainSlotErrors[keyof DemoUndrainSlotErrors];

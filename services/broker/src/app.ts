@@ -1093,6 +1093,7 @@ async function handleDemoDrain(deps: BrokerDeps, body: DemoBody): Promise<DemoDr
         slot,
         phase: 'running',
         colour: live,
+        drained: false,
         error: `slot "${slot}": record not written -- retry the drain`,
       });
     }
