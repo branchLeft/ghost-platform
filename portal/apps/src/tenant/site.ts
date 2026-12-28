@@ -126,6 +126,8 @@ export interface SiteRoutesOptions {
   readonly customDomainPath?: string;
   /** Why FirstPromoter and Transistor are off; absent, the screen carries no such block. */
   readonly thirdPartyOff?: ThirdPartyOff;
+  /** The places reading for the page; absent, the block is not shown. */
+  readonly places?: () => Promise<PlacesShown>;
 }
 
 const OFF: SiteRoutes = { nav: [], pages: {} };
@@ -148,7 +150,28 @@ export function createSiteRoutes(
           await readSite(settings, scope.tenantId, options.onError),
           options.customDomainPath,
           options.thirdPartyOff?.block()
-        ),
+        ) + renderPlacesBlock(options.places ? await options.places() : undefined),
     },
   };
+}
+
+/** The places reading the page shows: a figure, or unreadable (no number at all). */
+export type PlacesShown =
+  | { readonly kind: 'figure'; readonly free: number; readonly total: number }
+  | { readonly kind: 'unreadable' };
+
+/**
+ * The approved places block: "N of M places free", or "Every place is taken" with
+ * the queue ask when none is free. An unreadable count shows nothing, not even a number.
+ */
+export function renderPlacesBlock(places: PlacesShown | undefined): string {
+  if (places === undefined || places.kind === 'unreadable') return '';
+  if (places.free > 0) {
+    return `<p data-slot="places">${escapeHtml(`${places.free} of ${places.total} places free`)}</p>`;
+  }
+  return (
+    '<p data-slot="places">Every place is taken</p>' +
+    '<p>You can still ask. You join the queue, and your portal shows your place in it.</p>' +
+    '<p>A place is given when your request is approved.</p>'
+  );
 }
