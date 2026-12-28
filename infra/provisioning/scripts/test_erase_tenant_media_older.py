@@ -1,13 +1,16 @@
 """Tests for the older-copies mode of erase_tenant_media.py: one object's
 versions other than the newest are deleted, and only when the newest is the
-blank picture. Runs against an in-memory versioned store and a scripted SigV4
-module. No credential, bucket or gateway is used. See
-test_erase_tenant_media_older.md.
+blank picture and the sealed copy is confirmed. Runs against an in-memory
+versioned store, and against the real parser of S3MediaStore with the HTTP
+layer (the repository's SigV4 call) faked. No credential, bucket, gateway or
+network is used. See test_erase_tenant_media_older.md.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import pathlib
 import struct
 import unittest
 import zlib
@@ -16,10 +19,12 @@ from typing import Any
 
 import erase_tenant_media as em
 
+HERE = pathlib.Path(__file__).resolve().parent
 BUCKET = "shard-one"
 FOLDER_A = "folderaaaaaaaaaa1"
 FOLDER_B = "folderbbbbbbbbbb2"
 OBJECT = f"{FOLDER_A}/cover.png"
+ACCESS = em.ShardAccess(BUCKET, "endpoint.example", "region-1", "KEYID", "TEST-VALUE")
 
 REGISTER = [
     em.RegisteredTenant("tenant-a", FOLDER_A, BUCKET),
@@ -35,19 +40,13 @@ def blank_picture() -> bytes:
     the CRC-32 of its type and data. The result is 69 bytes."""
 
     def chunk(kind: bytes, data: bytes) -> bytes:
-        return (
-            struct.pack(">I", len(data))
-            + kind
-            + data
-            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-        )
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
 
     header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
-    scanline = b"\x00\xff\xff\xff"
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", header)
-        + chunk(b"IDAT", zlib.compress(scanline, 9))
+        + chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff", 9))
         + chunk(b"IEND", b"")
     )
 
@@ -56,8 +55,8 @@ BLANK = blank_picture()
 
 
 class FakeVersioned:
-    """A versioned store for one bucket. Each key holds entries, oldest first.
-    `put` makes its entry the newest and clears the flag on the others."""
+    """A versioned store. Each key holds entries, oldest first. `put` makes its
+    entry the newest and clears the flag on the others."""
 
     def __init__(self) -> None:
         self.objects: dict[str, list[dict[str, Any]]] = {}
@@ -130,7 +129,7 @@ class OlderCopiesTests(unittest.TestCase):
         self.shard.put(OBJECT, BLANK)
 
     def run_older(
-        self, *, execute: bool = True, folder: str = FOLDER_A, key: str = OBJECT
+        self, *, execute: bool = True, sealed: bool = True, folder: str = FOLDER_A, key: str = OBJECT
     ) -> em.OlderCopiesReport:
         return em.erase_older_copies(
             folder=folder,
@@ -139,12 +138,29 @@ class OlderCopiesTests(unittest.TestCase):
             register=REGISTER,
             store=self.shard,
             execute=execute,
+            sealed_copy_checked=sealed,
             clock=lambda: 0.0,
             sleep=lambda seconds: None,
         )
 
     def assert_nothing_deleted(self) -> None:
         self.assertEqual(self.shard.deleted, [])
+
+    # --- the sealed copy ---------------------------------------------------
+
+    def test_an_executing_run_without_the_sealed_copy_flag_refuses_and_deletes_nothing(self) -> None:
+        self.object_with_copies(older=2)
+        with self.assertRaises(em.Refusal) as caught:
+            self.run_older(sealed=False)
+        self.assertIn("sealed copy has not been confirmed", str(caught.exception))
+        self.assertEqual(self.shard.listings, 0)
+        self.assert_nothing_deleted()
+
+    def test_a_dry_run_needs_no_sealed_copy_flag(self) -> None:
+        self.object_with_copies(older=2)
+        report = self.run_older(execute=False, sealed=False)
+        self.assertEqual(report.versions, 2)
+        self.assert_nothing_deleted()
 
     # --- dry run and the happy path ---------------------------------------
 
@@ -183,6 +199,31 @@ class OlderCopiesTests(unittest.TestCase):
         self.assertEqual(report.deleted, 0)
         self.assertTrue(report.executed)
         self.assert_nothing_deleted()
+
+    # --- null version ids -------------------------------------------------
+
+    def test_a_null_newest_version_id_refuses_before_any_delete(self) -> None:
+        self.object_with_copies(older=2)
+        self.shard.objects[OBJECT][-1]["vid"] = em.NULL_VERSION_ID
+        with self.assertRaises(em.Refusal) as caught:
+            self.run_older()
+        self.assertIn("null version id", str(caught.exception))
+        self.assert_nothing_deleted()
+
+    def test_a_null_id_on_any_listed_version_of_the_object_refuses(self) -> None:
+        self.object_with_copies(older=2)
+        self.shard.objects[OBJECT][0]["vid"] = em.NULL_VERSION_ID
+        with self.assertRaises(em.Refusal) as caught:
+            self.run_older()
+        self.assertIn("null version id", str(caught.exception))
+        self.assert_nothing_deleted()
+
+    def test_a_null_id_on_a_version_of_another_key_does_not_refuse(self) -> None:
+        self.object_with_copies(older=1)
+        self.shard.put(f"{OBJECT}.bak", b"x")
+        self.shard.objects[f"{OBJECT}.bak"][0]["vid"] = em.NULL_VERSION_ID
+        report = self.run_older()
+        self.assertEqual(report.deleted, 1)
 
     # --- refusals before any delete ---------------------------------------
 
@@ -227,9 +268,7 @@ class OlderCopiesTests(unittest.TestCase):
     def test_an_unregistered_folder_refuses_before_any_listing(self) -> None:
         self.object_with_copies()
         with self.assertRaises(em.Refusal):
-            self.run_older(
-                folder="unregistered-folder-9", key="unregistered-folder-9/cover.png"
-            )
+            self.run_older(folder="unregistered-folder-9", key="unregistered-folder-9/cover.png")
         self.assertEqual(self.shard.listings, 0)
         self.assert_nothing_deleted()
 
@@ -280,9 +319,7 @@ class OlderCopiesTests(unittest.TestCase):
 
     # --- the newest checked again before each delete ----------------------
 
-    def test_a_newer_version_written_after_the_check_stops_before_the_first_delete(
-        self,
-    ) -> None:
+    def test_a_newer_version_written_after_the_check_stops_before_the_first_delete(self) -> None:
         self.object_with_copies(older=2)
 
         def write_a_newer_copy(shard: FakeVersioned, number: int) -> None:
@@ -295,9 +332,7 @@ class OlderCopiesTests(unittest.TestCase):
         self.assertIn("changed after the check; nothing deleted", str(caught.exception))
         self.assert_nothing_deleted()
 
-    def test_a_newer_version_written_mid_run_stops_and_says_how_many_remain(
-        self,
-    ) -> None:
+    def test_a_newer_version_written_mid_run_stops_and_says_how_many_remain(self) -> None:
         self.object_with_copies(older=3)
 
         def write_a_newer_copy(shard: FakeVersioned, number: int) -> None:
@@ -310,11 +345,24 @@ class OlderCopiesTests(unittest.TestCase):
         self.assertIn("1 of 3 older copies deleted, 2 remain", str(caught.exception))
         self.assertEqual(len(self.shard.deleted), 1)
 
+    def test_the_newest_bytes_are_read_again_before_each_delete(self) -> None:
+        # The id stays the same, the bytes change after the first delete: the
+        # run stops at the next delete and says how many remain.
+        self.object_with_copies(older=3)
+
+        def swap_the_newest_bytes(shard: FakeVersioned, number: int) -> None:
+            if number == 3:
+                shard.objects[OBJECT][-1]["data"] = b"a customer picture, swapped in"
+
+        self.shard.on_listing = swap_the_newest_bytes
+        with self.assertRaises(em.RedCheck) as caught:
+            self.run_older()
+        self.assertIn("1 of 3 older copies deleted, 2 remain", str(caught.exception))
+        self.assertEqual(len(self.shard.deleted), 1)
+
     # --- failures half way --------------------------------------------------
 
-    def test_a_failed_delete_says_how_many_remain_and_a_second_run_finishes(
-        self,
-    ) -> None:
+    def test_a_failed_delete_says_how_many_remain_and_a_second_run_finishes(self) -> None:
         self.object_with_copies(older=3)
         newest = self.shard.vids(OBJECT)[-1]
         self.shard.fail_delete_on = 2
@@ -345,13 +393,169 @@ class OlderCopiesTests(unittest.TestCase):
         for text in (dry, done):
             self.assertNotIn(OBJECT, text)
             self.assertNotIn(FOLDER_A, text)
-            self.assertNotIn(em.BLANK_PICTURE_SHA256, text)
+            self.assertNotIn(em.blank_picture_sha256(), text)
             self.assertNotIn("v1", text)
 
 
+class FakeHttpShard:
+    """The HTTP layer under the repository's SigV4 call, answering the way the
+    store does: a versions listing in its XML, two entries a page, with the
+    IsLatest flag; a GET and a DELETE by version id."""
+
+    PAGE = 2
+    XML_NS = 'xmlns="http://s3.amazonaws.com/doc/2006-03-01/"'
+
+    def __init__(self) -> None:
+        self.objects: dict[str, list[dict[str, Any]]] = {}
+        self.requests: list[dict[str, Any]] = []
+        self._counter = 0
+
+    def put(self, key: str, data: bytes, kind: str = "version", vid: str | None = None) -> str:
+        self._counter += 1
+        vid = vid if vid is not None else f"h{self._counter}"
+        entries = self.objects.setdefault(key, [])
+        for entry in entries:
+            entry["latest"] = False
+        entries.append({"vid": vid, "kind": kind, "data": data, "latest": True})
+        return vid
+
+    def flat(self, prefix: str) -> list[tuple[str, dict[str, Any]]]:
+        return [(key, entry) for key in sorted(self.objects) if key.startswith(prefix) for entry in self.objects[key]]
+
+    def signed_request(self, **kwargs: Any) -> tuple[int, bytes]:
+        self.requests.append(kwargs)
+        method = kwargs["method"]
+        query: dict[str, str] = kwargs.get("query") or {}
+        key = kwargs.get("key") or ""
+        if method == "GET" and "versions" in query:
+            return 200, self._page(query)
+        if method == "GET" and "versionId" in query:
+            for entry in self.objects.get(key, []):
+                if entry["vid"] == query["versionId"]:
+                    return 200, bytes(entry["data"])
+            return 404, b""
+        if method == "DELETE":
+            kept = [entry for entry in self.objects.get(key, []) if entry["vid"] != query.get("versionId")]
+            if kept:
+                self.objects[key] = kept
+            else:
+                self.objects.pop(key, None)
+            return 204, b""
+        return 400, b""
+
+    def _page(self, query: dict[str, str]) -> bytes:
+        rows = self.flat(query["prefix"])
+        start = 0
+        if "key-marker" in query:
+            marker = (query["key-marker"], query["version-id-marker"])
+            start = next(i for i, (key, entry) in enumerate(rows) if (key, entry["vid"]) == marker) + 1
+        window = rows[start : start + self.PAGE]
+        truncated = start + self.PAGE < len(rows)
+        body = []
+        for key, entry in window:
+            tag = "DeleteMarker" if entry["kind"] == "delete_marker" else "Version"
+            latest = "true" if entry["latest"] else "false"
+            body.append(
+                f"<{tag}><Key>{key}</Key><VersionId>{entry['vid']}</VersionId>"
+                f"<IsLatest>{latest}</IsLatest></{tag}>"
+            )
+        more = ""
+        if truncated:
+            last_key, last = window[-1]
+            more = f"<NextKeyMarker>{last_key}</NextKeyMarker><NextVersionIdMarker>{last['vid']}</NextVersionIdMarker>"
+        flag = "true" if truncated else "false"
+        xml = f"<ListVersionsResult {self.XML_NS}><IsTruncated>{flag}</IsTruncated>{more}{''.join(body)}</ListVersionsResult>"
+        return xml.encode()
+
+
+class ParserTests(unittest.TestCase):
+    def store(self, shard: FakeHttpShard) -> em.S3MediaStore:
+        return em.S3MediaStore(ACCESS, shard)
+
+    def test_the_listing_is_parsed_across_pages_with_the_newest_flag(self) -> None:
+        shard = FakeHttpShard()
+        shard.put(OBJECT, b"a", vid="a1")
+        shard.put(OBJECT, b"b", kind="delete_marker", vid="a2")
+        shard.put(f"{OBJECT}.bak", b"c", vid="b1")
+        shard.put(OBJECT, BLANK, vid="a3")
+        found = self.store(shard).list_versions(f"{FOLDER_A}/")
+        self.assertEqual(
+            [(v.key, v.version_id, v.kind, v.is_latest) for v in found],
+            [
+                (OBJECT, "a1", "version", False),
+                (OBJECT, "a2", "delete_marker", False),
+                (OBJECT, "a3", "version", True),
+                (f"{OBJECT}.bak", "b1", "version", True),
+            ],
+        )
+        self.assertGreater(len([r for r in shard.requests if "versions" in r["query"]]), 1)
+
+    def test_read_version_gets_the_bytes_by_version_id(self) -> None:
+        shard = FakeHttpShard()
+        shard.put(OBJECT, BLANK, vid="a3")
+        got = self.store(shard).read_version(em.ObjectVersion(OBJECT, "a3", "version", True))
+        self.assertEqual(got, BLANK)
+        request = shard.requests[-1]
+        self.assertEqual((request["method"], request["key"], request["query"]), ("GET", OBJECT, {"versionId": "a3"}))
+
+    def test_read_version_of_a_missing_version_carries_the_status(self) -> None:
+        with self.assertRaises(em.StoreError) as caught:
+            self.store(FakeHttpShard()).read_version(em.ObjectVersion(OBJECT, "zz", "version", True))
+        self.assertEqual(caught.exception.status, 404)
+
+    def test_a_null_version_id_read_back_from_the_parser_refuses_the_run(self) -> None:
+        shard = FakeHttpShard()
+        shard.put(OBJECT, b"older", vid="a1")
+        shard.put(OBJECT, BLANK, vid=em.NULL_VERSION_ID)
+        with self.assertRaises(em.Refusal) as caught:
+            em.erase_older_copies(
+                folder=FOLDER_A,
+                bucket=BUCKET,
+                object_key=OBJECT,
+                register=REGISTER,
+                store=self.store(shard),
+                execute=True,
+                sealed_copy_checked=True,
+                clock=lambda: 0.0,
+                sleep=lambda seconds: None,
+            )
+        self.assertIn("null version id", str(caught.exception))
+        self.assertEqual(shard.objects[OBJECT][0]["vid"], "a1")
+
+    def test_the_run_through_the_parser_deletes_only_the_exact_key_older_copies(self) -> None:
+        shard = FakeHttpShard()
+        shard.put(OBJECT, b"older one", vid="a1")
+        shard.put(OBJECT, b"older two", kind="delete_marker", vid="a2")
+        shard.put(f"{OBJECT}.bak", b"other, older", vid="b1")
+        shard.put(f"{OBJECT}.bak", BLANK, vid="b2")
+        shard.put(OBJECT, BLANK, vid="a3")
+        report = em.erase_older_copies(
+            folder=FOLDER_A,
+            bucket=BUCKET,
+            object_key=OBJECT,
+            register=REGISTER,
+            store=self.store(shard),
+            execute=True,
+            sealed_copy_checked=True,
+            clock=lambda: 0.0,
+            sleep=lambda seconds: None,
+        )
+        self.assertEqual(report.deleted, 2)
+        self.assertEqual([entry["vid"] for entry in shard.objects[OBJECT]], ["a3"])
+        self.assertEqual([entry["vid"] for entry in shard.objects[f"{OBJECT}.bak"]], ["b1", "b2"])
+        deletes = [r for r in shard.requests if r["method"] == "DELETE"]
+        self.assertEqual({r["key"] for r in deletes}, {OBJECT})
+        self.assertNotIn("a3", [r["query"]["versionId"] for r in deletes])
+
+
 class BlankPictureTests(unittest.TestCase):
-    def test_the_generated_picture_has_the_pinned_hash(self) -> None:
-        self.assertEqual(hashlib.sha256(BLANK).hexdigest(), em.BLANK_PICTURE_SHA256)
+    def test_the_file_beside_the_script_is_the_generated_picture(self) -> None:
+        text = (HERE / em.BLANK_PICTURE_FILE).read_text()
+        self.assertEqual(base64.b64decode(text.strip(), validate=True), BLANK)
+
+    def test_the_hash_is_worked_out_from_the_file(self) -> None:
+        self.assertEqual(em.blank_picture_sha256(), hashlib.sha256(BLANK).hexdigest())
+        self.assertEqual(em.blank_picture_sha256(), "9853e99cb7e9817f7ee8b6fb9ade7c8e023d2520647034a098f7f85ed81e9cb0")
 
     def test_the_generated_picture_is_a_one_by_one_png(self) -> None:
         self.assertEqual(BLANK[:8], b"\x89PNG\r\n\x1a\n")
