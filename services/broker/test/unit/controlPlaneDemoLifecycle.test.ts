@@ -299,7 +299,7 @@ describe('the heartbeat file', () => {
 describe('the key check after a completed pass', () => {
   it.each<[KeyCheckReply, string]>([
     [{ kind: 'accepted' }, 'lifecycle: demo host accepts the key'],
-    [{ kind: 'refused' }, 'lifecycle: demo host refuses the key'],
+    [{ kind: 'refused' }, 'lifecycle: demo host refuses the signature, wrong key or clocks apart'],
     [{ kind: 'unanswered' }, 'lifecycle: demo host does not answer'],
     [{ kind: 'other', status: 200 }, 'lifecycle: demo host answered the key check with 200'],
     [{ kind: 'other', status: 503 }, 'lifecycle: demo host answered the key check with 503'],
@@ -343,6 +343,16 @@ describe('the key check after a completed pass', () => {
     };
     await runLifecyclePass(deps);
     expect(order).toEqual(['heartbeat', 'check']);
+  });
+
+  it('a check that throws is one line, and the pass still ends as it was', async () => {
+    const rig = lifecycleRig([D1]);
+    rig.broker.checkKey = async () => {
+      throw new TypeError('boom');
+    };
+    expect(await runLifecyclePass(rig.deps)).toMatchObject({ skipped: false, live: 1, failed: 0 });
+    expect(rig.heartbeats).toHaveLength(1);
+    expect(rig.logs).toContain('lifecycle: the key check threw (TypeError)');
   });
 
   it('a refused check leaves the report and the heartbeat as a pass that got no answer would', async () => {

@@ -31,7 +31,8 @@ The replies are closed sets, not response bodies:
 
 `checkKey` asks whether the broker holds this key, and changes nothing. It sends
 the body `{}` to `/reconcile`, signed like every other call. The broker checks the
-signature before anything else (401 for a key it does not hold), then the slot
+signature before anything else (401 for a key it does not hold, or a time stamp
+outside its window), then the slot
 (422 for a body with no slot), and the body has no slot, descriptor or id, so no
 handler is reached and no slot, lease, state file or wrapper is touched. A 422 is
 `accepted`, a 401 `refused`, no answer `unanswered`, and any other answer, 200

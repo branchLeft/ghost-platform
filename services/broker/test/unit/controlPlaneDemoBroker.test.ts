@@ -261,7 +261,14 @@ describe('checkKey', () => {
     expect(headers['X-Broker-Nonce']).toBe('nonce-1');
     // Ed25519 signing is deterministic: the signature over these exact bytes is this one.
     expect(headers['X-Broker-Signature']).toBe(
-      signRequest(key.privateKeyRaw, 'POST', '/reconcile', '1700000000', 'nonce-1', Buffer.from('{}'))
+      signRequest(
+        key.privateKeyRaw,
+        'POST',
+        '/reconcile',
+        '1700000000',
+        'nonce-1',
+        Buffer.from('{}')
+      )
     );
   });
 

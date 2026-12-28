@@ -95,7 +95,7 @@ function keyCheckLine(reply: KeyCheckReply): string {
     case 'accepted':
       return 'lifecycle: demo host accepts the key';
     case 'refused':
-      return 'lifecycle: demo host refuses the key';
+      return 'lifecycle: demo host refuses the signature, wrong key or clocks apart';
     case 'unanswered':
       return 'lifecycle: demo host does not answer';
     case 'other':
@@ -169,7 +169,11 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
     demosHandled: report.live + report.failed,
   });
   // After the heartbeat, and never a reason to change the report or the exit.
-  log(keyCheckLine(await deps.provision.broker.checkKey()));
+  try {
+    log(keyCheckLine(await deps.provision.broker.checkKey()));
+  } catch (error) {
+    log(`lifecycle: the key check threw (${nameOf(error)})`);
+  }
   return report;
 }
 

@@ -33,7 +33,7 @@ export type ReconcileReply =
  * What the key check said. The check sends a body with no slot, so the broker
  * answers after its signature check and before any slot or handler is reached:
  * - `accepted`: 422, the signature verified and the body has no slot.
- * - `refused`: 401, the broker does not hold this key.
+ * - `refused`: 401, the signature was not taken: another key, or the two clocks too far apart.
  * - `unanswered`: no answer inside the deadline, or no connection at all.
  * - `other`: any other answer, 200 included, with its status.
  */

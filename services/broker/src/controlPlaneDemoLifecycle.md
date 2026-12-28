@@ -32,7 +32,9 @@ decide; it picks the order and the slot. In order:
    heartbeat that cannot be written also fails the pass.
 6. After the heartbeat is written, one key check (`checkKey`, see
    controlPlaneDemoBroker.md) runs and logs exactly one line: `accepts the key`,
-   `refuses the key`, `does not answer`, or `answered the key check with STATUS`.
+   `refuses the signature, wrong key or clocks apart` (the broker answers 401 for both,
+   and only its own journal says which), `does not answer`, or `answered the key check
+   with STATUS`.
    It never changes the report, the heartbeat or the exit. A skipped pass makes no
    check.
 
