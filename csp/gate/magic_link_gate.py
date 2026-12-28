@@ -54,7 +54,8 @@ EXIT_TERMINATED = 143
 SABOTAGE_NO_INLINE_STYLE = "no-inline-style"
 SABOTAGE_NO_SELF_SCRIPT = "no-self-script"
 SABOTAGE_PORTAL_ON_CDN = "portal-on-cdn"
-# Customer mode only: takes Source's own theme hash out of the customer policy.
+# Customer mode only: takes one theme's hash out of the customer policy. Not Source's,
+# the theme the sign-up runs on: only the site checks can see this one go.
 SABOTAGE_NO_THEME_HASH = "no-theme-hash"
 SABOTAGES = (
     SABOTAGE_NO_INLINE_STYLE,
@@ -66,7 +67,7 @@ POLICY_RENDERED = "rendered"
 POLICY_CUSTOMER = "customer"
 POLICIES = (POLICY_RENDERED, POLICY_CUSTOMER)
 CUSTOMER_POLICY_FILE = "csp/customer-policy/customer-policy.json"
-CUSTOMER_THEME_SOURCE = "source/default.hbs"
+SABOTAGED_THEME_SCRIPT = "edition/default.hbs"
 CUSTOMER_SITE_CAPTURE = "proof/capture-customer-site.ts"
 CUSTOMER_SITE_VERDICT = "csp/gate/customer_site_verdict.py"
 MEMBER_STATE_FILE = "member-state.json"
@@ -137,10 +138,10 @@ class Options:
 
 @dataclass(frozen=True)
 class CustomerPolicy:
-    """The customer policy's `policy` value, and the hash of Source's own theme script."""
+    """The customer policy's `policy` value, and the hash the no-theme-hash sabotage removes."""
 
     value: str
-    source_hash: str | None
+    theme_hash: str | None
 
 
 @dataclass
@@ -237,16 +238,16 @@ def read_customer_policy(repo_root: Path) -> CustomerPolicy:
     value = data.get("policy")
     if not isinstance(value, str) or not value.strip():
         raise GateError(EXIT_REFUSED, f"FAILED: {CUSTOMER_POLICY_FILE} has no policy value")
-    source_hash: str | None = None
+    theme_hash: str | None = None
     scripts = data.get("scripts")
     if isinstance(scripts, list):
         for script in scripts:
-            if not isinstance(script, dict) or script.get("from") != CUSTOMER_THEME_SOURCE:
+            if not isinstance(script, dict) or script.get("from") != SABOTAGED_THEME_SCRIPT:
                 continue
             sha = script.get("sha256")
             if isinstance(sha, str):
-                source_hash = sha
-    return CustomerPolicy(value=value, source_hash=source_hash)
+                theme_hash = sha
+    return CustomerPolicy(value=value, theme_hash=theme_hash)
 
 
 def cut_field(text: str, number: int) -> str:
@@ -280,7 +281,7 @@ def env_flags(settings: Sequence[str]) -> list[str]:
     return [part for setting in settings for part in ("-e", setting)]
 
 
-def sabotage_policy(policy: str, mode: str, source_hash: str | None = None) -> str:
+def sabotage_policy(policy: str, mode: str, theme_hash: str | None = None) -> str:
     """The policy with one source the page needs taken out.
 
     Raises:
@@ -292,9 +293,9 @@ def sabotage_policy(policy: str, mode: str, source_hash: str | None = None) -> s
     elif mode == SABOTAGE_NO_SELF_SCRIPT:
         broken = re.sub(r"(script-src)\s+'self'", r"\1", policy)
     elif mode == SABOTAGE_NO_THEME_HASH:
-        if source_hash is None:
-            raise GateError(EXIT_REFUSED, f"FAILED: {CUSTOMER_POLICY_FILE} has no hash for {CUSTOMER_THEME_SOURCE}")
-        broken = policy.replace(f" '{source_hash}'", "")
+        if theme_hash is None:
+            raise GateError(EXIT_REFUSED, f"FAILED: {CUSTOMER_POLICY_FILE} has no hash for {SABOTAGED_THEME_SCRIPT}")
+        broken = policy.replace(f" '{theme_hash}'", "")
     else:
         broken = policy
     unchanged = broken == policy
@@ -540,7 +541,7 @@ class Gate:
         else:
             # The customer policy is the file's value, never derived or rendered here.
             policy = sabotage_policy(
-                customer.value, self.options.sabotage, customer.source_hash
+                customer.value, self.options.sabotage, customer.theme_hash
             )
             label = self.options.sabotage or POLICY_CUSTOMER
         self.say(f"POLICY {label}: {policy}")
@@ -564,7 +565,9 @@ class Gate:
     def capture_and_judge(self, content: Mapping[str, str], state_dir: Path | None) -> int:
         """The sign-up round trip, then in customer mode the customer-site checks.
 
-        Both are judged; a red from either is red. Nothing here removes state_dir.
+        Both are always judged, and a red from either is red. Under a sabotage the site
+        checks alone decide, so a red sign-up can never stand in for a check that cannot
+        fail. Nothing here removes state_dir.
         """
         capture_env = {
             "PROOF_ORIGIN": self.origin,
@@ -588,7 +591,8 @@ class Gate:
         }
         site_json = self.check(self.node(CUSTOMER_SITE_CAPTURE, customer_env)).stdout.rstrip("\n")
         self.say(site_json)
-        return status or self.judge_customer(site_json)
+        site_status = self.judge_customer(site_json)
+        return site_status if self.options.sabotage else status or site_status
 
     def judge(self, run_json: str) -> int:
         verdict = Command(

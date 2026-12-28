@@ -32,17 +32,17 @@ WIDGETS = (
     "portal__url=http://localhost:4331/bl-assets/portal.min.js\n"
     "sodoSearch__url=http://localhost:4331/bl-assets/sodo-search.min.js\n"
 )
-SOURCE_HASH = "sha256-F3sUOTY6+WxCzXNxzKKN57OhnJik9HZ7idOktHtg25E="
+THEME_HASH = "sha256-IlpmGUzQaamXb17Mty+p4sBCiPloeDmyR6//eWCi190="
 OTHER_HASH = "sha256-GBq79jGaVHxIY8EduK9zRTU1a5fk7G2F9owy6eM5F8U="
 CUSTOMER_VALUE = (
-    f"script-src 'self' '{SOURCE_HASH}' '{OTHER_HASH}' https://js.stripe.com; "
+    f"script-src 'self' '{THEME_HASH}' '{OTHER_HASH}' https://js.stripe.com; "
     "object-src 'none'; base-uri 'self'"
 )
 CUSTOMER_JSON = json.dumps(
     {
         "schema": 1,
         "policy": CUSTOMER_VALUE,
-        "scripts": [{"sha256": SOURCE_HASH, "from": "source/default.hbs", "note": "test"}],
+        "scripts": [{"sha256": THEME_HASH, "from": "edition/default.hbs", "note": "test"}],
     }
 )
 
@@ -478,11 +478,25 @@ class GateTests:
         self.assertEqual(harness.go("--policy=customer", "ghost:1"), 1)
         self.assertIn("exit=1", harness.out.getvalue())
 
-    def test_no_theme_hash_takes_sources_hash_out_and_leaves_the_rest(self) -> None:
+    def test_a_red_sign_up_still_has_the_site_judged_and_is_red(self) -> None:
+        harness = self.harness(answers=[self.sign_up_red])
+        self.assertEqual(harness.go("--policy=customer", "ghost:1"), 1)
+        self.assertTrue(any(c.argv[1:2] and c.argv[1].endswith("customer_site_verdict.py") for c in harness.calls))
+
+    def test_under_a_sabotage_a_red_sign_up_never_stands_in_for_the_site_checks(self) -> None:
+        harness = self.harness(answers=[self.sign_up_red])
+        self.assertEqual(harness.go("--policy=customer", "--sabotage=no-self-script", "ghost:1"), 0)
+
+    def sign_up_red(self, command: object) -> object:
+        if command.argv[1:2] and command.argv[1].endswith("magic_link_verdict.py"):
+            return self.gate.Result(1)
+        return None
+
+    def test_no_theme_hash_takes_one_themes_hash_out_and_leaves_the_rest(self) -> None:
         harness = self.harness()
         self.assertEqual(harness.go("--policy=customer", "--sabotage=no-theme-hash", "ghost:1"), 0)
         served = self.enforcing_policy_served(harness)
-        self.assertNotIn(SOURCE_HASH, served)
+        self.assertNotIn(THEME_HASH, served)
         self.assertIn(OTHER_HASH, served)
         self.assertIn("script-src 'self'", served)
 
@@ -648,8 +662,8 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ),
     (
         "customer mode serves a value other than the file's",
-        "customer.value, self.options.sabotage, customer.source_hash",
-        "POLICY, self.options.sabotage, customer.source_hash",
+        "customer.value, self.options.sabotage, customer.theme_hash",
+        "POLICY, self.options.sabotage, customer.theme_hash",
         "test_customer_mode_serves_the_policy_value_of_the_file_and_derives_nothing",
     ),
     (
@@ -665,10 +679,16 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
         "test_the_member_state_file_is_passed_to_both_captures_and_removed_after",
     ),
     (
+        "a sabotage's red sign-up passes for a red site",
+        "return site_status if self.options.sabotage else status or site_status",
+        "return status or site_status",
+        "test_under_a_sabotage_a_red_sign_up_never_stands_in_for_the_site_checks",
+    ),
+    (
         "no-theme-hash removes nothing",
-        r'''broken = policy.replace(f" '{source_hash}'", "")''',
+        r'''broken = policy.replace(f" '{theme_hash}'", "")''',
         "broken = policy",
-        "test_no_theme_hash_takes_sources_hash_out_and_leaves_the_rest",
+        "test_no_theme_hash_takes_one_themes_hash_out_and_leaves_the_rest",
     ),
 ]
 

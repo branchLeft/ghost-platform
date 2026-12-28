@@ -75,10 +75,13 @@ capture by environment only.
 
 Sabotage in this mode:
 
+Here the site checks alone decide the exit code, so a red sign-up cannot stand in
+for a site check that is unable to fail.
+
 - `--policy=customer --sabotage=no-self-script` (as above) must exit 1.
-- `--policy=customer --sabotage=no-theme-hash`: Source's own theme hash, the entry
-  for `source/default.hbs`, is removed from the policy. Source's inline script is
-  blocked, so the `theme:source` check and the page checks must go red.
+- `--policy=customer --sabotage=no-theme-hash`: Edition's hash, the entry for
+  `edition/default.hbs`, is removed from the policy. The sign-up runs on Source and
+  is untouched, so only the `theme:edition` check can go red, and it must.
 - `--sabotage=no-inline-style` refuses (exit 2): the customer policy has no
   `'unsafe-inline'` in `style-src` to remove. `--sabotage=portal-on-cdn` runs and
   is expected to go red, but it is not in CI.
