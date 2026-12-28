@@ -254,9 +254,10 @@ either destroy the demo or reach outside it: whole-site export and import
 (`/db`), CSV post, routes and redirects uploads, custom integrations and their
 API keys, webhooks, Ghost fetching an outside address into the site
 (`/db/media/inline`), deleting all content, backups, exports, a test message to
-Slack, and Stripe Connect. Each row is one address with the methods it names. Some listed pairs are not routes Ghost has (for example
-`PUT /integrations`); they are refused as listed, and the test names them so
-that a Ghost route change shows up.
+Slack, and Stripe Connect. Each row is one address with the methods it names.
+Some listed pairs are not routes Ghost has (for example `PUT /integrations`);
+they are refused as listed, and the test names them so that a Ghost route
+change shows up.
 
 Each row is a matcher pair followed by a 403, after `forward_auth` and before
 the slot's upstream, so a refused request never reaches Ghost. Matching is the
@@ -268,6 +269,10 @@ The route fixture `ghost-admin-routes-v6.78.0.txt` holds the Ghost routes at the
 tag the Dockerfile ships. Refresh it from Ghost's admin routes file at the new
 tag when `ARG GHOST_BASE` changes; a new tag is a new file.
 
-Not proven here: a live Caddy run of these refusals. Like the members and theme
-refusals they sit behind `forward_auth`, so a live test needs a gate stub; the
-tests check the rendered text and its matching only.
+Proven on a running Caddy (`AdminRefusalCaddyTests`, in the Docker proofs of
+`repo-tooling-ci.yml`): every row, method, version prefix and trailing slash is
+refused with 403 and never reaches the Ghost stub; the spellings that
+`AdminRefusalCaddyTests.SPELLINGS` names (upper case, doubled slashes, a
+percent-encoded letter, a dot segment) are refused too; and the kept-open and
+ordinary admin addresses reach the stub. The gate and the upstream are stubs
+in the same Caddy config, so the test checks the routing, not Ghost's answer.

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import http.client
 import io
 import ipaddress
 import json
@@ -485,9 +486,11 @@ class AdminRefusalTests(unittest.TestCase):
 
     def test_the_refusals_sit_after_forward_auth_and_before_the_upstream(self):
         lines = [line.strip() for line in slot_section(caddyfile(), "0")]
-        refusal_lines = [i for i, line in enumerate(lines) if line.startswith(f"respond {ADMIN_MATCHER}")]
+        refusal_lines = [
+            i for i, line in enumerate(lines) if line.startswith(f"respond {ADMIN_MATCHER}")
+        ]
         self.assertEqual(len(refusal_lines), 2 * len(EXPECTED_ADMIN_REFUSALS))
-        auth =next(i for i, line in enumerate(lines) if line.startswith("forward_auth"))
+        auth = next(i for i, line in enumerate(lines) if line.startswith("forward_auth"))
         upstream = lines.index("import slot0-upstream")
         self.assertLess(auth, min(refusal_lines))
         self.assertLess(max(refusal_lines), upstream)
@@ -503,10 +506,13 @@ class AdminRefusalTests(unittest.TestCase):
         for row in EXPECTED_ADMIN_REFUSALS:
             for method in row.methods:
                 with self.subTest(row=row.name, method=method):
-                    self.assertTrue((method, row.path) in routes or (method, row.path) in NOT_GHOST_ROUTES)
+                    pair = (method, row.path)
+                    self.assertTrue(pair in routes or pair in NOT_GHOST_ROUTES)
         for pair in NOT_GHOST_ROUTES:
             with self.subTest(pair=pair):
                 self.assertNotIn(pair, routes)
+
+
 
 
 class UploadGuardTests(unittest.TestCase):
@@ -1133,6 +1139,139 @@ class FederationCaddyTests(unittest.TestCase):
             except OSError:
                 time.sleep(0.5)
         raise AssertionError("the Caddy did not start listening")
+
+
+def _dial_addresses(node: Any) -> set[str]:
+    """Every `dial` address in an adapted config, at any depth."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "dial" and isinstance(value, str):
+                found.add(value)
+            else:
+                found |= _dial_addresses(value)
+    elif isinstance(node, list):
+        for item in node:
+            found |= _dial_addresses(item)
+    return found
+
+
+def _stub_server(listen: str, body: str) -> dict[str, Any]:
+    """A server that answers 200 with `body` to every request. It stands in for the
+    gate's verify address or the Ghost upstream, in the same container as Caddy."""
+    return {
+        "listen": [listen],
+        "automatic_https": {"disable": True},
+        "routes": [{"handle": [{"handler": "static_response", "status_code": "200", "body": body}]}],
+    }
+
+
+class AdminRefusalCaddyTests(unittest.TestCase):
+    """The Admin API refusals on a running Caddy. The gate and the Ghost upstream
+    are answered by stubs in the same Caddy config: the gate with GATE-OK, the
+    upstream with REACHED-GHOST. A refused request is answered 403 and its body is
+    never REACHED-GHOST. Requests go out raw (http.client), so nothing is tidied
+    before Caddy sees it. Needs CADDY_BIN or Docker with the Caddy image; it fails
+    rather than skips."""
+
+    REACHED = "REACHED-GHOST"
+    SPELLINGS = (
+        ("DELETE", "/GHOST/API/ADMIN/DB/", "upper case"),
+        ("DELETE", "/ghost/api/admin//db/", "doubled slash"),
+        ("DELETE", "//ghost/api/admin/db/", "doubled slash before the prefix"),
+        ("DELETE", "/ghost/api/admin/%64b/", "percent-encoded letter"),
+        ("DELETE", "/ghost/api/admin/x/../db/", "dot segment"),
+        ("POST", "/GHOST/API/ADMIN/INTEGRATIONS/", "upper case"),
+        ("POST", "/ghost/api/admin//integrations/", "doubled slash"),
+        ("POST", "//ghost/api/admin/integrations/", "doubled slash before the prefix"),
+        ("POST", "/ghost/api/admin/%69ntegrations/", "percent-encoded letter"),
+        ("POST", "/ghost/api/admin/x/../integrations/", "dot segment"),
+    )
+    PASSED_ON = (
+        ("GET", "/ghost/api/admin/integrations/"),
+        ("GET", "/ghost/api/admin/integrations/abc"),
+        ("GET", "/ghost/api/admin/webhooks"),
+        ("GET", "/ghost/api/admin/posts/export/"),
+        ("GET", "/ghost/api/admin/members/upload/"),
+        ("GET", "/ghost/api/admin/settings/"),
+        ("GET", "/ghost/api/admin/oembed"),
+        ("POST", "/ghost/api/admin/posts/"),
+        ("POST", "/ghost/api/admin/images/upload/"),
+        ("POST", "/ghost/api/admin/session/"),
+        ("PUT", "/ghost/api/admin/db/"),
+        ("GET", "/ghost/api/admin/posts/upload"),
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.host = rds._slot_host(EDGE, BASE)
+        config = copy.deepcopy(caddy_adapt(caddyfile()))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            cls.port = sock.getsockname()[1]
+        listen = f":{cls.port}" if CADDY_BIN else f":{CONTAINER_PORT}"
+        servers = config["apps"]["http"]["servers"]
+        for server in servers.values():
+            server["listen"] = [listen]
+            server["automatic_https"] = {"disable": True}
+        for index, address in enumerate(sorted(_dial_addresses(config))):
+            body = "GATE-OK" if address == rds.GATE_UPSTREAM else cls.REACHED
+            servers[f"stub{index}"] = _stub_server(address, body)
+        cls._serving = contextlib.ExitStack()
+        cls._serving.enter_context(caddy_serving(config, cls.port))
+        cls._wait_until_listening()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._serving.close()
+
+    @classmethod
+    def _wait_until_listening(cls) -> None:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                cls._send("GET", "/")
+                return
+            except OSError:
+                time.sleep(0.5)
+        raise AssertionError("the Caddy did not start listening")
+
+    @classmethod
+    def _send(cls, method: str, raw_path: str) -> tuple[int, str]:
+        connection = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=10)
+        try:
+            connection.putrequest(method, raw_path, skip_host=True, skip_accept_encoding=True)
+            connection.putheader("Host", cls.host)
+            connection.endheaders()
+            response = connection.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            connection.close()
+
+    def test_every_listed_row_and_method_is_refused_and_never_reaches_ghost(self):
+        for row in rds.DEMO_ADMIN_REFUSALS:
+            for method in row.methods:
+                for root in ("/ghost/api/admin", "/ghost/api/v4/admin"):
+                    for tail in ("", "/"):
+                        path = root + row.path.replace("*", "abc") + tail
+                        with self.subTest(row=row.name, method=method, path=path):
+                            status, body = self._send(method, path)
+                            self.assertEqual(status, 403)
+                            self.assertNotIn(self.REACHED, body)
+
+    def test_spellings_of_the_db_and_integrations_addresses_are_refused(self):
+        for method, path, reason in self.SPELLINGS:
+            with self.subTest(spelling=reason, method=method, path=path):
+                status, body = self._send(method, path)
+                self.assertEqual(status, 403)
+                self.assertNotIn(self.REACHED, body)
+
+    def test_kept_open_and_ordinary_admin_work_reaches_ghost(self):
+        for method, path in self.PASSED_ON:
+            with self.subTest(method=method, path=path):
+                status, body = self._send(method, path)
+                self.assertEqual(status, 200)
+                self.assertEqual(body, self.REACHED)
 
 
 if __name__ == "__main__":
