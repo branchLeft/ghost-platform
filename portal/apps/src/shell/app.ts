@@ -51,6 +51,11 @@ export interface ShellOptions<S> extends OidcClient {
   readonly cookiePrefix: string;
   readonly title: string;
   readonly nav: readonly NavItem[];
+  /**
+   * Optional: the navigation for one bound scope, read on each page. Absent,
+   * every scope gets `nav`. A scope gets only what its kind is offered.
+   */
+  readonly navFor?: (bound: S) => Promise<readonly NavItem[]>;
   readonly signOutLabel: string;
   /**
    * Runs once, at sign-in, with the organisation the verified token carries.
@@ -294,7 +299,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       'text/html; charset=utf-8',
       renderPage({
         title: options.title,
-        nav: options.nav,
+        nav: options.navFor === undefined ? options.nav : await options.navFor(session.bound),
         signOutLabel: options.signOutLabel,
         body,
       })
