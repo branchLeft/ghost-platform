@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProvisionerDb } from '../src/provisioner/index.js';
 import { demoStopRequest, moveApproval } from '../src/schema.js';
-import { createFixture, signUpFromTrial, type Fixture } from './helpers.js';
+import { createFixture, rootMessage, signUpFromTrial, type Fixture } from './helpers.js';
 
 // A move approval and the owner's stop exclude each other: the trigger
 // move_approval_stop_guard and claimStop share one advisory lock per demo.
@@ -52,7 +52,9 @@ describe('a move approval and the owner stop exclude each other', () => {
     const { tenantId, demoId } = await trial(0, 'stop-claimed-first');
     await askStop(demoId);
     expect(await provisioner.claimStop(demoId, '0')).toBe(true);
-    await expect(approve(tenantId, demoId)).rejects.toThrow(/has a stop/);
+    // The database's own message, under the ORM's wrapper.
+    const refusal = await approve(tenantId, demoId).then(() => 'approved', rootMessage);
+    expect(refusal).toMatch(/has a stop/);
   });
 
   it('refuses a claim for a demo that already has a move approval', async () => {
