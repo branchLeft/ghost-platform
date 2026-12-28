@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { rm, statfs } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -26,6 +26,14 @@ export interface ImagePushDeps {
   readonly tmpDir: string;
   /** Refuses a declared size above this before a single byte is read. */
   readonly maxBytes: number;
+  /**
+   * Free bytes that must remain on the spool's filesystem after the image
+   * lands. A key that can send images must not be able to fill the host's
+   * disk. Defaults to `IMAGE_MIN_FREE_BYTES`.
+   */
+  readonly minFreeBytes?: number;
+  /** Free bytes on the filesystem holding `dir`. Defaults to `statfs`. */
+  readonly freeBytes?: (dir: string) => Promise<number>;
   readonly nowMs: () => number;
   readonly log: (line: string) => void;
 }
@@ -33,6 +41,13 @@ export interface ImagePushDeps {
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const SIZE_PATTERN = /^[0-9]{1,20}$/;
 const IMAGE_PUSH_PATH = '/image';
+/** The floor: an accepted image never leaves less than this free on the spool's disk. */
+export const IMAGE_MIN_FREE_BYTES = 5 * 1024 * 1024 * 1024;
+
+async function statfsFreeBytes(dir: string): Promise<number> {
+  const s = await statfs(dir);
+  return Number(s.bavail) * Number(s.bsize);
+}
 
 /**
  * The literal filename `demo-host/provision/render_slot_sudoers.py`'s
@@ -232,6 +247,21 @@ export async function receiveImage(
   pushInFlight.add(deps.tmpDir);
 
   try {
+    // Refused before a byte is written: the image must leave the floor's
+    // worth of disk free, so a stolen key cannot fill the demo host's disk.
+    const floor = deps.minFreeBytes ?? IMAGE_MIN_FREE_BYTES;
+    const free = await (deps.freeBytes ?? statfsFreeBytes)(deps.tmpDir);
+    if (free - declaredBytes < floor) {
+      req.resume();
+      deps.log(
+        `image push refused: ${declaredBytes} bytes would leave under the ${floor}-byte floor`
+      );
+      return {
+        status: 507,
+        body: { error: 'refused: the free space after this image would fall under the floor' },
+      };
+    }
+
     const tarPath = join(deps.tmpDir, IMAGE_STAGING_FILENAME);
     const hash = createHash('sha256');
     let received = 0;
