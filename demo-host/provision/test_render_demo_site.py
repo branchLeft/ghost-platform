@@ -163,7 +163,8 @@ class WildcardSiteTests(unittest.TestCase):
                 self.assertIn("respond @membersImportByPattern 403", section)
                 self.assertIn('>X-Robots-Tag "noindex, nofollow"', section)
                 self.assertIn(f'>Content-Security-Policy-Report-Only "{EDGE["contentSecurityPolicy"]}"', section)
-                self.assertIn("max_size 64MiB", section)
+                self.assertIn("max_size 10MiB", section)
+                self.assertNotIn("max_size 64MiB", section)
                 self.assertIn("uri /__gate/verify", section)
 
     def test_the_only_tls_directive_in_the_output_is_the_wildcard_block(self):
@@ -660,8 +661,27 @@ class HeaderTests(unittest.TestCase):
         with self.assertRaises(rds.InvalidEdgeBlock):
             block(contentSecurityPolicy='default-src "x"')
 
-    def test_body_limit_is_carried(self):
-        self.assertIn("max_size 64MiB", block())
+    def test_a_demo_body_limit_of_64_mib_is_capped_at_10_mib(self):
+        self.assertEqual(EDGE["requestBodyMaxSize"], "64MiB")
+        self.assertIn("\t\tmax_size 10MiB\n", block())
+        self.assertNotIn("64MiB", block())
+
+    def test_a_smaller_body_limit_is_kept_as_the_descriptor_gave_it(self):
+        self.assertIn("\t\tmax_size 5MiB\n", block(requestBodyMaxSize="5MiB"))
+        self.assertIn("\t\tmax_size 9MB\n", block(requestBodyMaxSize="9MB"))
+
+    def test_a_decimal_limit_of_ten_mb_is_below_ten_mib_and_kept(self):
+        self.assertIn("\t\tmax_size 10MB\n", block(requestBodyMaxSize="10MB"))
+
+    def test_an_unreadable_body_limit_is_refused(self):
+        for bad in ("64 MiB", "big", "", None, 10485760):
+            with self.subTest(bad=bad):
+                with self.assertRaises(rds.InvalidEdgeBlock):
+                    block(requestBodyMaxSize=bad)
+
+    def test_the_demo_limit_is_ten_mib(self):
+        self.assertEqual(rds.DEMO_BODY_LIMIT, "10MiB")
+        self.assertEqual(rds.body_limit_bytes(rds.DEMO_BODY_LIMIT), 10 * 1024 * 1024)
 
 
 class HealthTests(unittest.TestCase):

@@ -195,6 +195,11 @@ NOINDEX = "noindex, nofollow"
 
 HOSTNAME_PATTERN = re.compile(r"\A[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 BODY_SIZE_PATTERN = re.compile(r"\A[0-9]{1,6}(KiB|MiB|GiB|KB|MB|GB)?\Z")
+# The largest upload a demo takes at its own edge, for every slot: 10 MiB (the
+# owner's "10 MB", in binary units). A descriptor's smaller limit is kept.
+DEMO_BODY_LIMIT = "10MiB"
+_BODY_UNIT_BYTES = {"": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9,
+                    "KiB": 2**10, "MiB": 2**20, "GiB": 2**30}
 # Characters a header value may carry into a quoted Caddyfile string.
 CSP_FORBIDDEN = re.compile(r'["\\\r\n{}`]')
 # The wildcard covers one label, so the base and each slot host are one dot apart.
@@ -299,6 +304,13 @@ def render_federation_refusal() -> list[str]:
     ]
 
 
+def body_limit_bytes(size: str) -> int:
+    """The byte count of a Caddy size that BODY_SIZE_PATTERN has accepted."""
+    digits = re.match(r"[0-9]+", size)
+    assert digits is not None
+    return int(digits.group(0)) * _BODY_UNIT_BYTES[size[digits.end():]]
+
+
 def render_slot_body(slot: str, edge: Mapping[str, Any]) -> list[str]:
     """One slot's gated directives, indented one tab. Every path goes through
     `forward_auth`; the only routes that do not are the gate's own login and
@@ -310,6 +322,8 @@ def render_slot_body(slot: str, edge: Mapping[str, Any]) -> list[str]:
     max_size = edge.get("requestBodyMaxSize")
     _require(isinstance(max_size, str) and BODY_SIZE_PATTERN.match(max_size) is not None,
              f"requestBodyMaxSize {max_size!r} is not a Caddy size")
+    if body_limit_bytes(max_size) > body_limit_bytes(DEMO_BODY_LIMIT):
+        max_size = DEMO_BODY_LIMIT
     csp = edge.get("contentSecurityPolicy")
     _require(isinstance(csp, str) and csp != "" and CSP_FORBIDDEN.search(csp) is None,
              "contentSecurityPolicy is empty or carries a character that escapes a quoted header")
