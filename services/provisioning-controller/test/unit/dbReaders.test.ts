@@ -36,6 +36,7 @@ const registerRow = (over: Record<string, unknown> = {}): Record<string, unknown
   media_mode: 'gateway',
   hostnames: ['a.example.invalid'],
   tenant_name: 'demo-tenant',
+  demo_id: null,
   publication_name: null,
   tagline: null,
   ...over,
