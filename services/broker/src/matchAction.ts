@@ -95,6 +95,8 @@ export type KillResult =
   | { readonly kind: 'evidence-not-detached'; readonly last: NotDetached }
   /** The evidence is detached but its custody record could not be written, so no reset was sent. Retry the whole kill; page if it persists. */
   | { readonly kind: 'custody-failed' }
+  /** A custody record for this decision already names a different frozen entry, so no reset was sent and the stored record was left as it was. Page; the slot stays unreset for a person to look at. */
+  | { readonly kind: 'custody-conflict' }
   /** The evidence is safe and recorded, and the slot is still up; the reset did not complete. Retry it. */
   | { readonly kind: 'reset-failed'; readonly last: ResetReply };
 
@@ -106,32 +108,26 @@ export interface CustodyRecord {
 }
 
 /**
- * The custody store, passed in by the caller (the store is issue 5878). `has`
- * says whether a record for the decision is already written. `write` appends
+ * The custody store, passed in by the caller. `read` returns the record already
+ * written for the decision, or undefined when there is none. `write` appends
  * one and resolves only once it is durable; a rejection is a failure, and a
  * failure stops the kill before any reset.
  */
 export interface CustodyStore {
-  has(decisionNumber: string): Promise<boolean>;
+  read(decisionNumber: string): Promise<CustodyRecord | undefined>;
   write(record: CustodyRecord): Promise<void>;
 }
 
 /**
- * Proof that the custody record for a decision is written. The constructor is
- * private, so only `custodyFor` makes one, and `resetAfterCustody` cannot be
- * called without one: a reset that skips custody does not type-check.
+ * Proof that the custody record for one decision, on one slot, is written. Not
+ * exported: only `custodyFor` makes one, and only `resetAfterCustody` reads it,
+ * and both are reached only through `killDemoSlot`.
  */
-export class CustodyProof {
-  private constructor(private readonly decisionNumber: string) {}
-
-  /** The decision whose custody record is written. */
-  get decision(): string {
-    return this.decisionNumber;
-  }
-
-  static issue(decisionNumber: string): CustodyProof {
-    return new CustodyProof(decisionNumber);
-  }
+class CustodyProof {
+  constructor(
+    readonly slot: SlotName,
+    readonly decisionNumber: string
+  ) {}
 }
 
 export interface KillOptions {
@@ -145,43 +141,62 @@ export interface KillOptions {
 const DEFAULT_ATTEMPTS = 5;
 const DEFAULT_DELAY_MS = 2000;
 
-/**
- * Writes the custody record for a detached entry unless one is already written
- * for this decision, and proves it. Any failure, including a read that fails,
- * yields undefined: no proof, so no reset.
- */
-async function custodyFor(
+/** The custody step's outcome: a proof to reset with, or the failure that stops the kill. */
+type CustodyOutcome =
+  | { readonly proof: CustodyProof }
+  | { readonly failure: 'custody-failed' | 'custody-conflict' };
+
+/** The record already written for the decision, or undefined. A failed read counts as none. */
+async function storedRecord(
   custody: CustodyStore,
-  record: CustodyRecord
-): Promise<CustodyProof | undefined> {
+  decisionNumber: string
+): Promise<CustodyRecord | undefined> {
   try {
-    if (!(await custody.has(record.decisionNumber))) await custody.write(record);
-    return CustodyProof.issue(record.decisionNumber);
+    return await custody.read(decisionNumber);
   } catch {
     return undefined;
   }
 }
 
-/** Whether a custody record for the decision is written. A failed read counts as not written. */
-async function hasCustody(custody: CustodyStore, decisionNumber: string): Promise<boolean> {
+/**
+ * Writes the custody record for a detached entry, or, when one is already
+ * written for this decision, checks that it names the same frozen entry. Same
+ * entry: a proof. A different entry, or a write or read that fails: no proof,
+ * so no reset, and the stored record is never overwritten.
+ */
+async function custodyFor(
+  custody: CustodyStore,
+  slot: SlotName,
+  record: CustodyRecord
+): Promise<CustodyOutcome> {
+  let stored: CustodyRecord | undefined;
   try {
-    return await custody.has(decisionNumber);
+    stored = await custody.read(record.decisionNumber);
+    if (stored === undefined) await custody.write(record);
   } catch {
-    return false;
+    return { failure: 'custody-failed' };
   }
+  if (stored !== undefined && (stored.entry !== record.entry || stored.sha256 !== record.sha256)) {
+    return { failure: 'custody-conflict' };
+  }
+  return { proof: new CustodyProof(slot, record.decisionNumber) };
 }
 
 /**
  * The reset step. It takes the custody proof as an argument, so it cannot be
- * reached before the custody step has succeeded. Sent only on a confirmed
- * detach, never on silence, a retry-later or a guess.
+ * reached before the custody step has succeeded, and it refuses a proof for
+ * another slot. Sent only on a confirmed detach, never on silence, a
+ * retry-later or a guess. Not exported: `killDemoSlot` is the only caller.
  */
-export async function resetAfterCustody(
+async function resetAfterCustody(
   broker: DemoBroker,
   slot: SlotName,
-  _proof: CustodyProof,
+  proof: CustodyProof,
   options: KillOptions = {}
 ): Promise<KillResult> {
+  if (proof.slot !== slot) {
+    throw new Error('the custody proof is for another slot; no reset was sent');
+  }
   const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
   const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -228,16 +243,16 @@ export async function killDemoSlot(
   if (answer.reply === 'nothing-to-freeze') {
     // Free already: a repeat continues only when the custody record exists, so a reset
     // sent before the done-mark was lost is accounted for. Otherwise page.
-    return (await hasCustody(custody, decisionNumber))
+    return (await storedRecord(custody, decisionNumber)) !== undefined
       ? { kind: 'already-free' }
       : { kind: 'unaccounted-free' };
   }
   if (answer.reply !== 'detached') return { kind: 'evidence-not-detached', last: answer.reply };
 
   const { entry, sha256 } = answer.receipt;
-  const proof = await custodyFor(custody, { decisionNumber, entry, sha256 });
-  if (proof === undefined) return { kind: 'custody-failed' };
-  return resetAfterCustody(broker, slot, proof, options);
+  const outcome = await custodyFor(custody, slot, { decisionNumber, entry, sha256 });
+  if ('failure' in outcome) return { kind: outcome.failure };
+  return resetAfterCustody(broker, slot, outcome.proof, options);
 }
 
 export interface MatchOutcome {

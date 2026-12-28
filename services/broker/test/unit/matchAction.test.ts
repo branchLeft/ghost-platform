@@ -5,11 +5,11 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
+import * as matchAction from '../../src/matchAction.js';
 import {
   actOnMatch,
   killDemoSlot,
   planMatch,
-  resetAfterCustody,
   tierOf,
   type CustodyRecord,
   type CustodyStore,
@@ -42,8 +42,8 @@ function ledger(order: string[], failures = 0): CustodyStore & { writes: Custody
   const writes: CustodyRecord[] = [];
   return {
     writes,
-    async has(decisionNumber: string) {
-      return writes.some((w) => w.decisionNumber === decisionNumber);
+    async read(decisionNumber: string) {
+      return writes.find((w) => w.decisionNumber === decisionNumber);
     },
     async write(record: CustodyRecord) {
       if (failing > 0) {
@@ -225,7 +225,7 @@ describe('recording custody before the reset', () => {
     expect(custody.writes).toHaveLength(1);
   });
 
-  it('a record already written for this decision is not written again, and the reset is still sent', async () => {
+  it('a retry with the same frozen entry resets once and writes no second record', async () => {
     const custody = ledger([]);
     const first = scripted({ freeze: ['detached'], reset: ['unanswered'] });
     expect(await killDemoSlot(first, SLOT, DECISION, custody, { ...NOW, attempts: 2 })).toEqual({
@@ -236,19 +236,37 @@ describe('recording custody before the reset', () => {
     const second = scripted({ freeze: ['detached'], reset: ['free'] });
     expect(await killDemoSlot(second, SLOT, DECISION, custody, NOW)).toEqual({ kind: 'killed' });
     expect(second.order).toEqual(['freeze', 'reset']);
-    expect(custody.writes).toHaveLength(1);
+    expect(second.resets).toBe(1);
+    expect(custody.writes).toEqual([{ decisionNumber: DECISION, ...SCRIPTED_RECEIPT }]);
   });
 
-  it('the reset step cannot be called without a custody proof', () => {
-    const broker = scripted();
-    const typeOnly = () => {
-      // @ts-expect-error a reset needs the custody step's proof, and undefined is not one
-      void resetAfterCustody(broker, SLOT, undefined, NOW);
-      // @ts-expect-error a proof is issued only by the custody step, so an object literal is not one
-      void resetAfterCustody(broker, SLOT, { decisionNumber: DECISION }, NOW);
-    };
-    expect(typeof typeOnly).toBe('function');
-    expect(broker.order).toEqual([]);
+  it('a retry whose frozen entry differs from the stored record sends no reset and leaves the first record as it was', async () => {
+    const custody = ledger([]);
+    const first = scripted({ freeze: ['detached'], reset: ['unanswered'] });
+    await killDemoSlot(first, SLOT, DECISION, custody, { ...NOW, attempts: 2 });
+
+    const other = { entry: '0-2', sha256: '1'.repeat(64) };
+    const second = scripted({ freeze: [{ reply: 'detached', receipt: other }], reset: ['free'] });
+    expect(await killDemoSlot(second, SLOT, DECISION, custody, NOW)).toEqual({
+      kind: 'custody-conflict',
+    });
+    expect(second.resets).toBe(0);
+    expect(custody.writes).toEqual([{ decisionNumber: DECISION, ...SCRIPTED_RECEIPT }]);
+  });
+});
+
+describe('no route to a reset but the kill', () => {
+  it('no exported name takes a custody proof, so a proof for one slot cannot reset another', async () => {
+    const names = Object.keys(matchAction);
+    expect(names).not.toContain('resetAfterCustody');
+    expect(names).not.toContain('CustodyProof');
+
+    const broker = scripted({ freeze: ['detached'], reset: ['free'] });
+    const other = '1' as SlotName;
+    expect(await killDemoSlot(broker, other, DECISION, ledger(broker.order), NOW)).toEqual({
+      kind: 'killed',
+    });
+    expect(broker.resetSlots).toEqual([other]);
   });
 });
 

@@ -32,13 +32,19 @@ is withheld on the host.
    the slot up (the caller pages). `nothing-to-freeze` continues only when a
    custody record for the decision already exists (`already-free`); otherwise
    it is `unaccounted-free`, a page.
-3. It writes the custody record through the caller's `CustodyStore`: the
-   decision number, and the entry name and digest from the receipt. A record
-   already written for the decision is not written again. A failed write is
-   `custody-failed`, and nothing is reset.
-4. Only then it calls `resetAfterCustody`, which takes a `CustodyProof` that
-   only step 3 issues. A reset that does not complete is `reset-failed`, and
-   is sent again; the evidence is recorded and safe either way.
+3. It reads the caller's `CustodyStore` for the decision. With no record, it
+   writes one: the decision number, and the entry name and digest from the
+   receipt. A record already written names the frozen entry, and the new
+   receipt must match its entry name and digest; if it does, the step goes on,
+   and if it does not, the result is `custody-conflict`. A failed read or write
+   is `custody-failed`. Neither failure sends a reset, and a stored record is
+   never overwritten.
+4. Only then it resets, through a private step that takes a proof the custody
+   step made for this slot and this decision, and refuses one for another slot.
+   The proof, the reset step and the custody step are not exported, so
+   `killDemoSlot` is the only route to a reset. A reset that does not complete
+   is `reset-failed`, and is sent again; the evidence is recorded and safe
+   either way.
 
 The tenancy goes, the evidence does not, and nothing is deleted. Nothing here
 returns any wording about why.
