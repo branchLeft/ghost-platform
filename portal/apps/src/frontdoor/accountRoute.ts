@@ -66,9 +66,7 @@ export async function handleAccount(
   const verdict = deps.limit(row.address);
   if (typeof verdict === 'object') return { status: 429, body: '', ...verdict };
   await Promise.all([
-    deps.ports.requestAccount(
-      verdict === 'store' && deps.accepts(row.address) ? row : undefined
-    ),
+    deps.ports.requestAccount(verdict === 'store' && deps.accepts(row.address) ? row : undefined),
     (deps.wait ?? sleep)(ANSWER_MS),
   ]);
   return { status: 200, body: ACCOUNT_RECEIVED };

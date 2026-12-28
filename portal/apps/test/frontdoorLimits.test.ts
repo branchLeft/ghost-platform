@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SignupCapacityError, TenantNameTakenError } from 'ghost-platform-portal-data/prospect';
@@ -8,11 +9,11 @@ import * as limit from '../src/frontdoor/requestLimit.js';
 import {
   ACCOUNTS_PER_ADDRESS,
   ACCOUNTS_PER_SOURCE,
-  BROAD_FACTOR,
   countedDomain,
   countedInbox,
   createRequestLimits,
   DAY_MS,
+  SIGNUPS_PER_BROAD_SOURCE,
   SIGNUPS_PER_DOMAIN,
   SIGNUPS_PER_SOURCE,
   type RequestLimits,
@@ -125,10 +126,30 @@ describe('signing up', () => {
     expect(signUpFrom(limits, 'editor@another.example', [100])).toEqual([true]);
   });
 
-  it('does not count a shared mail service as one domain', () => {
+  it('counts a shared mail service by inbox, never as one domain', () => {
     const limits = build();
-    const answers = signUpFrom(limits, 'somebody@gmail.com', range(SIGNUPS_PER_DOMAIN + 5));
-    expect(answers).not.toContain(false);
+    for (const n of range(SIGNUPS_PER_DOMAIN)) {
+      expect(signUpFrom(limits, `some.body+${String(n)}@gmail.com`, [n])).toEqual([true]);
+    }
+    expect(signUpFrom(limits, 'somebody@gmail.com', [100])).toEqual([false]);
+    expect(signUpFrom(limits, 'another@gmail.com', [100])).toEqual([true]);
+  });
+
+  it('leaves places free although one place or one domain signs up all it may, every day', () => {
+    // The newest migration that states each number is the one in force.
+    const folder = new URL('../../data/drizzle/', import.meta.url);
+    const newest = (pattern: RegExp): number =>
+      readdirSync(folder)
+        .filter((name) => name.endsWith('.sql'))
+        .sort()
+        .flatMap((name) => pattern.exec(readFileSync(new URL(name, folder), 'utf8'))?.[1] ?? [])
+        .map(Number)
+        .at(-1) ?? NaN;
+    const places = newest(/signup_cap constant integer := (\d+);/);
+    const daysHeld = newest(/signup_expiry constant interval := interval '(\d+) days';/);
+    for (const daily of [SIGNUPS_PER_SOURCE, SIGNUPS_PER_BROAD_SOURCE, SIGNUPS_PER_DOMAIN]) {
+      expect(daily * (daysHeld + 1)).toBeLessThan(places);
+    }
   });
 
   it('counts under the domain somebody can own', () => {
@@ -145,8 +166,8 @@ describe('signing up', () => {
     const ask = (n: number) =>
       'giveBack' in
       limits.signup(from(`2001:db8:1:${n.toString(16)}::1`), `e@p${String(n)}.example`, 0);
-    const allowed = range(SIGNUPS_PER_SOURCE * BROAD_FACTOR + 1).map(ask);
-    expect(allowed.filter((answer) => answer)).toHaveLength(SIGNUPS_PER_SOURCE * BROAD_FACTOR);
+    const allowed = range(SIGNUPS_PER_BROAD_SOURCE + 5).map(ask);
+    expect(allowed.filter((answer) => answer)).toHaveLength(SIGNUPS_PER_BROAD_SOURCE);
   });
 
   it('gives a sign-up that took no place back, and keeps one that did', async () => {
@@ -222,7 +243,11 @@ describe('sabotage: each limit taken out', () => {
   });
 
   it('without the count for each domain, one domain fills the places', async () => {
-    const mutant = await mutate('limit-no-domain', 'if (domain !== undefined) counts.push', 'void');
+    const mutant = await mutate(
+      'limit-no-domain',
+      'counts.push([signupDomains',
+      'void ([signupDomains'
+    );
     const limits = build(mutant.createRequestLimits);
     const answers = Array.from(
       { length: SIGNUPS_PER_DOMAIN + 1 },
