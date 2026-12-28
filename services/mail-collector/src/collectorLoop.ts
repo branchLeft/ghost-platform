@@ -703,7 +703,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         continue;
       }
       if (messages.length === 0) {
-        await deps.droppedOutcomes?.flush(target);
+        await deps.droppedOutcomes?.flush(target, stopping.signal);
         deps.heartbeat?.onCycleComplete(initialTarget.id);
         await sleep(deps.emptyPollBackoffMs, stopping.signal);
         continue;
@@ -770,7 +770,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         }
       }
 
-      await deps.droppedOutcomes?.flush(target);
+      await deps.droppedOutcomes?.flush(target, stopping.signal);
 
       // A cycle that drained and (attempted to) submit something still
       // completed -- report it regardless of whether every delivery in it
