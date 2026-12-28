@@ -11,7 +11,10 @@ import { PortalDatabaseError, type SqlPool } from './dbReaders.js';
  * The login named here is a member of the database's `portal_controller` role and inherits
  * nothing; every read drops to that role (`dbReaders.ts`). Transport security is named, not
  * assumed: `tls` is `{}` (verified against the system's authorities), `{ "caFile": path }`
- * (verified against that authority) or `"off"`, which is accepted for a loopback host alone.
+ * (verified against that authority) or `"off"`, which is accepted for a loopback host or for a
+ * socket directory (an absolute path as `host`), the two ways to a server no network can reach.
+ * A Unix socket has no TLS: the server answers a TLS request on one with a refusal, so a socket
+ * host with a verified `tls` could never connect, and `"off"` there weakens nothing.
  */
 
 export interface DatabaseTls {
@@ -31,6 +34,8 @@ export interface DatabaseConfig {
 
 const KEYS = ['host', 'port', 'name', 'user', 'passwordFile', 'tls'];
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
+/** What the driver treats as a socket directory: an absolute path, and nothing with a NUL or a space. */
+const isSocketDirectory = (v: unknown): v is string => isText(v) && v.startsWith('/');
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string =>
@@ -61,8 +66,8 @@ export function parseDatabaseConfig(raw: unknown, problems: string[]): DatabaseC
   let tls: DatabaseTls | undefined;
   const rawTls = raw['tls'];
   if (rawTls === 'off') {
-    if (!isText(raw['host']) || !LOOPBACK.has(raw['host'])) {
-      problems.push('database.tls "off" is only for a loopback host');
+    if (!isText(raw['host']) || !(LOOPBACK.has(raw['host']) || isSocketDirectory(raw['host']))) {
+      problems.push('database.tls "off" is only for a loopback host or a socket directory');
     }
   } else if (isRecord(rawTls)) {
     const unknown = Object.keys(rawTls).filter((k) => k !== 'caFile');
@@ -72,7 +77,9 @@ export function parseDatabaseConfig(raw: unknown, problems: string[]): DatabaseC
     }
     tls = rawTls['caFile'] === undefined ? {} : { caFile: rawTls['caFile'] as string };
   } else {
-    problems.push('database.tls is required: "off" for a loopback host, or an object');
+    problems.push(
+      'database.tls is required: "off" for a loopback host or a socket directory, or an object'
+    );
   }
   if (problems.length > before) return undefined;
   return {
