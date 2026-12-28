@@ -165,13 +165,24 @@ describe('ensureProspectLogins', () => {
     expect(JSON.stringify(fake.calls)).not.toMatch(/password/i);
   });
 
-  it('re-sends the invitation on a second run while the person has no password, and makes no new login', async () => {
+  it('does not re-send on a second run while the person has no password, and makes no new login', async () => {
     const fake = new FakeInviteClient();
     await ensureProspectLogins(fake, SCOPE, [LISTED]);
     const second = await ensureProspectLogins(fake, SCOPE, [LISTED]);
-    expect(second.map((a) => a.status)).toEqual(['updated']);
+    expect(second.map((a) => a.status)).toEqual(['unchanged']);
     expect(fake.opCount('createInvitableUser')).toBe(1);
     expect(fake.opCount('createUserGrant')).toBe(1);
+    expect(fake.opCount('sendInvite')).toBe(1);
+  });
+
+  it('re-sends only when the re-run input asks, and only while the person has no password', async () => {
+    const fake = new FakeInviteClient();
+    await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    const asked = await ensureProspectLogins(fake, SCOPE, [LISTED], true);
+    expect(asked.map((a) => a.status)).toEqual(['updated']);
+    expect(fake.opCount('sendInvite')).toBe(2);
+    fake.users.get(LISTED)!.state = 'USER_STATE_ACTIVE';
+    await ensureProspectLogins(fake, SCOPE, [LISTED], true);
     expect(fake.opCount('sendInvite')).toBe(2);
   });
 
@@ -184,20 +195,28 @@ describe('ensureProspectLogins', () => {
     expect(fake.opCount('sendInvite')).toBe(1);
   });
 
-  it.each(['createUserGrant', 'sendInvite'] as const)(
-    'a run that fails at %s after the login exists is completed by the next run',
-    async (failing) => {
-      const fake = new FakeInviteClient();
-      fake.failOnce.add(failing);
-      await expect(ensureProspectLogins(fake, SCOPE, [LISTED])).rejects.toThrow(failing);
-      expect(fake.opCount('createInvitableUser')).toBe(1);
-      const retry = await ensureProspectLogins(fake, SCOPE, [LISTED]);
-      expect(retry.map((a) => a.status)).toEqual(['updated']);
-      expect(fake.opCount('createInvitableUser')).toBe(1);
-      expect(fake.opCount('createUserGrant')).toBe(1);
-      expect(fake.opCount('sendInvite')).toBe(1);
-    }
-  );
+  it('a run that fails at sendInvite is completed by the next run, which sends the one invitation', async () => {
+    const fake = new FakeInviteClient();
+    fake.failOnce.add('sendInvite');
+    await expect(ensureProspectLogins(fake, SCOPE, [LISTED])).rejects.toThrow('sendInvite');
+    expect(fake.opCount('createUserGrant')).toBe(0);
+    const retry = await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    expect(retry.map((a) => a.status)).toEqual(['updated']);
+    expect(fake.opCount('createUserGrant')).toBe(1);
+    expect(fake.opCount('sendInvite')).toBe(1);
+    await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    expect(fake.opCount('sendInvite')).toBe(1);
+  });
+
+  it('a run that fails at createUserGrant is completed by the next run, which sends again (the send cannot be seen)', async () => {
+    const fake = new FakeInviteClient();
+    fake.failOnce.add('createUserGrant');
+    await expect(ensureProspectLogins(fake, SCOPE, [LISTED])).rejects.toThrow('createUserGrant');
+    const retry = await ensureProspectLogins(fake, SCOPE, [LISTED]);
+    expect(retry.map((a) => a.status)).toEqual(['updated']);
+    expect(fake.opCount('createUserGrant')).toBe(1);
+    expect(fake.opCount('sendInvite')).toBe(2);
+  });
 
   it.each(['USER_STATE_LOCKED', 'USER_STATE_INACTIVE', 'USER_STATE_DELETED'])(
     'drifts, and grants and invites nothing, for a %s login',
