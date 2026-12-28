@@ -1023,7 +1023,10 @@ async function verifyAccountMakerLogin(config: ProvisionConfig): Promise<void> {
         PERMISSION_DENIED,
         async (tx) => {
           await asMaker(tx);
-          await tx.update(accountRequest).set({ givenName: 'Probe' }).where(sql`false`);
+          await tx
+            .update(accountRequest)
+            .set({ givenName: 'Probe' })
+            .where(sql`false`);
         }
       );
     },
