@@ -32,10 +32,12 @@ FROM --platform=$BUILDPLATFORM ${GHOST_BASE} AS themes
 # choice (fetch.mjs --platform-fonts): two theme settings and a partial that
 # links that theme's own fonts.css only when a font is chosen. verify.mjs fails
 # the build if a theme or font differs from its pin, lacks its licence, or
-# references any outside origin. Casper and Source ship in the base image and
-# are checked in place. Fetching needs the network, like `apk add` in the image;
+# references any outside origin. Casper and Source are fetched and pinned like the
+# others (manifest.json). Fetching needs the network, like `apk add` in the image;
 # the Node already in the base image runs it and nothing is installed. Seeded into
-# the content directory by the base image's entrypoint, theme by theme.
+# the content directory by the image's entrypoint, theme by theme. The base image's
+# copies of those two are compared with ours before anything is patched, and the
+# comparison is printed, not enforced: a newer Source in Ghost is a reviewed pin bump.
 # The platform's footer credit goes in after the pins are checked
 # (themes/footer-credit/README.md): one patch per theme, applied with no fuzz,
 # prints it in place of Ghost's own credit, which it carries as a link. `patch` is a
@@ -48,6 +50,7 @@ RUN set -e \
     && node /tmp/themes/fetch.mjs --out /tmp/themes-bundle \
     && node /tmp/themes/verify.mjs --bundle /tmp/themes-bundle --base-themes /var/lib/ghost/current/content/themes \
     && cp /tmp/themes/shipped-trees.txt /var/lib/ghost/bundled-theme-pins.txt \
+    && rm -rf /var/lib/ghost/content.orig/themes/casper /var/lib/ghost/content.orig/themes/source \
     && cp -R /tmp/themes-bundle/themes/. /var/lib/ghost/content.orig/themes/ \
     && apk add --no-cache patch \
     && sh /tmp/themes/footer-credit/apply.sh /var/lib/ghost/content.orig/themes \
@@ -58,9 +61,7 @@ RUN set -e \
          node /tmp/themes/fetch.mjs --platform-fonts "$theme" || exit 1; \
          chown -R node:node "$theme/" || exit 1; \
        done \
-    && rm -rf /tmp/themes /tmp/themes-bundle \
-    && mkdir -p /var/lib/ghost/theme-seed \
-    && cp -a /var/lib/ghost/current/content/themes/casper /var/lib/ghost/current/content/themes/source /var/lib/ghost/theme-seed/
+    && rm -rf /tmp/themes /tmp/themes-bundle
 
 # The image itself: the same digest-pinned Ghost base as the themes stage.
 FROM ${GHOST_BASE}
@@ -189,16 +190,25 @@ RUN rm -rf /tmp/kalotyp
 # The bundled themes and the curated fonts are built in the themes stage at the
 # top of this file, not here: see there for why, and for what each step does.
 # They are copied in as the plain files that stage wrote, owned as it left them.
-# content.orig/themes/casper and /source are symlinks into the running Ghost's own
-# themes, and the stage's footer patch and fonts were written through them: copy
-# those two real directories too, or the platform credit and fonts are lost.
-COPY --from=themes --chown=node:node /var/lib/ghost/content.orig/themes/ /var/lib/ghost/content.orig/themes/
-COPY --from=themes --chown=node:node /var/lib/ghost/theme-seed/ /var/lib/ghost/theme-seed/
+# Every theme here is a real directory of our own, Casper and Source included;
+# Ghost's own copies under versions/ are never written. The base image holds Casper
+# and Source in content.orig/themes as links into Ghost's own folder, and a COPY cannot
+# put a directory over a link, so those two links are removed first. Only a link that
+# points at Ghost's own copy is removed, the step checks that Ghost's copies are the
+# same before and after, and it fails the build rather than remove anything else.
 RUN set -eux; \
     ghost_dir="$(readlink -f /var/lib/ghost/current)"; \
     case "$ghost_dir" in /var/lib/ghost/versions/?*) ;; *) echo "ERROR: current is not a versions/ directory: $ghost_dir" >&2; exit 1 ;; esac; \
-    cp -a /var/lib/ghost/theme-seed/. "$ghost_dir/content/themes/"; \
-    rm -rf /var/lib/ghost/theme-seed
+    for theme in casper source; do \
+      link="/var/lib/ghost/content.orig/themes/$theme"; \
+      [ -L "$link" ] || { echo "ERROR: $link is not a link in the base image" >&2; exit 1; }; \
+      case "$(readlink -f "$link")" in "$ghost_dir/content/themes/$theme") ;; *) echo "ERROR: $link does not point at Ghost's own $theme" >&2; exit 1 ;; esac; \
+    done; \
+    ghost_sum() { find "$ghost_dir/content/themes/casper" "$ghost_dir/content/themes/source" -type f -exec sha256sum {} + | sort | sha256sum; }; \
+    before=$(ghost_sum); \
+    rm /var/lib/ghost/content.orig/themes/casper /var/lib/ghost/content.orig/themes/source; \
+    [ "$before" = "$(ghost_sum)" ] || { echo "ERROR: Ghost's own Casper or Source changed" >&2; exit 1; }
+COPY --from=themes --chown=node:node /var/lib/ghost/content.orig/themes/ /var/lib/ghost/content.orig/themes/
 COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-theme-pins.txt
 
 # Runtime hardening, one layer: what the tenant container runs is Ghost on

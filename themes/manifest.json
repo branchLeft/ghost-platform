@@ -3,7 +3,9 @@
   "themes": [
     {
       "name": "casper",
-      "source": "base-image",
+      "source": "github",
+      "upstream": "https://github.com/TryGhost/Casper",
+      "commit": "a3f491463f08d3be5315c516097831b6e9a4724d",
       "licence": {
         "spdx": "MIT",
         "file": "LICENSE",
@@ -31,11 +33,13 @@
         }
       ],
       "version": "5.12.5",
-      "treeSha256": "eebbf81e34fb78c0af7ff254495b7449b1929cee29c4454c69de3ff358d4b8c4"
+      "treeSha256": "1aa43ee2f0d84be8d56dedad8e6c1b217795d6eae84a7e456fc7a8f789f9c197"
     },
     {
       "name": "source",
-      "source": "base-image",
+      "source": "github",
+      "upstream": "https://github.com/TryGhost/Source",
+      "commit": "9d3414ec8c2b7f35a8e2e4b5bd09014620f21333",
       "licence": {
         "spdx": "MIT",
         "file": "LICENSE",
@@ -69,7 +73,7 @@
         }
       ],
       "version": "1.7.6",
-      "treeSha256": "271a32923c21c06530ea3c2ffed9a9b24ec5f76c6495aacce9092901b688ac89",
+      "treeSha256": "62fa14c880fecf00bf628f934fae9a676ad8cfda0453ca264498bf5021d6eb8e",
       "embeddedFonts": [
         {
           "family": "EB Garamond",

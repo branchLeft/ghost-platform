@@ -93,19 +93,6 @@ export function verifyEmbeddedFamily(problems, f, dir) {
   }
 }
 
-// A theme the Ghost base image ships. Its bytes are verified by the base digest
-// that GHOST_BASE pins, so the hand-kept tree, licence and font pins for it are
-// not checked here: a base bump changes them and must stay a one-line change.
-// What still applies is the outside-origin check and the asset references.
-export function verifyBaseTheme(problems, t, dir) {
-  const label = `theme ${t.name}`;
-  if (!fs.existsSync(dir)) {
-    problems.push(`${label}: not present at ${dir}`);
-    return;
-  }
-  verifyOrigins(problems, t, dir, label);
-}
-
 export function verifyTheme(problems, t, dir, families = []) {
   const label = `theme ${t.name}`;
   if (!fs.existsSync(dir)) {
@@ -153,28 +140,71 @@ export function verifyFont(problems, f, dir) {
   }
 }
 
-export function verifyBundle(manifest, bundle, baseThemes) {
+// Every file a Ghost base image ships in one of the themes it also carries, read
+// against our fetched copy of the same theme. This never fails the build: Ghost
+// ships its own Source release, and a newer one than our pin is for a reviewed
+// bump to decide. A file the base ships must be byte-identical in our copy; files
+// only our copy carries (the upstream repository's own development files) are
+// reported, not judged. Returns one line per theme the base carries.
+export function compareWithBase(manifest, bundle, baseThemes) {
+  const lines = [];
+  for (const t of manifest.themes) {
+    const ours = path.join(bundle, 'themes', t.name);
+    const base = path.join(baseThemes, t.name);
+    if (!fs.existsSync(base)) {
+      lines.push(`base-image compare ${t.name}: the base image does not carry this theme`);
+      continue;
+    }
+    const baseFiles = listFiles(base);
+    const ourFiles = new Set(listFiles(ours));
+    const differ = [];
+    const missing = [];
+    for (const rel of baseFiles) {
+      if (!ourFiles.has(rel)) missing.push(rel);
+      else if (sha256File(path.join(base, rel)) !== sha256File(path.join(ours, rel)))
+        differ.push(rel);
+    }
+    const extra = [...ourFiles].filter((rel) => !baseFiles.includes(rel)).length;
+    const verdict =
+      differ.length === 0 && missing.length === 0 ? 'SAME' : 'DIFFERENT';
+    lines.push(
+      `base-image compare ${t.name} ${t.version}: ${verdict} for the ${baseFiles.length} files the base ships` +
+        ` (${differ.length} differ, ${missing.length} missing); ${extra} file(s) only in our pin` +
+        (differ.length ? `; differing: ${differ.slice(0, 5).join(', ')}` : '')
+    );
+  }
+  return lines;
+}
+
+// Every regular file under dir, as a posix path from dir, sorted. Symbolic links
+// are not followed: a link is not a file the theme ships.
+export function listFiles(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) out.push(path.relative(dir, p).split(path.sep).join('/'));
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+
+export function verifyBundle(manifest, bundle) {
   const problems = validateManifest(manifest);
   if (problems.length) return problems;
 
   const themesDir = path.join(bundle, 'themes');
   const present = fs.existsSync(themesDir) ? fs.readdirSync(themesDir).sort() : [];
-  const wanted = manifest.themes
-    .filter((t) => t.source === 'github')
-    .map((t) => t.name)
-    .sort();
+  const wanted = manifest.themes.map((t) => t.name).sort();
   if (JSON.stringify(present) !== JSON.stringify(wanted)) {
     problems.push(
       `bundle themes ${JSON.stringify(present)} differ from the manifest ${JSON.stringify(wanted)}`
     );
   }
   const families = manifest.embeddedFontFamilies;
-  for (const t of manifest.themes) {
-    if (t.source === 'github') verifyTheme(problems, t, path.join(themesDir, t.name), families);
-    else if (!baseThemes)
-      problems.push(`theme ${t.name}: --base-themes is required to check base-image themes`);
-    else verifyBaseTheme(problems, t, path.join(baseThemes, t.name));
-  }
+  for (const t of manifest.themes) verifyTheme(problems, t, path.join(themesDir, t.name), families);
 
   const fontsDir = path.join(bundle, 'fonts');
   for (const f of manifest.fonts) verifyFont(problems, f, path.join(fontsDir, f.dir));
@@ -205,11 +235,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(2);
   }
   const base = arg('--base-themes');
-  const problems = verifyBundle(
-    readManifest(),
-    path.resolve(bundle),
-    base ? path.resolve(base) : undefined
-  );
+  const manifest = readManifest();
+  // --base-themes only compares and prints; it cannot fail the build.
+  if (base) {
+    for (const line of compareWithBase(manifest, path.resolve(bundle), path.resolve(base)))
+      console.log(line);
+  }
+  const problems = verifyBundle(manifest, path.resolve(bundle));
   if (problems.length) {
     for (const p of problems) console.error(`FAIL ${p}`);
     process.exit(1);

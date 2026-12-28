@@ -16,7 +16,8 @@ every honest build, so the proof runs each time, not once.
   - append a byte to `server/services/themes/theme-storage.js` (changed);
   - add a symlink `server/adapters/sso/planted.js` (added link in an allowed place);
   - `chmod 0777` on `server/services/themes/storage.js` (changed mode);
-  - remove `server/services/themes/validate.js` (removed).
+  - remove `server/services/themes/validate.js` (removed);
+  - append a byte to `content/themes/casper/default.hbs`, Ghost's own shipped Casper (changed in shipped themes).
 - A refused case prints `refused as it should be: <case>`. Every throwaway tag is
   removed at the end, even when a case fails.
 

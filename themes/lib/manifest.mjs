@@ -93,14 +93,11 @@ export function validateManifest(m) {
     if (!SLUG.test(t.name ?? '')) problems.push(`${where}: name must be a lowercase slug`);
     if (names.has(t.name)) problems.push(`${where}: duplicate name`);
     names.add(t.name);
-    if (!['github', 'base-image'].includes(t.source))
-      problems.push(`${where}: source must be github or base-image`);
-    if (t.source === 'github') {
-      if (!GITHUB.test(t.upstream ?? ''))
-        problems.push(`${where}: upstream must be a github.com repository URL`);
-      if (!HEX40.test(t.commit ?? ''))
-        problems.push(`${where}: commit must be a full 40-hex commit`);
-    }
+    if (t.source !== 'github') problems.push(`${where}: source must be github`);
+    if (!GITHUB.test(t.upstream ?? ''))
+      problems.push(`${where}: upstream must be a github.com repository URL`);
+    if (!HEX40.test(t.commit ?? ''))
+      problems.push(`${where}: commit must be a full 40-hex commit`);
     if (typeof t.version !== 'string' || t.version === '')
       problems.push(`${where}: version (package.json) is required`);
     if (!HEX64.test(t.treeSha256 ?? ''))
@@ -244,8 +241,8 @@ export function validateManifest(m) {
   return problems;
 }
 
-// The lowercase repository name every bundled or excluded theme answers to: the
-// upstream repository, or the theme name for one shipped in the base image.
+// The lowercase repository name every bundled or excluded theme answers to: its
+// upstream repository.
 export function catalogue(m) {
   const key = (e) => (e.upstream ? e.upstream.split('/').pop() : e.name).toLowerCase();
   return [...m.themes.map(key), ...m.excluded.map(key)].sort();

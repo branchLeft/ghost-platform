@@ -1,7 +1,10 @@
 # assert_ghost_core_untouched.py
 
 The built image must not change anything Ghost ships under `core/`, except by
-adding regular files or directories in four places.
+adding regular files or directories in four places. It must not change anything Ghost
+ships under `content/themes/` (Ghost's own shipped themes,
+`/var/lib/ghost/current/content/themes`), and may add nothing there. The image writes
+its own themes into its own copies, never into Ghost's.
 
 ## Rule
 
@@ -27,7 +30,13 @@ adding regular files or directories in four places.
   Inside those places an added link or any other non-file, non-directory entry is
   still a problem. A file or a link at the exact path `built/admin/assets/kalotyp`
   is a problem; a look-alike directory such as `built/admin/assets/kalotyp-x` is too.
+- The shipped themes are listed the same way, from `content/themes/`, and their paths
+  carry the key `content/themes/` in the report, for example
+  `changed in shipped themes: content/themes/casper/default.hbs`. They have no allowed
+  additions at all: any added entry there is a problem, whatever its type.
+  A change, removal, re-type or re-mode of a shipped theme entry is a problem.
 - A listing line the parser does not understand is unusable input, never skipped.
+  An empty listing of either tree is unusable too (exit 2).
 
 The allowlist is one constant in the script. It is its only home.
 
@@ -36,8 +45,8 @@ The allowlist is one constant in the script. It is its only home.
 - Owner and group. The build may legitimately set them, and the check cannot tell
   from the base alone what the built image should say. A change of owner alone is
   not reported.
-- Anything outside `core/`: `node_modules`, themes, `content/`, and the adapters
-  the Dockerfile copies into other places.
+- Anything outside `core/` and `content/themes/`: `node_modules`, `content/` other
+  than the shipped themes, and the adapters the Dockerfile copies into other places.
 - Files that exist in both base and image but differ only in extended attributes,
   timestamps or capabilities.
 
@@ -63,7 +72,9 @@ removed entry, an added file outside and inside each allowed prefix, a link adde
 removed and re-pointed, a file turned into a link and back, an added entry of
 another type, a changed file or directory mode, the allowed kalotyp directory
 (with and without a file inside), a file or link at its exact path, a look-alike
-directory, a parent of it, and each unusable-input shape.
+directory, a parent of it, and each unusable-input shape. For the shipped themes:
+a changed file, a removed file, a changed mode, an added link, an added file, an added
+directory, that no allowed prefix reaches into them, and an empty themes listing (exit 2).
 Sabotage: making the link-target comparison in `judge()` never fire turns the
 link re-pointed test red.
 

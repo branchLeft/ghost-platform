@@ -229,27 +229,10 @@ export function applyPlatformFonts(themeDir, manifest) {
   fs.writeFileSync(hbsPath, `${hbs.slice(0, end)}\n${indent}${PARTIAL_INCLUDE}${hbs.slice(end)}`);
 }
 
-export async function materialise(manifest, out, { pin = false, baseThemes } = {}) {
+export async function materialise(manifest, out, { pin = false } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'themes-'));
   try {
     for (const t of manifest.themes) {
-      if (t.source === 'base-image') {
-        // Shipped by the Ghost base image, whose digest is pinned in the
-        // Dockerfile; verify.mjs checks it in place. Only the maintainer step
-        // reads it, to record its pins.
-        if (pin) {
-          if (!baseThemes)
-            fail('--base-themes is required with --pin when the manifest has base-image themes');
-          const dir = path.join(baseThemes, t.name);
-          const licencePath = path.join(dir, t.licence.file);
-          t.licence.copyright = firstCopyrightLine(fs.readFileSync(licencePath, 'utf8'));
-          t.licence.sha256 = sha256File(licencePath);
-          t.version = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version;
-          t.treeSha256 = treeSha256(dir);
-          console.log(`theme ${t.name}: base image ${t.version} pinned`);
-        }
-        continue;
-      }
       const dest = path.join(out, 'themes', t.name);
       await fetchThemeTree(t, dest, tmp);
       const licencePath = path.join(dest, t.licence.file);
@@ -361,15 +344,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const outIdx = args.indexOf('--out');
   if (outIdx === -1 || !args[outIdx + 1]) {
-    console.error('usage: node themes/fetch.mjs --out DIR [--pin [--base-themes DIR]]');
+    console.error('usage: node themes/fetch.mjs --out DIR [--pin]');
     process.exit(2);
   }
   const out = path.resolve(args[outIdx + 1]);
   const pin = args.includes('--pin');
-  const baseIdx = args.indexOf('--base-themes');
-  const baseThemes = baseIdx === -1 ? undefined : path.resolve(args[baseIdx + 1]);
   const manifest = readManifest();
-  materialise(manifest, out, { pin, baseThemes })
+  materialise(manifest, out, { pin })
     .then((m) => {
       if (pin) {
         fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(m, null, 2)}\n`);

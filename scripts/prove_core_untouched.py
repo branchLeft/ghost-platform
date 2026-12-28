@@ -35,6 +35,7 @@ EXIT_OK = 0
 EXIT_PROBLEM = 1
 EXIT_USAGE = 2
 CORE = "/var/lib/ghost/current/core"
+THEMES = "/var/lib/ghost/current/content/themes"
 
 Runner = Callable[[Sequence[str], str | None], str]
 
@@ -73,6 +74,11 @@ CASES: tuple[Case, ...] = (
         name="remove server/services/themes/validate.js",
         run_line=f"rm {CORE}/server/services/themes/validate.js",
         expected_path="server/services/themes/validate.js",
+    ),
+    Case(
+        name="append a byte to content/themes/casper/default.hbs",
+        run_line=f"printf x >> {THEMES}/casper/default.hbs",
+        expected_path="content/themes/casper/default.hbs",
     ),
 )
 

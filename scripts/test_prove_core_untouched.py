@@ -9,6 +9,7 @@ import unittest
 from collections.abc import Sequence
 from pathlib import Path
 
+import assert_ghost_core_untouched as check
 import prove_core_untouched as prove
 
 H1 = "1" * 64
@@ -21,6 +22,18 @@ BASE_LISTING = (
     f"file\t644\t{H2}\t./server/services/themes/storage.js\n"
     f"file\t644\t{H3}\t./server/services/themes/validate.js\n"
 )
+
+
+H5 = "5" * 64
+THEMES_BASE_LISTING = f"file\t644\t{H5}\t./casper/default.hbs\n"
+
+
+def tampered_themes_listing(dockerfile: str) -> str:
+    """The shipped-themes listing after the throwaway Dockerfile's tampering."""
+    lines = THEMES_BASE_LISTING
+    if "casper/default.hbs" in dockerfile:
+        lines = lines.replace(H5, "6" * 64)
+    return lines
 
 
 def tampered_listing(dockerfile: str) -> str:
@@ -58,8 +71,11 @@ class Fake:
             self.removed.append(argv[-1])
             return ""
         image = argv[5]
+        is_themes = check.THEMES_ROOT in argv[-1]
         if image == BASE_IMAGE or not self.tamper:
-            return BASE_LISTING
+            return THEMES_BASE_LISTING if is_themes else BASE_LISTING
+        if is_themes:
+            return tampered_themes_listing(self.dockerfiles[image])
         return tampered_listing(self.dockerfiles[image])
 
 

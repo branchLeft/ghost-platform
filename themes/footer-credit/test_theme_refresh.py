@@ -10,6 +10,7 @@ These tests run the real wrapper with a stub for the upstream entrypoint.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import signal
@@ -49,6 +50,31 @@ FONTS_OLDER = {
     "assets/platform-fonts/fonts.css": "@font-face { font-family: X; src: url(X.woff2); }\n",
     "assets/platform-fonts/X/X.woff2": "font bytes\n",
 }
+
+
+# The image's own Casper as an earlier image installed it: the fetched bundle, the
+# font files and the footer partial of that image's wording. A later image's
+# partial differs, so a volume holding this copy is the state the refresh exists for.
+IMAGE_CASPER = {
+    "package.json": '{"name":"casper","version":"5.12.5"}',
+    "default.hbs": "casper bundle\n",
+    "partials/platform-footer-credit.hbs": OLD_CREDIT,
+    "assets/platform-fonts/fonts.css": "@font-face { font-family: X; src: url(X.woff2); }\n",
+    "assets/platform-fonts/X/X.woff2": "font bytes\n",
+}
+REAL_MV = shutil.which("mv") or "/bin/mv"
+# A stand-in mv for the races: after the copy is moved aside into the backup folder,
+# another start is simulated by creating a folder (or a link) at the theme's own name.
+RACE_STUB = """#!/bin/sh
+"$REAL_MV" "$@" || exit $?
+case "$2" in
+*theme-backup-pre-footer-credit/*)
+    case "$RACE_KIND" in
+    dir) mkdir -p "$RACE_TARGET" && echo other > "$RACE_TARGET/marker" ;;
+    link) ln -s "$RACE_LINK" "$RACE_TARGET" ;;
+    esac ;;
+esac
+"""
 
 
 def write(path: Path, text: str) -> None:
@@ -114,13 +140,14 @@ class ThemeRefreshTest(unittest.TestCase):
             write(self.site / "older" / rel, text)
 
     def run_wrapper(
-        self, args: list[str], timeout: float = 20.0
+        self, args: list[str], extra_env: dict[str, str] | None = None, timeout: float = 20.0
     ) -> subprocess.CompletedProcess[str]:
         env = {
             "PATH": f"{self.bin}{os.pathsep}/usr/bin{os.pathsep}/bin",
             "GHOST_INSTALL": str(self.install),
             "GHOST_CONTENT": str(self.content),
             **STORAGE_OK,
+            **(extra_env or {}),
         }
         # Its own process group, so a hung hash child is killed with the wrapper and
         # never outlives the test (a FIFO or /dev/zero read blocks forever).
@@ -141,7 +168,7 @@ class ThemeRefreshTest(unittest.TestCase):
         return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
     def assert_no_staged_copies(self) -> None:
-        self.assertEqual(list(self.site.glob(".older.refresh-*")), [])
+        self.assertEqual(list(self.site.glob(".older.refresh*")), [])
 
     def test_unmodified_stale_bundled_theme_is_replaced_and_backed_up(self) -> None:
         self.site_older_pristine()
@@ -229,6 +256,95 @@ class ThemeRefreshTest(unittest.TestCase):
                 self.assert_no_staged_copies()
                 partial.unlink()
                 shutil.rmtree(self.site / "older")
+
+    def make_ghost_own_theme(self, name: str) -> Path:
+        """Ghost's own copy of a theme under versions/, reached through `current`."""
+        version = self.install / "versions" / "6.78.0"
+        write(version / "content" / "themes" / name / "default.hbs", "ghost's own footer\n")
+        current = self.install / "current"
+        if not current.is_symlink():
+            os.symlink(version, current)
+        return version / "content" / "themes" / name
+
+    def test_link_into_ghost_own_copy_is_replaced_by_the_image_copy(self) -> None:
+        ghost_copy = self.make_ghost_own_theme("older")
+        self.site.mkdir(parents=True)
+        os.symlink(self.install / "current" / "content" / "themes" / "older", self.site / "older")
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("UPSTREAM", result.stdout)
+        self.assertFalse((self.site / "older").is_symlink(), "the link is gone")
+        self.assertEqual((self.site / "older" / "default.hbs").read_text(), "image footer\n")
+        self.assertEqual((self.site / "older" / PARTIAL).read_text(), CREDIT)
+        kept = list((self.content / "theme-backup-pre-footer-credit").glob("older.*"))
+        self.assertEqual(len(kept), 1, "the link is moved aside, not deleted")
+        self.assertTrue(kept[0].is_symlink())
+        self.assertEqual((ghost_copy / "default.hbs").read_text(), "ghost's own footer\n",
+                         "Ghost's own copy is never written")
+        self.assert_no_staged_copies()
+
+    def test_link_the_site_owner_made_elsewhere_is_left_alone(self) -> None:
+        elsewhere = self.tmp / "tenant-own" / "older"
+        write(elsewhere / "default.hbs", "tenant's linked footer\n")
+        self.site.mkdir(parents=True)
+        os.symlink(elsewhere, self.site / "older")
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.site / "older").is_symlink(), "the owner's link is kept")
+        self.assertEqual((elsewhere / "default.hbs").read_text(), "tenant's linked footer\n")
+        self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
+
+    def test_a_volume_holding_this_images_casper_is_refreshed_by_a_later_image(self) -> None:
+        # The copy an earlier image installed is recorded, as the image's pins record it.
+        self.write_shipped("casper", IMAGE_CASPER)
+        for rel, text in IMAGE_CASPER.items():
+            write(self.site / "casper" / rel, text)
+        # A later image ships Casper with another footer partial.
+        later = dict(IMAGE_CASPER, **{"partials/platform-footer-credit.hbs": CREDIT})
+        for rel, text in later.items():
+            write(self.seed / "casper" / rel, text)
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.site / "casper" / PARTIAL).read_text(), CREDIT)
+        self.assertIn("replaced a stale shipped copy", result.stderr)
+        kept = list((self.content / "theme-backup-pre-footer-credit").glob("casper.*"))
+        self.assertEqual(len(kept), 1, "the earlier Casper is kept in the backup")
+
+    def install_race_mv(self) -> None:
+        stub = self.bin / "mv"
+        stub.write_text(RACE_STUB)
+        stub.chmod(0o755)
+
+    def race_env(self, kind: str, link: Path | None = None) -> dict[str, str]:
+        return {
+            "REAL_MV": REAL_MV,
+            "RACE_KIND": kind,
+            "RACE_TARGET": str(self.site / "older"),
+            "RACE_LINK": str(link or self.tmp),
+        }
+
+    def test_a_start_that_loses_the_race_leaves_the_other_result(self) -> None:
+        self.site_older_pristine()
+        self.install_race_mv()
+        result = self.run_wrapper(GHOST_BOOT, self.race_env("dir"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("another start", result.stderr)
+        self.assertEqual((self.site / "older" / "marker").read_text(), "other\n")
+        self.assertEqual(list(self.site.glob(".older.*")), [], "no staged copy is left")
+        kept = list((self.content / "theme-backup-pre-footer-credit").glob("older.*"))
+        self.assertEqual(len(kept), 1, "the previous copy is kept in the backup")
+        self.assertEqual((kept[0] / "default.hbs").read_text(), PRISTINE_OLDER["default.hbs"])
+
+    def test_a_copy_is_never_moved_through_a_link_another_start_made(self) -> None:
+        self.site_older_pristine()
+        elsewhere = self.tmp / "elsewhere"
+        write(elsewhere / "keep.txt", "kept\n")
+        self.install_race_mv()
+        result = self.run_wrapper(GHOST_BOOT, self.race_env("link", elsewhere))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.site / "older").is_symlink(), "the other start's link is left as it is")
+        self.assertEqual(sorted(p.name for p in elsewhere.iterdir()), ["keep.txt"])
+        self.assertEqual(list(self.site.glob(".older.*")), [], "no staged copy is left")
 
     def test_failed_copy_leaves_the_old_theme_live(self) -> None:
         self.site_older_pristine()
@@ -318,6 +434,21 @@ PREVIOUS_WORDING_TREES = {
 
 class RealShippedList(unittest.TestCase):
     """The committed themes/shipped-trees.txt, not a list the test writes itself."""
+
+    def test_every_fetched_theme_has_a_listed_tree(self) -> None:
+        """A fetched theme with no listed tree is never refreshed. The lines' values are
+        checked by the image build's own proof, not here: the test cannot hold the bytes."""
+        manifest = json.loads((ROOT / "themes" / "manifest.json").read_text())
+        listed = {
+            line.split(" ")[0]
+            for line in (ROOT / "themes" / "shipped-trees.txt").read_text().splitlines()
+        }
+        missing = [
+            theme["name"]
+            for theme in manifest["themes"]
+            if theme.get("source") == "github" and theme["name"] not in listed
+        ]
+        self.assertEqual(missing, [], "themes/shipped-trees.txt lacks a tree for these fetched themes")
 
     def test_previous_wording_trees_are_listed(self) -> None:
         listed = set()

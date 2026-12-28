@@ -15,8 +15,8 @@ Usage, from the repository root:
 
 Each commit in the history that changed a theme input is replayed from a
 `git archive` of its themes/ tree, with network access for the fetch (about
-20 s a commit). Casper and Source are not fetched: they are symlinks into the
-base image, which the entrypoint never refreshes, so they carry no entry.
+20 s a commit). Every bundled theme, Casper and Source included, is fetched and
+replayed the same way.
 """
 
 from __future__ import annotations
@@ -77,6 +77,21 @@ def tree_sha256(root: Path) -> str:
     return hashlib.sha256("".join(line for _, line in entries).encode()).hexdigest()
 
 
+def check_bundle_pins(themes: list[dict[str, object]], post: Path, commit: str) -> None:
+    """verify.mjs's pin check: each fetched theme in post is its manifest tree, before any step.
+
+    A theme whose manifest source is not "github" has no fetched directory in this commit
+    (Casper and Source were base-image themes before they were pinned), so it has no pin
+    to check and no tree to record. Its entry is skipped, not read.
+    """
+    for theme in themes:
+        if theme.get("source") != "github":
+            continue
+        name = str(theme["name"])
+        if tree_sha256(post / name) != theme["treeSha256"]:
+            raise SystemExit(f"{commit[:8]}: {name} bundle differs from its pin")
+
+
 def run(*args: str, cwd: Path | None = None) -> None:
     subprocess.run(list(args), cwd=cwd, check=True, capture_output=True, text=True)
 
@@ -109,15 +124,10 @@ def installed_trees(commit: str, work: Path) -> dict[str, str]:
 
     # verify.mjs: each bundled theme is the manifest's pinned tree before any step.
     manifest = json.loads((themes / "manifest.json").read_text())
-    for theme in manifest["themes"]:
-        if theme["source"] == "base-image":
-            continue
-        got = tree_sha256(post / theme["name"])
-        if got != theme["treeSha256"]:
-            raise SystemExit(f"{commit[:8]}: {theme['name']} bundle differs from its pin")
+    check_bundle_pins(manifest["themes"], post, commit)
 
     # The footer patch, as footer-credit/apply.sh applies it, for each bundled
-    # theme present (casper and source are not in the bundle; see the docstring).
+    # theme present (a theme with no fetched directory is skipped, see check_bundle_pins).
     footer = themes / "footer-credit"
     if FOOTER_APPLY in dockerfile:
         for patch in sorted(footer.glob("*.patch")):
