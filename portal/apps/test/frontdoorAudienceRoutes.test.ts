@@ -38,6 +38,7 @@ async function serve(options: {
         Promise.resolve(
           address === ACCEPTED
             ? {
+                demoId: 'demo-listed',
                 publicationName: 'Test Publication',
                 submittedAt: new Date('2026-12-01T00:00:00Z'),
               }
