@@ -113,11 +113,13 @@ export function accountsClient(options: AccountsOptions): AccountsClient {
    * Read at the last moment: this one read makes the service bring its list up to date first,
    * while the others may be a moment behind a person who is finishing the account now.
    */
-  async function confirmedNow(id: string): Promise<boolean> {
+  async function finishedNow(id: string): Promise<boolean> {
     const path = `/v2/users/${encodeURIComponent(id)}`;
     const person = asRecord((await call(path, undefined, orgId, 'GET'))['user']);
-    const email = asRecord(asRecord(person?.['human'])?.['email']);
-    if (email === null) throw new ZitadelShapeError(path, 'an email');
+    const human = asRecord(person?.['human']);
+    const email = asRecord(human?.['email']);
+    if (human === null || email === null) throw new ZitadelShapeError(path, 'an email');
+    if ((human['passwordChanged'] ?? null) !== null) return true;
     return email['isVerified'] !== undefined && email['isVerified'] !== false;
   }
 
@@ -167,7 +169,7 @@ export function accountsClient(options: AccountsOptions): AccountsClient {
     },
     async removeUnfinished({ id, confirmed }) {
       if (confirmed || !(await madeHere(id)) || (await canSignIn(id))) return false;
-      if (await confirmedNow(id)) return false;
+      if (await finishedNow(id)) return false;
       await call(user(id), {}, orgId, 'DELETE');
       return true;
     },
