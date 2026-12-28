@@ -9,7 +9,7 @@
 // PROOF_SESSION_COOKIE (the owner's session, "name=value"), PROOF_STORAGE_STATE (the
 // member's signed-in state, a Playwright storageState file written by
 // capture-magic-link.ts). The session value is never printed.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { listenForViolations, type Violation } from './csp-violations.ts';
 
@@ -197,7 +197,11 @@ async function adminEditorCheck(
   }
 }
 
-async function privateSiteCheck(browser: Browser, violations: Violation[]): Promise<CheckResult> {
+async function privateSiteCheck(
+  browser: Browser,
+  violations: Violation[],
+  capture: Capture
+): Promise<CheckResult> {
   const mark = violations.length;
   const on = await setSettings([
     { key: 'password', value: PRIVATE_PASSWORD },
@@ -208,6 +212,7 @@ async function privateSiteCheck(browser: Browser, violations: Violation[]): Prom
     // A fresh context: no cookies, so the reader is a stranger to the site.
     const stranger = await browser.newContext();
     await listenForViolations(stranger, violations);
+    watchRequests(stranger, capture);
     try {
       const page = await stranger.newPage();
       const response = await page.goto(`${ORIGIN}/`, { waitUntil: 'load', timeout: PAGE_TIMEOUT });
@@ -257,9 +262,16 @@ async function main(): Promise<void> {
     const anonymous = await browser.newContext();
     await listenForViolations(anonymous, violations);
     watchRequests(anonymous, capture);
-    const member = await browser.newContext({
-      storageState: STORAGE_STATE === '' ? undefined : STORAGE_STATE,
-    });
+    // A missing member state (the sign-up wrote none) must not stop the theme checks: the
+    // member context is then a reader with no cookies, and the comments check fails by name.
+    const memberState =
+      STORAGE_STATE !== '' && existsSync(STORAGE_STATE) ? STORAGE_STATE : undefined;
+    if (STORAGE_STATE !== '' && memberState === undefined) {
+      console.error(
+        `capture-customer-site: no member state at ${STORAGE_STATE}; comments will report it`
+      );
+    }
+    const member = await browser.newContext({ storageState: memberState });
     await listenForViolations(member, violations);
     watchRequests(member, capture);
     // The owner's Admin pages are not a site page, so their requests are not counted.
@@ -276,7 +288,7 @@ async function main(): Promise<void> {
     }
     capture.checks.push(await guard('comments', () => commentsCheck(member, violations)));
     capture.checks.push(await guard('admin-editor', () => adminEditorCheck(owner, violations)));
-    capture.checks.push(await guard('private-site', () => privateSiteCheck(browser, violations)));
+    capture.checks.push(await guard('private-site', () => privateSiteCheck(browser, violations, capture)));
     await anonymous.close();
     await member.close();
     await owner.close();

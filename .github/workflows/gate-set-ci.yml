@@ -177,11 +177,20 @@ jobs:
           CSP_MAGIC_LINK_SPOOL_IMAGE: spool-standin:ci
         run: |
           set -euo pipefail
-          for mode in no-self-script no-theme-hash; do
+          # Each mode must exit 1 AND name the check it breaks, so a red from an unrelated
+          # check (or a crash that reports no check) cannot stand in for the sabotage.
+          for pair in no-self-script:comments no-theme-hash:theme:edition; do
+            mode="${pair%%:*}"
+            expected="check ${pair#*:} failed"
             status=0
-            python3 csp/gate/magic_link_gate.py --policy=customer "--sabotage=${mode}" ghost-platform:ci || status=$?
+            out=$(python3 csp/gate/magic_link_gate.py --policy=customer "--sabotage=${mode}" ghost-platform:ci 2>&1) || status=$?
+            printf '%s\n' "${out}"
             if [ "${status}" -ne 1 ]; then
               echo "customer sabotage ${mode} exited ${status}, not 1: the gate cannot fail" >&2
+              exit 1
+            fi
+            if ! printf '%s\n' "${out}" | grep -qF "${expected}"; then
+              echo "customer sabotage ${mode} did not name '${expected}': the named check cannot fail" >&2
               exit 1
             fi
           done
