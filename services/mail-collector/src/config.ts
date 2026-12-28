@@ -50,13 +50,16 @@ export interface CollectorConfig {
    */
   shimPort: number;
   /**
-   * The drain endpoint's bearer credential. One shared value across every
-   * host today, matching the estate's current one-spool-total reality
-   * (throttle.ts's own comment on the shim). Per-host tokens are the
-   * shared-infra follow-on (`render_shim_env` emitting `SHIM_DRAIN_TOKEN`),
-   * not this story.
+   * The shared drain token: sent to a demo host with no token file, and to
+   * every host when no token directory is set. Required unless
+   * `drainTokenDir` is set. Never sent to a host that holds many sites.
    */
-  drainToken: string;
+  drainToken: string | undefined;
+  /**
+   * Directory holding one drain-token file per host, named for the host's
+   * slug. Unset, every host uses `drainToken` as before.
+   */
+  drainTokenDir: string | undefined;
   /**
    * The platform's shared demo mail domain: the one domain a demo host's mail
    * may be sent from (a demo descriptor carries a local part only). Unset, the
@@ -246,6 +249,17 @@ export interface ComplaintsConfig {
 }
 
 export type CollectorEnv = Record<string, string | undefined>;
+
+function drainTokenEnv(env: CollectorEnv): {
+  drainToken: string | undefined;
+  drainTokenDir: string | undefined;
+} {
+  const drainTokenDir = env.COLLECTOR_DRAIN_TOKEN_DIR || undefined;
+  if (drainTokenDir !== undefined) {
+    return { drainToken: env.COLLECTOR_DRAIN_TOKEN || undefined, drainTokenDir };
+  }
+  return { drainToken: requireEnv(env, 'COLLECTOR_DRAIN_TOKEN'), drainTokenDir: undefined };
+}
 
 function requireEnv(env: CollectorEnv, name: string): string {
   const value = env[name];
@@ -654,8 +668,9 @@ export function loadConfig(env: CollectorEnv = process.env): CollectorConfig {
     shimPort: positiveIntEnv(env, 'COLLECTOR_SHIM_PORT', DEFAULT_SHIM_PORT),
     // No default: an empty or guessable token defeats the drain endpoint's
     // one credential check, the same reasoning as the shim's own
-    // SHIM_DRAIN_TOKEN (config.ts there has no fallback either).
-    drainToken: requireEnv(env, 'COLLECTOR_DRAIN_TOKEN'),
+    // SHIM_DRAIN_TOKEN (config.ts there has no fallback either). With a
+    // token directory set, the shared token may be absent.
+    ...drainTokenEnv(env),
     drainTimeoutMs: positiveIntEnv(env, 'COLLECTOR_DRAIN_TIMEOUT_MS', DEFAULT_DRAIN_TIMEOUT_MS),
     drainRetryBackoffMs: positiveIntEnv(
       env,
