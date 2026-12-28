@@ -17,7 +17,7 @@ import { databaseClock, endShiftSeconds, refusal } from './demoHelpers.js';
 import { createFixture, type Fixture } from './helpers.js';
 
 // The extension request: the answers, the consent with its wording and the
-// database's time, and the grant that moves the term by 14 days. The control
+// database's time, and the grant that moves the term by 7 days. The control
 // case: a request without consent is refused and moves nothing.
 
 let fx: Fixture;
@@ -141,16 +141,16 @@ describe('a request with consent', () => {
     expect(stamped).toBeLessThanOrEqual(after + 1000);
   });
 
-  it('is granted: the end of the term moves by 14 days and the demo is EXTENDED', async () => {
+  it('is granted: the end of the term moves by 7 days and the demo is EXTENDED', async () => {
     const { address, demoId } = await liveDemo();
     await prospect.requestExtension(address, answers());
     const rowsBefore = (await provisioner.history(demoId)).length;
     const event = await provisioner.grantExtension(demoId);
-    expect(event).toMatchObject({ fromState: 'LIVE', toState: 'EXTENDED', extensionDays: 14 });
+    expect(event).toMatchObject({ fromState: 'LIVE', toState: 'EXTENDED', extensionDays: 7 });
     const rows = await provisioner.history(demoId);
     expect(rows).toHaveLength(rowsBefore + 1);
     expect(await endShiftSeconds(fx.adminDb, demoId, rowsBefore, rowsBefore + 1)).toBe(
-      14 * 24 * 3600
+      7 * 24 * 3600
     );
   });
 
