@@ -221,8 +221,9 @@ prospect organisation only:
 - An account is made **unconfirmed**, with no password, marked as made by this program,
   given `prospect`, and sent one invitation. Choosing a password from its link confirms
   the address.
-- For a test address nothing is sent: the caller is handed the link instead, once. It is
-  as good as a password.
+- For a test address the invitation is not sent: the caller is handed the link instead,
+  once. It is as good as a password.
+- The service itself emails everyone a notice when their password is chosen or changed.
 - An account is removed only when it carries the mark, its address is not confirmed and
   the service says there is no way to sign in to it. The account is read again just before,
   for someone who is finishing it at that moment. An answer that does not say is

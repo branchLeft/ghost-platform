@@ -54,8 +54,8 @@ export interface AccountsClient {
    * service will not have the address, now or later: it is somebody's user name in another
    * organisation, or not a name it allows.
    *
-   * With `keepLink` nothing is sent: it is given the link instead, for a test address, whose
-   * mail nobody receives. The link is as good as a password; never log it.
+   * With `keepLink` the invitation is not sent: it is given the link instead, for a test
+   * address, whose mail nobody receives. The link is as good as a password; never log it.
    */
   make(account: NewAccount, keepLink?: (link: string) => Promise<void>): Promise<boolean>;
   /**
