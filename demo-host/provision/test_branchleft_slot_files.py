@@ -19,6 +19,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 import branchleft_slot as bs
 import demo_sidecar
 
@@ -83,6 +85,75 @@ class AcceptsTheRenderedShapeTests(unittest.TestCase):
         text = bs.check_slot_compose(SLOT_ZERO_COMPOSE, "0")
         self.assertIn("name: slot-0\n", text)
         self.assertNotIn("mail__transport", text)
+
+
+def _render_core_0_13(text: str, slug: str) -> str:
+    """The same document with exactly the five environment keys render-core
+    0.13.0 adds to every demo service, with the values it writes: the two
+    code-injection overrides empty, `BRANCHLEFT_DEMO_SLUG` the demo's own slug,
+    and Gravatar and the welcome email off. Nothing else changes."""
+    doc = bs._parse_slot_compose(text)
+    for service in doc["services"].values():
+        service["environment"].update(
+            {
+                "hostSettings__settingsOverrides__codeinjection_head": "",
+                "hostSettings__settingsOverrides__codeinjection_foot": "",
+                "BRANCHLEFT_DEMO_SLUG": slug,
+                "privacy__useGravatar": False,
+                "sendWelcomeEmail": False,
+            }
+        )
+    return yaml.safe_dump(doc, default_flow_style=False, sort_keys=True)
+
+
+class RenderCore013ShapeTests(unittest.TestCase):
+    def test_accepts_the_render_core_0_13_compose_for_demo_0(self) -> None:
+        text = bs.check_slot_compose(_render_core_0_13(GOLDEN_COMPOSE, "demo-0"), "0")
+        self.assertIn("name: demo-0\n", text)
+
+    def test_accepts_the_render_core_0_13_compose_for_slot_zero(self) -> None:
+        text = bs.check_slot_compose(_render_core_0_13(SLOT_ZERO_COMPOSE, "slot-0"), "0")
+        self.assertIn("name: slot-0\n", text)
+
+    def test_accepts_the_render_core_0_13_uncapped_compose_for_demo_1(self) -> None:
+        text = bs.check_slot_compose(_render_core_0_13(UNCAPPED_COMPOSE, "demo-1"), "1")
+        self.assertIn("name: demo-1\n", text)
+
+    def test_still_accepts_the_pre_0_13_golden_compose_for_demo_0(self) -> None:
+        text = bs.check_slot_compose(GOLDEN_COMPOSE, "0")
+        self.assertIn("name: demo-0\n", text)
+
+    def test_refuses_the_render_core_0_13_shape_with_a_wrong_slug(self) -> None:
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(_render_core_0_13(GOLDEN_COMPOSE, "demo-1"), "0")
+
+    def test_refuses_the_render_core_0_13_shape_with_gravatar_on(self) -> None:
+        text = _render_core_0_13(GOLDEN_COMPOSE, "demo-0").replace(
+            "privacy__useGravatar: false", "privacy__useGravatar: true", 1
+        )
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
+
+    def test_refuses_the_render_core_0_13_shape_with_a_code_injection_head(self) -> None:
+        text = _render_core_0_13(GOLDEN_COMPOSE, "demo-0").replace(
+            "codeinjection_head: ''", "codeinjection_head: x", 1
+        )
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
+
+    def test_refuses_a_partial_set_of_the_five_new_keys(self) -> None:
+        text = _render_core_0_13(GOLDEN_COMPOSE, "demo-0").replace(
+            "sendWelcomeEmail: false\n", "", 1
+        )
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
+
+    def test_refuses_a_sixth_key_beside_the_five_new_keys(self) -> None:
+        text = _render_core_0_13(GOLDEN_COMPOSE, "demo-0").replace(
+            "privacy__useGravatar: false\n", "privacy__useGravatar: false\n      privacy__extra: false\n", 1
+        )
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
 
 
 class RefusedComposeTests(unittest.TestCase):
