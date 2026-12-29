@@ -250,6 +250,8 @@ const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 const DEMO_HOLD = '0040_demo_upgrade_hold';
 /** A hold is refused while the owner's stop is on record (0045 replaces the guard's body). */
 const DEMO_HOLD_STOP = '0045_hold_refuses_stop';
+/** The identity organisation is unique on the account; the register's own uniqueness is dropped. */
+const ORG_ON_ACCOUNT = '0046_identity_org_on_account';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
@@ -1726,9 +1728,9 @@ export const POLICIES: readonly PolicyEntry[] = [
   policy(
     'portal.tenant_register',
     'organisation_lookup',
-    REGISTER,
+    ORG_ON_ACCOUNT,
     'r',
-    '(zitadel_org_id = public.bound_organisation())',
+    '(account_id = ( SELECT account.account_id\n   FROM portal.account\n  WHERE (account.identity_org_id = public.bound_organisation())))',
     'null'
   ),
   policy(
@@ -1741,6 +1743,7 @@ export const POLICIES: readonly PolicyEntry[] = [
       '  WHERE (tenant_register.tenant_id = public.bound_tenant())))',
     'null'
   ),
+  policy('portal.account', 'organisation_account', ORG_ON_ACCOUNT, 'r', '(identity_org_id = public.bound_organisation())', 'null'),
   policy(
     'portal.tenant_history',
     'tenant_isolation',
@@ -1764,9 +1767,9 @@ export const POLICIES: readonly PolicyEntry[] = [
   policy(
     'portal.tenant_register',
     'organisation_lookup',
-    REGISTER,
+    ORG_ON_ACCOUNT,
     'r',
-    '(zitadel_org_id = public.bound_organisation())',
+    '(account_id = ( SELECT account.account_id\n   FROM portal.account\n  WHERE (account.identity_org_id = public.bound_organisation())))',
     'null'
   ),
   policy(
@@ -1779,6 +1782,7 @@ export const POLICIES: readonly PolicyEntry[] = [
       '  WHERE (tenant_register.tenant_id = public.bound_tenant())))',
     'null'
   ),
+  policy('portal.account', 'organisation_account', ORG_ON_ACCOUNT, 'r', '(identity_org_id = public.bound_organisation())', 'null'),
   policy(
     'portal.tenant_history',
     'tenant_isolation',
@@ -2133,11 +2137,8 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       `column created_at timestamp with time zone notnull=true ${PLAIN}`,
       'default created_at now()',
       'constraint tenant_register_pkey PRIMARY KEY (tenant_id)',
-      'constraint tenant_register_zitadel_org_id_unique UNIQUE (zitadel_org_id)',
       'index portal.tenant_register_pkey CREATE UNIQUE INDEX tenant_register_pkey ' +
         'ON portal.tenant_register USING btree (tenant_id)',
-      'index portal.tenant_register_zitadel_org_id_unique CREATE UNIQUE INDEX ' +
-        'tenant_register_zitadel_org_id_unique ON portal.tenant_register USING btree (zitadel_org_id)',
     ],
     // The kind has no default: a row that names none is refused by NOT NULL.
     added: [

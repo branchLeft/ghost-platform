@@ -95,7 +95,9 @@ export const tenantRegister = portal
     'tenant_register',
     {
       tenantId: uuid('tenant_id').primaryKey(),
-      zitadelOrgId: text('zitadel_org_id').notNull().unique(),
+      // Not unique: many tenant rows may share one account, and the account holds
+      // the identity organisation's uniqueness.
+      zitadelOrgId: text('zitadel_org_id').notNull(),
       createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       kind: text('kind').notNull(),
       tenantName: text('tenant_name'),
@@ -242,11 +244,12 @@ export const tenantRegister = portal
         using: sql`${table.tenantId} = public.bound_tenant()`,
         withCheck: sql`${table.tenantId} = public.bound_tenant()`,
       }),
+      // An organisation reads every tenant of the account it names.
       pgPolicy('organisation_lookup', {
         as: 'permissive',
         for: 'select',
         to: portalTenant,
-        using: sql`${table.zitadelOrgId} = public.bound_organisation()`,
+        using: sql`${table.accountId} = (SELECT "portal"."account"."account_id" FROM "portal"."account" WHERE "portal"."account"."identity_org_id" = public.bound_organisation())`,
       }),
       // The provisioning controller reads every tenant's row, and nothing else.
       pgPolicy('controller_read', {
@@ -287,6 +290,12 @@ export const account = portal
         for: 'select',
         to: portalTenant,
         using: sql`${table.accountId} = (SELECT ${tenantRegister.accountId} FROM ${tenantRegister} WHERE ${tenantRegister.tenantId} = public.bound_tenant())`,
+      }),
+      pgPolicy('organisation_account', {
+        as: 'permissive',
+        for: 'select',
+        to: portalTenant,
+        using: sql`${table.identityOrgId} = public.bound_organisation()`,
       }),
     ]
   )
