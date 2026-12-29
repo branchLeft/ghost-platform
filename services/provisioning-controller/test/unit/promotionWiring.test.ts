@@ -123,7 +123,7 @@ const inputs = {
   stack: async () => ({
     size: 'standard' as const,
     mail: true,
-    environment: { url: 'https://site.example.test' },
+    environment: { url: 'https://site.example.test', mail__transport: 'SMTP' },
   }),
   deployKey: async () => 'k',
   owner: async () => ({
