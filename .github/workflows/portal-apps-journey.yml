@@ -172,7 +172,9 @@ jobs:
               *) reference="$INPUT_IMAGE" ;;
             esac
           elif [ -n "$RUN_SHA" ]; then
-            token="$(curl -fsS "https://ghcr.io/token?scope=repository:$path:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+            # Basic auth with the run's token, fed on stdin so it is not in argv;
+            # an anonymous token cannot read the image once it is private.
+            token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GH_TOKEN" | curl -fsS -K - "https://ghcr.io/token?scope=repository:$path:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
             digest="$(curl -fsS -o /dev/null -D - \
               -H "Authorization: Bearer $token" \
               -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \

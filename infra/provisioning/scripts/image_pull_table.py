@@ -203,10 +203,10 @@ ROWS: tuple[Row, ...] = (
         "portal-apps",
         ROUTE_CI_READ,
         CRED_RUN_TOKEN,
-        "reads after the login with the run's token: the token request and manifest "
-        "read (curl, about line 166), resolve-published-image.sh (about line 173), and "
-        "verify-image-attestation.sh --bundle-from-oci (about lines 218 and 228); the "
-        "login is about line 170",
+        "reads with the run's token: the token request (curl, about line 177) and "
+        "manifest read, resolve-published-image.sh (token request about line 39, "
+        "when GH_TOKEN is set), and verify-image-attestation.sh --bundle-from-oci "
+        "(about lines 218 and 228); the login is about line 144",
         declared=True,
         how="a path is set to branchleft/portal-apps, and the name is built "
         'as "ghcr.io/$path"',
