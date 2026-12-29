@@ -171,7 +171,7 @@ export type SeedOutcome =
   | { readonly kind: 'present' }
   | {
       readonly kind: 'refused';
-      readonly reason: 'no-demo' | 'not-promotable' | 'other-request-open';
+      readonly reason: 'no-demo' | 'not-promotable' | 'other-request-open' | 'consent-limit';
     };
 
 export type MarkPromotedOutcome =
