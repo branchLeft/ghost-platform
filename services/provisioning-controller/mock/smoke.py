@@ -18,6 +18,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from typing import Any
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent
@@ -31,7 +32,7 @@ def call(
     method: str,
     path: str,
     header: tuple[str, str] | None,
-    body: dict[str, str] | None = None,
+    body: Mapping[str, object] | None = None,
 ) -> tuple[int, Any]:
     headers = {} if header is None else {header[0]: header[1]}
     data = None
