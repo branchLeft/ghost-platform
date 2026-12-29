@@ -88,12 +88,14 @@ class ProductionVerdictClient extends VerdictClient {
   #connectTimeoutMs;
   #totalTimeoutMs;
   #logger;
+  #onTimeout;
 
   constructor({
     transport,
     connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_MS,
     totalTimeoutMs = DEFAULT_TOTAL_TIMEOUT_MS,
     logger = null,
+    onTimeout = null,
     source = 'production-verdict-client',
   } = {}) {
     super();
@@ -104,6 +106,7 @@ class ProductionVerdictClient extends VerdictClient {
     this.#connectTimeoutMs = validTimeout('connectTimeoutMs', connectTimeoutMs);
     this.#totalTimeoutMs = validTimeout('totalTimeoutMs', totalTimeoutMs);
     this.#logger = logger;
+    this.#onTimeout = typeof onTimeout === 'function' ? onTimeout : null;
     this.source = source;
   }
 
@@ -144,6 +147,7 @@ class ProductionVerdictClient extends VerdictClient {
       connect.clear();
       if (connected === CONNECT_TIMED_OUT) {
         abandoned = true;
+        this.#timedOut();
         return this.#hold(key, 'connect-timeout');
       }
       connection = connected.value;
@@ -160,6 +164,7 @@ class ProductionVerdictClient extends VerdictClient {
       );
       const got = await Promise.race([asking.then((value) => ({ value })), total.promise]);
       if (got === TOTAL_TIMED_OUT) {
+        this.#timedOut();
         return this.#hold(key, 'total-timeout');
       }
 
@@ -186,6 +191,18 @@ class ProductionVerdictClient extends VerdictClient {
       // Tell a still-running transport to stop; harmless once it has answered.
       if (!answered) controller.abort();
       closeQuietly(connection);
+    }
+  }
+
+  // A budget that fires here is a timeout the check never sees: the client's
+  // budgets sit below the check's, so the error series is raised from here.
+  // The hook is optional and its failure changes nothing about the hold.
+  #timedOut() {
+    if (!this.#onTimeout) return;
+    try {
+      this.#onTimeout();
+    } catch {
+      // The hold stands whatever the hook does.
     }
   }
 

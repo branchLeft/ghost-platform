@@ -2,6 +2,7 @@
 
 const { FakeVerdictClient, UnconfiguredVerdictClient } = require('./verdict-client');
 const { ProductionVerdictClient } = require('./production-verdict-client');
+const { getProcessMetrics } = require('./metrics');
 
 // The only value of `verdictSource` that selects the in-process fake. Any
 // other value, including unset, empty, a different case, a stray space or a
@@ -68,6 +69,7 @@ function buildProductionSource(config, transport, logger) {
       connectTimeoutMs: parseTimeoutMs(config.verdictConnectTimeoutMs),
       totalTimeoutMs: parseTimeoutMs(config.verdictTotalTimeoutMs),
       logger,
+      onTimeout: () => getProcessMetrics().recordVerdictError('timeout'),
     });
     return { kind: PRODUCTION, verdictClient, refuseUploadsReason: null };
   } catch (err) {

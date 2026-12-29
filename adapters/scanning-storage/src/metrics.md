@@ -67,7 +67,7 @@ zero from the first write, so the first increment of a counter is visible to
 | `scanning_storage_tier_two_sealed_unreadable_records` | gauge | | Refusal records the adapter could not read when it last listed them; above zero means the sealed series may be incomplete. |
 | `scanning_storage_freeze_incomplete_total` | counter | | Copies a freeze could not take out of the served location (could not be read back, or the backend refused the removal). Any increase is a copy still served from where the adapter cannot reach; a bucket behind the storage gateway, which has no delete, shows up here. |
 | `scanning_storage_verdicts_total` | counter | `classification` = `csam`, `harmful-abusive-material`, `test`, `no-known-match`, `unavailable`, `other` | Every verdict outcome. A timeout or a thrown error counts as `unavailable`. A classification outside the vocabulary counts as `other`. |
-| `scanning_storage_verdict_errors_total` | counter | `kind` = `timeout`, `error` | Verdict requests that exceeded the budget or threw. A subset of the `unavailable` verdicts. |
+| `scanning_storage_verdict_errors_total` | counter | `kind` = `timeout`, `error` | Verdict requests that exceeded the budget or threw: the check's own timeout or error, and a timeout the production client's budgets decided (`production-verdict-client.md`). A subset of the `unavailable` verdicts. |
 | `scanning_storage_verdict_duration_seconds` | histogram | `le` | Time waiting for a verdict, a timeout included. |
 | `scanning_storage_held_uploads` | gauge | | Uploads accepted and held unserved, waiting for a verdict. |
 | `scanning_storage_held_oldest_age_seconds` | gauge | | Age of the oldest held upload, 0 when none. A hold resumed after a restart is dated from its quarantined bytes. |
@@ -83,8 +83,8 @@ zero from the first write, so the first increment of a counter is visible to
   is how a reader tells.
 - The verdict channel's own health is observed only as the outcomes above.
   There is no separate "channel up" probe.
-- `scanning_storage_verdict_errors_total` counts only what the check itself
-  sees: its own timeout and a thrown error. A hold decided inside the
-  production client (its own budgets, a transport error, a malformed answer)
+- `scanning_storage_verdict_errors_total` counts the check's own timeout and
+  thrown error, and a timeout decided by the production client's budgets. A
+  transport error or a malformed answer decided inside the production client
   arrives as an `unavailable` verdict and is counted in
   `scanning_storage_verdicts_total` only (`production-verdict-client.md`).
