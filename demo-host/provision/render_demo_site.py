@@ -6,7 +6,7 @@ Usage: render_demo_site.py --base DOMAIN --site SLOT=EDGE_JSON [--site ...]
                            --trial-form URL
                            (--dns-directive DIRECTIVE | --tls DIRECTIVE)
                            [--out FILE] [--gate-env-out FILE]
-       render_demo_site.py --print-upload-guard
+       render_demo_site.py --print-upload-guard   (the theme and upload refusals, alone)
        render_demo_site.py --front-door --base DOMAIN --slots SLOT[,SLOT...] --policy EDGE_JSON
                            --trial-form URL
                            (--dns-directive DIRECTIVE | --tls DIRECTIVE) [--out FILE]
@@ -434,6 +434,19 @@ def render_gate_own() -> list[str]:
     ]
 
 
+def render_theme_install_refusal() -> list[str]:
+    """The refusal of Ghost's admin theme upload and install, indented for the
+    slot's `route`. It is part of the edge's refusals, so the proof imports it
+    with the upload guard: a hostile theme must never reach Ghost by either route."""
+    return [
+        "\t\t\t@themeInstall {",
+        "\t\t\t\tmethod POST",
+        f"\t\t\t\tpath {' '.join(THEME_INSTALL_PATH_GLOBS)}",
+        "\t\t\t}",
+        "\t\t\trespond @themeInstall 403",
+    ]
+
+
 def render_refusals() -> list[str]:
     """The refusals that follow the gate, three tabs deep: the members import,
     theme install and upload, the Admin API addresses the demo never serves,
@@ -450,11 +463,7 @@ def render_refusals() -> list[str]:
         "\t\t\t}",
         "\t\t\trespond @membersImportByPath 403",
         "\t\t\trespond @membersImportByPattern 403",
-        "\t\t\t@themeInstall {",
-        "\t\t\t\tmethod POST",
-        f"\t\t\t\tpath {' '.join(THEME_INSTALL_PATH_GLOBS)}",
-        "\t\t\t}",
-        "\t\t\trespond @themeInstall 403",
+        *render_theme_install_refusal(),
         *render_admin_refusals(),
         *render_upload_guard(),
     ]
@@ -707,7 +716,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--site", action="append", type=_parse_site, metavar="SLOT=EDGE_JSON",
                         help="one occupied slot and its edge JSON; repeat for each slot")
     parser.add_argument("--print-upload-guard", action="store_true",
-                        help="print only the uploaded-file refusal block, so a proof imports the rule itself")
+                        help="print only the edge's refusal blocks (theme install, then uploaded files), so a proof imports the rules itself")
     parser.add_argument("--dns-directive", help="the production TLS source: one `dns <provider> {file.<path>}` line")
     parser.add_argument("--tls", help="the local-CA proof's TLS source, e.g. `tls internal`; never for production")
     parser.add_argument("--trial-form", dest="trial_form", metavar="URL",
@@ -721,7 +730,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--policy", help="--front-door: an edge JSON whose policy fields all slots share")
     args = parser.parse_args(argv)
     if args.print_upload_guard:
-        sys.stdout.write("\n".join(render_upload_guard()) + "\n")
+        sys.stdout.write("\n".join([*render_theme_install_refusal(), *render_upload_guard()]) + "\n")
         return 0
     if args.front_door:
         if args.trial_form is None:
