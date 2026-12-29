@@ -94,12 +94,13 @@ CHECKOUT_REF = "          ref: ${{ inputs.commit || github.sha }}"
 COMMIT_WITH = "          commit: ${{ inputs.commit }}"
 ALLOW_WITH = "          allow-older-commit: ${{ inputs.allow-older-commit }}"
 PLAN_IF = (
-    "always() && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && "
+    "!cancelled() && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && "
     "needs.typecheck.result == 'success') || (github.event_name == 'workflow_dispatch' && "
     "needs.typecheck.result == 'skipped'))"
 )
 APPLY_IF = (
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+    "!failure() && !cancelled() && needs.plan.result == 'success' && "
+    "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name) && "
     "github.ref == 'refs/heads/main' && needs.plan.outputs.has_changes != 'false'"
 )
 DISPATCH_FILES: List[Tuple[str, str, str]] = [
@@ -210,6 +211,31 @@ class DispatchRollbackTest(unittest.TestCase):
                 sabotaged = source.replace(CHECKOUT_REF, "          ref: ${{ github.sha }}", 1)
                 self.assertNotEqual(sabotaged, source, "the sabotage changed nothing")
                 self.assertTrue(dispatch_problems(sabotaged, "plan", "apply"), "a checkout on github.sha passed")
+
+    def test_an_apply_that_a_skipped_typecheck_would_skip_is_refused(self) -> None:
+        # Without a status function GitHub adds success(), and a dispatch never applies.
+        for filename, _, _ in DISPATCH_FILES:
+            with self.subTest(workflow=filename):
+                source = (WORKFLOWS / filename).read_text(encoding="utf-8")
+                sabotaged = source.replace(
+                    "      !failure() && !cancelled() && needs.plan.result", "      needs.plan.result", 1
+                )
+                self.assertNotEqual(sabotaged, source, "the sabotage removed nothing")
+                self.assertIn(
+                    "the apply condition is not a push to main or a dispatch from main",
+                    dispatch_problems(sabotaged, "plan", "apply"),
+                )
+
+    def test_a_plan_that_a_cancelled_run_would_still_start_is_refused(self) -> None:
+        for filename, _, _ in DISPATCH_FILES:
+            with self.subTest(workflow=filename):
+                source = (WORKFLOWS / filename).read_text(encoding="utf-8")
+                sabotaged = source.replace("      !cancelled() && github.ref", "      always() && github.ref", 1)
+                self.assertNotEqual(sabotaged, source, "the sabotage changed nothing")
+                self.assertIn(
+                    "the plan condition is not a push to main or a dispatch from main",
+                    dispatch_problems(sabotaged, "plan", "apply"),
+                )
 
     def test_an_input_missing_from_the_deploy_order_step_is_refused(self) -> None:
         for filename, _, _ in DISPATCH_FILES:
