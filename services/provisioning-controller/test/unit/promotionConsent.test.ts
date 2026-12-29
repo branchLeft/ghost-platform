@@ -119,4 +119,21 @@ describe('asking again for a request still pending', () => {
       repeat_consents: [],
     });
   });
+
+  it('keeps at most 50 repeats: one more is refused and kept nowhere, and another tenant still asks', () => {
+    const store = demoStore();
+    const OTHER = '22222222-2222-4222-8222-222222222222';
+    store.seedDemoTenant(OTHER, 'LIVE');
+    const outcome = store.createRequest(TENANT, 'essentials', CONSENT);
+    if (outcome.kind !== 'recorded') throw new Error('not recorded');
+    const id = outcome.request.request_id;
+    for (let i = 0; i < 50; i++) {
+      expect(store.createRequest(TENANT, 'essentials', CONSENT).kind).toBe('recorded');
+    }
+    expect(store.createRequest(TENANT, 'essentials', CONSENT)).toEqual({ kind: 'consent-limit' });
+    const held = store.getRequest(id);
+    expect(held?.repeat_consents).toHaveLength(50);
+    expect(held?.consent).toEqual(CONSENT);
+    expect(store.createRequest(OTHER, 'essentials', CONSENT).kind).toBe('recorded');
+  });
 });
