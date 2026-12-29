@@ -217,18 +217,23 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       : { clientLimit: { trustedProxies: options.trustedProxies } }),
     bind: async () => true,
     landing: async () => {
-      const [tenants, requests, waiting, erasures, enquiries, owed] = await Promise.all([
+      const [tenants, requests, waiting, erasures, enquiries, owed, trials] = await Promise.all([
         options.db.listHealth(),
         options.db.listSupportRequests(),
         options.db.waitingCount(),
         options.db.listErasureRequests(),
         options.db.countProfessionalEnquiries(),
         options.db.erasuresWaiting(),
+        options.db.trialErasures(),
       ]);
       const rows = tenants
         .map((t) => `<li><code>${escapeHtml(t.tenantId)}</code>${renderHealth(t.health)}</li>`)
         .join('');
-      return `<h1>LANDING_PLACEHOLDER</h1><p>TENANTS_REGISTERED ${tenants.length}</p><p>DEMOS_WAITING ${waiting}</p><p>PROFESSIONAL_ENQUIRIES ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasuresWaiting(owed)}${renderErasureQueue(erasures)}`;
+      const erased =
+        trials.ranAt === null
+          ? '<p>TRIAL_ERASURE_NOT_RUN_YET</p>'
+          : `<p>TRIAL_RECORDS_ERASED ${trials.erased}</p><p>TRIAL_RECORDS_HELD_BACK ${trials.heldBack}</p><p>TRIAL_ERASURE_LAST_RUN ${trials.ranAt.toISOString()}</p>`;
+      return `<h1>LANDING_PLACEHOLDER</h1><p>TENANTS_REGISTERED ${tenants.length}</p><p>DEMOS_WAITING ${waiting}</p>${erased}<p>PROFESSIONAL_ENQUIRIES ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasuresWaiting(owed)}${renderErasureQueue(erasures)}`;
     },
     actions: {
       ...requests.actions,

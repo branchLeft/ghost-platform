@@ -3,6 +3,7 @@ import {
   AnyPgColumn,
   boolean,
   check,
+  date,
   integer,
   jsonb,
   pgPolicy,
@@ -1502,6 +1503,22 @@ export const demoUpgradeHold = portal
     ]
   )
   .enableRLS();
+ * What the erasure of ended trials did, one row a day (UTC): how many records it erased that
+ * day, how many its latest run held back, and when that run was. Only
+ * `portal.erase_ended_trials` writes it. It names no trial and no person.
+ */
+export const trialErasureDay = portal.table(
+  'trial_erasure_day',
+  {
+    day: date('day').primaryKey(),
+    erased: integer('erased').notNull(),
+    heldBack: integer('held_back').notNull(),
+    ranAt: timestamp('ran_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    check('trial_erasure_day_counts', sql`${table.erased} >= 0 AND ${table.heldBack} >= 0`),
+  ]
+);
 
 /** What a queue item is about; the content itself is never stored. */
 export const SUBJECT_KINDS = ['comment', 'post'] as const;
