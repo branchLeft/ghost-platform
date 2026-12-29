@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { captureLogger, fakeTransport, NEVER } from '../helpers/fake-verdict-transport.mjs';
 
 const require = createRequire(import.meta.url);
@@ -323,3 +323,63 @@ describe('ProductionVerdictClient construction', () => {
     expect(DEFAULT_TOTAL_TIMEOUT_MS).toBeLessThan(DEFAULT_TIMEOUT_MS);
   });
 });
+
+describe('ProductionVerdictClient: a budget that fires here reports a timeout', () => {
+  it('a connect timeout calls onTimeout once, and the hold is unchanged', async () => {
+    const onTimeout = vi.fn();
+    const { transport } = fakeTransport({ connect: NEVER });
+    const verdict = await clientFor(transport, { onTimeout }).getVerdict(KEY);
+    expect(verdict.classification).toBe('unavailable');
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('a total timeout calls onTimeout once, and the hold is unchanged', async () => {
+    const onTimeout = vi.fn();
+    const { transport } = fakeTransport({ ask: NEVER });
+    const verdict = await clientFor(transport, { onTimeout }).getVerdict(KEY);
+    expect(verdict.classification).toBe('unavailable');
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('a malformed answer is a hold, not a timeout', async () => {
+    const onTimeout = vi.fn();
+    const { transport } = fakeTransport({ ask: () => ({ classification: 'no-known-match' }) });
+    await clientFor(transport, { onTimeout }).getVerdict(KEY);
+    expect(onTimeout).not.toHaveBeenCalled();
+  });
+
+  it('a hook that throws changes nothing about the hold', async () => {
+    const { transport } = fakeTransport({ connect: NEVER });
+    const verdict = await clientFor(transport, {
+      onTimeout: () => {
+        throw new Error('boom');
+      },
+    }).getVerdict(KEY);
+    expect(verdict.classification).toBe('unavailable');
+  });
+});
+
+describe('the production path: a client timeout is a verdict error in the process metrics', () => {
+  it('a source built for production raises verdict_errors_total kind timeout', async () => {
+    const { resolveVerdictSource, PRODUCTION } = require('../../src/verdict-source.js');
+    const { getProcessMetrics } = require('../../src/metrics.js');
+    const { transport } = fakeTransport({ connect: NEVER });
+    const { verdictClient } = resolveVerdictSource(
+      { verdictSource: PRODUCTION, ...FAST_SECONDS() },
+      { transport, logger: { error: () => {} } }
+    );
+    const before = Number(
+      /verdict_errors_total\{kind="timeout"\} (\d+)/.exec(getProcessMetrics().render())?.[1] ?? 0
+    );
+    const verdict = await verdictClient.getVerdict(KEY);
+    expect(verdict.classification).toBe('unavailable');
+    const after = /verdict_errors_total\{kind="timeout"\} (\d+)/.exec(
+      getProcessMetrics().render()
+    );
+    expect(Number(after[1])).toBe(before + 1);
+  });
+});
+
+function FAST_SECONDS() {
+  return { verdictConnectTimeoutMs: '25', verdictTotalTimeoutMs: '60' };
+}
