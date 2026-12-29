@@ -1470,6 +1470,7 @@ class AdminRefusalCaddyTests(unittest.TestCase):
         self.assertEqual(self._write(body, form, path="/ghost/api/admin/images/upload/"), 200)
         self.assertEqual(self._write(body, self.JSON_TYPE, form), 415)
         self.assertEqual(self._write(body, ("Content-Type", "application/json"), form), 422)
+        self.assertEqual(self._write(body, form, ("Content-Type", "application/json")), 422)
 
     def _enforced(self, path: str) -> list[str]:
         """The policies a browser enforces on `path`, in the order they arrive."""
@@ -1478,7 +1479,7 @@ class AdminRefusalCaddyTests(unittest.TestCase):
             return response.headers.get_all("Content-Security-Policy") or []
 
     def test_a_public_page_forbids_data_pictures_and_the_admin_does_not(self):
-        self.assertEqual(self._enforced("/a-post/"), [rds.PUBLIC_PICTURE_POLICY])
+        self.assertEqual(self._enforced("/a-post/"), ["img-src 'self' https:"])
         self.assertEqual(self._enforced("/ghost/"), [])
 
     def test_the_picture_policy_stands_beside_an_enforcing_rendered_policy(self):
