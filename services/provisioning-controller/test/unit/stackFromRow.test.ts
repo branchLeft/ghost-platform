@@ -264,6 +264,20 @@ describe('stackFromRow', () => {
     expect(JSON.stringify(env)).not.toContain('GHOST_S3_');
   });
 
+  it('a gateway site sends a 20 MiB upload as one request: its split threshold is above that size', () => {
+    const result = stackFromRow({ ...demoRow, ...GATEWAY_ROW }, gatewayFacts);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const MIB = 1024 * 1024;
+    for (const kind of ['images', 'media', 'files']) {
+      const threshold = Number(
+        result.entry.environment[`storage__${kind}__wrappedConfig__multipartUploadThresholdBytes`]
+      );
+      // S3Storage splits an upload at size >= threshold, so 20 MiB < threshold means one PutObject.
+      expect(20 * MIB).toBeLessThan(threshold);
+    }
+  });
+
   it('gives two customers on one bucket their own prefix, sender and sign-in name', () => {
     const herald = stackFromRow(
       { ...demoRow, mediaFolder: 'herald-media-opaque', mail: true },
