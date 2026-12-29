@@ -17,9 +17,14 @@ from collections.abc import Mapping
 DEFAULT_RECIPIENTS_FILE = "/etc/branchleft/backup-worker-recipients"
 RECIPIENTS_FILE_ENV = "BACKUP_WORKER_RECIPIENTS_FILE"
 
-# A native age X25519 recipient: the bech32 human-readable part, the separator,
-# then 58 data characters.
+# A native age X25519 (classic) recipient: the bech32 human-readable part, the
+# separator, then 58 data characters.
 _AGE_RECIPIENT = re.compile(r"\Aage1[a-z0-9]{58}\Z")
+# A post-quantum age recipient (hybrid ML-KEM-768 and X25519, age 1.2 or later):
+# `age1pq` then the separator `1`, then 1952 bech32 data characters (a 1184-byte
+# ML-KEM-768 key and a 32-byte X25519 key, with the bech32 checksum). 1959 in all.
+_BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+_AGE_PQ_RECIPIENT = re.compile(rf"\Aage1pq1[{_BECH32}]{{1952}}\Z")
 _TENANT = re.compile(r"\A[a-z][a-z0-9-]*[a-z0-9]\Z")
 
 
@@ -31,12 +36,22 @@ class MissingRecipient(RecipientError):
     """The named tenant has no recipient of its own."""
 
 
-def parse_recipients(text: str) -> dict[str, str]:
+def is_post_quantum(recipient: str) -> bool:
+    """True for a post-quantum age recipient, False for a classic X25519 one."""
+    return _AGE_PQ_RECIPIENT.match(recipient) is not None
+
+
+def parse_recipients(text: str, *, require_post_quantum: bool = False) -> dict[str, str]:
     """`tenant recipient` per line; blank lines and #-comments ignored.
 
     Refuses a malformed line, a repeated tenant, a recipient that is not a
     single age public key, and one recipient shared by two tenants -- any of
     which would let one tenant's key open another tenant's dump.
+
+    Both classic and post-quantum age recipients are accepted, unless
+    `require_post_quantum` is set: then a classic recipient is refused by name.
+    The key route sets it, because the repository is public and any ciphertext
+    committed in it must be post-quantum.
     """
     recipients: dict[str, str] = {}
     owner_of: dict[str, str] = {}
@@ -50,8 +65,13 @@ def parse_recipients(text: str) -> dict[str, str]:
         tenant, recipient = fields
         if not _TENANT.match(tenant):
             raise RecipientError(f"line {number}: {tenant!r} is not a valid tenant name")
-        if not _AGE_RECIPIENT.match(recipient):
+        if not (_AGE_RECIPIENT.match(recipient) or _AGE_PQ_RECIPIENT.match(recipient)):
             raise RecipientError(f"line {number}: tenant {tenant!r} has a value that is not one age public key")
+        if require_post_quantum and not is_post_quantum(recipient):
+            raise RecipientError(
+                f"line {number}: tenant {tenant!r} has a classic X25519 recipient; "
+                "this route requires a post-quantum age recipient (age1pq1)"
+            )
         if tenant in recipients:
             raise RecipientError(f"line {number}: tenant {tenant!r} is listed more than once")
         if recipient in owner_of:
@@ -64,7 +84,7 @@ def parse_recipients(text: str) -> dict[str, str]:
     return recipients
 
 
-def load_recipients(path: str) -> dict[str, str]:
+def load_recipients(path: str, *, require_post_quantum: bool = False) -> dict[str, str]:
     """Reads and parses the file without following a symlink."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -78,7 +98,9 @@ def load_recipients(path: str) -> dict[str, str]:
             chunks.append(chunk)
     finally:
         os.close(fd)
-    return parse_recipients(b"".join(chunks).decode("utf-8", errors="replace"))
+    return parse_recipients(
+        b"".join(chunks).decode("utf-8", errors="replace"), require_post_quantum=require_post_quantum
+    )
 
 
 def recipient_for(tenant: str, recipients: Mapping[str, str]) -> str:
