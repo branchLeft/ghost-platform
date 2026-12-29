@@ -105,6 +105,7 @@ import {
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
+import { recordSafetyReportIn, type SafetyReportInput } from './safetyReport.js';
 import { lockDemoHold, openHoldId, UpgradeHoldRefusedError } from '../upgradeHold.js';
 import {
   EntryRefusedError,
@@ -380,6 +381,11 @@ export class OwnerDb {
    */
   recordMoveApproval(input: MoveApprovalInput): Promise<number> {
     return this.run((tx) => recordMoveApprovalIn(tx, input));
+  }
+
+  /** The owner records a sealed item as dealt with for a site: one new row, never an update. */
+  recordSafetyReport(input: SafetyReportInput): Promise<void> {
+    return this.run((tx) => recordSafetyReportIn(tx, input));
   }
 
   /** An approval ends. Refuses one that is not live. */
