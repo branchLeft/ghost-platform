@@ -202,15 +202,15 @@ ROWS: tuple[Row, ...] = (
         ".github/workflows/portal-apps-journey.yml",
         "portal-apps",
         ROUTE_CI_READ,
-        CRED_ANON,
-        "anonymous reads before the login: the token request and manifest read "
-        "(curl, about line 166), resolve-published-image.sh (about line 173), and "
-        "verify-image-attestation.sh --bundle-from-oci (about lines 218 and 228) "
-        "read the registry with no credential; the login is about line 236",
+        CRED_RUN_TOKEN,
+        "reads after the login with the run's token: the token request and manifest "
+        "read (curl, about line 166), resolve-published-image.sh (about line 173), and "
+        "verify-image-attestation.sh --bundle-from-oci (about lines 218 and 228); the "
+        "login is about line 170",
         declared=True,
         how="a path is set to branchleft/portal-apps, and the name is built "
         'as "ghcr.io/$path"',
-        step="anonymous reads before the login",
+        step="reads after the login with the run's token",
         pull_site=PullSite(REPO_GHOST, ".github/workflows/portal-apps-journey.yml"),
     ),
     Row(

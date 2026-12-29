@@ -139,6 +139,15 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
+      # Logged in before any registry read below, so every read is with the run's
+      # token. The login does not depend on the image name.
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       # IMAGE is empty only for a pull request, which has no image. Any other
       # run names its digest: the input, else the digest at the finished image
       # run's commit tag, else the newest image a successful push run
@@ -226,14 +235,6 @@ jobs:
       - name: Verify the attestation of the image digest
         if: ${{ env.IMAGE != '' }}
         run: sh scripts/verify-image-attestation.sh "$IMAGE" "$ATTESTED_REPO" "$ATTESTED_SIGNER" --bundle-from-oci
-
-      - name: Log in to GHCR
-        if: ${{ env.IMAGE != '' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pull the verified digest
         if: ${{ env.IMAGE != '' }}
