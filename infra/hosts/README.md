@@ -19,8 +19,8 @@ gh workflow run infra-hosts-ci.yml --ref main -f commit=<SHA> -f allow-older-com
 
 or use the Run workflow button with `main` selected and the same two inputs. The
 plan and apply run on that commit only; `typecheck` is not run again, since the
-commit passed it on its own push. The apply still waits for the `production` or
-`production-free` approval, and it refuses to run unless the plan and the apply
+commit passed it on its own push. The apply always waits for the `production`
+approval, a free plan included, and it refuses to run unless the plan and the apply
 name the same commit.
 
 A rollback does not last by itself. A deploy of `main`'s head that is still waiting, or is

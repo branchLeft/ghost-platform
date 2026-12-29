@@ -124,9 +124,9 @@ jobs:
     # A push plans once typecheck succeeds. A dispatch from main skips typecheck (see above)
     # and plans the named commit; a typecheck that failed, or a cancelled run, stops the plan.
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push' && needs.typecheck.result == 'success') ||
-      (github.event_name == 'workflow_dispatch' && needs.typecheck.result == 'skipped'))
+      !failure() && !cancelled() &&
+      contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) &&
+      github.ref == 'refs/heads/main'
     # actions: read lets deploy-order read this workflow's runs on a dispatch. It is the
     # only scope added here; the plan's other scopes are the workflow's.
     permissions:
@@ -360,7 +360,8 @@ jobs:
     # exist makes GitHub create it with NO protection; the first step below
     # fails the job closed in that case. A plan the spend gate says is free
     # runs in `production-free` instead; only the exact string selects it.
-    environment: ${{ needs.plan.outputs.apply_environment == 'production-free' && 'production-free' || 'production-demo-host' }}
+    # A dispatch never takes the free environment: a person approves every rollback.
+    environment: ${{ github.event_name == 'push' && needs.plan.outputs.apply_environment == 'production-free' && 'production-free' || 'production-demo-host' }}
 
     concurrency:
       group: pulumi-demo-host-deploy
@@ -371,7 +372,7 @@ jobs:
         working-directory: infra/demo-host
 
     env:
-      APPLY_ENVIRONMENT: ${{ needs.plan.outputs.apply_environment == 'production-free' && 'production-free' || 'production-demo-host' }}
+      APPLY_ENVIRONMENT: ${{ github.event_name == 'push' && needs.plan.outputs.apply_environment == 'production-free' && 'production-free' || 'production-demo-host' }}
       AWS_REGION: hel1
 
     steps:
