@@ -315,6 +315,29 @@ def tool_problems(run: Runner, which: Callable[[str], str | None] = shutil.which
     return problems
 
 
+def age_encrypt_problems(
+    path: pathlib.Path, run: Runner, which: Callable[[str], str | None] = shutil.which
+) -> list[str]:
+    """Every recipient the file accepts must be one the installed `age` can
+    encrypt to: the nightly dump runs that binary, and an older age (before 1.3.0)
+    cannot use a post-quantum recipient. A trial encryption proves it here, at install."""
+    if which("age") is None:
+        return []  # tool_problems names the missing tool
+    try:
+        recipients = backup_recipients.load_recipients(str(path))
+    except backup_recipients.RecipientError:
+        return []  # recipients_file_problems names the unusable file
+    problems = []
+    for tenant, recipient in sorted(recipients.items()):
+        result = run(["age", "-r", recipient], input=b"readiness\n", capture_output=True, check=False)
+        if result.returncode != 0:
+            problems.append(
+                f"{path}: the installed age cannot encrypt to tenant {tenant}'s recipient; "
+                "a post-quantum recipient needs age 1.3.0 or later"
+            )
+    return problems
+
+
 def readiness_problems(
     paths: Paths,
     run: Runner,
@@ -331,6 +354,7 @@ def readiness_problems(
         paths.recipients_file, _tenant_names(paths.tenants_file), owner_uid=owner_uid, group_gid=group_gid
     )
     problems += tool_problems(run, which)
+    problems += age_encrypt_problems(paths.recipients_file, run, which)
     return problems
 
 

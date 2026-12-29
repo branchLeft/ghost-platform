@@ -30,9 +30,12 @@ import type { HostEntryPoint, StepRequest } from './executePorts.js';
 export const SLUG_PATTERN = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
 export const MAX_SLUG_LENGTH = 26;
 const ID_PATTERN = /^[0-9a-f]{32}$/;
-const RECIPIENT_PATTERN = /^age1[a-z0-9]{58}$/;
+// Classic X25519 (`age1` + 58) or post-quantum (`age1pq1` + 1952). `age-keygen` makes
+// post-quantum keys by default from age v1.4.0, so enrolment may return one.
+const RECIPIENT_PATTERN = /^age1(?:pq1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{1952}|[a-z0-9]{58})$/;
 const DUMP_PATTERN = /^[a-z]+:[A-Za-z0-9/._-]{1,512}$/;
-const MAX_FILE_BYTES = 1024;
+// A result carries a post-quantum recipient (1959 characters) and a dump key (up to ~530), so 1024 was too small.
+const MAX_FILE_BYTES = 4096;
 const RESULT_STATUSES = ['enrolled', 'already-enrolled', 'incomplete', 'refused'] as const;
 export type ResultStatus = (typeof RESULT_STATUSES)[number];
 
