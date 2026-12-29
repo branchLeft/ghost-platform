@@ -69,7 +69,9 @@ describe('collector loop -- the last drain is written down', () => {
     const written = JSON.parse(readFileSync(lastDrainPath, 'utf8')) as { lastDrainAt: string };
     expect(Object.keys(written)).toEqual(['lastDrainAt']);
     const at = Date.parse(written.lastDrainAt);
-    expect(at, 'the time is an ISO time after the collector started').toBeGreaterThanOrEqual(before);
+    expect(at, 'the time is an ISO time after the collector started').toBeGreaterThanOrEqual(
+      before,
+    );
     expect(at).toBeLessThanOrEqual(Date.now());
   });
 });
