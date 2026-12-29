@@ -34,7 +34,8 @@ const ID_PATTERN = /^[0-9a-f]{32}$/;
 // post-quantum keys by default from age v1.4.0, so enrolment may return one.
 const RECIPIENT_PATTERN = /^age1(?:pq1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{1952}|[a-z0-9]{58})$/;
 const DUMP_PATTERN = /^[a-z]+:[A-Za-z0-9/._-]{1,512}$/;
-const MAX_FILE_BYTES = 1024;
+// A result carries a post-quantum recipient (1959 characters) and a dump key (up to ~530), so 1024 was too small.
+const MAX_FILE_BYTES = 4096;
 const RESULT_STATUSES = ['enrolled', 'already-enrolled', 'incomplete', 'refused'] as const;
 export type ResultStatus = (typeof RESULT_STATUSES)[number];
 

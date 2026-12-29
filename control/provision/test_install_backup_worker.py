@@ -817,6 +817,18 @@ class AgeCanEncryptToEveryRecipient(SandboxCase):
         self.assertIn("age 1.3.0 or later", problems[0])
         self.assertNotIn(PQ_RECIPIENT, problems[0])
 
+    def test_readiness_reports_a_recipient_the_installed_age_cannot_encrypt_to(self) -> None:
+        # Goes red if age_encrypt_problems is disconnected from readiness_problems.
+        self.box.write_config(recipients=f"blog {PQ_RECIPIENT}\n")
+
+        def run(argv, **kwargs):
+            if argv[:2] == ["age", "-r"]:
+                return subprocess.CompletedProcess(argv, 1, b"", b"")
+            return FakeRun()(argv, **kwargs)
+
+        problems = ibw.readiness_problems(self.box.paths, run, group_gid=None, owner_uid=self.uid, which=_which_all)
+        self.assertTrue(any("the installed age cannot encrypt to tenant blog" in p for p in problems), problems)
+
     def test_recipients_the_installed_age_encrypts_to_are_accepted(self) -> None:
         self.assertEqual(self._problems(f"blog {_key('blog')}\nshop {PQ_RECIPIENT}\n"), [])
 
