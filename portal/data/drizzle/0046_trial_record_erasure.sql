@@ -27,8 +27,7 @@
 -- a trial also keeps a coded mark of its address in `portal.trial_erasure_mark`: a keyed
 -- SHA-256 of the address, the key being the one row of `portal.trial_mark_key`, which only the
 -- definer functions read. A new request for a marked address is refused, as one for a PURGED
--- trial is. A mark is kept for `mark_retention` after its erasure, then goes. That period is a
--- proposal awaiting the owner's ruling on branchLeft/workspace#6005.
+-- trial is. A mark is kept for `mark_retention`, two years after its erasure, then goes.
 CREATE TABLE "portal"."trial_erasure_day" (
 	"day" date PRIMARY KEY NOT NULL,
 	"erased" integer NOT NULL,
@@ -109,7 +108,7 @@ DECLARE
   trial_retention constant interval := interval '30 days';
   -- The states of a trial that has ended, and whose record may go.
   ended constant text[] := ARRAY['PURGED', 'FAILED', 'KILLED'];
-  -- How long a coded mark of an erased address is kept. PROPOSED, awaiting the owner (branchLeft/workspace#6005).
+  -- How long a coded mark of an erased address is kept.
   mark_retention constant interval := interval '2 years';
   v_demo uuid;
   v_address text;
