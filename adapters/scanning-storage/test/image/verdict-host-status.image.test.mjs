@@ -39,7 +39,19 @@ function docker(...args) {
 }
 
 function ask(uid, volume) {
-  return docker('run', '--rm', '--user', `${uid}:${uid}`, '-v', `${volume}:/slot`, '--entrypoint', 'node', IMAGE, '-e', ASK_SCRIPT).stdout.trim();
+  return docker(
+    'run',
+    '--rm',
+    '--user',
+    `${uid}:${uid}`,
+    '-v',
+    `${volume}:/slot`,
+    '--entrypoint',
+    'node',
+    IMAGE,
+    '-e',
+    ASK_SCRIPT
+  ).stdout.trim();
 }
 
 let volume;
@@ -53,16 +65,34 @@ before(() => {
   fs.chmodSync(keyFile, 0o644);
   fs.chmodSync(volume, 0o777);
   docker(
-    'run', '-d', '--name', CONTAINER, '--user', `${SLOT_UID}:${SLOT_UID}`,
-    '-v', `${volume}:/slot`, '-v', `${keyDir}:/keys:ro`,
-    '-e', `VERDICT_HOST_SOCKET=${SOCKET_IN_VOLUME}`,
-    '-e', `VERDICT_HOST_SOCKET_UID=${SLOT_UID}`,
-    '-e', `VERDICT_HOST_SOCKET_GID=${SLOT_UID}`,
-    '-e', 'VERDICT_HOST_JOURNAL=/slot/queue.journal',
-    '-e', 'VERDICT_HOST_VERIFY_KEY_FILE=/keys/channel-signing.pub',
-    '-e', 'VERDICT_HOST_METRICS_FILE=/slot/vh.prom',
-    '-e', 'VERDICT_HOST_INBOUND_PORT=8443',
-    '--entrypoint', 'node', IMAGE, ENTRY
+    'run',
+    '-d',
+    '--name',
+    CONTAINER,
+    '--user',
+    `${SLOT_UID}:${SLOT_UID}`,
+    '-v',
+    `${volume}:/slot`,
+    '-v',
+    `${keyDir}:/keys:ro`,
+    '-e',
+    `VERDICT_HOST_SOCKET=${SOCKET_IN_VOLUME}`,
+    '-e',
+    `VERDICT_HOST_SOCKET_UID=${SLOT_UID}`,
+    '-e',
+    `VERDICT_HOST_SOCKET_GID=${SLOT_UID}`,
+    '-e',
+    'VERDICT_HOST_JOURNAL=/slot/queue.journal',
+    '-e',
+    'VERDICT_HOST_VERIFY_KEY_FILE=/keys/channel-signing.pub',
+    '-e',
+    'VERDICT_HOST_METRICS_FILE=/slot/vh.prom',
+    '-e',
+    'VERDICT_HOST_INBOUND_PORT=8443',
+    '--entrypoint',
+    'node',
+    IMAGE,
+    ENTRY
   );
   for (let waited = 0; !fs.existsSync(path.join(volume, 'v.sock')); waited += 100) {
     if (waited > 15000) throw new Error('the host end did not make its socket');

@@ -93,7 +93,12 @@ function startLocalSocket({
     const ask = parseJsonObject(line);
     // The status line has exactly two keys and no key of a hash. It is answered
     // here and nowhere else: it never reaches the queue or the safety service.
-    if (ask !== null && ask.v === PROTOCOL_VERSION && ask.op === OP_STATUS && Object.keys(ask).length === 2) {
+    if (
+      ask !== null &&
+      ask.v === PROTOCOL_VERSION &&
+      ask.op === OP_STATUS &&
+      Object.keys(ask).length === 2
+    ) {
       reply(socket, encodeStatus());
       return;
     }
