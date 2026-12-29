@@ -783,22 +783,25 @@ export const MORE_EXTRAS: readonly Tamper[] = [
     id: 'M06',
     title: 'SELECT on the whole requests table given to the prospect role',
     apply: [[P, 'GRANT SELECT ON portal.demo_request TO portal_prospect']],
-    // A table-level revoke takes the column grants with it, so they are given back.
+    // A table-level revoke takes the column grants with it, so they are given back, including the
+    // address the customer reads by design (migration 0046).
     undo: [
       [P, 'REVOKE SELECT ON portal.demo_request FROM portal_prospect'],
       [
         P,
-        'GRANT SELECT (demo_id, publication_name, submitted_at) ON portal.demo_request TO portal_prospect',
+        'GRANT SELECT (demo_id, publication_name, submitted_at, verified_address) ON portal.demo_request TO portal_prospect',
       ],
     ],
     expect: /extra M06: SELECT on table portal.demo_request to portal_prospect/,
   },
   {
     id: 'M07',
-    title: "SELECT on the requests' address column given to the prospect role",
-    apply: [[P, 'GRANT SELECT (verified_address) ON portal.demo_request TO portal_prospect']],
-    undo: [[P, 'REVOKE SELECT (verified_address) ON portal.demo_request FROM portal_prospect']],
-    expect: /extra M07: SELECT on column portal.demo_request.verified_address to portal_prospect/,
+    // The address is read by design (migration 0046, the customer's own demo), so the extra is the
+    // subject that verified it, which no customer may read.
+    title: "SELECT on the requests' subject column given to the prospect role",
+    apply: [[P, 'GRANT SELECT (verified_subject) ON portal.demo_request TO portal_prospect']],
+    undo: [[P, 'REVOKE SELECT (verified_subject) ON portal.demo_request FROM portal_prospect']],
+    expect: /extra M07: SELECT on column portal.demo_request.verified_subject to portal_prospect/,
   },
   {
     id: 'M07',
@@ -1171,7 +1174,7 @@ $$`,
       ],
     ],
     expect:
-      /extra M46: policy own_demo_state on portal.demo_state_event: cmd=r permissive=true roles=portal_prospect using=true check=null/,
+      /extra M20: policy own_demo_state on portal.demo_state_event: cmd=r permissive=true roles=portal_prospect using=true check=null/,
   },
   {
     id: 'M46',
@@ -1184,7 +1187,7 @@ $$`,
       ],
     ],
     expect:
-      /extra M46: policy own_demo_label on portal.hostname_register: cmd=r permissive=true roles=portal_prospect using=true check=null/,
+      /extra M20: policy own_demo_label on portal.hostname_register: cmd=r permissive=true roles=portal_prospect using=true check=null/,
   },
 ];
 
@@ -1490,7 +1493,7 @@ export const MISSING: readonly Tamper[] = [
         'CREATE POLICY controller_read ON portal.hostname_register AS PERMISSIVE FOR SELECT TO portal_controller USING (true)',
       ],
     ],
-    expect: /missing M46: policy controller_read on portal.hostname_register: cmd=r/,
+    expect: /missing M20: policy controller_read on portal.hostname_register: cmd=r/,
   },
   {
     id: 'M46',
@@ -1502,6 +1505,6 @@ export const MISSING: readonly Tamper[] = [
         'CREATE POLICY provisioning_api_read ON portal.hostname_register AS PERMISSIVE FOR SELECT TO portal_provisioning_api USING (true)',
       ],
     ],
-    expect: /missing M46: policy provisioning_api_read on portal.hostname_register: cmd=r/,
+    expect: /missing M20: policy provisioning_api_read on portal.hostname_register: cmd=r/,
   },
 ];

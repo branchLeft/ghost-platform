@@ -167,7 +167,6 @@ describe('the front door reads the three status columns and no other', () => {
 
   it.each([
     'verified_subject',
-    'verified_address',
     'description',
     'accent_colour',
     'theme',
@@ -191,13 +190,11 @@ describe('the front door reads the three status columns and no other', () => {
 
   it('cannot filter on a column it may not read: SQLSTATE 42501', async () => {
     expect(
-      await ownRowStatement(
-        sql`SELECT demo_id FROM portal.demo_request WHERE verified_address LIKE '%'`
-      )
+      await ownRowStatement(sql`SELECT demo_id FROM portal.demo_request WHERE theme LIKE '%'`)
     ).toBe(PERMISSION_DENIED);
   });
 
-  it('holds the grant on those three columns and on no table-wide SELECT, as the catalog has it', async () => {
+  it('holds the grant on those four columns and on no table-wide SELECT, as the catalog has it', async () => {
     const result = await fx.admin.query<{ column: string }>(
       `SELECT a.attname AS "column"
          FROM pg_attribute a
@@ -206,10 +203,12 @@ describe('the front door reads the three status columns and no other', () => {
           AND NOT has_table_privilege('portal_prospect', a.attrelid, 'SELECT')
         ORDER BY 1`
     );
+    // verified_address is the customer's own read (migration 0033), so it joins the three columns.
     expect(result.rows.map((r) => r.column)).toEqual([
       'demo_id',
       'publication_name',
       'submitted_at',
+      'verified_address',
     ]);
   });
 });
