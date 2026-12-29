@@ -740,6 +740,16 @@ class SnippetAndFormTests(unittest.TestCase):
         with self.assertRaisesRegex(dgl.GoLiveRefused, "names directive php_fastcgi, which the renderer does not write"):
             dgl.routed_slots(text)
 
+    def test_a_request_body_set_to_anything_but_itself_is_refused(self):
+        for value, accepted in (("{http.request.body}", True), ("{http.request.uri}", False)):
+            text = front_door_caddyfile("1").replace("respond 403", f"request_body {{\nset {value}\n}}\nrespond 403", 1)
+            with self.subTest(value=value):
+                if accepted:
+                    self.assertEqual(dgl.routed_slots(text), {"1"})
+                else:
+                    with self.assertRaisesRegex(dgl.GoLiveRefused, "sets a request body to something other than itself"):
+                        dgl.routed_slots(text)
+
     def test_an_environment_placeholder_is_refused(self):
         text = front_door_caddyfile("1").replace("respond 403", "respond {$SLOT_ENV}", 1)
         with self.assertRaisesRegex(dgl.GoLiveRefused, "holds an environment placeholder"):

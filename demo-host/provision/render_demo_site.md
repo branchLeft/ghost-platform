@@ -185,6 +185,11 @@ visitor's own slot header is not removed` (both spellings) are in
 - **The content policy** the descriptor was rendered with: `Content-Security-Policy`
   when the hash set was derived, `...-Report-Only` when it was not. Never
   guessed here.
+- **No `data:` picture gets in or is drawn.** A write that carries one answers
+  422, and every page but the admin's has a second, always enforced policy,
+  `img-src 'self' https:`. See "Why a `data:` picture is refused twice".
+- **Written text is capped at 2 MiB** (`WRITTEN_BODY_LIMIT`), an upload form at
+  the 10 MiB above.
 - **Refusals.** A gate kind other than `passphrase`, an admitted hostname, a
   hostname, size or policy that could escape the quoted Caddyfile text, a
   base that is not a plain lower-case domain, a slot host that is not exactly
@@ -311,6 +316,48 @@ policy blocked the inline attack and ran the uploaded script
   `verdictSource=in-process-fake`; render-core is unchanged.
 - **`--print-upload-guard`** prints just this block so the Chromium proof
   imports the rule instead of copying it.
+
+## Why a `data:` picture is refused twice
+
+The picture check is a storage adapter, so it sees uploads only. A picture typed
+into page code as `src="data:image/png;base64,..."`, or into a picture field,
+is text: Ghost stores it and no adapter sees it. Ghost's source is never changed
+for this, so both controls sit in front of it.
+
+**1. The write is refused** (`render_data_picture_refusal`). Caddy's `vars_regexp`
+matches `{http.request.body}`, the body after chunking is undone. It covers every
+write to any path, so a new Ghost route or field needs no edit.
+
+- **What Ghost would decode and this edge cannot is refused, not passed.** Ghost
+  accepts a gzip body and any `utf-*` character set; both answer 415 (measured on
+  Ghost 6.85: each stored a picture when sent straight to it). A printable
+  character written as a JSON `\u` escape answers 422; no browser writes one.
+- **Spellings.** HTML references, CSS escapes and line breaks inside the word
+  `data:` are matched. "data:" in prose passes: a match needs the media type, or
+  nothing, up to the `;` or `,` that every such address has.
+- **An upload form is not matched.** Its bytes go to the storage adapter. Caddy
+  joins two `Content-Type` headers with a comma and Ghost reads the first, so a
+  value with a comma is not taken for an upload form.
+- **The body is put back.** `forward_auth` passes on a copy of the request, so
+  reading the body empties the one the slot would get. `request_body { set
+  {http.request.body} }` restores it byte for byte; without it every write is a 502.
+- **Files Ghost imports** are refused whole on a demo (`DEMO_ADMIN_REFUSALS`), so
+  no picture arrives inside a zip. A site that allows import needs its own answer.
+- Ghost's editor never saves such an address itself: it stores the text
+  `<base64String>` for a picture that has not finished uploading.
+
+**2. The browser draws none.** The write match is a list of spellings, and a list
+can miss one. The browser judges the address after every decoding, so
+`img-src 'self' https:` blocks a spelling nobody thought of, and a `blob:` too.
+It is a header of its own because the rendered policy is report-only until a
+theme's script hashes are known, and a browser enforces each policy separately.
+The admin is left out: its editor shows a picture as `data:` or `blob:` while it uploads.
+
+What this leaves: a picture written in a spelling the match misses is still in
+the page's text and in Ghost's database, undrawn. Script that paints pixels on a
+canvas is outside `img-src`; the script policy is what stops that, once enforced.
+Two shipped themes use a `data:` picture themselves and lose it on a demo: a
+small icon in Episode, and a one-pixel blank in Solo's parallax script.
 
 ## Why the Ghost Admin API addresses are a table
 
