@@ -462,7 +462,7 @@ jobs:
       # gets its own step here: the infra workflows are path-filtered, and a
       # check there would not run on a pull request that breaks the gate.
       - name: Check the apply gate (hosts)
-        uses: branchLeft/github-workflows/.github/actions/check-apply-gate@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
+        uses: branchLeft/github-workflows/.github/actions/check-apply-gate@4bbbbeeada6e53a61c1893d0e366891140eca0ac # v2.9.0
         with:
           workflow: .github/workflows/infra-hosts-ci.yml
           pairs: plan:apply
@@ -470,11 +470,11 @@ jobs:
           summary-step: Write the plan to the job summary
           plan-file: preview-plan.json
           required-operands: |
-            github.event_name == 'push'
+            contains(fromJSON('["push","workflow_dispatch"]'), github.event_name)
             github.ref == 'refs/heads/main'
 
       - name: Check the apply gate (demo host)
-        uses: branchLeft/github-workflows/.github/actions/check-apply-gate@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
+        uses: branchLeft/github-workflows/.github/actions/check-apply-gate@4bbbbeeada6e53a61c1893d0e366891140eca0ac # v2.9.0
         with:
           workflow: .github/workflows/infra-demo-host-ci.yml
           pairs: plan:apply
