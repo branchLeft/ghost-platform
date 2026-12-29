@@ -61,11 +61,14 @@ describe('carriesFileBytes', () => {
   });
 
   it('never throws, and answers true when a value cannot be read', () => {
-    const hostile = new Proxy({}, {
-      ownKeys() {
-        throw new Error('no keys');
-      },
-    });
+    const hostile = new Proxy(
+      {},
+      {
+        ownKeys() {
+          throw new Error('no keys');
+        },
+      }
+    );
     expect(carriesFileBytes(hostile)).toBe(true);
   });
 

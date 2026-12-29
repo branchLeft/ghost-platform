@@ -26,7 +26,7 @@ function codePointOrReplacement(n) {
 function browserForm(text) {
   const named = text.replace(NAMED_REF, (_, name) => NAMED_REFS[name]);
   const numeric = named.replace(NUMERIC_REF, (_, hex, dec) =>
-    codePointOrReplacement(hex !== undefined ? parseInt(hex, 16) : parseInt(dec, 10)),
+    codePointOrReplacement(hex !== undefined ? parseInt(hex, 16) : parseInt(dec, 10))
   );
   const escaped = numeric.replace(CSS_ESCAPE, (_, hex, ch) => {
     if (hex !== undefined) return codePointOrReplacement(parseInt(hex, 16));
