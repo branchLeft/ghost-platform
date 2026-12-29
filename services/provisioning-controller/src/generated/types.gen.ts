@@ -145,7 +145,7 @@ export type ErrorBody = {
 /**
  * A machine-readable reason. A caller branches on this and never on wording; the service sends no prose.
  */
-export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured' | 'consent-missing' | 'slug-unavailable' | 'demo-id-unavailable';
+export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured' | 'consent-missing' | 'consent-limit' | 'slug-unavailable' | 'demo-id-unavailable';
 
 export type MoveTicket = {
     state: TicketState;

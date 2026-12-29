@@ -127,11 +127,15 @@ export interface StoreOptions {
   readonly admits?: (tenantId: string) => boolean;
 }
 
+/** Most repeat consents one pending request keeps; a later one is refused (`consent-limit`). */
+export const REPEAT_CONSENT_LIMIT = 50;
+
 export type CreateOutcome =
   | { readonly kind: 'recorded'; readonly request: PromotionRequest }
   | { readonly kind: 'no-demo' }
   | { readonly kind: 'not-promotable' }
-  | { readonly kind: 'other-request-open' };
+  | { readonly kind: 'other-request-open' }
+  | { readonly kind: 'consent-limit' };
 
 export type FailOutcome =
   | { readonly kind: 'failed'; readonly request: PromotionRequest }
@@ -565,6 +569,10 @@ export class ProvisioningStore {
    * is kept as the request's consent; a later one is kept beside it, never in place of it.
    */
   private recordAskedAgain(open: PromotionRequest, consent: ConsentRecord): CreateOutcome {
+    // Past the limit the consent is refused, not kept: the request's size stays bounded.
+    if (open.consent !== null && open.repeat_consents.length >= REPEAT_CONSENT_LIMIT) {
+      return { kind: 'consent-limit' };
+    }
     const next: PromotionRequest =
       open.consent === null
         ? { ...open, consent: { ...consent } }

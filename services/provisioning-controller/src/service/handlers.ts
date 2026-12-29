@@ -59,6 +59,8 @@ export function createHandlers(
           return Promise.resolve({ status: 409, body: { code: 'demo-not-promotable' } });
         case 'other-request-open':
           return Promise.resolve({ status: 409, body: { code: 'request-already-open' } });
+        case 'consent-limit':
+          return Promise.resolve({ status: 409, body: { code: 'consent-limit' } });
       }
     },
 
