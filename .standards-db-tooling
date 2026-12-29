@@ -244,3 +244,8 @@ analytics-store/test_store_live.py
 
 # The static check's sabotage tests: they hold the store's SQL as test fixtures, and read the rendered text back, never run it.
 analytics-store/test_store_check.py
+
+# Test of the safety report table: as an administrator it reads the rows and the columns
+# the database holds, and attempts the update and delete the append-only triggers must
+# refuse. The raw statements are the thing being proven, never the ORM.
+portal/data/test/safetyReport.test.ts
