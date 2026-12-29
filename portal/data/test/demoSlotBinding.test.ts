@@ -83,6 +83,21 @@ describe('a reconciled demo has its slot bound', () => {
     const demoId = await provisioningDemo();
     expect(await provisioner.boundSlot(demoId)).toBeUndefined();
   });
+
+  it('boundBinding returns the slot and the time it was bound', async () => {
+    const demoId = await provisioningDemo();
+    const before = Date.now();
+    await provisioner.bindSlot(demoId, 5);
+    const binding = await provisioner.boundBinding(demoId);
+    expect(binding?.slot).toBe(5);
+    expect(binding?.boundAt).toBeInstanceOf(Date);
+    expect(binding?.boundAt.getTime() ?? 0).toBeGreaterThanOrEqual(before - 1000);
+  });
+
+  it('boundBinding answers undefined for a demo with no binding', async () => {
+    const demoId = await provisioningDemo();
+    expect(await provisioner.boundBinding(demoId)).toBeUndefined();
+  });
 });
 
 describe('the binding is deleted only after the demo is PURGED', () => {
