@@ -1,10 +1,10 @@
 {
   "$comment": "Pins for the six CDN script bundles plus one CDN stylesheet that the Ghost image built by the root Dockerfile loads by default (the widget config keys in that Ghost release's shared/config/defaults.json). Each row overrides one Ghost config key via its env-var form (nconf, separator \"__\") so the byte served is exactly the one pinned here, not whatever jsdelivr currently resolves the floating range to. Re-generate with widgets/scripts/fetch-pins.mjs; verify with widgets/scripts/verify-pins.mjs, which also fails when ghostVersion or sourceGhostImage stop matching the Dockerfile.",
-  "ghostVersion": "6.85.1",
-  "sourceGhostImage": "ghost:6.85.1-alpine@sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8",
-  "sourceDefaultsJson": "TryGhost/Ghost @ v6.85.1, ghost/core/shared/config/defaults.json",
+  "ghostVersion": "6.85.2",
+  "sourceGhostImage": "ghost:6.85.2-alpine@sha256:34646fdc9991ab58ad74b0713bb9c1222d0af35fb656fe138a664658799a8fb1",
+  "sourceDefaultsJson": "TryGhost/Ghost @ v6.85.2, ghost/core/shared/config/defaults.json",
   "servedFrom": "widgets/origin (Caddy file_server on /bl-assets/, reverse-proxying everything else to the Ghost container) -- see widgets/README.md",
-  "pinnedAt": "2026-12-25",
+  "pinnedAt": "2026-12-29",
   "bundles": [
     {
       "configKey": "portal",
@@ -15,9 +15,9 @@
       "mime": "application/javascript",
       "sourceUrl": "https://cdn.jsdelivr.net/ghost/portal@~2.72/umd/portal.min.js",
       "resolvedFrom": "portal@~2.72",
-      "resolvedVersion": "2.72.69",
-      "sha384": "sha384-EFdn1PA9cGhC1wRgy907lbwM0qPbtArXnyMzX3XWGBtzO2Zpjhak+nOwaYLNBn3v",
-      "bytes": 2648622
+      "resolvedVersion": "2.72.71",
+      "sha384": "sha384-6yZn0PiMXaAeqiYuCF+zh1JyLhcD3PdkeSYHspwQfibNjKEZS/4WmTKdzO8wWQ6j",
+      "bytes": 2652737
     },
     {
       "configKey": "sodoSearch",
@@ -28,9 +28,9 @@
       "mime": "application/javascript",
       "sourceUrl": "https://cdn.jsdelivr.net/ghost/sodo-search@~1.9/umd/sodo-search.min.js",
       "resolvedFrom": "sodo-search@~1.9",
-      "resolvedVersion": "1.9.12",
-      "sha384": "sha384-CiTuq4J/srFpPS0Rhg5E+NnQ8ocdlz5w6ElsMOvhViJ9v7m5rHFVBbnh/Ya4a9qe",
-      "bytes": 130642
+      "resolvedVersion": "1.9.13",
+      "sha384": "sha384-PwGWUN1JBCjn6U4FFHkLEwnvAJjx2j/6hjZTDykZqFJBNvqDuWXpnKisQyakZ/0C",
+      "bytes": 130530
     },
     {
       "configKey": "sodoSearch",
@@ -41,7 +41,7 @@
       "mime": "text/css",
       "sourceUrl": "https://cdn.jsdelivr.net/ghost/sodo-search@~1.9/umd/main.css",
       "resolvedFrom": "sodo-search@~1.9",
-      "resolvedVersion": "1.9.12",
+      "resolvedVersion": "1.9.13",
       "sha384": "sha384-h79oowHjGepqnwTE0aRoTqA0NBiwlmJXkIu2+0bHQgniQ3LGiAHS5WQ9O2xZlZvB",
       "bytes": 9819
     },
@@ -54,8 +54,8 @@
       "mime": "application/javascript",
       "sourceUrl": "https://cdn.jsdelivr.net/ghost/announcement-bar@~1.1/umd/announcement-bar.min.js",
       "resolvedFrom": "announcement-bar@~1.1",
-      "resolvedVersion": "1.1.681",
-      "sha384": "sha384-bJjOYqbgyiwxMnV1TOfGZ2bJD2om77XH7mIfM8U0TcTcgIO1P1LirYgVFhf1Sntm",
+      "resolvedVersion": "1.1.682",
+      "sha384": "sha384-Wf+KVUb+1yVfVOWftLn/86XISlB/aQiDgZDCC97f5h++hwbyaMPBYtz5wRjOJ7qR",
       "bytes": 17120
     },
     {
@@ -67,9 +67,9 @@
       "mime": "application/javascript",
       "sourceUrl": "https://cdn.jsdelivr.net/ghost/comments-ui@~1.6/umd/comments-ui.min.js",
       "resolvedFrom": "comments-ui@~1.6",
-      "resolvedVersion": "1.6.464",
-      "sha384": "sha384-SnW98VohulkwGC0xP67kC5SKcZwG0Am4TxMnw3VWaLS4SW8yKDcnbYrJzfalA+/i",
-      "bytes": 858741
+      "resolvedVersion": "1.6.466",
+      "sha384": "sha384-TF87q08bTqyVb6/uQDaqRQefm7DTfxmd8wRinJFRBvg3AffL0kMK0g5IjEJ4i5ha",
+      "bytes": 859115
     },
     {
       "configKey": "adminToolbar",
@@ -80,9 +80,9 @@
       "mime": "application/javascript",
       "sourceUrl": "https://cdn.jsdelivr.net/ghost/admin-toolbar@~0.1/umd/admin-toolbar.min.js",
       "resolvedFrom": "admin-toolbar@~0.1",
-      "resolvedVersion": "0.1.665",
-      "sha384": "sha384-NlSYleDWS3x31OiqMwA3d1rSBQJsm2JBE0KoWfrXrineHDgA94FEwlZ0FLcwmQ03",
-      "bytes": 34151
+      "resolvedVersion": "0.1.666",
+      "sha384": "sha384-QLvi7LxDi59viyjXRy/zW2kYL1pFyYMSTZAFxoiuNSWpntMU1NYc4RKZRuvKVuva",
+      "bytes": 34129
     },
     {
       "configKey": "signupForm",
@@ -93,9 +93,9 @@
       "mime": "application/javascript",
       "sourceUrl": "https://cdn.jsdelivr.net/ghost/signup-form@~0.4/umd/signup-form.min.js",
       "resolvedFrom": "signup-form@~0.4",
-      "resolvedVersion": "0.4.13",
-      "sha384": "sha384-cVEbLIZv5bPNVhKg0kTjBqzdLkcWFIGwfPsnWSOKJsNMgkvq1oBz1z6Wq5H+iHb9",
-      "bytes": 132616
+      "resolvedVersion": "0.4.14",
+      "sha384": "sha384-X/SyqLdCHx04R6rETlOtRalEHScBh/EQej2fs9KGKead/CYSG1a+Uv/+/w03dIo0",
+      "bytes": 132602
     }
   ]
 }
