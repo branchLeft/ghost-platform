@@ -155,6 +155,10 @@ export class PromotionWorld {
   loseImportReply = false;
   /** The host refuses `release-mail` (the restack), as a permanent refusal. */
   refuseRelease = false;
+  /** The next release is done by the host and its reply is lost. */
+  loseReleaseReply = false;
+  /** The record of the release is not seen by the check that a promotion's steps are all recorded. */
+  hideReleaseRecord = false;
   /** Whether the held mail was released (the restack) before the site was published. */
   released = false;
   /** The demo host answers busy to the next export, after it recorded the attempt. */
@@ -512,9 +516,15 @@ export class PromotionWorld {
             if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing')
               this.violations.push('mail released without a passed import');
             if (!this.dumpTaken) this.violations.push('mail released without a first dump');
+            if (this.demoOpen) this.violations.push('mail released while the demo was open');
             if (!this.released) {
               this.released = true;
               this.tick('mail-released');
+              if (this.loseReleaseReply) {
+                // The host restarted the site, and the reply did not come back.
+                this.loseReleaseReply = false;
+                throw new Error('the reply to restack was lost');
+              }
             }
             return;
           case 'publish-hostnames':
@@ -610,6 +620,7 @@ export class PromotionWorld {
         : { drain: { drain: this.brokerDrain, undrain: this.brokerUndrain } }),
       steps: {
         isComplete: async (key: string) =>
+          !(this.hideReleaseRecord && key.endsWith('/release-mail')) &&
           this.history.some(
             (r) => (r.event === 'complete' || r.event === 'not-applicable') && r.key === key
           ),
