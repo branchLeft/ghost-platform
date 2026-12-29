@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { DemoRequestExistsError } from '../src/demoRequest.js';
 import { TERMINAL_STATES } from '../src/demoStates.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { ProspectDb } from '../src/prospect/index.js';
@@ -236,19 +237,18 @@ describe('the record of a trial that ended 30 days ago', () => {
     const { address } = await trial('FAILED');
     await mutated('IF v_claim_open THEN', 'IF true THEN', async () => {
       expect(await owner.eraseEndedTrials()).toEqual(ERASED);
-      const error = (await rejection(
+      const error = await rejection(
         prospect.submit({ ...trialRequest('subject-cut-out'), verifiedAddress: address })
-      )) as { constraint?: string };
-      expect(error.constraint).toBe('demo_request_erased_mark');
+      );
+      expect(error).toBeInstanceOf(DemoRequestExistsError);
     });
   });
 
-  it('the trigger refuses an erased address a second trial, named by its constraint; with it dropped the address is accepted', async () => {
+  it('the trigger refuses an erased address a second trial; with the trigger dropped it is accepted', async () => {
     const { address } = await trial('PURGED');
     expect(await owner.eraseEndedTrials()).toEqual(ERASED);
     const again = { ...trialRequest('subject-again-named'), verifiedAddress: address };
-    const error = (await rejection(prospect.submit(again))) as { constraint?: string };
-    expect(error.constraint).toBe('demo_request_erased_mark');
+    expect(await rejection(prospect.submit(again))).toBeInstanceOf(DemoRequestExistsError);
     const createTrigger = /CREATE TRIGGER demo_request_erased_mark[\s\S]*?;/.exec(MIGRATION)?.[0];
     if (createTrigger === undefined) throw new Error('the migration holds no trigger');
     await fx.admin.query('DROP TRIGGER demo_request_erased_mark ON portal.demo_request');
