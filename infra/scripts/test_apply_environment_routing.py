@@ -44,10 +44,17 @@ class Stack:
         self.directory = directory
 
     @property
+    def dispatched(self):
+        """Whether a dispatch can roll this stack back. No person can approve the demo host's
+        environment, so it has none."""
+        return self.key == "hosts"
+
+    @property
     def routed(self):
+        push_only = "github.event_name == 'push' && " if self.dispatched else ""
         return (
-            "${{ github.event_name == 'push' && needs.plan.outputs.apply_environment == 'production-free' "
-            "&& 'production-free' || '%s' }}" % self.owner
+            "${{ %sneeds.plan.outputs.apply_environment == 'production-free' "
+            "&& 'production-free' || '%s' }}" % (push_only, self.owner)
         )
 
     def text(self):
@@ -164,14 +171,15 @@ def resolve_environment(expression: str, owner: str, outputs: dict, event: str =
     shape the workflows use. Any other shape raises, so a rewrite of the
     expression cannot slip past the replay."""
     match = re.fullmatch(
-        r"\$\{\{ github\.event_name == 'push' && needs\.([A-Za-z0-9_-]+)\.outputs\.apply_environment == 'production-free' "
+        r"\$\{\{ (github\.event_name == 'push' && )?needs\.([A-Za-z0-9_-]+)\.outputs\.apply_environment == 'production-free' "
         r"&& 'production-free' \|\| '" + re.escape(owner) + r"' \}\}",
         expression,
     )
     if not match:
         raise AssertionError("not the routed environment expression: %r" % expression)
     # `a == b && c || d` is `(a == b && c) || d`; c is a non-empty string.
-    if event == "push" and outputs.get(match.group(1), "") == FREE:
+    allowed = event == "push" or match.group(1) is None
+    if allowed and outputs.get(match.group(2), "") == FREE:
         return FREE
     return owner
 
@@ -335,12 +343,17 @@ class RouteStructureChecks(StackChecks):
         self.assertEqual(step_names(self.apply_block)[:3], [DEPLOY_ORDER_NAME, "Checkout", GATE_NAME])
 
     def test_the_no_op_gate_is_untouched(self):
-        # A dispatch from main applies too (rollback); the no-change skip is unchanged.
-        self.assertEqual(
-            job_if(self.apply_block),
+        # A dispatch from main applies the hosts stack too (rollback); the no-change skip is
+        # the same for both stacks.
+        expected = (
             "!failure() && !cancelled() && needs.plan.result == 'success' && "
             "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name) && "
-            "github.ref == 'refs/heads/main' && needs.plan.outputs.has_changes != 'false'",
+            if self.stack.dispatched
+            else "github.event_name == 'push' && "
+        )
+        self.assertEqual(
+            job_if(self.apply_block),
+            expected + "github.ref == 'refs/heads/main' && needs.plan.outputs.has_changes != 'false'",
         )
         self.assertIn("needs: [plan]", self.apply_block)
         self.assertIn("id: noop", step(self.plan, "Decide whether the plan changes anything"))
@@ -502,6 +515,9 @@ class RouteReplayChecks(StackChecks):
 
     def test_a_dispatched_rollback_never_takes_the_free_environment(self):
         # Only the reviewer App answers there, and it answers no dispatch run.
+        if not self.stack.dispatched:
+            self.assertNotIn("workflow_dispatch", self.text)
+            return
         owner, expression = self.stack.owner, environment_of(self.apply_block)
         self.assertEqual(resolve_environment(expression, owner, {"plan": FREE}, "workflow_dispatch"), owner)
         self.assertEqual(resolve_environment(expression, owner, {"plan": FREE}), FREE)

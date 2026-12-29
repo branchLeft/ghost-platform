@@ -88,13 +88,14 @@ class DeployOrderStepTest(unittest.TestCase):
                 self.assertTrue(any(display in p for p in problems), problems)
 
 
-# A dispatch of each hosts workflow plans and applies a named commit on main. Its two
+# The demo host has no dispatch: no person can approve its environment, so a rollback of it is
+# a revert on main. A dispatch of the hosts workflow plans and applies a named commit on main. Its two
 # jobs, the plan and the apply, are the only ones it runs: typecheck is skipped.
 CHECKOUT_REF = "          ref: ${{ inputs.commit || github.sha }}"
 COMMIT_WITH = "          commit: ${{ inputs.commit }}"
 ALLOW_WITH = "          allow-older-commit: ${{ inputs.allow-older-commit }}"
 PLAN_IF = (
-    "!failure() && !cancelled() && "
+    "!failure() && !cancelled() && needs.typecheck.result != 'cancelled' && "
     "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name) && "
     "github.ref == 'refs/heads/main'"
 )
@@ -106,7 +107,6 @@ APPLY_IF = (
 DISPATCH_FILES: List[Tuple[str, str, str]] = [
     # (workflow file, plan job's displayed name, apply job's displayed name)
     ("infra-hosts-ci.yml", "Plan (hosts, pulumi preview)", "Apply (hosts, pulumi up)"),
-    ("infra-demo-host-ci.yml", "Plan (demo host, pulumi preview)", "Apply (demo host, pulumi up)"),
 ]
 
 
@@ -230,12 +230,28 @@ class DispatchRollbackTest(unittest.TestCase):
         for filename, _, _ in DISPATCH_FILES:
             with self.subTest(workflow=filename):
                 source = (WORKFLOWS / filename).read_text(encoding="utf-8")
-                sabotaged = source.replace("      !failure() && !cancelled() &&\n", "      always() &&\n", 1)
+                sabotaged = source.replace("      !failure() && !cancelled() && needs.typecheck", "      always() && needs.typecheck", 1)
                 self.assertNotEqual(sabotaged, source, "the sabotage changed nothing")
                 self.assertIn(
                     "the plan condition is not a push to main or a dispatch from main",
                     dispatch_problems(sabotaged, "plan", "apply"),
                 )
+
+    def test_a_plan_after_a_typecheck_that_timed_out_is_refused(self) -> None:
+        # A job that times out is cancelled while its run is not, so cancelled() misses it.
+        for filename, _, _ in DISPATCH_FILES:
+            with self.subTest(workflow=filename):
+                source = (WORKFLOWS / filename).read_text(encoding="utf-8")
+                sabotaged = source.replace(" && needs.typecheck.result != 'cancelled'", "", 1)
+                self.assertNotEqual(sabotaged, source, "the sabotage removed nothing")
+                self.assertIn(
+                    "the plan condition is not a push to main or a dispatch from main",
+                    dispatch_problems(sabotaged, "plan", "apply"),
+                )
+
+    def test_the_demo_host_has_no_dispatch(self) -> None:
+        source = (WORKFLOWS / "infra-demo-host-ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("workflow_dispatch", source)
 
     def test_an_input_missing_from_the_deploy_order_step_is_refused(self) -> None:
         for filename, _, _ in DISPATCH_FILES:

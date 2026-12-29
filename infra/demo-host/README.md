@@ -100,21 +100,3 @@ spend gate calls free, `production-demo-host` otherwise).
 Pull requests run typecheck and unit
 tests only (`.github/workflows/infra-demo-host-ci.yml`), and no cloud
 credential touches PR code.
-
-## Rolling back
-
-A push to `main` applies its head. To apply an older commit on purpose, dispatch
-`infra-demo-host-ci.yml` from `main` with the full sha of a commit that is on `main`:
-
-```bash
-gh workflow run infra-demo-host-ci.yml --ref main -f commit=<SHA> -f allow-older-commit=true
-```
-
-or use the Run workflow button with `main` selected and the same two inputs. The
-plan and apply run on that commit only, and the apply still waits for its
-environment's approval (`production-free` or `production-demo-host`). It refuses
-to run unless the plan and the apply name the same commit.
-
-A rollback does not last by itself. A deploy of `main`'s head that is still waiting, or is
-re-run later, puts the rolled-back change back. Reject or cancel any waiting deploy first,
-do not re-run one afterwards, and revert the change on `main` before the next merge.
