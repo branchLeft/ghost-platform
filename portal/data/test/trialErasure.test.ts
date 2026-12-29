@@ -14,6 +14,9 @@ import {
   demoSlotBinding,
   demoStateEvent,
   hostnameRegister,
+  tenantHistory,
+  tenantRegister,
+  trialErasureDay,
 } from '../src/schema.js';
 import { waitForLockWait } from './demoHelpers.js';
 import { holdTransaction } from './heldTransaction.js';
@@ -50,10 +53,24 @@ beforeAll(async () => {
 }, 60000);
 
 afterEach(async () => {
-  await fx.admin.query(
-    `TRUNCATE portal.demo_request, portal.demo_state_event, portal.hostname_register,
-       portal.trial_erasure_day, portal.account CASCADE`
-  );
+  // Triggers and foreign keys are off for this cleanup alone, so the order does not matter.
+  await fx.adminDb.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+    for (const table of [
+      demoExtensionRequest,
+      demoEndRequest,
+      demoSlotBinding,
+      demoStateEvent,
+      demoRequest,
+      hostnameRegister,
+      tenantHistory,
+      tenantRegister,
+      account,
+      trialErasureDay,
+    ]) {
+      await tx.delete(table);
+    }
+  });
 });
 
 afterAll(async () => {
@@ -76,7 +93,8 @@ async function trial(
   age = LONG_AGO,
   { retired = true, unbound = state === 'PURGED', subject = `subject-${randomUUID()}` } = {}
 ): Promise<Trial> {
-  const request = trialRequest(subject);
+  // Not an address on `.invalid`: that reserved class may ask again as soon as a trial is purged.
+  const request = { ...trialRequest(subject), verifiedAddress: `${randomUUID()}@example.test` };
   const { demoId } = await prospect.submit(request);
   await provisioner.beginDemo(demoId);
   await provisioner.transition(demoId, 'CLAIMED');
