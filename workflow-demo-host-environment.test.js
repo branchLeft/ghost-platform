@@ -13,8 +13,11 @@ import { stripCommentLines } from './test-support/workflow-text.ts';
 const WORKFLOWS = path.join(import.meta.dirname, '.github', 'workflows');
 const FREE = 'production-free';
 
+// The hosts stack can be rolled back by a dispatch, which never takes the free environment:
+// only the reviewer App answers there, and it answers no dispatched run.
 function routed(owner) {
-  return `\${{ needs.plan.outputs.apply_environment == '${FREE}' && '${FREE}' || '${owner}' }}`;
+  const pushOnly = owner === 'production' ? "github.event_name == 'push' && " : '';
+  return `\${{ ${pushOnly}needs.plan.outputs.apply_environment == '${FREE}' && '${FREE}' || '${owner}' }}`;
 }
 
 function environmentsDeclared(text) {
