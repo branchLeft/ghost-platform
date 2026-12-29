@@ -155,7 +155,12 @@ describe('BackupEnrolHost', () => {
     });
     await host.run(step('demo-tenant'));
     expect(receipts.got).toEqual([
-      { tenant: 'demo-tenant', status: 'enrolled', recipient: pq, dump: 'drill:spares/demo_tenant.dump' },
+      {
+        tenant: 'demo-tenant',
+        status: 'enrolled',
+        recipient: pq,
+        dump: 'drill:spares/demo_tenant.dump',
+      },
     ]);
   });
 
