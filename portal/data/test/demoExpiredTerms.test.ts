@@ -48,6 +48,34 @@ async function liveWithTermStartedDaysAgo(daysAgo: number): Promise<string> {
   return demoId;
 }
 
+/** A demo whose term ends at `end`, then LIVE. The table keeps a term seven days from its row time. */
+async function liveWithTermEndingAt(end: Date): Promise<string> {
+  const demoId = await claimed();
+  const issued = new Date(end.getTime() - 7 * DAY);
+  await fx.adminDb.insert(demoStateEvent).values({
+    demoId,
+    sequence: 3,
+    previousSequence: 2,
+    fromState: 'CLAIMED',
+    toState: 'PROVISIONING',
+    leaseIssuedAt: issued,
+    leaseEndsAt: end,
+    recordedAt: issued,
+  });
+  await provisioner.transition(demoId, 'LIVE');
+  return demoId;
+}
+
+/** The calendar date of `at` in Europe/London, as YYYY-MM-DD. */
+function londonDate(at: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/London',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at);
+}
+
 /** A demo provisioned now, so its term is live. */
 async function liveInTerm(): Promise<string> {
   const demoId = await claimed();
@@ -119,5 +147,15 @@ describe('the demos whose term has passed', () => {
     const inTerm = await liveInTerm();
     expect(await provisioner.expireIfDue(inTerm)).toBe(false);
     expect((await provisioner.currentState(inTerm))?.toState).toBe('LIVE');
+  });
+
+  it('keeps a LIVE site until the end of its last London day, not the instant its term ends', async () => {
+    // The term ended an hour ago. It has passed for the sweep only once the
+    // London calendar day it ends on is over, which is the day that has changed.
+    const now = new Date();
+    const ended = new Date(now.getTime() - 3600 * 1000);
+    const trial = await liveWithTermEndingAt(ended);
+    const listed = (await provisioner.expiredTerms()).map((row) => row.demoId);
+    expect(listed.includes(trial)).toBe(londonDate(ended) !== londonDate(now));
   });
 });
