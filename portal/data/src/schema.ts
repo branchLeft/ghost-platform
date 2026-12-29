@@ -1503,6 +1503,8 @@ export const demoUpgradeHold = portal
     ]
   )
   .enableRLS();
+
+/**
  * What the erasure of ended trials did, one row a day (UTC): how many records it erased that
  * day, how many its latest run held back, and when that run was. Only
  * `portal.erase_ended_trials` writes it. It names no trial and no person.

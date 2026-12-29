@@ -1273,6 +1273,8 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'table',
       identity: 'portal.erasure_owed',
       since: ERASE_UNAPPROVED,
+      grants: [{ grantee: 'ownerRole', privileges: ['SELECT'] }],
+    },
     // OwnerDb.trialErasures reads the counts. Only the function above writes them.
     {
       kind: 'table',
