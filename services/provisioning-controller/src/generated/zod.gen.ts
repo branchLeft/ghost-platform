@@ -112,6 +112,7 @@ export const zErrorCode = z.enum([
     'documents-not-accepted',
     'documents-gate-not-configured',
     'consent-missing',
+    'consent-limit',
     'slug-unavailable',
     'demo-id-unavailable'
 ]);
@@ -245,7 +246,7 @@ export const zPromotionRequest = z.object({
     earlier_approvals: z.array(zApproval),
     earlier_failures: z.array(zPromotionFailure),
     failure: zPromotionFailure.nullable(),
-    repeat_consents: z.array(zConsentRecord),
+    repeat_consents: z.array(zConsentRecord).max(50),
     request_id: zUuid,
     requested_at: z.iso.datetime(),
     state: zPromotionRequestState,
