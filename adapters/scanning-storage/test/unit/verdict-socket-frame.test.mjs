@@ -112,3 +112,11 @@ describe('parseJsonObject', () => {
     expect(frame.parseJsonObject('{nope')).toBeNull();
   });
 });
+
+describe('the status reply', () => {
+  it('is the version and running, one line', () => {
+    expect(JSON.parse(frame.encodeStatus())).toEqual({ v: 1, status: 'running' });
+    expect(frame.encodeStatus().endsWith('\n')).toBe(true);
+    expect(frame.OP_STATUS).toBe('status');
+  });
+});
