@@ -236,6 +236,8 @@ const HISTORY_TRIGGER = '0022_tenant_register_history_trigger';
 const FACTS = '0023_tenant_provisioning_facts_and_approval';
 /** The history function with the new fields, and the approvals' append-only triggers. */
 const FACTS_TRIGGERS = '0024_register_facts_history_and_approval_append_only';
+/** The owner's safety reports: one table, its policy, its grant and its append-only guard. */
+const SAFETY_REPORT = '0046_safety_report';
 const ERASURE_HISTORY = '0025_tenant_history_erasure';
 /** The documents gate's row policy on the acceptances. */
 export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
@@ -463,6 +465,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.refuse_approval_change()',
       since: FACTS_TRIGGERS,
+      grants: [],
+    },
+    // The safety reports' triggers call this; it only raises. Nobody may call it.
+    {
+      kind: 'function',
+      identity: 'portal.refuse_safety_report_change()',
+      since: SAFETY_REPORT,
       grants: [],
     },
     // The erasure step's one exception to the history's append-only rule. Only the
@@ -699,6 +708,21 @@ export function manifest(major: number, database: string): readonly ManifestObje
         {
           since: CONTROLLER_FACT,
           grants: [{ grantee: 'provisioningApiRole', privileges: ['SELECT'] }],
+        },
+      ],
+    },
+    // The owner's safety reports, append-only. OwnerDb.recordSafetyReport inserts the
+    // four data columns; the database sets the id, the time written and the login. No
+    // role holds SELECT, UPDATE or DELETE, and the triggers refuse both to the table's owner too.
+    {
+      kind: 'table',
+      identity: 'portal.safety_report',
+      since: SAFETY_REPORT,
+      grants: [
+        {
+          grantee: 'ownerRole',
+          privileges: ['INSERT'],
+          columns: ['site_label', 'item_number', 'outcome', 'report_made_at'],
         },
       ],
     },
@@ -1286,6 +1310,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.account': { enabled: true, forced: false },
   'portal.tenant_history': { enabled: true, forced: false },
   'portal.approval': { enabled: true, forced: false },
+  'portal.safety_report': { enabled: true, forced: false },
   'portal.health_reading': { enabled: true, forced: false },
   'portal.support_access_reading': { enabled: true, forced: false },
   'portal.support_access_request': { enabled: true, forced: false },
@@ -1455,6 +1480,12 @@ export const FUNCTIONS: Record<
       'src=9e8819991a111147654bad26c134757d1ae983dc41db0be1b3ccc7f165f8e7c4 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=search_path=pg_catalog, pg_temp',
   },
+  'portal.refuse_safety_report_change()': {
+    since: SAFETY_REPORT,
+    fingerprint:
+      'src=0b5cf011a720bc96e6624363e79835b03ba87c67d91a3d91f42addb8deb36c23 lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.erase_tenant_history(pg_catalog.uuid)': {
     since: ERASURE_HISTORY,
     definer: true,
@@ -1604,6 +1635,8 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
   { identity: 'portal.tenant_history_tenant_time', since: SETTINGS_MIGRATION },
   // One tenant's approvals, in time order.
   { identity: 'portal.approval_tenant_time', since: FACTS },
+  // One site's safety reports, by item.
+  { identity: 'portal.safety_report_site_item', since: SAFETY_REPORT },
   // The latest fact about one host name, in time order.
   { identity: 'portal.controller_fact_hostname_recorded', since: CONTROLLER_FACT_FIRST },
   // At most one live approval per request; one final mark per approval; one PROMOTED per request.
@@ -1633,6 +1666,9 @@ export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   // Refuse every UPDATE, DELETE and TRUNCATE of a recorded approval, to the table's owner too.
   { identity: 'portal.approval:approval_append_only', since: FACTS_TRIGGERS },
   { identity: 'portal.approval:approval_no_truncate', since: FACTS_TRIGGERS },
+  // Refuse every UPDATE, DELETE and TRUNCATE of a recorded safety report, to the table's owner too.
+  { identity: 'portal.safety_report:safety_report_append_only', since: SAFETY_REPORT },
+  { identity: 'portal.safety_report:safety_report_no_truncate', since: SAFETY_REPORT },
   {
     identity: 'portal.controller_fact:controller_fact_approval_live',
     since: CONTROLLER_FACT_FIRST,
@@ -1749,6 +1785,8 @@ export const POLICIES: readonly PolicyEntry[] = [
     `(${BOUND})`,
     `(${BOUND})`
   ),
+  // The owner inserts a safety report; no other role may read, write or name the table's rows.
+  policy('portal.safety_report', 'owner_insert', SAFETY_REPORT, 'a', 'null', 'true', 'ownerRole'),
   // The controller reads every row of the three tables it has grants on, and writes none.
   policy('portal.tenant_register', 'controller_read', FACTS, 'r', 'true', 'null', 'controllerRole'),
   policy(
@@ -2281,6 +2319,37 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'index portal.tenant_register_media_folder_unique CREATE UNIQUE INDEX tenant_register_media_folder_unique ON portal.tenant_register USING btree (media_folder)',
           'index portal.tenant_register_host_port_unique CREATE UNIQUE INDEX tenant_register_host_port_unique ON portal.tenant_register USING btree (host, app_host_port)',
           'index portal.tenant_register_host_uid_unique CREATE UNIQUE INDEX tenant_register_host_uid_unique ON portal.tenant_register USING btree (host, app_host_uid)',
+        ],
+      },
+    ],
+  },
+  'portal.safety_report': {
+    since: SAFETY_REPORT,
+    lines: [
+      `column safety_report_id uuid notnull=true ${PLAIN}`,
+      `column site_label text notnull=true ${PLAIN}`,
+      `column item_number integer notnull=true ${PLAIN}`,
+      `column outcome text notnull=true ${PLAIN}`,
+      `column report_made_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column recorded_by_login text notnull=true ${PLAIN}`,
+      'default safety_report_id gen_random_uuid()',
+      'default recorded_at clock_timestamp()',
+      'default recorded_by_login SESSION_USER',
+      'constraint safety_report_pkey PRIMARY KEY (safety_report_id)',
+      'constraint safety_report_site_label_known CHECK ((length(site_label) > 0))',
+      'constraint safety_report_item_number_positive CHECK ((item_number > 0))',
+      "constraint safety_report_outcome_known CHECK ((outcome = ANY (ARRAY['reported'::text, 'test'::text])))",
+      'constraint safety_report_made_not_future CHECK ((report_made_at <= recorded_at))',
+      'index portal.safety_report_pkey CREATE UNIQUE INDEX safety_report_pkey ON portal.safety_report USING btree (safety_report_id)',
+      'index portal.safety_report_site_item CREATE INDEX safety_report_site_item ON portal.safety_report USING btree (site_label, item_number)',
+    ],
+    added: [
+      {
+        since: SAFETY_REPORT,
+        lines: [
+          'trigger safety_report_append_only CREATE TRIGGER safety_report_append_only BEFORE DELETE OR UPDATE ON portal.safety_report FOR EACH ROW EXECUTE FUNCTION portal.refuse_safety_report_change()',
+          'trigger safety_report_no_truncate CREATE TRIGGER safety_report_no_truncate BEFORE TRUNCATE ON portal.safety_report FOR EACH STATEMENT EXECUTE FUNCTION portal.refuse_safety_report_change()',
         ],
       },
     ],
