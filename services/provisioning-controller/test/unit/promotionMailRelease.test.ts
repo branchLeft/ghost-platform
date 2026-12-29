@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,7 +13,6 @@ import {
   ENTRY_VERBS,
   TenantEntryHost,
   type EntryClaim,
-  type EntryClock,
   type EntryReply,
   type EntryTransport,
   type EntryVerb,
@@ -22,7 +21,7 @@ import {
   type TenantEntryInputs,
 } from '../../src/tenantEntryHost.js';
 import type { StepRequest } from '../../src/executePorts.js';
-import { PromotionWorld } from '../support/promotionWorld.js';
+import { NOW, PROMO as MOVE_ID, PromotionWorld } from '../support/promotionWorld.js';
 import { configIn, wiredPorts } from '../support/wiredPromotion.js';
 
 // A promoted site's mail is held on `stub` through its import and released by `restack` before it
@@ -166,30 +165,11 @@ function providerFor(holder: { params: StackParameters }): TenantEntryInputs {
   };
 }
 
-/** A clock that only moves when it is slept on: a test never waits for real, and can read how long was asked. */
-function fakeClock(): EntryClock & { waits: number[] } {
-  let at = 0;
-  const waits: number[] = [];
-  return {
-    waits,
-    now: () => at,
-    sleep: async (ms: number) => {
-      waits.push(ms);
-      at += ms;
-    },
-  };
-}
-
-const adapterFor = (
-  host: Host,
-  holder: { params: StackParameters },
-  clock: EntryClock = fakeClock()
-): TenantEntryHost =>
+const adapterFor = (host: Host, holder: { params: StackParameters }): TenantEntryHost =>
   new TenantEntryHost({
     transport: host,
     inputs: providerFor(holder),
     fallback: { run: async () => undefined },
-    clock,
   });
 
 const step = (id: StepId, extra: Record<string, string> = {}): StepRequest => ({
@@ -353,10 +333,10 @@ describe('release-mail: restack with the provider’s own transport, and nothing
   });
 });
 
-describe('release-mail waits until the restarted unit is active, and sends restack once', () => {
-  /** A promoted site, enabled, its stack in place; the unit states are then set for the release's own reads. */
-  async function readyToRelease(host: Host, clock: ReturnType<typeof fakeClock>) {
-    const adapter = adapterFor(host, { params: PARAMS }, clock);
+describe('release-mail sends restack once, and returns when the host accepted it', () => {
+  /** A promoted site, enabled, its stack in place: the release is next. */
+  async function readyToRelease(host: Host): Promise<TenantEntryHost> {
+    const adapter = adapterFor(host, { params: PARAMS });
     await adapter.run(step('render-host-secrets'));
     await adapter.run(step('render-compose-file', { promotion_id: PROMO }));
     host.enabled = true;
@@ -365,66 +345,32 @@ describe('release-mail waits until the restarted unit is active, and sends resta
   const releaseStep = (): StepRequest => step('release-mail', { promotion_id: PROMO });
   const restacks = (host: Host): number => host.verbs.filter((v) => v === 'restack').length;
 
-  it('waits one interval, reads until the unit is active, and sends restack once', async () => {
+  it('sends restack once, and reads nothing after it: the waiting is the controller’s, on later passes', async () => {
     const host = new Host();
-    const clock = fakeClock();
-    const adapter = await readyToRelease(host, clock);
-    // The first read is the release's own check before the restart; then the restart is still starting, then active.
-    host.unitSequence.push('active', 'activating', 'active');
+    const adapter = await readyToRelease(host);
     await adapter.run(releaseStep());
-    expect(clock.waits).toEqual([30_000, 30_000]);
     expect(restacks(host)).toBe(1);
+    expect(host.sent[host.sent.length - 1]?.verb).toBe('restack');
   });
 
-  it('a failed unit throws a plain error, which is tried again, and no second restack is sent in the same run', async () => {
+  it('an older host that prints no unit line is refused before anything is sent', async () => {
     const host = new Host();
-    const clock = fakeClock();
-    const adapter = await readyToRelease(host, clock);
-    host.unitSequence.push('active', 'failed');
-    const attempt = adapter.run(releaseStep());
-    await expect(attempt).rejects.toThrow(/failed/);
-    await expect(attempt).rejects.not.toBeInstanceOf(PermanentStepError);
-    expect(restacks(host)).toBe(1);
-  });
-
-  it('a unit that is never active throws at the time limit, reading once per interval', async () => {
-    const host = new Host();
-    const clock = fakeClock();
-    const adapter = await readyToRelease(host, clock);
-    host.unitSequence.push('active');
-    host.unit = 'activating';
-    const attempt = adapter.run(releaseStep());
-    await expect(attempt).rejects.toThrow(/limit/);
-    await expect(attempt).rejects.not.toBeInstanceOf(PermanentStepError);
-    expect(clock.waits.every((ms) => ms === 30_000)).toBe(true);
-    const total = clock.waits.reduce((sum, ms) => sum + ms, 0);
-    expect(total).toBeGreaterThanOrEqual(3_600_000);
-    expect(total).toBeLessThan(3_600_000 + 2 * 30_000);
-    expect(restacks(host)).toBe(1);
-  });
-
-  it('an older host that prints no unit line is refused before anything is sent, and nothing is waited for', async () => {
-    const host = new Host();
-    const clock = fakeClock();
-    const adapter = await readyToRelease(host, clock);
+    const adapter = await readyToRelease(host);
     host.unit = null;
     const attempt = adapter.run(releaseStep());
     await expect(attempt).rejects.toBeInstanceOf(PermanentStepError);
     await expect(attempt).rejects.toThrow(/unit state/);
     expect(restacks(host)).toBe(0);
-    expect(clock.waits).toEqual([]);
   });
 
-  it('a restack that says the unit is not running is refused without a wait', async () => {
+  it('a restack that says the unit is not running is a permanent refusal', async () => {
     const host = new Host();
-    const clock = fakeClock();
-    const adapter = await readyToRelease(host, clock);
+    const adapter = await readyToRelease(host);
     host.restackReply =
       'compose.yml replaced\nnot restarted: not running, the file is read at its next start\n';
     const attempt = adapter.run(releaseStep());
     await expect(attempt).rejects.toBeInstanceOf(PermanentStepError);
     await expect(attempt).rejects.toThrow(/not running/);
-    expect(clock.waits).toEqual([]);
   });
 
   it('a promotion with mail off is not held: its stack is a direct sign-up’s, on the provider’s own transport', async () => {
@@ -495,7 +441,7 @@ describe('through the whole move, with the held mail released before the site is
 
   it('the release comes after the first dump and before publication, and the run completes', async () => {
     const world = new PromotionWorld();
-    expect(await world.runWith(wiredPorts(world, configIn(dir)))).toMatchObject({
+    expect(await untilComplete(world, dir)).toMatchObject({
       status: 'complete',
     });
     expect(world.released).toBe(true);
@@ -516,7 +462,7 @@ describe('through the whole move, with the held mail released before the site is
     expect(world.demoOpen).toBe(false);
     expect(world.failedMarks).toEqual([]);
     world.refuseRelease = false;
-    expect(await world.runWith(wiredPorts(world, configIn(dir)))).toMatchObject({
+    expect(await untilComplete(world, dir)).toMatchObject({
       status: 'complete',
     });
     expect(world.published).toBe(true);
@@ -544,10 +490,10 @@ describe('through the whole move, with the held mail released before the site is
   });
 });
 
-/** The number of the first write with this label, as the world counts its writes in a run that completes. */
+/** The number of the first write with this label, as the world counts its writes in the first pass of a run. */
 async function writeNumberOf(label: string): Promise<number> {
   const world = new PromotionWorld();
-  expect(await world.run()).toMatchObject({ status: 'complete' });
+  await world.run();
   return world.log.filter((l) => l.startsWith('write:')).indexOf(`write:${label}`) + 1;
 }
 
@@ -555,6 +501,137 @@ async function writeNumberOf(label: string): Promise<number> {
 async function passes(world: PromotionWorld, count: number): Promise<void> {
   for (let i = 0; i < count; i += 1) await world.run().catch(() => undefined);
 }
+
+/**
+ * Passes through the real wiring until one completes: the restack goes out on one pass, and the unit is
+ * confirmed `active` on a later one.
+ */
+async function untilComplete(
+  world: PromotionWorld,
+  root: string,
+  at: Date = NOW
+): Promise<Awaited<ReturnType<PromotionWorld['runWith']>>> {
+  let result: Awaited<ReturnType<PromotionWorld['runWith']>> = 'died';
+  for (let i = 0; i < 4; i += 1) {
+    result = await world.runWith(wiredPorts(world, configIn(root), {}, at));
+    if (result !== 'died' && result.status === 'complete') break;
+  }
+  return result;
+}
+
+/** The steps of one promotion's ledger, in order, as the file holds them. */
+function ledgerSteps(root: string): string[] {
+  const path = join(configIn(root).promotionDir, `ledger-${MOVE_ID}.jsonl`);
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => (JSON.parse(line) as { step: string }).step);
+}
+
+describe('the held mail: sent once, then the unit is asked on later passes', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'pc-mail-ask-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  /** An hour and a minute after the move began: past the release's one-hour wait. */
+  const LATER = new Date(NOW.getTime() + 61 * 60_000);
+  const pass = (world: PromotionWorld, at: Date = NOW) =>
+    world.runWith(wiredPorts(world, configIn(dir), {}, at));
+  const restacks = (world: PromotionWorld): number => world.calls('app-host:release-mail').length;
+
+  it('the first pass sends one restack, ends pending and publishes nothing', async () => {
+    const world = new PromotionWorld();
+    expect(await pass(world)).toMatchObject({
+      status: 'stopped',
+      stoppedAt: { reason: 'step-pending' },
+    });
+    expect(restacks(world)).toBe(1);
+    expect(world.published).toBe(false);
+    expect(world.alerts).toEqual([]);
+  });
+
+  it('the next pass, with the unit active, sends no restack and publishes', async () => {
+    const world = new PromotionWorld();
+    await pass(world);
+    expect(await pass(world)).toMatchObject({ status: 'complete' });
+    expect(restacks(world)).toBe(1);
+    expect(world.published).toBe(true);
+    expect(world.invariants()).toEqual([]);
+  });
+
+  it('a unit still activating for several passes sends no restack, alerts nothing, and counts no stop', async () => {
+    const world = new PromotionWorld();
+    world.unitStates = ['activating'];
+    await pass(world);
+    for (let i = 0; i < 3; i += 1) {
+      expect(await pass(world)).toMatchObject({
+        status: 'stopped',
+        stoppedAt: { reason: 'step-pending' },
+      });
+    }
+    expect(world.unitAsks).toHaveLength(3);
+    expect(restacks(world)).toBe(1);
+    expect(world.alerts).toEqual([]);
+    expect(ledgerSteps(dir)).not.toContain('stopped-after-publish');
+    expect(ledgerSteps(dir)).not.toContain('failure');
+    expect(world.demoOpen).toBe(false);
+    expect(world.published).toBe(false);
+  });
+
+  it('a unit that is not active an hour after the release stops the move like any other stop, and then alerts', async () => {
+    const world = new PromotionWorld();
+    world.unitStates = ['activating'];
+    await pass(world);
+    for (let i = 0; i < 4; i += 1) await pass(world, LATER);
+    expect(ledgerSteps(dir)).toContain('stopped-after-publish');
+    expect(world.alerts.some((a) => /publishing was attempted/.test(a))).toBe(true);
+    expect(world.published).toBe(false);
+    expect(world.demoOpen).toBe(false);
+    expect(world.failedMarks).toEqual([]);
+    expect(world.resets).toBe(0);
+    expect(world.importsRun).toBe(1);
+    expect(restacks(world)).toBe(1);
+  });
+
+  it('a unit that failed after its mail was released alerts after the usual stops, with no import, no reset and the demo closed', async () => {
+    const world = new PromotionWorld();
+    world.unitStates = ['failed'];
+    await pass(world);
+    for (let i = 0; i < 4; i += 1) await pass(world);
+    expect(ledgerSteps(dir)).toContain('stopped-after-publish');
+    expect(world.alerts.some((a) => /publishing was attempted/.test(a))).toBe(true);
+    expect(world.published).toBe(false);
+    expect(world.demoOpen).toBe(false);
+    expect(world.failedMarks).toEqual([]);
+    expect(world.resets).toBe(0);
+    expect(world.importsRun).toBe(1);
+    expect(restacks(world)).toBe(1);
+  });
+
+  it('a reply lost after the host took the restack: the executor retry sends no second, and the next pass sends one more', async () => {
+    const world = new PromotionWorld();
+    world.loseReleaseReply = true;
+    expect(await pass(world)).toMatchObject({
+      status: 'stopped',
+      stoppedAt: { reason: 'step-pending' },
+    });
+    expect(restacks(world)).toBe(1);
+    await pass(world);
+    expect(restacks(world)).toBe(2);
+  });
+
+  it('a death after the restack, before its record: the next pass sends one more, and the move completes', async () => {
+    const world = new PromotionWorld();
+    world.deathAt = await writeNumberOf('mail-released');
+    await world.run();
+    world.revive();
+    await passes(world, 4);
+    expect(restacks(world)).toBe(2);
+    expect(world.published).toBe(true);
+    expect(world.invariants()).toEqual([]);
+  });
+});
 
 describe('a release that committed the move is never reopened, and no new import is sent', () => {
   /** Nothing is imported again, and the invariants hold: the one import of the move is the only one. */

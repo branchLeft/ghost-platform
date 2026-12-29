@@ -172,6 +172,10 @@ export class PromotionWorld {
   readonly alerts: string[] = [];
   /** The waits the promotion asked for between cut-short undrains, in ms. */
   readonly waits: number[] = [];
+  /** The unit's state, one per ask in order; the last one holds once the list is used up. `null`: a host that prints none. */
+  unitStates: Array<string | null> = ['active'];
+  /** The slugs the release asked the unit's state of, in order. */
+  readonly unitAsks: string[] = [];
   /** The demo's slot was reset after PROMOTED: no binding is found for the demo any more. */
   bindingGone = false;
   /** The demo host answers this instead of a bundle (after it recorded the attempt and read the document). */
@@ -626,6 +630,7 @@ export class PromotionWorld {
           ),
       },
       colourOf: async () => 'a',
+      unitStateOf: this.unitStateOf,
       sleep: async (ms: number) => {
         this.waits.push(ms);
       },
@@ -636,6 +641,13 @@ export class PromotionWorld {
       },
     } as unknown as PromotionDeps;
   }
+
+  /** The unit's state as the release asks it: the next of `unitStates`, and the last one once they are used up. */
+  readonly unitStateOf = async (slug: string): Promise<string | null> => {
+    this.unitAsks.push(slug);
+    const state = this.unitStates.length > 1 ? this.unitStates.shift() : this.unitStates[0];
+    return state === undefined ? 'active' : state;
+  };
 
   /** The controller's own record that the promotion is PROMOTED, as the store would write it. */
   recordPromoted(): string {

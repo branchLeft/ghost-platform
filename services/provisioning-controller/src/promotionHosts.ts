@@ -11,7 +11,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { PermanentStepError } from './errors.js';
+import { PermanentStepError, StepPendingError } from './errors.js';
 import type { HostEntryPoint, HostPorts, StepRequest } from './executePorts.js';
 import {
   ImportRefusal,
@@ -110,6 +110,7 @@ export type LedgerStep =
   | 'undrain'
   | 'demo-gone'
   | 'publish-attempt'
+  | 'mail-release-sent'
   | 'failure'
   | 'failure-marked'
   | 'import-reset'
@@ -210,6 +211,8 @@ export interface PromotionDeps {
   readonly steps: StepRecords;
   /** The colour the tenant's running site is on, for the import header. */
   colourOf(slug: string): Promise<'a' | 'b'>;
+  /** The unit's state on the app host as systemd names it, read fresh on every call; null on a host that does not print it. Read only. */
+  unitStateOf(slug: string): Promise<string | null>;
   now(): Date;
   newAttemptId?(): string;
   /** Unavailable answers in a row before a step ends the promotion. Default `UNAVAILABLE_LIMIT`. */
@@ -510,6 +513,9 @@ async function requirePassedImport(
   assertImportAllowsPublish(stdout, { promotionId: id.promotionId });
 }
 
+/** How long after the release the site may be not yet `active`: the unit's start-limit window, one hour. */
+const RELEASE_WAIT_MS = 3_600_000;
+
 /** The steps a promotion's first dump and publication are recorded under, for PROMOTED. */
 const BEFORE_PROMOTED: readonly StepId[] = [
   'confirm-import-status',
@@ -530,7 +536,8 @@ async function requireExportWindow(deps: PromotionDeps, id: Identity): Promise<v
 async function serve(
   deps: PromotionDeps,
   request: StepRequest,
-  delegate: HostEntryPoint
+  delegate: HostEntryPoint,
+  restackInDoubt: Set<string>
 ): Promise<void> {
   const at = (): string => deps.now().toISOString();
   const earlier = text(request.inputs['promotion_id']);
@@ -742,8 +749,42 @@ async function serve(
       if (!hasStep(await deps.ledger.history(promotionId), 'publish-attempt')) {
         await deps.ledger.append({ promotionId, step: 'publish-attempt', at: at() });
       }
-      await delegate.run(request);
-      return;
+      const history = await deps.ledger.history(promotionId);
+      const sent = history[lastIndexOf(history, ['mail-release-sent'])];
+      if (sent === undefined) {
+        // The restack is sent once. Until the record below is written the step is in doubt: an executor retry
+        // (after a lost or failed reply) must not send it again, so it ends this pass instead. A death before the
+        // record is written sends it once more on the next pass.
+        if (restackInDoubt.has(promotionId)) {
+          restackInDoubt.delete(promotionId);
+          throw new StepPendingError('the restack was not confirmed; the next pass sends it again');
+        }
+        restackInDoubt.add(promotionId);
+        try {
+          await delegate.run(request);
+        } catch (error) {
+          if (error instanceof PermanentStepError) restackInDoubt.delete(promotionId);
+          throw error;
+        }
+        await deps.ledger.append({ promotionId, step: 'mail-release-sent', at: at() });
+        restackInDoubt.delete(promotionId);
+        throw new StepPendingError('mail release sent; the next pass asks whether the site is up');
+      }
+      // Sent already: nothing is sent again. The unit's state decides, and it is read fresh each pass.
+      const unit = await deps.unitStateOf(id.slot);
+      if (unit === 'active') return;
+      if (unit === 'failed') {
+        throw new PermanentStepError(
+          'the site failed after its mail was released; a restart does not start a failed unit, so a person must look at the unit'
+        );
+      }
+      const word = unit !== null && /^[a-z-]{1,20}$/.test(unit) ? unit : 'unreported';
+      if (!(deps.now().getTime() - Date.parse(sent.at) < RELEASE_WAIT_MS)) {
+        throw new PermanentStepError(
+          `the site is still ${word} an hour after its mail was released`
+        );
+      }
+      throw new StepPendingError(`the site is ${word}; the next pass asks again`);
     }
     case 'publish-hostnames': {
       await closeDemo(deps, request, id);
@@ -922,15 +963,21 @@ function reasonOf(error: unknown): string {
 /** Runs one promotion step. A refusal, or a host that stays unavailable, marks the promotion failed and reopens the demo. */
 function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): HostEntryPoint['run'] {
   const unavailable = new Map<string, number>();
+  const restackInDoubt = new Set<string>();
   return async (request: StepRequest): Promise<void> => {
     if (deps === undefined) {
       throw new PermanentStepError(`${request.id} refused: the promotion import is switched off`);
     }
     try {
-      await serve(deps, request, delegate);
+      await serve(deps, request, delegate, restackInDoubt);
       unavailable.delete(request.key);
       return;
     } catch (error) {
+      // A pending step ends the pass as it is: not a stop, not an unavailable host, and nothing is reopened.
+      if (error instanceof StepPendingError) {
+        unavailable.delete(request.key);
+        throw error;
+      }
       const promotionId = text(request.inputs['promotion_id']);
       // A dead approval starts nothing. A reopen still owed (and no publishing attempted) is sent first.
       if (error instanceof ApprovalNotLive) {
