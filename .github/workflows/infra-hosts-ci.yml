@@ -138,9 +138,9 @@ jobs:
     timeout-minutes: 30
     needs: [typecheck]
     # A push plans once typecheck succeeds. A dispatch from main skips typecheck (see above)
-    # and plans the named commit; a typecheck that failed, or a cancelled run, stops the plan.
+    # and plans the named commit; a typecheck that failed or was cancelled stops the plan.
     if: >-
-      !failure() && !cancelled() &&
+      !failure() && !cancelled() && needs.typecheck.result != 'cancelled' &&
       contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) &&
       github.ref == 'refs/heads/main'
     # actions: read lets deploy-order read this workflow's runs on a dispatch. It is the
