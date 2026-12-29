@@ -7,14 +7,30 @@
 // Usage (run by the test:image script):
 //   IMAGE=ghost-platform:ci node --test test/image/verdict-host-status.image.test.mjs
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeKeys, newTempDir } from '../helpers/verdict-host-rig.mjs';
 
 const IMAGE = process.env.IMAGE;
 if (!IMAGE) throw new Error('IMAGE must name the built Ghost image, e.g. IMAGE=ghost-platform:ci');
+
+// Not the rig helper: it loads the generated signed-request bundle, which this
+// test does not need and which the image test job does not build.
+function newTempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'vh-status-'));
+}
+
+// The channel's public key, as the host end reads it: raw ed25519, base64.
+function writePublicKey(directory) {
+  const { publicKey } = crypto.generateKeyPairSync('ed25519');
+  const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
+  const keyFile = path.join(directory, 'channel-signing.pub');
+  fs.writeFileSync(keyFile, `${raw.toString('base64')}\n`, { mode: 0o644 });
+  return keyFile;
+}
 
 const SLOT_UID = 1001;
 const OTHER_UID = 1002;
@@ -60,9 +76,8 @@ let keyDir;
 before(() => {
   volume = newTempDir();
   keyDir = newTempDir();
-  const { keyFile } = makeKeys(keyDir);
   // Readable by the slot's uid inside the image; the socket is still 0600.
-  fs.chmodSync(keyFile, 0o644);
+  writePublicKey(keyDir);
   fs.chmodSync(volume, 0o777);
   docker(
     'run',
