@@ -1596,7 +1596,7 @@ export const FUNCTIONS: Record<
     since: TRIAL_ERASURE,
     definer: true,
     fingerprint:
-      'src=55b627442309b4ff978839571b6be906e002e1664292f2ef114f62fbf95f49f6 lang=plpgsql ' +
+      'src=2edade3f1972fc699b5e4910ede90ee85c1b990aeae3e51e82675270a8bcbaa1 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {

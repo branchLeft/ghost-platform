@@ -13,9 +13,10 @@
 -- here, approved or not. An abandoned sign-up is let go by its own rule (migration 0030), and
 -- its trial by this one after that.
 --
--- Held back and counted: a trial whose site may still be there (its address is not retired,
--- or it is PURGED and still bound to a place), because the content has to be gone before the
--- record of whose it was; and one that any other record names (the foreign key refuses).
+-- Held back and counted: a trial whose site may still be there (its address is not retired),
+-- because the content has to be gone before the record of whose it was; and one that a row of
+-- another table names by a foreign key, which refuses. A place still bound holds nothing back:
+-- PURGED is recorded only once the place was reset, and nothing tries a failed unbinding again.
 --
 -- The random label of the trial's address stays in the hostname register with the trial's
 -- opaque id: an address is never given twice. Neither says who the person was.
@@ -41,15 +42,14 @@ DECLARE
   -- The states of a trial that has ended, and whose record may go.
   ended constant text[] := ARRAY['PURGED', 'FAILED', 'KILLED'];
   v_demo uuid;
-  v_state text;
 BEGIN
   erased := 0;
   held_back := 0;
   -- The lock a sign-up takes, so nobody becomes a customer while their trial is judged.
   PERFORM pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0));
 
-  FOR v_demo, v_state IN
-    SELECT r.demo_id, e.to_state
+  FOR v_demo IN
+    SELECT r.demo_id
       FROM portal.demo_request AS r
       JOIN LATERAL (
         SELECT s.to_state, s.recorded_at
@@ -72,9 +72,7 @@ BEGIN
          SELECT 1 FROM portal.hostname_register AS h
           WHERE h.demo_id = v_demo
             AND NOT EXISTS (SELECT 1 FROM portal.hostname_retirement AS x WHERE x.label = h.label)
-       )
-       OR (v_state = 'PURGED'
-           AND EXISTS (SELECT 1 FROM portal.demo_slot_binding AS b WHERE b.demo_id = v_demo)) THEN
+       ) THEN
       held_back := held_back + 1;
       CONTINUE;
     END IF;

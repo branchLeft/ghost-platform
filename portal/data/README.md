@@ -825,11 +825,19 @@ was recorded; they are one named constant inside the function, which takes no ar
 | a trial a register row names, and any trial of a person who has an account here | no |
 | `FROZEN` (it may be evidence) and `PROMOTED` | no |
 | a request that still waits for a place, however old | no |
-| a trial whose address is not retired, or that is `PURGED` and still bound to a place | yes |
-| a trial any other record names (the foreign key refuses) | yes |
+| a trial whose address is not retired | yes |
+| a trial that a row of another table names by a foreign key, which refuses | yes |
 
 - The hostname register keeps the random label and the opaque demo id, so an address is
   never given twice.
+- A new table that names a trial needs a foreign key, or the trial goes from under it.
+  `portal.move_approval` has none; the register row of its tenant keeps the trial.
+- Backups keep an erased record until they expire (the `control_plane_backup` role in
+  `branchLeft/shared-infra` sets when).
+- A customer's own trial record stays when the customer is erased: `erase_tenant_history`
+  leaves the register row, and the row still names the trial.
+- A person is known by their sign-in. A customer registered by hand, or one who signed up
+  with another sign-in than they tried with, counts as somebody without an account.
 - An abandoned sign-up holds its person's trial until the sign-up is let go ("Expiry" above).
 - Once the record is gone, nothing here knows that the address had a trial, so it can ask
   for one again without the owner.

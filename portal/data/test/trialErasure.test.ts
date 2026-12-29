@@ -185,6 +185,13 @@ describe('the record of a trial that ended 30 days ago', () => {
     expect((await prospect.submit(again)).demoId).toBeTruthy();
   });
 
+  it('goes when the end of the trial cleared its place but could not record that', async () => {
+    const { demoId } = await trial('PURGED', LONG_AGO, { unbound: false });
+    expect(await recordOf(demoId)).toContain('place');
+    expect(await owner.eraseEndedTrials()).toEqual(ERASED);
+    expect(await recordOf(demoId)).toEqual([]);
+  });
+
   it('takes one record and leaves the others as they are', async () => {
     const old = await trial('PURGED');
     const recent = await trial('PURGED', '2 days');
@@ -288,15 +295,6 @@ describe('what keeps a record, as committed and with its rule cut out', () => {
     expect(await owner.eraseEndedTrials()).toEqual(HELD_BACK);
     expect(await recordOf(demoId)).toEqual(['request', 'place', 'history']);
     await mutated('WHERE h.demo_id = v_demo', 'WHERE false', async () => {
-      expect(await owner.eraseEndedTrials()).toEqual(ERASED);
-    });
-  });
-
-  it('a place the end of the trial has not cleared', async () => {
-    const { demoId } = await trial('PURGED', LONG_AGO, { unbound: false });
-    expect(await owner.eraseEndedTrials()).toEqual(HELD_BACK);
-    expect(await recordOf(demoId)).toEqual(['request', 'place', 'history']);
-    await mutated("v_state = 'PURGED'\n", 'false\n', async () => {
       expect(await owner.eraseEndedTrials()).toEqual(ERASED);
     });
   });
