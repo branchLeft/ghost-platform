@@ -560,7 +560,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
     // The coded mark of an erased address: a keyed hash, made and read only by the definer functions.
     {
       kind: 'function',
-      identity: 'portal.trial_address_mark(text)',
+      identity: 'portal.trial_address_mark(pg_catalog.text)',
       since: TRIAL_ERASURE,
       grants: [],
     },
@@ -1629,7 +1629,7 @@ export const FUNCTIONS: Record<
       'src=bea58ffe3d396ce536b2a0648e1734cda5af89b369b77c40d445be33372e324c lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
-  'portal.trial_address_mark(text)': {
+  'portal.trial_address_mark(pg_catalog.text)': {
     since: TRIAL_ERASURE,
     definer: true,
     fingerprint:
