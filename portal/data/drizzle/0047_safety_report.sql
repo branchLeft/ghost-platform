@@ -1,4 +1,4 @@
--- The owner's safety reports (branchLeft/workspace#5834): one row per sealed item the owner records as dealt with,
+-- The owner's safety reports: one row per sealed item the owner records as dealt with,
 -- per site. Additive: one new table, its index, its policy, its column grant and its append-only guard. No
 -- existing table is touched.
 --

@@ -3,7 +3,7 @@ import { InvalidSafetyReportError } from '../src/owner/safetyReport.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { createFixture, OWNER_LOGIN, type Fixture } from './helpers.js';
 
-// The owner's safety reports (branchLeft/workspace#5834): one row per report recorded, written only through
+// The owner's safety reports: one row per report recorded, written only through
 // OwnerDb.recordSafetyReport. A second report of the same site and item is a second row and both are kept.
 
 let fx: Fixture;
@@ -53,7 +53,9 @@ describe('recording a safety report', () => {
       reportMadeAt: new Date('2026-12-21T09:00:00.000Z'),
     });
     const kept = await rows();
-    expect(kept.filter((r) => r.site_label === 'site-alpha' && r.item_number === 7)).toHaveLength(2);
+    expect(kept.filter((r) => r.site_label === 'site-alpha' && r.item_number === 7)).toHaveLength(
+      2
+    );
   });
 
   it('refuses an outcome other than reported or test before any write', async () => {
@@ -89,8 +91,6 @@ describe('recording a safety report', () => {
     await expect(
       fx.admin.query("UPDATE portal.safety_report SET outcome = 'test'")
     ).rejects.toThrow(/append-only/);
-    await expect(fx.admin.query('DELETE FROM portal.safety_report')).rejects.toThrow(
-      /append-only/
-    );
+    await expect(fx.admin.query('DELETE FROM portal.safety_report')).rejects.toThrow(/append-only/);
   });
 });
