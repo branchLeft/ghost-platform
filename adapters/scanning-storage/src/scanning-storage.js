@@ -25,6 +25,8 @@ const {
   entryOf,
   keepWithCopy,
   digestsOfCopy,
+  supersededBy,
+  recordRefusal,
   unfreezeFamily,
   liftFreeze,
   frozenOf,
@@ -1002,7 +1004,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // lists a hash that was clean, or a verdict injected by a test): seals or
     // freezes the digest under the same record an upload's refusal writes, then
     // freezes every copy of the family. Returns what it did, or null when the
-    // policy does not call the verdict a match or nothing stored has the digest.
+    // policy does not call the verdict a match or nothing stored has or had the
+    // digest.
     async applyVerdict(digest, verdict) {
       if (this.policy.decide(verdict) !== 'refuse') return null;
       const candidates = familiesToFreeze(this.quarantinePath, this.owner, { digest }).flatMap(
@@ -1040,10 +1043,27 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       }
       if (!copy) {
         if (lastError !== undefined) throw lastError;
-        return null;
+        return this.#applyToSuperseded(digest, verdict);
       }
       await sealRefusal(this.quarantinePath, digest, buffer, verdict, this.computeDigest);
       return this.#actOnMatch(digest, copy.path, { buffer, verdict });
+    }
+
+    // The matched picture's path was written again before the verdict arrived,
+    // so there are no bytes to seal. Its sizes can still show it: the record is
+    // made and the family is covered, each copy sealed under its own digest.
+    // The missing seal is said and counted.
+    async #applyToSuperseded(digest, verdict) {
+      const had = familiesToFreeze(this.quarantinePath, this.owner, { digest }).some(({ ledger }) =>
+        ledger.copies.some((c) => supersededBy(c, digest))
+      );
+      if (!had) return null;
+      await recordRefusal(this.quarantinePath, digest, verdict);
+      this.logger.error(
+        `${FREEZE_INCOMPLETE_LOG_PREFIX} digest=${digest} step=superseded-unsealed`
+      );
+      this.#count('recordFreezeIncomplete');
+      return this.#actOnMatch(digest, undefined);
     }
 
     // The stored copies a re-check should ask about next, oldest answer first
