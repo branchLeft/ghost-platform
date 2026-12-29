@@ -224,8 +224,8 @@ class DispatchRollbackTest(unittest.TestCase):
             with self.subTest(workflow=filename):
                 source = (WORKFLOWS / filename).read_text(encoding="utf-8")
                 sabotaged = source.replace(
-                    "          status=$(gh api",
-                    "          echo ${{ inputs.commit }}\n          status=$(gh api",
+                    "          checked_out=$(git rev-parse HEAD)\n",
+                    "          echo ${{ inputs.commit }}\n          checked_out=$(git rev-parse HEAD)\n",
                     1,
                 )
                 self.assertNotEqual(sabotaged, source, "the sabotage changed nothing")
