@@ -46,7 +46,7 @@ class Stack:
     @property
     def routed(self):
         return (
-            "${{ needs.plan.outputs.apply_environment == 'production-free' "
+            "${{ github.event_name == 'push' && needs.plan.outputs.apply_environment == 'production-free' "
             "&& 'production-free' || '%s' }}" % self.owner
         )
 
@@ -159,19 +159,19 @@ def job_if(job: str) -> str:
     return match.group(1).strip() if match else ""
 
 
-def resolve_environment(expression: str, owner: str, outputs: dict) -> str:
+def resolve_environment(expression: str, owner: str, outputs: dict, event: str = "push") -> str:
     """Evaluate a routed `environment:` value the way GitHub does, for the one
     shape the workflows use. Any other shape raises, so a rewrite of the
     expression cannot slip past the replay."""
     match = re.fullmatch(
-        r"\$\{\{ needs\.([A-Za-z0-9_-]+)\.outputs\.apply_environment == 'production-free' "
+        r"\$\{\{ github\.event_name == 'push' && needs\.([A-Za-z0-9_-]+)\.outputs\.apply_environment == 'production-free' "
         r"&& 'production-free' \|\| '" + re.escape(owner) + r"' \}\}",
         expression,
     )
     if not match:
         raise AssertionError("not the routed environment expression: %r" % expression)
     # `a == b && c || d` is `(a == b && c) || d`; c is a non-empty string.
-    if outputs.get(match.group(1), "") == FREE:
+    if event == "push" and outputs.get(match.group(1), "") == FREE:
         return FREE
     return owner
 
@@ -499,6 +499,12 @@ class RouteReplayChecks(StackChecks):
                 self.assertEqual(self.environment_for(published), expected)
         # A plan job that published nothing at all (skipped or failed).
         self.assertEqual(resolve_environment(self.stack.routed, owner, {}), owner)
+
+    def test_a_dispatched_rollback_never_takes_the_free_environment(self):
+        # Only the reviewer App answers there, and it answers no dispatch run.
+        owner, expression = self.stack.owner, environment_of(self.apply_block)
+        self.assertEqual(resolve_environment(expression, owner, {"plan": FREE}, "workflow_dispatch"), owner)
+        self.assertEqual(resolve_environment(expression, owner, {"plan": FREE}), FREE)
 
 
 def _per_stack(checks, label):

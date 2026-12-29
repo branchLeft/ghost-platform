@@ -94,9 +94,9 @@ CHECKOUT_REF = "          ref: ${{ inputs.commit || github.sha }}"
 COMMIT_WITH = "          commit: ${{ inputs.commit }}"
 ALLOW_WITH = "          allow-older-commit: ${{ inputs.allow-older-commit }}"
 PLAN_IF = (
-    "!cancelled() && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && "
-    "needs.typecheck.result == 'success') || (github.event_name == 'workflow_dispatch' && "
-    "needs.typecheck.result == 'skipped'))"
+    "!failure() && !cancelled() && "
+    "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name) && "
+    "github.ref == 'refs/heads/main'"
 )
 APPLY_IF = (
     "!failure() && !cancelled() && needs.plan.result == 'success' && "
@@ -230,7 +230,7 @@ class DispatchRollbackTest(unittest.TestCase):
         for filename, _, _ in DISPATCH_FILES:
             with self.subTest(workflow=filename):
                 source = (WORKFLOWS / filename).read_text(encoding="utf-8")
-                sabotaged = source.replace("      !cancelled() && github.ref", "      always() && github.ref", 1)
+                sabotaged = source.replace("      !failure() && !cancelled() &&\n", "      always() &&\n", 1)
                 self.assertNotEqual(sabotaged, source, "the sabotage changed nothing")
                 self.assertIn(
                     "the plan condition is not a push to main or a dispatch from main",
