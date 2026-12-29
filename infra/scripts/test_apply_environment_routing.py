@@ -335,10 +335,11 @@ class RouteStructureChecks(StackChecks):
         self.assertEqual(step_names(self.apply_block)[:3], [DEPLOY_ORDER_NAME, "Checkout", GATE_NAME])
 
     def test_the_no_op_gate_is_untouched(self):
+        # A dispatch from main applies too (rollback); the no-change skip is unchanged.
         self.assertEqual(
             job_if(self.apply_block),
-            "github.event_name == 'push' && github.ref == 'refs/heads/main' && "
-            "needs.plan.outputs.has_changes != 'false'",
+            "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+            "github.ref == 'refs/heads/main' && needs.plan.outputs.has_changes != 'false'",
         )
         self.assertIn("needs: [plan]", self.apply_block)
         self.assertIn("id: noop", step(self.plan, "Decide whether the plan changes anything"))
