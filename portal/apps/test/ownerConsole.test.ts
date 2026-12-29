@@ -15,6 +15,7 @@ import {
   professionalEnquiry,
   supportAccessRequest,
   tenantErasureRequest,
+  trialErasureDay,
 } from '../../data/src/schema.js';
 import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createOwnerConsole } from '../src/console/app.js';
@@ -77,6 +78,7 @@ beforeAll(async () => {
         listErasureRequests: () => db.listErasureRequests(),
         erasuresWaiting: () => db.erasuresWaiting(),
         waitingCount: () => db.waitingCount(),
+        trialErasures: () => db.trialErasures(),
         countProfessionalEnquiries: () => db.countProfessionalEnquiries(),
         markSupportRequestDealtWith: (tenantId: string) => db.markSupportRequestDealtWith(tenantId),
       } as OwnerDb,
@@ -175,6 +177,25 @@ describe('the owner console', () => {
       expect(queue).not.toContain('<button');
     } finally {
       await fixture.adminDb.delete(tenantErasureRequest);
+    }
+  });
+
+  it('shows how many trial records were erased and held back, and when, once the rule has run', async () => {
+    const browser = new Browser(app.origin);
+    await browser.finish(issuer.issue(ownerToken()));
+    expect((await browser.request('/')).body).toContain('TRIAL_ERASURE_NOT_RUN_YET');
+    try {
+      await fixture.adminDb.insert(trialErasureDay).values([
+        { day: '2026-10-01', erased: 2, heldBack: 5, ranAt: new Date('2026-10-01T23:50:00Z') },
+        { day: '2026-10-02', erased: 1, heldBack: 3, ranAt: new Date('2026-10-02T09:15:00Z') },
+      ]);
+      const { body } = await browser.request('/');
+      expect(body).toContain('TRIAL_RECORDS_ERASED 3<');
+      expect(body).toContain('TRIAL_RECORDS_HELD_BACK 3<');
+      expect(body).toContain('TRIAL_ERASURE_LAST_RUN 2026-10-02T09:15:00.000Z');
+      expect(body).not.toContain('TRIAL_ERASURE_NOT_RUN_YET');
+    } finally {
+      await fixture.adminDb.delete(trialErasureDay);
     }
   });
 

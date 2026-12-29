@@ -268,6 +268,8 @@ const FORM_ANSWERS = '0038_demo_request_form_answers';
 const ERASE_UNAPPROVED = '0039_erase_unapproved';
 /** The number of sign-ups waiting for approval, read by the cap and by the monitoring's read-only login. */
 const SIGNUPS_WAITING = '0041_signups_waiting';
+/** A trial's record is erased 30 days after the trial ended, and each day's count is kept. */
+const TRIAL_ERASURE = '0046_trial_record_erasure';
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -545,6 +547,27 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.demo_request_erasure_owed()',
       since: ERASE_UNAPPROVED,
+      grants: [],
+    },
+    // Erases the records of trials that ended 30 days ago. Only the owner role's console timer
+    // calls it; it takes no argument, so no caller can shorten the term.
+    {
+      kind: 'function',
+      identity: 'portal.erase_ended_trials()',
+      since: TRIAL_ERASURE,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // The coded mark of an erased address: a keyed hash, made and read only by the definer functions.
+    {
+      kind: 'function',
+      identity: 'portal.trial_address_mark(pg_catalog.text)',
+      since: TRIAL_ERASURE,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_request_erased_mark()',
+      since: TRIAL_ERASURE,
       grants: [],
     },
     {
@@ -1265,6 +1288,26 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: ERASE_UNAPPROVED,
       grants: [{ grantee: 'ownerRole', privileges: ['SELECT'] }],
     },
+    // OwnerDb.trialErasures reads the counts. Only the function above writes them.
+    {
+      kind: 'table',
+      identity: 'portal.trial_erasure_day',
+      since: TRIAL_ERASURE,
+      grants: [{ grantee: 'ownerRole', privileges: ['SELECT'] }],
+    },
+    // The key of the coded marks and the marks themselves: no role is granted anything on them.
+    {
+      kind: 'table',
+      identity: 'portal.trial_mark_key',
+      since: TRIAL_ERASURE,
+      grants: [],
+    },
+    {
+      kind: 'table',
+      identity: 'portal.trial_erasure_mark',
+      since: TRIAL_ERASURE,
+      grants: [],
+    },
   ];
 }
 
@@ -1313,6 +1356,10 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.account_request': { enabled: false, forced: false },
   'portal.erasure_owed': { enabled: false, forced: false },
   'portal.demo_upgrade_hold': { enabled: true, forced: false },
+  // Counts by day: no row is anybody's.
+  'portal.trial_erasure_day': { enabled: false, forced: false },
+  'portal.trial_mark_key': { enabled: false, forced: false },
+  'portal.trial_erasure_mark': { enabled: false, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -1575,6 +1622,27 @@ export const FUNCTIONS: Record<
       },
     ],
   },
+  'portal.erase_ended_trials()': {
+    since: TRIAL_ERASURE,
+    definer: true,
+    fingerprint:
+      'src=58374b868bc085544cf6154c805dca1d37459225da8943959bb8fe7fe83d57f3 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.trial_address_mark(pg_catalog.text)': {
+    since: TRIAL_ERASURE,
+    definer: true,
+    fingerprint:
+      'src=8e5eab45828a6d28214c56ca04be426ab3679b262387cb20abe54e2326e075fb lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.demo_request_erased_mark()': {
+    since: TRIAL_ERASURE,
+    definer: true,
+    fingerprint:
+      'src=c006fda608ea6b6d1341bb229c6dc25645d3b83ca6918a3423c5612a5b67a886 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'public.bound_address()': {
     since: STATUS_READ,
     fingerprint:
@@ -1628,6 +1696,7 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
 export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   { identity: 'portal.erasure_owed:erasure_owed_settled', since: ERASE_UNAPPROVED },
   { identity: 'portal.demo_request:demo_request_erasure_owed', since: ERASE_UNAPPROVED },
+  { identity: 'portal.demo_request:demo_request_erased_mark', since: TRIAL_ERASURE },
   // Writes every settings and placement change to the history, in the same transaction.
   { identity: 'portal.tenant_register:tenant_register_history', since: HISTORY_TRIGGER },
   // Refuse every UPDATE, DELETE and TRUNCATE of a recorded approval, to the table's owner too.
@@ -2983,6 +3052,13 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
             'portal.demo_request FOR EACH ROW EXECUTE FUNCTION portal.demo_request_erasure_owed()',
         ],
       },
+      {
+        since: TRIAL_ERASURE,
+        lines: [
+          'trigger demo_request_erased_mark CREATE TRIGGER demo_request_erased_mark BEFORE INSERT ON ' +
+            'portal.demo_request FOR EACH ROW EXECUTE FUNCTION portal.demo_request_erased_mark()',
+        ],
+      },
     ],
   },
   'portal.demo_extension_request': {
@@ -3120,6 +3196,43 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint account_request_pkey PRIMARY KEY (address)',
       'index portal.account_request_pkey CREATE UNIQUE INDEX account_request_pkey ON ' +
         'portal.account_request USING btree (address)',
+    ],
+  },
+  'portal.trial_erasure_day': {
+    since: TRIAL_ERASURE,
+    lines: [
+      `column day date notnull=true ${PLAIN}`,
+      `column erased integer notnull=true ${PLAIN}`,
+      `column held_back integer notnull=true ${PLAIN}`,
+      `column ran_at timestamp with time zone notnull=true ${PLAIN}`,
+      'constraint trial_erasure_day_counts CHECK (((erased >= 0) AND (held_back >= 0)))',
+      'constraint trial_erasure_day_pkey PRIMARY KEY (day)',
+      'index portal.trial_erasure_day_pkey CREATE UNIQUE INDEX trial_erasure_day_pkey ON ' +
+        'portal.trial_erasure_day USING btree (day)',
+    ],
+  },
+  'portal.trial_mark_key': {
+    since: TRIAL_ERASURE,
+    lines: [
+      `column id boolean notnull=true ${PLAIN}`,
+      `column key text notnull=true ${PLAIN}`,
+      'default id true',
+      'constraint trial_mark_key_one_row CHECK (id)',
+      "constraint trial_mark_key_shape CHECK ((key ~ '^[0-9a-f]{64}$'::text))",
+      'constraint trial_mark_key_pkey PRIMARY KEY (id)',
+      'index portal.trial_mark_key_pkey CREATE UNIQUE INDEX trial_mark_key_pkey ON ' +
+        'portal.trial_mark_key USING btree (id)',
+    ],
+  },
+  'portal.trial_erasure_mark': {
+    since: TRIAL_ERASURE,
+    lines: [
+      `column mark text notnull=true ${PLAIN}`,
+      `column erased_at timestamp with time zone notnull=true ${PLAIN}`,
+      "constraint trial_erasure_mark_shape CHECK ((mark ~ '^[0-9a-f]{64}$'::text))",
+      'constraint trial_erasure_mark_pkey PRIMARY KEY (mark)',
+      'index portal.trial_erasure_mark_pkey CREATE UNIQUE INDEX trial_erasure_mark_pkey ON ' +
+        'portal.trial_erasure_mark USING btree (mark)',
     ],
   },
 };

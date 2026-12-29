@@ -244,3 +244,8 @@ analytics-store/test_store_live.py
 
 # The static check's sabotage tests: they hold the store's SQL as test fixtures, and read the rendered text back, never run it.
 analytics-store/test_store_check.py
+
+# The erasure of ended trials and its coded mark: the test drives the database directly, as
+# each portal role, to prove the function, the mark's refusal and the owner's counts. It runs
+# only against throwaway databases, never the portal at run time.
+portal/data/test/trialErasure.test.ts

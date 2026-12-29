@@ -811,8 +811,44 @@ process a stranger can reach therefore appends a request and can neither
 allocate a name, sign a descriptor nor read another prospect's answers.
 `portal_provisioner` (`ProvisionerDb.request`) and `portal_owner`
 (`OwnerDb.listRequests`, `OwnerDb.demoRequest`) read every request; no role
-updates or deletes one. The prospect login is a member of the prospect role
+updates or deletes one itself (its erasure is below). The prospect login is a member of the prospect role
 alone and is admitted to the portal database alone, like every login.
+
+**The record is erased 30 days after the trial ended.** `portal.erase_ended_trials()`
+(migration 0046), called by the owner console's timer at start and every 15 minutes, is the
+one thing that deletes a request. With it go the extension request, the end request, the
+place binding and the state history. The 30 days start when `PURGED`, `FAILED` or `KILLED`
+was recorded; they are one named constant inside the function, which takes no argument.
+
+| Kept | Counted as held back |
+|---|---|
+| a trial a register row names, and any trial of a person who has an account here | no |
+| `FROZEN` (it may be evidence) and `PROMOTED` | no |
+| a request that still waits for a place, however old | no |
+| a trial whose address is not retired | yes |
+| a trial that a row of another table names by a foreign key, which refuses | yes |
+
+- The hostname register keeps the random label and the opaque demo id, so an address is
+  never given twice.
+- A new table that names a trial needs a foreign key, or the trial goes from under it.
+  `portal.move_approval` has none; the register row of its tenant keeps the trial.
+- Backups keep an erased record until they expire (the `control_plane_backup` role in
+  `branchLeft/shared-infra` sets when).
+- A customer's own trial record stays when the customer is erased: `erase_tenant_history`
+  leaves the register row, and the row still names the trial.
+- A person is known by their sign-in. A customer registered by hand, or one who signed up
+  with another sign-in than they tried with, counts as somebody without an account.
+- An abandoned sign-up holds its person's trial until the sign-up is let go ("Expiry" above).
+- Once the record is gone, the address keeps only a coded mark: `portal.trial_erasure_mark`
+  holds a keyed SHA-256 of the address, made with the key in `portal.trial_mark_key`, and never
+  the address. A new request for a marked address is refused as a PURGED one is, until the mark
+  expires. The mark is kept for `mark_retention` (two years) after the erasure, then deleted at the next run. The key
+  is one row in the same database, so whoever can read the whole database can test a guessed
+  address against the marks; no role is granted either table.
+- A new state that ends a trial or a wait has to be added to the function's list. A test
+  fails for a state with no way out that is neither on it nor left alone on purpose.
+- `portal.trial_erasure_day` holds the counts, one row a day. The owner role reads it
+  (`OwnerDb.trialErasures`); only the function writes it.
 
 **The front door reads its own row.** `ProspectDb.ownRequest(address)` binds
 the verified address to the transaction (`portal.prospect_address`) and selects

@@ -323,6 +323,13 @@
       "when": 1798301200000,
       "tag": "0045_hold_refuses_stop",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1798302000000,
+      "tag": "0046_trial_record_erasure",
+      "breakpoints": true
     }
   ]
 }

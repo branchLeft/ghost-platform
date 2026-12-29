@@ -62,6 +62,7 @@ import {
   demoStopRequest,
   demoUpgradeHold,
   moveApproval,
+  trialErasureDay,
 } from '../schema.js';
 import { RUNNING_STATES } from '../demoStates.js';
 import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
@@ -1544,6 +1545,43 @@ export class OwnerDb {
       const row = result.rows[0] as { freed: number; held_back: number } | undefined;
       if (row === undefined) throw new Error('portal.expire_signups returned no row');
       return { freed: Number(row.freed), heldBack: Number(row.held_back) };
+    });
+  }
+
+  /**
+   * Erases the record of each trial that ended 30 days ago and whose person did not become a
+   * customer (`portal.erase_ended_trials`, migration 0046). The term is set once, inside the
+   * function, and this method passes nothing, so it cannot be shortened from here. `erased` is
+   * how many records this run erased; `heldBack` how many were old enough and kept, because the
+   * trial's site may still be there or another record names the trial.
+   */
+  async eraseEndedTrials(): Promise<{ readonly erased: number; readonly heldBack: number }> {
+    return this.run(async (tx) => {
+      const result = await tx.execute(
+        sql`SELECT erased, held_back FROM portal.erase_ended_trials()`
+      );
+      const row = result.rows[0] as { erased: number; held_back: number } | undefined;
+      if (row === undefined) throw new Error('portal.erase_ended_trials returned no row');
+      return { erased: Number(row.erased), heldBack: Number(row.held_back) };
+    });
+  }
+
+  /**
+   * How many trial records were erased in all, how many the latest run held back, and when
+   * that run was; null when none has run. Counts alone: nothing says whose they were.
+   */
+  async trialErasures(): Promise<{
+    readonly erased: number;
+    readonly heldBack: number;
+    readonly ranAt: Date | null;
+  }> {
+    return this.run(async (tx) => {
+      const days = await tx.select().from(trialErasureDay).orderBy(desc(trialErasureDay.day));
+      return {
+        erased: days.reduce((sum, day) => sum + day.erased, 0),
+        heldBack: days[0]?.heldBack ?? 0,
+        ranAt: days[0]?.ranAt ?? null,
+      };
     });
   }
 
