@@ -1,0 +1,4 @@
+# HELP ghost_platform_release_held_info A Ghost release the release check refused; 1 while it is held.
+# TYPE ghost_platform_release_held_info gauge
+# HELP ghost_platform_release_held_timestamp_seconds When the held release was last recorded.
+# TYPE ghost_platform_release_held_timestamp_seconds gauge
