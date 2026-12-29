@@ -445,6 +445,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: FIRST,
       grants: [{ grantee: 'tenantRole', privileges: ['EXECUTE'] }],
     },
+    // The register's organisation lookup calls this as the tenant role.
+    {
+      kind: 'function',
+      identity: 'portal.organisation_account_id()',
+      since: ORG_ON_ACCOUNT,
+      grants: [{ grantee: 'tenantRole', privileges: ['EXECUTE'] }],
+    },
     // The front door's own-row policy calls this as the invoking role.
     {
       kind: 'function',
@@ -1511,6 +1518,13 @@ export const FUNCTIONS: Record<
       },
     ],
   },
+  'portal.organisation_account_id()': {
+    since: ORG_ON_ACCOUNT,
+    definer: true,
+    fingerprint:
+      'src=49ed8d0ab6b4ba8c2aadf78fe247c83092930375802d271265b212253306d49a lang=sql ' +
+      'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.signups_waiting()': {
     since: SIGNUPS_WAITING,
     definer: true,
@@ -1730,7 +1744,7 @@ export const POLICIES: readonly PolicyEntry[] = [
     'organisation_lookup',
     ORG_ON_ACCOUNT,
     'r',
-    '(account_id = ( SELECT account.account_id\n   FROM portal.account\n  WHERE (account.identity_org_id = public.bound_organisation())))',
+    '(account_id = portal.organisation_account_id())',
     'null'
   ),
   policy(
@@ -1743,7 +1757,6 @@ export const POLICIES: readonly PolicyEntry[] = [
       '  WHERE (tenant_register.tenant_id = public.bound_tenant())))',
     'null'
   ),
-  policy('portal.account', 'organisation_account', ORG_ON_ACCOUNT, 'r', '(identity_org_id = public.bound_organisation())', 'null'),
   policy(
     'portal.tenant_history',
     'tenant_isolation',
@@ -1769,7 +1782,7 @@ export const POLICIES: readonly PolicyEntry[] = [
     'organisation_lookup',
     ORG_ON_ACCOUNT,
     'r',
-    '(account_id = ( SELECT account.account_id\n   FROM portal.account\n  WHERE (account.identity_org_id = public.bound_organisation())))',
+    '(account_id = portal.organisation_account_id())',
     'null'
   ),
   policy(
@@ -1782,7 +1795,6 @@ export const POLICIES: readonly PolicyEntry[] = [
       '  WHERE (tenant_register.tenant_id = public.bound_tenant())))',
     'null'
   ),
-  policy('portal.account', 'organisation_account', ORG_ON_ACCOUNT, 'r', '(identity_org_id = public.bound_organisation())', 'null'),
   policy(
     'portal.tenant_history',
     'tenant_isolation',

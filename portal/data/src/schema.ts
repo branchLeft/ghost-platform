@@ -249,7 +249,7 @@ export const tenantRegister = portal
         as: 'permissive',
         for: 'select',
         to: portalTenant,
-        using: sql`${table.accountId} = (SELECT "portal"."account"."account_id" FROM "portal"."account" WHERE "portal"."account"."identity_org_id" = public.bound_organisation())`,
+        using: sql`${table.accountId} = portal.organisation_account_id()`,
       }),
       // The provisioning controller reads every tenant's row, and nothing else.
       pgPolicy('controller_read', {
@@ -290,12 +290,6 @@ export const account = portal
         for: 'select',
         to: portalTenant,
         using: sql`${table.accountId} = (SELECT ${tenantRegister.accountId} FROM ${tenantRegister} WHERE ${tenantRegister.tenantId} = public.bound_tenant())`,
-      }),
-      pgPolicy('organisation_account', {
-        as: 'permissive',
-        for: 'select',
-        to: portalTenant,
-        using: sql`${table.identityOrgId} = public.bound_organisation()`,
       }),
     ]
   )

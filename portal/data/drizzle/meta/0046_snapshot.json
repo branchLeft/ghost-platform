@@ -63,15 +63,6 @@
             "portal_tenant"
           ],
           "using": "\"portal\".\"account\".\"account_id\" = (SELECT \"portal\".\"tenant_register\".\"account_id\" FROM \"portal\".\"tenant_register\" WHERE \"portal\".\"tenant_register\".\"tenant_id\" = public.bound_tenant())"
-        },
-        "organisation_account": {
-          "name": "organisation_account",
-          "as": "PERMISSIVE",
-          "for": "SELECT",
-          "to": [
-            "portal_tenant"
-          ],
-          "using": "\"portal\".\"account\".\"identity_org_id\" = public.bound_organisation()"
         }
       },
       "checkConstraints": {
@@ -2679,7 +2670,7 @@
           "to": [
             "portal_tenant"
           ],
-          "using": "\"portal\".\"tenant_register\".\"account_id\" = (SELECT \"portal\".\"account\".\"account_id\" FROM \"portal\".\"account\" WHERE \"portal\".\"account\".\"identity_org_id\" = public.bound_organisation())"
+          "using": "\"portal\".\"tenant_register\".\"account_id\" = portal.organisation_account_id()"
         },
         "controller_read": {
           "name": "controller_read",
