@@ -536,8 +536,7 @@ async function requireExportWindow(deps: PromotionDeps, id: Identity): Promise<v
 async function serve(
   deps: PromotionDeps,
   request: StepRequest,
-  delegate: HostEntryPoint,
-  restackInDoubt: Set<string>
+  delegate: HostEntryPoint
 ): Promise<void> {
   const at = (): string => deps.now().toISOString();
   const earlier = text(request.inputs['promotion_id']);
@@ -752,22 +751,19 @@ async function serve(
       const history = await deps.ledger.history(promotionId);
       const sent = history[lastIndexOf(history, ['mail-release-sent'])];
       if (sent === undefined) {
-        // The restack is sent once. Until the record below is written the step is in doubt: an executor retry
-        // (after a lost or failed reply) must not send it again, so it ends this pass instead. A death before the
-        // record is written sends it once more on the next pass.
-        if (restackInDoubt.has(promotionId)) {
-          restackInDoubt.delete(promotionId);
-          throw new StepPendingError('the restack was not confirmed; the next pass sends it again');
-        }
-        restackInDoubt.add(promotionId);
+        // The restack restarts the site, so a retry in the same pass must not send it again: a reply that is lost
+        // or failed is one stop and ends the pass, and the next pass sends it once more. So does a death before
+        // the record below is written.
         try {
           await delegate.run(request);
         } catch (error) {
-          if (error instanceof PermanentStepError) restackInDoubt.delete(promotionId);
-          throw error;
+          if (error instanceof PermanentStepError) throw error;
+          await recordStop(deps, promotionId, request.id);
+          throw new StepPendingError(
+            `the release was not confirmed (${error instanceof Error ? error.message : 'unknown'}); the next pass sends it again`
+          );
         }
         await deps.ledger.append({ promotionId, step: 'mail-release-sent', at: at() });
-        restackInDoubt.delete(promotionId);
         throw new StepPendingError('mail release sent; the next pass asks whether the site is up');
       }
       // Sent already: nothing is sent again. The unit's state decides, and it is read fresh each pass.
@@ -960,16 +956,32 @@ function reasonOf(error: unknown): string {
   return 'host-unavailable';
 }
 
+/** Records that a move stopped after publishing was attempted, and alerts a person from the third stop on. */
+async function recordStop(deps: PromotionDeps, promotionId: string, stepId: StepId): Promise<void> {
+  await deps.ledger.append({
+    promotionId,
+    step: 'stopped-after-publish',
+    at: deps.now().toISOString(),
+  });
+  const stops = (await deps.ledger.history(promotionId)).filter(
+    (e) => e.step === 'stopped-after-publish'
+  ).length;
+  if (stops >= 3) {
+    await deps.alert?.(
+      `promotion ${promotionId}: publishing was attempted and the move has stopped ${String(stops)} times at ${stepId}; it needs a person`
+    );
+  }
+}
+
 /** Runs one promotion step. A refusal, or a host that stays unavailable, marks the promotion failed and reopens the demo. */
 function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): HostEntryPoint['run'] {
   const unavailable = new Map<string, number>();
-  const restackInDoubt = new Set<string>();
   return async (request: StepRequest): Promise<void> => {
     if (deps === undefined) {
       throw new PermanentStepError(`${request.id} refused: the promotion import is switched off`);
     }
     try {
-      await serve(deps, request, delegate, restackInDoubt);
+      await serve(deps, request, delegate);
       unavailable.delete(request.key);
       return;
     } catch (error) {
@@ -1005,22 +1017,9 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       const history = await deps.ledger.history(promotionId);
       // Once publishing was attempted the move is never failed and the demo not reopened: the next pass carries it on.
       if (hasStep(history, 'publish-attempt')) {
-        await deps.ledger.append({
-          promotionId,
-          step: 'stopped-after-publish',
-          at: deps.now().toISOString(),
-        });
-        const stops = (await deps.ledger.history(promotionId)).filter(
-          (e) => e.step === 'stopped-after-publish'
-        ).length;
-        if (stops >= 3) {
-          await deps.alert?.(
-            `promotion ${promotionId}: publishing was attempted and the move has stopped ${String(stops)} times at ${request.id}; it needs a person`
-          );
-        }
-      }
-      if (hasStep(history, 'publish-attempt'))
+        await recordStop(deps, promotionId, request.id);
         throw new Error(`${failure.message} (publishing was attempted: the next pass carries on)`);
+      }
       // Reopen first, mark failed second: whatever stops the move, the demo is open before anything can refuse.
       await deps.ledger.append({
         promotionId,

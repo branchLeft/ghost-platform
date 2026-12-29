@@ -621,6 +621,32 @@ describe('the held mail: sent once, then the unit is asked on later passes', () 
     expect(restacks(world)).toBe(2);
   });
 
+  it('a host that fails every release is asked once per pass, and a person is alerted at the third stop', async () => {
+    const world = new PromotionWorld();
+    let asked = 0;
+    world.onHostCall = (label) => {
+      if (label === 'release-mail') {
+        asked += 1;
+        throw new Error('the host is away');
+      }
+    };
+    for (let i = 1; i <= 2; i += 1) {
+      expect(await pass(world)).toMatchObject({
+        status: 'stopped',
+        stoppedAt: { reason: 'step-pending' },
+      });
+      expect(asked).toBe(i);
+    }
+    expect(world.alerts).toEqual([]);
+    await pass(world);
+    expect(asked).toBe(3);
+    expect(world.alerts.some((a) => /publishing was attempted.*release-mail/.test(a))).toBe(true);
+    expect(ledgerSteps(dir)).not.toContain('mail-release-sent');
+    expect(world.published).toBe(false);
+    expect(world.demoOpen).toBe(false);
+    expect(world.importsRun).toBe(1);
+  });
+
   it('a death after the restack, before its record: the next pass sends one more, and the move completes', async () => {
     const world = new PromotionWorld();
     world.deathAt = await writeNumberOf('mail-released');
