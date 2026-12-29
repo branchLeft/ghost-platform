@@ -373,9 +373,7 @@ describe('the production path: a client timeout is a verdict error in the proces
     );
     const verdict = await verdictClient.getVerdict(KEY);
     expect(verdict.classification).toBe('unavailable');
-    const after = /verdict_errors_total\{kind="timeout"\} (\d+)/.exec(
-      getProcessMetrics().render()
-    );
+    const after = /verdict_errors_total\{kind="timeout"\} (\d+)/.exec(getProcessMetrics().render());
     expect(Number(after[1])).toBe(before + 1);
   });
 });
