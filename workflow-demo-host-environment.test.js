@@ -13,8 +13,9 @@ import { stripCommentLines } from './test-support/workflow-text.ts';
 const WORKFLOWS = path.join(import.meta.dirname, '.github', 'workflows');
 const FREE = 'production-free';
 
-function routed(owner) {
-  return `\${{ needs.plan.outputs.apply_environment == '${FREE}' && '${FREE}' || '${owner}' }}`;
+function routed(owner, pushOnly = false) {
+  const guard = pushOnly ? "github.event_name == 'push' && " : '';
+  return `\${{ ${guard}needs.plan.outputs.apply_environment == '${FREE}' && '${FREE}' || '${owner}' }}`;
 }
 
 function environmentsDeclared(text) {
@@ -44,16 +45,16 @@ function read(file) {
   return fs.readFileSync(path.join(WORKFLOWS, file), 'utf8');
 }
 
-for (const [file, owner, label, planEnvironment] of [
-  ['infra-demo-host-ci.yml', 'production-demo-host', 'demo-host', 'demo-host-plan'],
-  ['infra-hosts-ci.yml', 'production', 'hosts stack', 'hosts-plan'],
+for (const [file, owner, label, planEnvironment, pushOnly] of [
+  ['infra-demo-host-ci.yml', 'production-demo-host', 'demo-host', 'demo-host-plan', false],
+  ['infra-hosts-ci.yml', 'production', 'hosts stack', 'hosts-plan', true],
 ]) {
   test(`the ${label} plan job declares its plan environment and the apply job its own or the free one, by the exact expression`, () => {
-    assert.deepEqual(environmentsDeclared(read(file)), [planEnvironment, routed(owner)]);
+    assert.deepEqual(environmentsDeclared(read(file)), [planEnvironment, routed(owner, pushOnly)]);
   });
 
   test(`the ${label} job's APPLY_ENVIRONMENT is the same expression`, () => {
-    assert.deepEqual(applyEnvironmentVariables(read(file)), [routed(owner)]);
+    assert.deepEqual(applyEnvironmentVariables(read(file)), [routed(owner, pushOnly)]);
   });
 
   test(`the ${label} ungated-environment check reads the environment the job is in`, () => {

@@ -16,8 +16,15 @@ from typing import Dict, List
 ROOT = Path(__file__).resolve().parent.parent
 CI = ROOT / ".github" / "workflows" / "repo-tooling-ci.yml"
 ACTION = "branchLeft/github-workflows/.github/actions/check-apply-gate@"
-REQUIRED = ("github.event_name == 'push'", "github.ref == 'refs/heads/main'")
-GATED = (".github/workflows/infra-hosts-ci.yml", ".github/workflows/infra-demo-host-ci.yml")
+PUSH_ONLY = "github.event_name == 'push'"
+PUSH_OR_DISPATCH = "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name)"
+MAIN = "github.ref == 'refs/heads/main'"
+# The hosts stack also takes a dispatched rollback from main; the demo host stays push-only.
+REQUIRED = {
+    ".github/workflows/infra-hosts-ci.yml": (PUSH_OR_DISPATCH, MAIN),
+    ".github/workflows/infra-demo-host-ci.yml": (PUSH_ONLY, MAIN),
+}
+GATED = tuple(REQUIRED)
 
 
 def indent_of(line: str) -> int:
@@ -83,7 +90,7 @@ class ApplyGateOperands(unittest.TestCase):
         for workflow in GATED:
             with self.subTest(workflow=workflow):
                 operands = operands_of(self.calls.get(workflow, []))
-                for required in REQUIRED:
+                for required in REQUIRED[workflow]:
                     self.assertIn(
                         required,
                         operands,
