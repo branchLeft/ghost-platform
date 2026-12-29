@@ -20,7 +20,7 @@ RECIPIENTS_FILE_ENV = "BACKUP_WORKER_RECIPIENTS_FILE"
 # A native age X25519 (classic) recipient: the bech32 human-readable part, the
 # separator, then 58 data characters.
 _AGE_RECIPIENT = re.compile(r"\Aage1[a-z0-9]{58}\Z")
-# A post-quantum age recipient (hybrid ML-KEM-768 and X25519, age 1.2 or later):
+# A post-quantum age recipient (hybrid ML-KEM-768 and X25519, age 1.3.0 or later):
 # `age1pq` then the separator `1`, then 1952 bech32 data characters (a 1184-byte
 # ML-KEM-768 key and a 32-byte X25519 key, with the bech32 checksum). 1959 in all.
 _BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
@@ -50,8 +50,8 @@ def parse_recipients(text: str, *, require_post_quantum: bool = False) -> dict[s
 
     Both classic and post-quantum age recipients are accepted, unless
     `require_post_quantum` is set: then a classic recipient is refused by name.
-    The key route sets it, because the repository is public and any ciphertext
-    committed in it must be post-quantum.
+    No caller sets it yet; the key route will, because the repository is public
+    and any ciphertext committed in it must be post-quantum.
     """
     recipients: dict[str, str] = {}
     owner_of: dict[str, str] = {}

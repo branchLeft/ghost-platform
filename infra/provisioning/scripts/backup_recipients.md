@@ -20,9 +20,9 @@ one recipient listed for two tenants.
 
 Accepts two kinds of age public key: classic X25519 (`age1...`, 58 characters
 after the prefix) and post-quantum (`age1pq1...`, hybrid ML-KEM-768 and
-X25519, 1952 characters after the prefix; age 1.2 or later makes them). With
-`require_post_quantum=True` a classic recipient is refused by name. The key
-route sets that flag, because the repository is public and the ciphertext it
+X25519, 1952 characters after the prefix; age 1.3.0 or later makes them). With
+`require_post_quantum=True` a classic recipient is refused by name. No caller
+sets that flag yet; the key route will, because the repository is public and the ciphertext it
 commits must be post-quantum. `is_post_quantum` tells the two kinds apart.
 The age CLI is pinned at v1.3.1 in the provisioning workflows, which can make
 and use post-quantum keys.

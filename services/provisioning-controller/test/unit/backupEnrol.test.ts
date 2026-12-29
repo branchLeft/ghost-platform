@@ -140,6 +140,25 @@ describe('BackupEnrolHost', () => {
     ]);
   });
 
+  it('records a receipt for a post-quantum recipient, as enrolment returns one from age 1.4.0', async () => {
+    const receipts = new Receipts();
+    const { host } = hostWith(receipts);
+    const pq = `age1pq1${'q'.repeat(1952)}`;
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', {
+      code: 0,
+      id,
+      status: 'enrolled',
+      recipient: pq,
+      dump: 'drill:spares/demo_tenant.dump',
+    });
+    await host.run(step('demo-tenant'));
+    expect(receipts.got).toEqual([
+      { tenant: 'demo-tenant', status: 'enrolled', recipient: pq, dump: 'drill:spares/demo_tenant.dump' },
+    ]);
+  });
+
   it('an already-enrolled result is not a receipt: the step stays incomplete', async () => {
     const receipts = new Receipts();
     const { host } = hostWith(receipts);
