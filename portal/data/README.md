@@ -63,8 +63,9 @@ register exposes nothing.
 `public.bound_tenant()` raises when neither a tenant nor an organisation is
 bound, so an unbound statement fails instead of returning nothing or
 everything. When only an organisation is bound it returns null: no tenant row
-matches, and the `organisation_lookup` policy exposes just that organisation's
-register row, which is how a session's organisation becomes a bound tenant.
+matches, and the `organisation_lookup` policy exposes the register rows
+of that organisation's account, which is how a session's organisation becomes a
+bound tenant. It finds the account through `portal.organisation_account_id()`.
 
 The register's writes are pinned twice (`test/registerWrites.test.ts`). The
 manifest grants `portal_tenant` `SELECT` only, so the test shows the role holds

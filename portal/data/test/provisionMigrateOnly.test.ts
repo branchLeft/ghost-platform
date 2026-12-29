@@ -231,6 +231,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0041_signups_waiting',
       'applied migration 0045_hold_refuses_stop',
       'applied migration 0046_trial_record_erasure',
+      'applied migration 0048_identity_org_on_account',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',
