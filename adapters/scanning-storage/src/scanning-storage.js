@@ -1553,9 +1553,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // record, and reads them back whole. The ledger keeps them (see
     // digestsKeptByLedgers), so the orphan sweep leaves them.
     async #keepUnjudged(storedPath, digest, bytes) {
-      if (!(await quarantinedBytesMatch(this.quarantinePath, digest, this.computeDigest))) {
-        await quarantineBytes(this.quarantinePath, digest, bytes);
-      }
+      await quarantineBytes(this.quarantinePath, digest, bytes);
       if (!(await quarantinedBytesMatch(this.quarantinePath, digest, this.computeDigest))) {
         throw new Error(`the kept copy at ${storedPath} does not read back whole`);
       }
