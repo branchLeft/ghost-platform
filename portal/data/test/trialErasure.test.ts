@@ -293,7 +293,7 @@ describe('what keeps a record, as committed and with its rule cut out', () => {
       `UPDATE portal.tenant_register SET created_at = now() - interval '31 days'
         WHERE tenant_name = 'abandoned-site'`
     );
-    expect((await owner.expireSignups()).freed).toBe(1);
+    expect((await owner.expireSignups([])).freed).toBe(1);
     expect(await owner.eraseEndedTrials()).toEqual(ERASED);
     expect(await recordOf(demoId)).toEqual([]);
   });
