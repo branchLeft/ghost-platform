@@ -8,6 +8,16 @@ All notable changes to `@branchleft/ghost-platform-render-core` are recorded her
 
 - **Rendered output changed:** the default footer credit reads "Published on PublicPress. Powered by Ghost." (the owner's wording) instead of "Powered by PublicPress. Published with Ghost.". The same two links (PublicPress and Ghost) and the same segment shape; only the `text` values of segments 0, 2 and 4 change. `ghost-settings.json` goldens and the bundled-theme partial follow.
 
+## 0.15.0
+
+### Minor Changes
+
+- a22210a: The demo host's mail spool takes its drain token as `SHIM_DRAIN_TOKEN_SHA256`, the SHA-256 of the token, the same as the customers' host, and no longer the plain `SHIM_DRAIN_TOKEN`. The posture check refuses the plain token on either form. Both goldens pin the image that reads a hash (`mailgun-shim` `02f1abd4`); the demo spool proof passes the hash and keeps the plain token only as its bearer.
+
+### Patch Changes
+
+- 069d7fb: A demo's sign-up pop-up shows the approved trial line, and its sign-up checkbox is never required.
+
 ## 0.14.1
 
 ### Patch Changes
