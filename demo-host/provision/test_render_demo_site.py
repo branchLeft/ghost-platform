@@ -665,12 +665,27 @@ class UploadGuardTests(unittest.TestCase):
             handles = [line.strip() for line in slot_section(self.text, slot) if line.strip().startswith("handle")]
             self.assertEqual(handles, ["handle @federationPaths {", "handle @landing {", "handle @gateOwn {", "handle {"])
 
-    def test_the_print_flag_prints_the_guard_alone(self):
+    def test_the_print_flag_prints_the_refusals_alone(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = rds.main(["--print-upload-guard"])
         self.assertEqual(code, 0)
-        self.assertEqual(out.getvalue(), "\n".join(rds.render_upload_guard()) + "\n")
+        self.assertEqual(
+            out.getvalue(),
+            "\n".join([*rds.render_theme_install_refusal(), *rds.render_upload_guard()]) + "\n",
+        )
+
+    def test_the_print_flag_carries_the_theme_refusal_the_local_rig_imports(self):
+        # The local rig mounts only this printed block (isolation-attack
+        # src/rig/localRig.ts). Without the theme refusal here, a hostile theme
+        # uploads and activates on the rig, and its script file runs on the origin.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rds.main(["--print-upload-guard"])
+        printed = out.getvalue()
+        self.assertIn("\t\t\t@themeInstall {\n\t\t\t\tmethod POST\n", printed)
+        self.assertIn(f"path {' '.join(rds.THEME_INSTALL_PATH_GLOBS)}", printed)
+        self.assertIn("respond @themeInstall 403", printed)
 
 
 class HeaderTests(unittest.TestCase):
