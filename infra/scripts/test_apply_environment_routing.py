@@ -338,7 +338,8 @@ class RouteStructureChecks(StackChecks):
         # A dispatch from main applies too (rollback); the no-change skip is unchanged.
         self.assertEqual(
             job_if(self.apply_block),
-            "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+            "!failure() && !cancelled() && needs.plan.result == 'success' && "
+            "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name) && "
             "github.ref == 'refs/heads/main' && needs.plan.outputs.has_changes != 'false'",
         )
         self.assertIn("needs: [plan]", self.apply_block)

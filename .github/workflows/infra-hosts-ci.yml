@@ -138,9 +138,9 @@ jobs:
     timeout-minutes: 30
     needs: [typecheck]
     # A push plans once typecheck succeeds. A dispatch from main skips typecheck (see above)
-    # and plans the named commit; a typecheck that failed or was cancelled stops the plan.
+    # and plans the named commit; a typecheck that failed, or a cancelled run, stops the plan.
     if: >-
-      always() && github.ref == 'refs/heads/main' &&
+      !cancelled() && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'push' && needs.typecheck.result == 'success') ||
       (github.event_name == 'workflow_dispatch' && needs.typecheck.result == 'skipped'))
     # actions: read lets deploy-order read this workflow's runs on a dispatch. It is the
@@ -353,10 +353,13 @@ jobs:
     # A plan that changes nothing skips this job, so its environment is never
     # asked for an approval. Only the string 'false' skips it: an unset output
     # asks, and a plan the decision step could not understand outputs 'true'.
+    # The two status functions are here because a dispatch skips typecheck: with none, GitHub
+    # adds success(), which reads that skip through the plan and skips this job too. The
+    # plan's own success is then named, so a failed plan still stops the apply.
     if: >-
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.ref == 'refs/heads/main' &&
-      needs.plan.outputs.has_changes != 'false'
+      !failure() && !cancelled() && needs.plan.result == 'success' &&
+      contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) &&
+      github.ref == 'refs/heads/main' && needs.plan.outputs.has_changes != 'false'
 
     # actions: read lets deploy-order read this workflow's runs. The job-level
     # block replaces the workflow's, so it repeats the scopes the job had.
