@@ -1,4 +1,4 @@
-import { text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { integer, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { portal } from '../schema.js';
 
 // The owner role holds INSERT on the approvals by column (the manifest's column
@@ -17,4 +17,16 @@ export const approvalInsert = portal.table('approval', {
   tenantId: uuid('tenant_id').notNull(),
   approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
   scopes: text('scopes').array().notNull(),
+});
+
+// The owner role holds INSERT on the safety reports by column: the four data columns, and not
+// `safety_report_id`, `recorded_at` or `recorded_by_login`, which the database sets from their defaults.
+// The same rule as the approvals above: the owner inserts through this shape and no other.
+
+/** `portal.safety_report` as the owner role may write it: the four data columns only. */
+export const safetyReportInsert = portal.table('safety_report', {
+  siteLabel: text('site_label').notNull(),
+  itemNumber: integer('item_number').notNull(),
+  outcome: text('outcome').notNull(),
+  reportMadeAt: timestamp('report_made_at', { withTimezone: true }).notNull(),
 });
