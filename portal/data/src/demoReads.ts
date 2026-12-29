@@ -8,9 +8,10 @@ import {
   inArray,
   isNotNull,
   isNull,
-  lte,
   not,
   or,
+  type SQL,
+  type SQLWrapper,
   sql,
 } from 'drizzle-orm';
 import type { Tx } from './db.js';
@@ -162,8 +163,19 @@ export interface ExpiredTermRow {
 }
 
 /**
- * The demos in LIVE, EXTENDED or EXPIRING whose term end is at or before the
- * database's clock now, read in the caller's transaction. The term end is the
+ * Whether a slot-holding demo's term has passed, by the database's clock now.
+ * A LIVE or EXTENDED term runs to the end of its last day in Europe/London, so
+ * a trial whose email says "Yours until: DATE" keeps its site until that day
+ * ends. An EXPIRING demo is due as soon as `lease_ends_at` has passed, so a
+ * trial its customer ended goes at once. One expression, used by both reads.
+ */
+function termPassedSql(leaseEndsAt: SQLWrapper, toState: SQLWrapper): SQL {
+  return sql`(CASE WHEN ${toState} = 'EXPIRING' THEN ${leaseEndsAt} <= now() ELSE (date_trunc('day', ${leaseEndsAt} AT TIME ZONE 'Europe/London') + interval '1 day') AT TIME ZONE 'Europe/London' <= now() END)`;
+}
+
+/**
+ * The demos in LIVE, EXTENDED or EXPIRING whose term has passed (see
+ * `termPassedSql`), read in the caller's transaction. The term end is the
  * latest event's `lease_ends_at`, which the database's CHECK keeps set for
  * every slot-holding state.
  */
@@ -183,7 +195,7 @@ export async function expiredTermRows(tx: Tx): Promise<ExpiredTermRow[]> {
     .where(
       and(
         inArray(latest.toState, ['LIVE', 'EXTENDED', 'EXPIRING']),
-        lte(latest.leaseEndsAt, sql`now()`)
+        termPassedSql(latest.leaseEndsAt, latest.toState)
       )
     );
   return rows.map((row) => ({ demoId: row.demoId, state: row.toState as DemoState }));
@@ -191,15 +203,15 @@ export async function expiredTermRows(tx: Tx): Promise<ExpiredTermRow[]> {
 
 /**
  * The demo's latest row, when that row is in a slot-holding state (LIVE,
- * EXTENDED or EXPIRING) and its term end is at or before the database's clock
- * now; undefined otherwise. Read in the caller's transaction, so a write that
+ * EXTENDED or EXPIRING) and its term has passed (see `termPassedSql`);
+ * undefined otherwise. Read in the caller's transaction, so a write that
  * follows it in the same transaction decides on the row it read.
  */
 export async function dueSlotHolder(tx: Tx, demoId: string): Promise<DemoEventView | undefined> {
   const [row] = await tx
     .select({
       ...getTableColumns(demoStateEvent),
-      due: sql<boolean>`${demoStateEvent.leaseEndsAt} <= now()`,
+      due: sql<boolean>`${termPassedSql(demoStateEvent.leaseEndsAt, demoStateEvent.toState)}`,
     })
     .from(demoStateEvent)
     .where(eq(demoStateEvent.demoId, demoId))
