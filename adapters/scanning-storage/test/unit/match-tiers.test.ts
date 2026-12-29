@@ -2031,7 +2031,43 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
     expect(summary).toMatchObject({ copies: 2, withheld: 2, incomplete: 0 });
     expect(servedAt(first.adapter.wrapped, ORIGINAL.key, clean)).toBe(false);
     expect(await quarantined()).toContain(digestBytes(clean));
-    expect(readRefusal(quarantinePath, digestBytes(clean))).toMatchObject({ tier: 'two' });
+    // No verdict named the clean bytes, so no seal is written for them.
+    expect(readRefusal(quarantinePath, digestBytes(clean))).toBeNull();
+  });
+
+  it('a record sealed before a stop, with its families never frozen, is frozen at start-up and taken down', async () => {
+    const first = build({ refuseDelete: true });
+    await storeAll(first.adapter, PROCESSED, ORIGINAL);
+    // The stop: the match's record is written, and nothing marks its family frozen.
+    await sealRefusal(
+      quarantinePath,
+      digestBytes(PROCESSED.bytes),
+      PROCESSED.bytes,
+      EXACT_CSAM,
+      digestBytes,
+      { item: 1 }
+    );
+    const second = build({ refuseDelete: true });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+    await pause(100);
+
+    expect(servedAt(second.adapter.wrapped, ORIGINAL.key, ORIGINAL.bytes)).toBe(false);
+    expect(servedAt(second.adapter.wrapped, PROCESSED.key, PROCESSED.bytes)).toBe(false);
+  });
+
+  it('a clean picture left unanswered beside an exact match is not refused for good', async () => {
+    const first = build({ refuseDelete: true, writeTimeoutMs: 20 });
+    await storeAll(first.adapter, PROCESSED, ORIGINAL);
+    await uploadNeverAnswered(first.adapter, ORIGINAL.key);
+    const second = build({ refuseDelete: true, openWriteCeilingMs: 10 });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+    await second.adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+
+    // Its own bytes stay kept for the family, and a fresh upload of them is judged, not refused.
+    expect(await quarantined()).toContain(digestBytes(clean));
+    expect(isRefused(quarantinePath, digestBytes(clean))).toBe(false);
+    await expect(second.adapter.saveRaw(clean, OTHER.key)).resolves.toBeDefined();
+    expect(servedAt(second.adapter.wrapped, OTHER.key, clean)).toBe(true);
   });
 
   it('a verdict on bytes an unanswered upload has replaced seals nothing and says so', async () => {

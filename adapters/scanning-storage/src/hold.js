@@ -15,6 +15,7 @@ const {
   sweepReleasing,
   sweepOrphans,
   digestsBeingLifted,
+  digestsKeptByLedgers,
   HOLDS_SUFFIX,
   SPLIT_ASIDE_NAME,
 } = require('./quarantine');
@@ -681,7 +682,10 @@ class HoldRegistry {
         now: this.now,
         logger: this.logger,
         // The bytes of a family being lifted are its only record while the lift runs.
-        protect: digestsBeingLifted(this.quarantinePath, this.owner),
+        protect: new Set([
+          ...digestsBeingLifted(this.quarantinePath, this.owner),
+          ...digestsKeptByLedgers(this.quarantinePath, this.owner),
+        ]),
       });
     } catch (err) {
       this.logger.error('ScanningStorageAdapter: orphan sweep failed', err);
