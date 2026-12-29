@@ -17,6 +17,7 @@ describe('carriesFileBytes', () => {
     ['in a style', 'style="background:url(data:image/gif;base64,R0lGOD)"'],
     ['inside JSON inside a string', '{"a":"data:image/png,abc"}'],
     ['inside a list in JSON', '["x", "data:text/plain;charset=utf8,hi"]'],
+    ['in text that starts like JSON but is not', '{ "a": data:image/png,x'],
   ])('is true for %s', (_name, text) => {
     expect(carriesFileBytes(text)).toBe(true);
   });
@@ -31,6 +32,14 @@ describe('carriesFileBytes', () => {
     ['a comma followed only by spaces', 'data:image/png,   '],
     ['an escaped word in JSON code', '{"code":"a \\\\u0064ata:image/png,x"}'],
     ['plain text', 'hello, world'],
+    ['a reference to NUL', 'd&#0;ata:image/png,x'],
+    ['a reference past the last code point', 'd&#x110000;ata:image/png,x'],
+    ['a reference to a surrogate', 'd&#xD800;ata:image/png,x'],
+    ['a reference too large to be a number', 'd&#xFFFFFFFFFFFFFFFFFFFF;ata:image/png,x'],
+    ['a data word followed by parameters and no comma', 'data:a;b data:c;d'],
+    ['a cached delimiter that is not a comma', 'data:;data:;<'],
+    ['blank text', '   '],
+    ['a list with no address in it', '["x", "y"]'],
   ])('is false for %s', (_name, text) => {
     expect(carriesFileBytes(text)).toBe(false);
   });
