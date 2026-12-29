@@ -1811,6 +1811,14 @@ export const POLICIES: readonly PolicyEntry[] = [
   policy(
     'portal.tenant_register',
     'organisation_lookup',
+    REGISTER,
+    'r',
+    '(zitadel_org_id = public.bound_organisation())',
+    'null'
+  ),
+  policy(
+    'portal.tenant_register',
+    'organisation_lookup',
     ORG_ON_ACCOUNT,
     'r',
     '(account_id = portal.organisation_account_id())',
@@ -1846,6 +1854,14 @@ export const POLICIES: readonly PolicyEntry[] = [
     'controllerRole'
   ),
   policy('portal.tenant_register', 'tenant_isolation', REGISTER, '*', `(${BOUND})`, `(${BOUND})`),
+  policy(
+    'portal.tenant_register',
+    'organisation_lookup',
+    REGISTER,
+    'r',
+    '(zitadel_org_id = public.bound_organisation())',
+    'null'
+  ),
   policy(
     'portal.tenant_register',
     'organisation_lookup',
@@ -2218,8 +2234,11 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       `column created_at timestamp with time zone notnull=true ${PLAIN}`,
       'default created_at now()',
       'constraint tenant_register_pkey PRIMARY KEY (tenant_id)',
+      'constraint tenant_register_zitadel_org_id_unique UNIQUE (zitadel_org_id)',
       'index portal.tenant_register_pkey CREATE UNIQUE INDEX tenant_register_pkey ' +
         'ON portal.tenant_register USING btree (tenant_id)',
+      'index portal.tenant_register_zitadel_org_id_unique CREATE UNIQUE INDEX ' +
+        'tenant_register_zitadel_org_id_unique ON portal.tenant_register USING btree (zitadel_org_id)',
     ],
     // The kind has no default: a row that names none is refused by NOT NULL.
     added: [
@@ -2364,6 +2383,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'index portal.tenant_register_host_port_unique CREATE UNIQUE INDEX tenant_register_host_port_unique ON portal.tenant_register USING btree (host, app_host_port)',
           'index portal.tenant_register_host_uid_unique CREATE UNIQUE INDEX tenant_register_host_uid_unique ON portal.tenant_register USING btree (host, app_host_uid)',
         ],
+      },
+    ],
+    // The identity organisation is unique on the account, not on each tenant row (0048).
+    revised: [
+      {
+        since: ORG_ON_ACCOUNT,
+        replaces: 'constraint tenant_register_zitadel_org_id_unique',
+        lines: [],
+      },
+      {
+        since: ORG_ON_ACCOUNT,
+        replaces: 'index portal.tenant_register_zitadel_org_id_unique',
+        lines: [],
       },
     ],
   },
