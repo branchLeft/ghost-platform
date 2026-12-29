@@ -3216,6 +3216,7 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
     lines: [
       `column id boolean notnull=true ${PLAIN}`,
       `column key text notnull=true ${PLAIN}`,
+      'default id true',
       'constraint trial_mark_key_one_row CHECK (id)',
       "constraint trial_mark_key_shape CHECK ((key ~ '^[0-9a-f]{64}$'::text))",
       'constraint trial_mark_key_pkey PRIMARY KEY (id)',
