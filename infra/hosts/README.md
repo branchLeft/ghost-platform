@@ -22,3 +22,7 @@ plan and apply run on that commit only; `typecheck` is not run again, since the
 commit passed it on its own push. The apply still waits for the `production` or
 `production-free` approval, and it refuses to run unless the plan and the apply
 name the same commit.
+
+A rollback does not last by itself. A deploy of `main`'s head that is still waiting, or is
+re-run later, puts the rolled-back change back. Reject or cancel any waiting deploy first,
+do not re-run one afterwards, and revert the change on `main` before the next merge.
