@@ -3102,7 +3102,7 @@
           "type": "boolean",
           "primaryKey": true,
           "notNull": true,
-          "default": "true"
+          "default": true
         },
         "key": {
           "name": "key",
