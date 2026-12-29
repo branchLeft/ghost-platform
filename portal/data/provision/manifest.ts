@@ -1626,7 +1626,7 @@ export const FUNCTIONS: Record<
     since: TRIAL_ERASURE,
     definer: true,
     fingerprint:
-      'src=bea58ffe3d396ce536b2a0648e1734cda5af89b369b77c40d445be33372e324c lang=plpgsql ' +
+      'src=2d0a81e8326a1f25c8b03d5f4c65c17cdca0a37867c978c2815159fd5c41b1c8 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.trial_address_mark(pg_catalog.text)': {

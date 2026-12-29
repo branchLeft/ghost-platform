@@ -113,6 +113,7 @@ DECLARE
   mark_retention constant interval := interval '2 years';
   v_demo uuid;
   v_address text;
+  v_claim_open boolean;
 BEGIN
   erased := 0;
   held_back := 0;
@@ -150,16 +151,21 @@ BEGIN
     END IF;
 
     BEGIN
-      SELECT r.verified_address INTO STRICT v_address FROM portal.demo_request AS r WHERE r.demo_id = v_demo;
+      SELECT r.verified_address, r.claim_open INTO STRICT v_address, v_claim_open
+        FROM portal.demo_request AS r WHERE r.demo_id = v_demo;
       DELETE FROM portal.demo_extension_request AS x WHERE x.demo_id = v_demo;
       DELETE FROM portal.demo_end_request AS x WHERE x.demo_id = v_demo;
+      DELETE FROM portal.demo_stop_request AS x WHERE x.demo_id = v_demo;
       DELETE FROM portal.demo_slot_binding AS x WHERE x.demo_id = v_demo;
       DELETE FROM portal.demo_request AS x WHERE x.demo_id = v_demo;
       DELETE FROM portal.demo_state_event AS x WHERE x.demo_id = v_demo;
-      -- The coded mark of the address: a second trial for it needs the owner.
-      INSERT INTO portal.trial_erasure_mark AS m (mark, erased_at)
-      VALUES (portal.trial_address_mark(v_address), now())
-      ON CONFLICT (mark) DO UPDATE SET erased_at = EXCLUDED.erased_at;
+      -- The coded mark of the address: a second trial for it needs the owner. A FAILED trial
+      -- left its claim closed, and its address may ask again at once (ruling C11), so it gets none.
+      IF v_claim_open THEN
+        INSERT INTO portal.trial_erasure_mark AS m (mark, erased_at)
+        VALUES (portal.trial_address_mark(v_address), now())
+        ON CONFLICT (mark) DO UPDATE SET erased_at = EXCLUDED.erased_at;
+      END IF;
       erased := erased + 1;
     EXCEPTION WHEN foreign_key_violation THEN
       -- Another record names this trial: everything above is undone, and it is kept.

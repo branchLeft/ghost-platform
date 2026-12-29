@@ -13,6 +13,7 @@ import {
   demoRequest,
   demoSlotBinding,
   demoStateEvent,
+  demoStopRequest,
   hostnameRegister,
   tenantHistory,
   tenantRegister,
@@ -54,11 +55,13 @@ beforeAll(async () => {
 
 afterEach(async () => {
   // Triggers and foreign keys are off for this cleanup alone, so the order does not matter.
+  await fx.admin.query('DELETE FROM portal.trial_erasure_mark');
   await fx.adminDb.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL session_replication_role = replica`);
     for (const table of [
       demoExtensionRequest,
       demoEndRequest,
+      demoStopRequest,
       demoSlotBinding,
       demoStateEvent,
       demoRequest,
@@ -91,7 +94,12 @@ interface Trial {
 async function trial(
   state: Ended,
   age = LONG_AGO,
-  { retired = true, unbound = state === 'PURGED', subject = `subject-${randomUUID()}` } = {}
+  {
+    retired = true,
+    unbound = state === 'PURGED',
+    stopped = false,
+    subject = `subject-${randomUUID()}`,
+  }: { retired?: boolean; unbound?: boolean; stopped?: boolean; subject?: string } = {}
 ): Promise<Trial> {
   // Not an address on `.invalid`: that reserved class may ask again as soon as a trial is purged.
   const request = { ...trialRequest(subject), verifiedAddress: `${randomUUID()}@example.test` };
@@ -102,6 +110,7 @@ async function trial(
   await provisioner.transition(demoId, 'PROVISIONING');
   await provisioner.bindSlot(demoId, 0);
   if (state !== 'FAILED') await provisioner.transition(demoId, 'LIVE');
+  if (stopped) await owner.requestDemoStop(demoId);
   if (state === 'PURGED') await provisioner.transition(demoId, 'EXPIRING');
   if (state === 'PROMOTED') await provisioner.transition(demoId, 'PROMOTING');
   await provisioner.transition(demoId, state);
@@ -121,6 +130,7 @@ async function recordOf(demoId: string): Promise<string[]> {
     ['request', demoRequest],
     ['extension', demoExtensionRequest],
     ['end', demoEndRequest],
+    ['stop', demoStopRequest],
     ['place', demoSlotBinding],
     ['history', demoStateEvent],
   ] as const) {
@@ -191,6 +201,62 @@ describe('the record of a trial that ended 30 days ago', () => {
     expect(own.rows[0]?.mark).toMatch(/^[0-9a-f]{64}$/);
     expect(own.rows[0]?.mark).not.toBe(keyOf(address));
     expect(own.rows[0]?.mark).not.toContain(address);
+  });
+
+  it('a trial the owner stopped goes with its stop request', async () => {
+    const { demoId } = await trial('KILLED', LONG_AGO, { stopped: true });
+    expect(await recordOf(demoId)).toContain('stop');
+    expect(await owner.eraseEndedTrials()).toEqual(ERASED);
+    expect(await recordOf(demoId)).toEqual([]);
+  });
+
+  it('a trial the owner stopped is held back when its stop request is not removed', async () => {
+    await mutated(
+      'DELETE FROM portal.demo_stop_request AS x WHERE x.demo_id = v_demo;',
+      'NULL;',
+      async () => {
+        await trial('KILLED', LONG_AGO, { stopped: true });
+        expect(await owner.eraseEndedTrials()).toEqual(HELD_BACK);
+      }
+    );
+  });
+
+  it('a FAILED trial is erased, and its address may ask again at once', async () => {
+    const { address } = await trial('FAILED');
+    expect(await owner.eraseEndedTrials()).toEqual(ERASED);
+    await prospect.submit({ ...trialRequest('subject-after-failure'), verifiedAddress: address });
+    const marks = await fx.admin.query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM portal.trial_erasure_mark WHERE mark = portal.trial_address_mark($1)',
+      [address]
+    );
+    expect(marks.rows[0]?.n).toBe(0);
+  });
+
+  it('a FAILED trial that is erased is not refused a second trial when the rule is cut out', async () => {
+    const { address } = await trial('FAILED');
+    await mutated('IF v_claim_open THEN', 'IF true THEN', async () => {
+      expect(await owner.eraseEndedTrials()).toEqual(ERASED);
+      const error = (await rejection(
+        prospect.submit({ ...trialRequest('subject-cut-out'), verifiedAddress: address })
+      )) as { constraint?: string };
+      expect(error.constraint).toBe('demo_request_erased_mark');
+    });
+  });
+
+  it('the trigger refuses an erased address a second trial, named by its constraint; with it dropped the address is accepted', async () => {
+    const { address } = await trial('PURGED');
+    expect(await owner.eraseEndedTrials()).toEqual(ERASED);
+    const again = { ...trialRequest('subject-again-named'), verifiedAddress: address };
+    const error = (await rejection(prospect.submit(again))) as { constraint?: string };
+    expect(error.constraint).toBe('demo_request_erased_mark');
+    const createTrigger = /CREATE TRIGGER demo_request_erased_mark[\s\S]*?;/.exec(MIGRATION)?.[0];
+    if (createTrigger === undefined) throw new Error('the migration holds no trigger');
+    await fx.admin.query('DROP TRIGGER demo_request_erased_mark ON portal.demo_request');
+    try {
+      await prospect.submit(again);
+    } finally {
+      await fx.admin.query(createTrigger);
+    }
   });
 
   it('goes when the end of the trial cleared its place but could not record that', async () => {
@@ -344,6 +410,45 @@ describe('what keeps a record, as committed and with its rule cut out', () => {
     await mutated(lock, 'NULL;', async () => {
       expect(await meanwhile(second.subject)).toEqual(ERASED);
     });
+  });
+});
+
+describe('the coded mark of an erased address', () => {
+  const newMark = (): string => createHash('sha256').update(randomUUID(), 'utf8').digest('hex');
+  const markAged = async (mark: string, age: string): Promise<void> => {
+    await fx.admin.query(
+      'INSERT INTO portal.trial_erasure_mark (mark, erased_at) VALUES ($1, now() - $2::interval)',
+      [mark, age]
+    );
+  };
+  const present = async (mark: string): Promise<boolean> => {
+    const rows = await fx.admin.query('SELECT 1 FROM portal.trial_erasure_mark WHERE mark = $1', [
+      mark,
+    ]);
+    return rows.rows.length === 1;
+  };
+
+  it('is kept for two years, just inside the term, and goes just past it', async () => {
+    const inside = newMark();
+    const past = newMark();
+    await markAged(inside, '729 days');
+    await markAged(past, '731 days');
+    await owner.eraseEndedTrials();
+    expect(await present(inside)).toBe(true);
+    expect(await present(past)).toBe(false);
+  });
+
+  it('is not deleted when the rule that deletes it is cut out', async () => {
+    const past = newMark();
+    await markAged(past, '731 days');
+    await mutated(
+      'DELETE FROM portal.trial_erasure_mark AS m WHERE m.erased_at <= now() - mark_retention;',
+      'NULL;',
+      async () => {
+        await owner.eraseEndedTrials();
+        expect(await present(past)).toBe(true);
+      }
+    );
   });
 });
 
