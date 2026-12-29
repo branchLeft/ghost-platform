@@ -1505,6 +1505,36 @@ export const demoUpgradeHold = portal
   .enableRLS();
 
 /**
+ * The key of the coded marks of erased trial addresses: one row, read only by the definer
+ * functions of migration 0046. No application role reads it.
+ */
+export const trialMarkKey = portal.table(
+  'trial_mark_key',
+  {
+    id: boolean('id').primaryKey().default(true),
+    key: text('key').notNull(),
+  },
+  (table) => [
+    check('trial_mark_key_one_row', sql`${table.id}`),
+    check('trial_mark_key_shape', sql`${table.key} ~ '^[0-9a-f]{64}$'`),
+  ]
+);
+
+/**
+ * One coded mark per erased trial address: a keyed hash of the address (never the address),
+ * and when its trial was erased. Only `portal.erase_ended_trials` writes it; a new trial request
+ * for a marked address is refused until the owner rules.
+ */
+export const trialErasureMark = portal.table(
+  'trial_erasure_mark',
+  {
+    mark: text('mark').primaryKey(),
+    erasedAt: timestamp('erased_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [check('trial_erasure_mark_shape', sql`${table.mark} ~ '^[0-9a-f]{64}$'`)]
+);
+
+/**
  * What the erasure of ended trials did, one row a day (UTC): how many records it erased that
  * day, how many its latest run held back, and when that run was. Only
  * `portal.erase_ended_trials` writes it. It names no trial and no person.

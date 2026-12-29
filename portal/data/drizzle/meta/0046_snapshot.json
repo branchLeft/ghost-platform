@@ -3092,6 +3092,71 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "portal.trial_mark_key": {
+      "name": "trial_mark_key",
+      "schema": "portal",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "boolean",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "true"
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "trial_mark_key_one_row": {
+          "name": "trial_mark_key_one_row",
+          "value": "\"portal\".\"trial_mark_key\".\"id\""
+        },
+        "trial_mark_key_shape": {
+          "name": "trial_mark_key_shape",
+          "value": "\"portal\".\"trial_mark_key\".\"key\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "portal.trial_erasure_mark": {
+      "name": "trial_erasure_mark",
+      "schema": "portal",
+      "columns": {
+        "mark": {
+          "name": "mark",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "erased_at": {
+          "name": "erased_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "trial_erasure_mark_shape": {
+          "name": "trial_erasure_mark_shape",
+          "value": "\"portal\".\"trial_erasure_mark\".\"mark\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
     }
   },
   "enums": {},

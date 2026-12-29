@@ -177,12 +177,20 @@ describe('the record of a trial that ended 30 days ago', () => {
     }
   );
 
-  it('leaves the address free to ask for a trial again', async () => {
+  it('refuses the erased address a second trial, and keeps only a keyed mark of it', async () => {
     const { address } = await trial('PURGED');
     const again = { ...trialRequest('subject-again'), verifiedAddress: address };
     await rejection(prospect.submit(again));
-    await owner.eraseEndedTrials();
-    expect((await prospect.submit(again)).demoId).toBeTruthy();
+    expect(await owner.eraseEndedTrials()).toEqual(ERASED);
+    await rejection(prospect.submit(again));
+    const own = await fx.admin.query<{ mark: string }>(
+      'SELECT mark FROM portal.trial_erasure_mark WHERE mark = portal.trial_address_mark($1)',
+      [address]
+    );
+    expect(own.rows).toHaveLength(1);
+    expect(own.rows[0]?.mark).toMatch(/^[0-9a-f]{64}$/);
+    expect(own.rows[0]?.mark).not.toBe(keyOf(address));
+    expect(own.rows[0]?.mark).not.toContain(address);
   });
 
   it('goes when the end of the trial cleared its place but could not record that', async () => {

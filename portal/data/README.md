@@ -839,8 +839,13 @@ was recorded; they are one named constant inside the function, which takes no ar
 - A person is known by their sign-in. A customer registered by hand, or one who signed up
   with another sign-in than they tried with, counts as somebody without an account.
 - An abandoned sign-up holds its person's trial until the sign-up is let go ("Expiry" above).
-- Once the record is gone, nothing here knows that the address had a trial, so it can ask
-  for one again without the owner.
+- Once the record is gone, the address keeps only a coded mark: `portal.trial_erasure_mark`
+  holds a keyed SHA-256 of the address, made with the key in `portal.trial_mark_key`, and never
+  the address. A new request for a marked address is refused as a PURGED one is, until the owner
+  rules (branchLeft/workspace#6005). The mark is kept for `mark_retention` (two years, a
+  proposal pending the owner's ruling) after the erasure, then deleted at the next run. The key
+  is one row in the same database, so whoever can read the whole database can test a guessed
+  address against the marks; no role is granted either table.
 - A new state that ends a trial or a wait has to be added to the function's list. A test
   fails for a state with no way out that is neither on it nor left alone on purpose.
 - `portal.trial_erasure_day` holds the counts, one row a day. The owner role reads it

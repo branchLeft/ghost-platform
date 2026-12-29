@@ -22,6 +22,13 @@
 -- opaque id: an address is never given twice. Neither says who the person was.
 --
 -- What each day's runs did is kept as counts in `portal.trial_erasure_day`.
+--
+-- The address leaves the record, but not the rule that a second trial needs the owner. Erasing
+-- a trial also keeps a coded mark of its address in `portal.trial_erasure_mark`: a keyed
+-- SHA-256 of the address, the key being the one row of `portal.trial_mark_key`, which only the
+-- definer functions read. A new request for a marked address is refused, as one for a PURGED
+-- trial is. A mark is kept for `mark_retention` after its erasure, then goes. That period is a
+-- proposal awaiting the owner's ruling on branchLeft/workspace#6005.
 CREATE TABLE "portal"."trial_erasure_day" (
 	"day" date PRIMARY KEY NOT NULL,
 	"erased" integer NOT NULL,
@@ -32,6 +39,67 @@ CREATE TABLE "portal"."trial_erasure_day" (
 --> statement-breakpoint
 REVOKE ALL ON TABLE "portal"."trial_erasure_day" FROM PUBLIC;
 --> statement-breakpoint
+-- The key of the coded marks: one row, made here, read by no role. Only the definer functions
+-- below use it, so it is not a secret from whoever can read the whole database (see the README).
+CREATE TABLE "portal"."trial_mark_key" (
+	"id" boolean PRIMARY KEY NOT NULL DEFAULT true,
+	"key" text NOT NULL,
+	CONSTRAINT "trial_mark_key_one_row" CHECK ("portal"."trial_mark_key"."id"),
+	CONSTRAINT "trial_mark_key_shape" CHECK ("portal"."trial_mark_key"."key" ~ '^[0-9a-f]{64}$')
+);
+--> statement-breakpoint
+REVOKE ALL ON TABLE "portal"."trial_mark_key" FROM PUBLIC;
+--> statement-breakpoint
+INSERT INTO "portal"."trial_mark_key" ("id", "key")
+VALUES (true, encode(sha256(convert_to(gen_random_uuid()::text || ':' || gen_random_uuid()::text, 'UTF8')), 'hex'));
+--> statement-breakpoint
+-- One mark per erased trial address: a keyed hash of the address, never the address itself.
+CREATE TABLE "portal"."trial_erasure_mark" (
+	"mark" text PRIMARY KEY NOT NULL,
+	"erased_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "trial_erasure_mark_shape" CHECK ("portal"."trial_erasure_mark"."mark" ~ '^[0-9a-f]{64}$')
+);
+--> statement-breakpoint
+REVOKE ALL ON TABLE "portal"."trial_erasure_mark" FROM PUBLIC;
+--> statement-breakpoint
+CREATE FUNCTION portal.trial_address_mark(address text) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  v_key text;
+BEGIN
+  SELECT k.key INTO STRICT v_key FROM portal.trial_mark_key AS k;
+  RETURN encode(sha256(convert_to(v_key || ':' || address, 'UTF8')), 'hex');
+END
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION portal.trial_address_mark(text) FROM PUBLIC;
+--> statement-breakpoint
+-- A new trial request for an address whose trial was erased is refused, as one for a PURGED
+-- trial is: the owner rules on it. It takes the lock the erasure takes, so the two never overlap.
+CREATE FUNCTION portal.demo_request_erased_mark() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0));
+  IF EXISTS (
+    SELECT 1 FROM portal.trial_erasure_mark AS m
+     WHERE m.mark = portal.trial_address_mark(NEW.verified_address)
+  ) THEN
+    RAISE EXCEPTION 'this address had a trial that was erased; the owner rules on a new one'
+      USING ERRCODE = 'unique_violation', CONSTRAINT = 'demo_request_erased_mark';
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION portal.demo_request_erased_mark() FROM PUBLIC;
+--> statement-breakpoint
+CREATE TRIGGER demo_request_erased_mark BEFORE INSERT ON portal.demo_request
+  FOR EACH ROW EXECUTE FUNCTION portal.demo_request_erased_mark();
+--> statement-breakpoint
 CREATE FUNCTION portal.erase_ended_trials() RETURNS TABLE (erased integer, held_back integer)
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -41,12 +109,16 @@ DECLARE
   trial_retention constant interval := interval '30 days';
   -- The states of a trial that has ended, and whose record may go.
   ended constant text[] := ARRAY['PURGED', 'FAILED', 'KILLED'];
+  -- How long a coded mark of an erased address is kept. PROPOSED, awaiting the owner (branchLeft/workspace#6005).
+  mark_retention constant interval := interval '2 years';
   v_demo uuid;
+  v_address text;
 BEGIN
   erased := 0;
   held_back := 0;
   -- The lock a sign-up takes, so nobody becomes a customer while their trial is judged.
   PERFORM pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0));
+  DELETE FROM portal.trial_erasure_mark AS m WHERE m.erased_at <= now() - mark_retention;
 
   FOR v_demo IN
     SELECT r.demo_id
@@ -78,11 +150,16 @@ BEGIN
     END IF;
 
     BEGIN
+      SELECT r.verified_address INTO STRICT v_address FROM portal.demo_request AS r WHERE r.demo_id = v_demo;
       DELETE FROM portal.demo_extension_request AS x WHERE x.demo_id = v_demo;
       DELETE FROM portal.demo_end_request AS x WHERE x.demo_id = v_demo;
       DELETE FROM portal.demo_slot_binding AS x WHERE x.demo_id = v_demo;
       DELETE FROM portal.demo_request AS x WHERE x.demo_id = v_demo;
       DELETE FROM portal.demo_state_event AS x WHERE x.demo_id = v_demo;
+      -- The coded mark of the address: a second trial for it needs the owner.
+      INSERT INTO portal.trial_erasure_mark AS m (mark, erased_at)
+      VALUES (portal.trial_address_mark(v_address), now())
+      ON CONFLICT (mark) DO UPDATE SET erased_at = EXCLUDED.erased_at;
       erased := erased + 1;
     EXCEPTION WHEN foreign_key_violation THEN
       -- Another record names this trial: everything above is undone, and it is kept.
