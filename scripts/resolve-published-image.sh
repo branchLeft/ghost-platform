@@ -37,7 +37,7 @@ resolve_tag() {
   # With the run's token when one is set, fed on stdin so it is not in argv: an
   # anonymous token cannot read the image once it is private.
   if [ -n "${GH_TOKEN:-}" ]; then
-    token_json="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GH_TOKEN" | curl -fsS -K - "https://ghcr.io/token?scope=repository:$REPO_PATH:pull")" || return 1
+    token_json="$(printf 'user = "%s:%s"\n' "${GITHUB_ACTOR:-x-access-token}" "$GH_TOKEN" | curl -fsS -K - "https://ghcr.io/token?scope=repository:$REPO_PATH:pull")" || return 1
   else
     token_json="$(curl -fsS "https://ghcr.io/token?scope=repository:$REPO_PATH:pull")" || return 1
   fi
