@@ -36,6 +36,21 @@ on:
       - 'infra/scripts/fixtures/choose-apply-environment/**'
       - '.github/workflows/infra-hosts-ci.yml'
       - '.github/workflows/infra-demo-host-ci.yml'
+  # A deliberate plan and apply of a named commit on main, for a rollback. Only the plan
+  # and apply jobs run, and only from main. Run it with `gh workflow run infra-demo-host-ci.yml
+  # --ref main -f commit=<sha> -f allow-older-commit=true`, or from the Actions tab's Run
+  # workflow button. The apply stays behind its environment's approval.
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full sha of the commit on main to deploy.
+        required: true
+        type: string
+      allow-older-commit:
+        description: Allow a commit older than the head of main (a rollback).
+        required: false
+        default: false
+        type: boolean
 
 # `packages: read` because @branchleft/hetzner-host and
 # @branchleft/tsconfig are both hosted on GitHub Packages, which answers 401
@@ -54,6 +69,9 @@ jobs:
   typecheck:
     name: Demo host stack
     runs-on: ubuntu-latest
+    # Not run by a dispatch: a rollback plans the named commit, which passed these checks on its
+    # own push. The plan's condition reads this job's skip.
+    if: github.event_name != 'workflow_dispatch'
     timeout-minutes: 10
     defaults:
       run:
@@ -103,7 +121,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [typecheck]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A push plans once typecheck succeeds. A dispatch from main skips typecheck (see above)
+    # and plans the named commit; a typecheck that failed or was cancelled stops the plan.
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.typecheck.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && needs.typecheck.result == 'skipped'))
+    # actions: read lets deploy-order read this workflow's runs on a dispatch. It is the
+    # only scope added here; the plan's other scopes are the workflow's.
+    permissions:
+      actions: read
+      contents: read
+      packages: read
     # The plan's own environment (branch policy `main`, no reviewer: a plan
     # runs unattended after every merge). It holds this stack's plan
     # credentials, so they need not live at the repository level. Until the
@@ -115,6 +144,9 @@ jobs:
       # Which environment the paired apply runs in. Unset or anything but
       # `production-free` is read as `production-demo-host`.
       apply_environment: ${{ steps.route.outputs.environment }}
+      # The commit this plan ran from: the named one on a dispatch, else this run's.
+      # The apply refuses to run unless it names this same commit.
+      deployed_sha: ${{ inputs.commit || github.sha }}
 
     defaults:
       run:
@@ -124,9 +156,42 @@ jobs:
       AWS_REGION: hel1
 
     steps:
+      # On a dispatch only, and first: a plan of an older commit stops before anything
+      # from it is checked out. A push skips this step, as it did before.
+      - name: Refuse to deploy over a newer commit
+        if: github.event_name == 'workflow_dispatch'
+        uses: branchLeft/github-workflows/.github/actions/deploy-order@69b39a6faf679eb22ad4204415994a258373ab96 # v2.7.0
+        with:
+          job-name: 'Plan (demo host, pulumi preview)'
+          commit: ${{ inputs.commit }}
+          allow-older-commit: ${{ inputs.allow-older-commit }}
+
+      # Refuses a dispatched commit that is not on main before anything from it is checked
+      # out. It reads the commit through the API and runs none of its code. The inputs go
+      # through env, never into the script.
+      - name: Refuse a commit that is not on main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if ! printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::the commit must be a full 40-character lowercase sha" >&2
+            exit 1
+          fi
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${COMMIT}" --jq .status)
+          case "$status" in
+            identical | behind) echo "planning $COMMIT, which is on main" ;;
+            *)
+              echo "::error::$COMMIT is not on main (compare status: $status); nothing was planned" >&2
+              exit 1
+              ;;
+          esac
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
       - name: Set up pnpm and Node
@@ -271,7 +336,7 @@ jobs:
       - name: Write the plan to the job summary
         if: always()
         env:
-          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_SHA: ${{ inputs.commit || github.sha }}
         run: |
           {
             echo '## Demo host stack plan — read before approving the apply'
@@ -293,7 +358,8 @@ jobs:
     # asked for an approval. Only the string 'false' skips it: an unset output
     # asks, and a plan the decision step could not understand outputs 'true'.
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
       needs.plan.outputs.has_changes != 'false'
 
     # actions: read lets deploy-order read this workflow's runs. The job-level
@@ -334,10 +400,13 @@ jobs:
         uses: branchLeft/github-workflows/.github/actions/deploy-order@69b39a6faf679eb22ad4204415994a258373ab96 # v2.7.0
         with:
           job-name: 'Apply (demo host, pulumi up)'
+          commit: ${{ inputs.commit }}
+          allow-older-commit: ${{ inputs.allow-older-commit }}
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
       # After checkout: the guard script lives in the repo. Checkout reads no
@@ -369,6 +438,22 @@ jobs:
           python3 infra/scripts/assert-environment-gated.py --self-test > /dev/null
           if ! python3 infra/scripts/assert-environment-gated.py "$env_json" "$rules_json"; then
             echo "::error::the ${APPLY_ENVIRONMENT} environment has neither a required-reviewer rule nor an enabled branchleft-reviewer deployment protection rule -- the plan-approval gate is not real. Configure it in repo settings before any CI apply." >&2
+            exit 1
+          fi
+
+      # The plan this approval rests on ran from PLANNED_SHA. Refuse unless this job
+      # would deploy that same commit and its checkout is exactly that commit. Nothing
+      # from the commit has run yet except checkout, which reads no secret.
+      - name: Refuse an apply that is not the planned commit
+        working-directory: .
+        env:
+          PLANNED_SHA: ${{ needs.plan.outputs.deployed_sha }}
+          DEPLOY_SHA: ${{ inputs.commit || github.sha }}
+        run: |
+          set -eu
+          checked_out=$(git rev-parse HEAD)
+          if [ "$PLANNED_SHA" != "$DEPLOY_SHA" ] || [ "$checked_out" != "$DEPLOY_SHA" ]; then
+            echo "::error::the plan ran from $PLANNED_SHA, this apply names $DEPLOY_SHA and has $checked_out checked out; nothing was applied" >&2
             exit 1
           fi
 
@@ -477,7 +562,7 @@ jobs:
       - name: Write outcome to job summary
         if: always()
         env:
-          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_SHA: ${{ inputs.commit || github.sha }}
         run: |
           {
             echo '## Demo host stack deploy'
