@@ -237,4 +237,31 @@ describe('DescriptorTargetStore', () => {
     await Promise.all([first, second]);
     expect(s.targets).toHaveLength(1);
   });
+
+  it('reads the route beside a mail.bulkProvider key, which the collector does not use', async () => {
+    writeFileSync(
+      join(dir, 'a.json'),
+      JSON.stringify(
+        descriptor({
+          slug: 'a',
+          appHostIp: '10.0.0.11',
+          mail: {
+            route: { primary: 'sweego', sweegoAllowance: 500 },
+            bulkProvider: 'customer',
+          },
+        })
+      )
+    );
+    const s = store();
+    await s.refresh();
+    expect(s.targets).toEqual([
+      {
+        id: 'a',
+        baseUrl: 'http://10.0.0.11:8080',
+        route: 'sweego',
+        sweegoAllowance: 500,
+        sendingDomain: 'tenant-a.example',
+      },
+    ]);
+  });
 });
