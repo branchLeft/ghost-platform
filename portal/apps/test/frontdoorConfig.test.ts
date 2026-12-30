@@ -48,7 +48,31 @@ describe('the front door configuration', () => {
       accountsEveryone: false,
       allowPlaceholderCopy: false,
       port: 8082,
+      pictureCheck: false,
     });
+  });
+
+  it('refuses to start with the image check off and sign-up open to anyone', () => {
+    expect(() => loadFrontDoorConfig({ ...BASE, FRONTDOOR_ACCOUNTS: 'everyone' }, read)).toThrow(
+      ConfigError
+    );
+    expect(() => loadFrontDoorConfig({ ...BASE, FRONTDOOR_AUDIENCE: 'public' }, read)).toThrow(
+      ConfigError
+    );
+  });
+
+  it('starts with sign-up open only when the image check is on', () => {
+    const on = { ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'true', FRONTDOOR_ACCOUNTS: 'everyone' };
+    expect(loadFrontDoorConfig(on, read).pictureCheck).toBe(true);
+  });
+
+  it('reads the picture check as the gateway does, and refuses any other value', () => {
+    expect(loadFrontDoorConfig({ ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'false' }, read).pictureCheck).toBe(
+      false
+    );
+    expect(() => loadFrontDoorConfig({ ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'yes' }, read)).toThrow(
+      ConfigError
+    );
   });
 
   it('takes its port from PORT, and refuses one that is not a port', () => {
