@@ -150,6 +150,8 @@ const APPS_DIR = fileURLToPath(new URL('../../', import.meta.url));
 function sabotagedDist(sabotage: FrontDoorSabotage): { root: string; remove: () => void } {
   const root = join(MUTANT_DIR, `journey-${randomBytes(6).toString('hex')}`);
   cpSync(join(APPS_DIR, 'dist'), join(root, 'dist'), { recursive: true });
+  // The copy reads the stylesheet and fonts from beside its `dist`, as the built checkout does.
+  cpSync(join(APPS_DIR, 'static'), join(root, 'static'), { recursive: true });
   const path = join(root, 'dist', 'frontdoor', sabotage.file);
   const source = readFileSync(path, 'utf8');
   if (source.split(sabotage.from).length !== 2) {
