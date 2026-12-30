@@ -46,7 +46,7 @@ export const LOGIN_TEXTS: LoginTexts = {
   passwordResetDoneText: {
     title: 'Check your email.',
     description: 'We have sent you a link to set a new password.',
-    nextButtonText: 'Carry on',
+    nextButtonText: 'Continue',
   },
   initPasswordText: {
     title: 'Set a new password.',
@@ -60,7 +60,7 @@ export const LOGIN_TEXTS: LoginTexts = {
   initPasswordDoneText: {
     title: 'Your new password is set.',
     description: 'Use it the next time you log in.',
-    nextButtonText: 'Carry on',
+    nextButtonText: 'Continue',
     cancelButtonText: 'Cancel',
   },
   passwordChangeText: {
@@ -76,7 +76,7 @@ export const LOGIN_TEXTS: LoginTexts = {
   passwordChangeDoneText: {
     title: 'Your password is changed.',
     description: 'Use the new one from now on.',
-    nextButtonText: 'Carry on',
+    nextButtonText: 'Continue',
   },
   registrationUserText: {
     title: 'Make your log-in.',
@@ -102,8 +102,8 @@ export const LOGIN_TEXTS: LoginTexts = {
   },
   emailVerificationDoneText: {
     title: 'Your address is confirmed.',
-    description: 'You can carry on from here.',
-    nextButtonText: 'Carry on',
+    description: 'You can continue from here.',
+    nextButtonText: 'Continue',
     cancelButtonText: 'Cancel',
     loginButtonText: 'Log in',
   },
