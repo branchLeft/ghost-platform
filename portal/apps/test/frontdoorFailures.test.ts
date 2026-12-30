@@ -50,6 +50,7 @@ async function start(overrides: {
   handler = createFrontDoor({
     publicOrigin: origin,
     allowPlaceholderCopy: true,
+    alphaOwnerSubject: SIGNED_IN.subject,
     session: overrides.session ?? (() => Promise.resolve(SIGNED_IN)),
     demo: {
       submit: () => Promise.resolve({ demoId: 'demo-id' }),
