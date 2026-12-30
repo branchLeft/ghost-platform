@@ -142,6 +142,11 @@ export const GATEWAY_CA_PATH = '/var/lib/ghost/gateway-ca/authority.pem';
  */
 function verdictEnvironment(safety: SafetySpec): Record<string, string | number | boolean> {
   const env: Record<string, string | number | boolean> = {};
+  if (safety.verdictSource === 'trusted-pictures') {
+    // Pictures only, and only the images feature: media and files keep
+    // refusing every upload. See workspace#6248.
+    env['storage__images__verdictSource'] = 'trusted-pictures';
+  }
   if (safety.verdictSource === 'production') {
     for (const feature of STORAGE_FEATURES) {
       env[`storage__${feature}__verdictSource`] = 'production';

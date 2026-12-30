@@ -68,7 +68,7 @@ function socketTransportFor(config) {
 // operator sees.
 module.exports = class ScanningStorageAdapter extends Adapter {
   constructor(config = {}) {
-    const { kind, verdictClient, refuseUploadsReason } = resolveVerdictSource(config, {
+    const { kind, verdictClient, refuseUploadsReason, trustedPictures } = resolveVerdictSource(config, {
       transport: socketTransportFor(config),
       logger: config.holdLogger || console,
     });
@@ -106,6 +106,7 @@ module.exports = class ScanningStorageAdapter extends Adapter {
       imageTransform: loadImageTransform(),
       computeDigest: digestBytes,
       refuseUploadsReason,
+      trustedPictures: trustedPictures === true,
       allowVideoAudio: resolveTierPolicy(config).allowVideoAudio,
       allowNonImage: resolveTierPolicy(config).allowNonImage,
       holdRetryMs: config.holdRetryMs ? Number(config.holdRetryMs) : undefined,

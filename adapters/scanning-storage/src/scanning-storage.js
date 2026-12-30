@@ -407,6 +407,11 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       // Set by the entry file from the tier. Only the boolean true accepts
       // video and audio, so a decorator built without the option, or with
       // any other value, refuses them. See tier-policy.md.
+      // Set by the entry file only for `verdictSource: 'trusted-pictures'`: a
+      // picture of an approved-list trial is stored without a verdict. Every
+      // other check in #scanAndProceed still runs first. See
+      // verdict-source.md#trusted-pictures.
+      this.trustedPictures = config.trustedPictures === true;
       this.allowVideoAudio = config.allowVideoAudio === true;
       // Set by the entry file from the same tier. Only the boolean true
       // accepts a file that is not an image; see image-kind.md.
@@ -1256,6 +1261,13 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           this.metrics.recordRefusal('sealed');
         }
         throw buildRefusalError(GhostErrors, sealed, AUDIENCE.TENANT_STAFF);
+      }
+
+      // A picture on a trusted-pictures instance is stored unchecked, as
+      // video and audio are on a tier that takes them. A theme tree is not an
+      // upload and keeps the verdict path.
+      if (this.trustedPictures && isMediaUpload) {
+        return this.#proceedWithWriteTimeout(proceed, false);
       }
 
       const { decision, verdict } = await evaluate(this.checks, this.policy, buffer);

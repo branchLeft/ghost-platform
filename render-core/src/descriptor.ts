@@ -229,7 +229,7 @@ export interface SafetySpec {
 }
 
 /** The values `safety.verdictSource` may take. See SafetySpec. */
-export type VerdictSourceKind = 'none' | 'production';
+export type VerdictSourceKind = 'none' | 'production' | 'trusted-pictures';
 
 /** The values `safety.inbound` names. See SafetySpec. */
 export interface VerdictInboundSpec {
