@@ -1,4 +1,5 @@
 import { parseAcceptance } from '../shell/acceptance.js';
+import { ALPHA_OWNER_VARIABLE, parseAlphaOwnerSubject } from '../shell/alphaOwner.js';
 import {
   ConfigError,
   parseOrigin,
@@ -39,6 +40,8 @@ export interface FrontDoorConfig {
    * storage gateway reads. Off: a logo is let through unchecked. On: it is checked.
    */
   readonly pictureCheck: boolean;
+  /** Set by `PORTAL_ALPHA_OWNER_SUBJECT`: the one subject who may sign up with no trial during the alpha. Absent, nobody may. */
+  readonly alphaOwnerSubject?: string;
 }
 
 /**
@@ -91,6 +94,7 @@ export function loadFrontDoorConfig(
     throw new ConfigError('FRONTDOOR_TRUSTED_PROXIES is required');
   }
   const pictureCheck = parsePictureCheck(env['STORAGE_GATEWAY_PICTURE_CHECK']);
+  const alphaOwnerSubject = parseAlphaOwnerSubject(env[ALPHA_OWNER_VARIABLE]);
   const accountsEveryone = env['FRONTDOOR_ACCOUNTS'] === 'everyone';
   const audience = parseAudience(env);
   // Invariant: with the image check off, sign-up must stay with the approved list.
@@ -115,5 +119,6 @@ export function loadFrontDoorConfig(
     port: parsePort(env['PORT'], 8082),
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
     pictureCheck,
+    ...(alphaOwnerSubject === undefined ? {} : { alphaOwnerSubject }),
   };
 }
