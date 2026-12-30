@@ -330,6 +330,13 @@
       "when": 1798302000000,
       "tag": "0046_trial_record_erasure",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798303000000,
+      "tag": "0047_safety_report",
+      "breakpoints": true
     }
   ]
 }

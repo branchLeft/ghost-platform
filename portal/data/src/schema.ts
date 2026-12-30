@@ -1631,3 +1631,51 @@ export const moderationItem = portal
     ]
   )
   .enableRLS();
+
+/** The outcomes an owner can record for a sealed item: a real report made, or a test of the recording. */
+export const SAFETY_REPORT_OUTCOMES = ['reported', 'test'] as const;
+
+/**
+ * One row for each sealed item the owner records as dealt with, per site. The site is the metrics
+ * label the adapter writes, stored as it is (not the slug). A second report of the same item is a
+ * second row, and the newest counts: nothing here is unique, so a repeat is kept, not refused. The
+ * table holds no hash, no digest, no name of a reporting body and no free text.
+ *
+ * Written only by the owner role, through the column grant in migration 0047: the four data columns.
+ * `recorded_at` and `recorded_by_login` are set by the database from their defaults, so no writer
+ * can say when or by whom a row was written. No role may UPDATE, DELETE or TRUNCATE a row (a trigger).
+ */
+export const safetyReport = portal
+  .table(
+    'safety_report',
+    {
+      safetyReportId: uuid('safety_report_id').primaryKey().defaultRandom(),
+      siteLabel: text('site_label').notNull(),
+      itemNumber: integer('item_number').notNull(),
+      outcome: text('outcome').notNull(),
+      reportMadeAt: timestamp('report_made_at', { withTimezone: true }).notNull(),
+      recordedAt: timestamp('recorded_at', { withTimezone: true })
+        .notNull()
+        .default(sql`clock_timestamp()`),
+      recordedByLogin: text('recorded_by_login')
+        .notNull()
+        .default(sql`session_user`),
+    },
+    (table) => [
+      index('safety_report_site_item').on(table.siteLabel, table.itemNumber),
+      check('safety_report_site_label_known', sql`length(${table.siteLabel}) > 0`),
+      check('safety_report_item_number_positive', sql`${table.itemNumber} > 0`),
+      check(
+        'safety_report_outcome_known',
+        sql`${table.outcome} IN (${sql.raw(sqlList(SAFETY_REPORT_OUTCOMES))})`
+      ),
+      check('safety_report_made_not_future', sql`${table.reportMadeAt} <= ${table.recordedAt}`),
+      pgPolicy('owner_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalOwner,
+        withCheck: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
