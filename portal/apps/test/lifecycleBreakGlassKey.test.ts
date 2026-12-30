@@ -44,8 +44,8 @@ describe('the break-glass public key file', () => {
   });
 
   it('refuses text that is not base64, with no text of it in the message', () => {
-    const error = refusalOf(() => parseBreakGlassPublicKey('-----BEGIN PUBLIC KEY-----'));
-    expect(error.message).not.toContain('BEGIN');
+    const error = refusalOf(() => parseBreakGlassPublicKey('-----PUBLIC KEY-----'));
+    expect(error.message).not.toContain('-----');
   });
 
   it('refuses a key that is not Ed25519', () => {

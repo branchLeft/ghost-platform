@@ -141,6 +141,7 @@ const OPTIONAL: readonly string[] = [
   V.arrivalAccountListFile,
   V.trialPageUrl,
   V.demoBindingsFile,
+  V.breakGlassPublicKeyFile,
 ];
 const REQUIRED = Object.values(V).filter((name) => !OPTIONAL.includes(name));
 
