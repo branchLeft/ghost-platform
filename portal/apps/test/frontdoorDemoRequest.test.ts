@@ -590,8 +590,9 @@ describe("an answer in the prospect's own words", () => {
       );
       expect(html.match(/ value="other" data-own-words/g)).toHaveLength(1);
       expect(html.match(/ data-own-words/g)).toHaveLength(1);
-      expect(staticFile('/shell.css')?.body.toString('utf8')).toContain(
-        'form:not(:has([data-own-words]:checked)) .own-words{display:none}'
+      // Spacing is the formatter's to choose; the rule itself is what hides the box.
+      expect(staticFile('/shell.css')?.body.toString('utf8').replace(/\s+/g, '')).toContain(
+        'form:not(:has([data-own-words]:checked)).own-words{display:none'
       );
     }
   );
