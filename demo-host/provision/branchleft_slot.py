@@ -1953,9 +1953,24 @@ def _render_core_0_13_keys(slug: str) -> dict[str, object]:
     }
 
 
-# render-core 0.11.0, the broker's pin, writes only the Gravatar key of that set.
+# The sign-up pop-up keys render-core 0.15.0 adds to every demo: the approved
+# trial line, and a checkbox that is never required. The line must equal
+# render-core's `DEMO_SIGN_UP_TERMS_HTML`; the broker's golden files pin both.
+_DEMO_SIGN_UP_KEYS: dict[str, object] = {
+    "hostSettings__settingsOverrides__portal_signup_terms_html": (
+        "Only you can log in to your trial site. It sends email to your address and no other, "
+        "so nobody else can sign up or log in. The site sits behind a passphrase, and anyone "
+        "you give that to can still read it."
+    ),
+    "hostSettings__settingsOverrides__portal_signup_checkbox_required": False,
+}
+
+
+# render-core 0.11.0 writes only the Gravatar key of the 0.13.0 set.
 _GRAVATAR_ONLY = ("privacy__useGravatar",)
 _ALL_NEW_KEYS = tuple(_render_core_0_13_keys(""))
+# The 0.15.0 set: the 0.13.0 keys and the sign-up keys, only all together.
+_ALL_0_15_KEYS = _ALL_NEW_KEYS + tuple(_DEMO_SIGN_UP_KEYS)
 
 # The four keys render-core writes when a demo's `breakGlass` is `enabled`
 # (`breakGlassEnvironment`, environment.ts). Accepted only as a whole set, beside
@@ -2006,7 +2021,8 @@ def _expected_compose(
     from the slot exactly as render-core derives it. `capped=False` is the
     estate with no member or staff cap: `hostLimitsEnvironment` then writes
     neither key, so both are absent. `added` names the keys of
-    `_render_core_0_13_keys` to include. No other shape is accepted."""
+    `_render_core_0_13_keys` and `_DEMO_SIGN_UP_KEYS` to include. No other
+    shape is accepted."""
     uid = _slot_uid(slot)
     name = f"demo-{slot}"
     data_dir = f"/data/{name}"
@@ -2054,7 +2070,7 @@ def _expected_compose(
         "bulkEmail__mailgun__apiKey": pass_ref,
     }
 
-    new_keys = _render_core_0_13_keys(name)
+    new_keys = {**_render_core_0_13_keys(name), **_DEMO_SIGN_UP_KEYS}
     environment.update({key: new_keys[key] for key in added})
     if break_glass is not None:
         environment.update(zip(_BREAK_GLASS_KEYS, (_BREAK_GLASS_ACTIVE, *break_glass)))
@@ -2156,7 +2172,7 @@ def _expected_slot_zero_compose(
         "privacy__useUpdateCheck": False,
         "logging__transports": '["stdout"]',
     }
-    new_keys = _render_core_0_13_keys(name)
+    new_keys = {**_render_core_0_13_keys(name), **_DEMO_SIGN_UP_KEYS}
     environment.update({key: new_keys[key] for key in added})
     if break_glass is not None:
         environment.update(zip(_BREAK_GLASS_KEYS, (_BREAK_GLASS_ACTIVE, *break_glass)))
@@ -2273,27 +2289,27 @@ def check_slot_compose(text: str, slot: str) -> str:
     if len(slugs) != 1:
         raise RefusedSlotFile("refused: the slot's compose.yml does not name exactly one content volume")
     slug = next(iter(slugs))
-    # Three shapes per slot: the pre-0.11 document, the one render-core 0.11.0
-    # writes with Gravatar off, and the one 0.13.0 writes with exactly the five
-    # new keys. Nothing else is widened.
-    # A fourth shape: the 0.13.0 document with the four break-glass keys, when
-    # the demo's `breakGlass` is enabled. Its values are checked here, then the
+    # The shapes per slot: the pre-0.11 document, the one render-core 0.11.0
+    # writes with Gravatar off, the one 0.13.0 writes with exactly the five
+    # new keys, and the one 0.15.0 writes with the two sign-up keys beside them.
+    # With the demo's `breakGlass` enabled, the 0.13.0 or 0.15.0 document also
+    # carries the four break-glass keys. Their values are checked here, then the
     # document must equal the one render-core would write with exactly them.
-    # Without those keys only the three shapes above are accepted.
     # Nothing else is widened.
     break_glass = _break_glass_from_doc(services["ghost-a"].get("environment"), slug)
+    shapes: tuple[tuple[str, ...], ...] = (
+        ((), _GRAVATAR_ONLY, _ALL_NEW_KEYS, _ALL_0_15_KEYS)
+        if break_glass is None
+        else (_ALL_NEW_KEYS, _ALL_0_15_KEYS)
+    )
     accepted: list[dict[str, object]] = []
-    if break_glass is None:
-        for added in ((), _GRAVATAR_ONLY, _ALL_NEW_KEYS):
-            accepted.append(_expected_compose(slot, url, slug, capped=True, added=added))
-            accepted.append(_expected_compose(slot, url, slug, capped=False, added=added))
-            if slot == SLOT_ZERO:
-                accepted.append(_expected_slot_zero_compose(url, slug, added=added))
-    else:
-        accepted.append(_expected_compose(slot, url, slug, capped=True, added=_ALL_NEW_KEYS, break_glass=break_glass))
-        accepted.append(_expected_compose(slot, url, slug, capped=False, added=_ALL_NEW_KEYS, break_glass=break_glass))
+    for added in shapes:
+        for capped in (True, False):
+            accepted.append(
+                _expected_compose(slot, url, slug, capped=capped, added=added, break_glass=break_glass)
+            )
         if slot == SLOT_ZERO:
-            accepted.append(_expected_slot_zero_compose(url, slug, added=_ALL_NEW_KEYS, break_glass=break_glass))
+            accepted.append(_expected_slot_zero_compose(url, slug, added=added, break_glass=break_glass))
     for expected in accepted:
         if doc == expected:
             return yaml.safe_dump(expected, default_flow_style=False, sort_keys=True)
