@@ -75,7 +75,9 @@ export async function reconcile(
 
   // The sign-up settings come first: once the sign-in forms are off, no
   // organisation or user below can be made through them.
-  record(await ensureLoginPolicy(client, desired.signUp));
+  record(
+    await ensureLoginPolicy(client, desired.signUp, desired.requireSecondFactor)
+  );
   record(await ensureRestrictions(client, desired.signUp));
 
   const ownerOrg = await ensureOrg(client, desired.ownerOrgName, record);
@@ -221,13 +223,24 @@ function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
  * whole policy, so the caller's copy of the policy, as read, goes back with only
  * allowRegister changed. Organisations with a policy of their own are not
  * touched: none is made by this reconciler or by `attach`. */
-async function ensureLoginPolicy(client: ZitadelClient, signUp: DesiredSignUp): Promise<Action> {
+async function ensureLoginPolicy(
+  client: ZitadelClient,
+  signUp: DesiredSignUp,
+  requireSecondFactor: boolean
+): Promise<Action> {
   const name = 'default-login';
   const current = await client.getLoginPolicy();
-  if (current.allowRegister === signUp.allowRegister) {
+  if (
+    current.allowRegister === signUp.allowRegister &&
+    current.forceMfa === requireSecondFactor
+  ) {
     return { kind: 'policy', name, status: 'unchanged' };
   }
-  await client.setLoginPolicy({ ...current, allowRegister: signUp.allowRegister });
+  await client.setLoginPolicy({
+    ...current,
+    allowRegister: signUp.allowRegister,
+    forceMfa: requireSecondFactor,
+  });
   return { kind: 'policy', name, status: 'updated' };
 }
 

@@ -38,6 +38,10 @@ export interface IdentityConfig {
   readonly hostnames: Hostnames;
   readonly tenants: readonly TenantEntry[];
   readonly smtp?: SmtpConfig;
+  /** Whether the default login policy forces a second factor at sign-in. Absent
+   * means off. Off until the sign-in change is reconciled for existing logins
+   * (workspace#6242): turning it on prompts every login on the default policy. */
+  readonly requireSecondFactor?: boolean;
 }
 
 /** Matches the tenant descriptor's own slug grammar. */
@@ -264,6 +268,15 @@ export function validateConfig(raw: unknown): IdentityConfig {
   const hostnames = validateHostnames(raw['hostnames'], problems);
   const tenants = validateTenants(raw['tenants'], problems);
   const smtp = validateSmtp(raw['smtp'], problems);
+  const secondFactorRaw = raw['requireSecondFactor'];
+  let requireSecondFactor: boolean | undefined;
+  if (secondFactorRaw === undefined) {
+    requireSecondFactor = undefined;
+  } else if (typeof secondFactorRaw === 'boolean') {
+    requireSecondFactor = secondFactorRaw;
+  } else {
+    problems.push('requireSecondFactor must be true or false');
+  }
   if (problems.length > 0 || hostnames === null) {
     throw new ConfigError(problems);
   }
@@ -271,5 +284,6 @@ export function validateConfig(raw: unknown): IdentityConfig {
     hostnames,
     tenants,
     ...(smtp === undefined ? {} : { smtp }),
+    ...(requireSecondFactor === undefined ? {} : { requireSecondFactor }),
   };
 }
