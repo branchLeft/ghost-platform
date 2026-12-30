@@ -18,7 +18,7 @@ export interface Page {
   readonly signOutLabel: string;
   /** Already-escaped markup. */
   readonly body: string;
-  /** The build the page came from; when set, a footer shows it. */
+  /** The semantic version of the build (e.g. 1.2.3); when set, a footer shows it as "Version v1.2.3". */
   readonly version?: string;
 }
 
@@ -30,7 +30,7 @@ export function renderPage(page: Page): string {
   const footer =
     page.version === undefined
       ? ''
-      : `<footer>PORTAL_VERSION_LABEL ${escapeHtml(page.version)}</footer>`;
+      : `<footer>Version v${escapeHtml(page.version)}</footer>`;
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
