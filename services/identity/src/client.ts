@@ -51,6 +51,13 @@ export interface InviteText {
   readonly footerText: string;
 }
 
+/** The mail types whose english text the reconciler sets. */
+export type MailType = 'invite_user' | 'passwordreset' | 'verifyemail' | 'password_change';
+
+/** The log-in pages' texts, by screen (e.g. `loginText`), then by field. The
+ * service holds the whole set and replaces it on every write. */
+export type LoginTexts = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
 /** The request fields of Zitadel's default login policy (UpdateLoginPolicyRequest
  * in proto/zitadel/admin.proto at v4.19.4), in the JSON names the admin API uses.
  * The update replaces the whole policy, so every field here is sent on each
@@ -154,8 +161,12 @@ export interface ZitadelClient {
     roleKeys: readonly string[]
   ): Promise<{ id: string }>;
   listSmtp(): Promise<readonly ExistingSmtp[]>;
-  getInviteText(): Promise<InviteText>;
-  setInviteText(text: InviteText): Promise<void>;
+  /** The english text of a mail type, as the service holds it. */
+  getMessageText(type: MailType): Promise<InviteText>;
+  setMessageText(type: MailType, text: InviteText): Promise<void>;
+  /** Every log-in page's english text, as the service holds it. */
+  getLoginText(): Promise<LoginTexts>;
+  setLoginText(texts: LoginTexts): Promise<void>;
   /** The active branding (not the draft). */
   getActiveLabelPolicy(): Promise<ExistingLabelPolicy>;
   /** Replaces the draft branding's values; the draft is shown only once activated. */
