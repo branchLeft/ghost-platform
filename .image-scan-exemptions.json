@@ -1,6 +1,14 @@
 {
   "exemptions": [
     {
+      "vulnerability": "GHSA-mgcc-cww5-fp2q",
+      "package": "github.com/go-jose/go-jose/v3",
+      "image": "ghcr.io/branchleft/demo-edge",
+      "reason": "Denial of service when parsing JWKs that contain RSA keys. No patched go-jose/v3 exists (the fix is go-jose/v4, a different module path). The pinned image scan of 2026-12-28 (run 52294975375) still reports it for v3.0.5 in /usr/bin/caddy as no fix, not known exploited, non-blocking. The edge faces the internet, but the Caddyfile it renders has no acme_server, JWK or JWT handler, so no request-supplied JWK is parsed. Revisit when Caddy drops go-jose/v3.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
       "vulnerability": "CVE-2026-76641",
       "package": "expat",
       "image": "ghcr.io/branchleft/percona-server",
