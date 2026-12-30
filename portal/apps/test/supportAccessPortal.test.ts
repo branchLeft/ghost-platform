@@ -315,7 +315,9 @@ describe('nothing in the portal can reach a tenant host', () => {
     /LIFECYCLE_BREAK_GLASS_PUBLIC_KEY_FILE|breakGlassPublicKey\w*|BreakGlassKeyError|readBreakGlassPublicKey|parseBreakGlassPublicKey|breakGlassKey\.js|break-glass public key|break-glass key/g;
   const sourceForScan = (file: string): string => {
     const text = readFileSync(file, 'utf8');
-    const inside = relative(roots[0] ?? '', file).split(sep).join('/');
+    const inside = relative(roots[0] ?? '', file)
+      .split(sep)
+      .join('/');
     return BREAK_GLASS_PUBLIC_KEY_EXCEPTION_FILES.has(inside)
       ? text.replace(BREAK_GLASS_PUBLIC_KEY_PHRASES, '')
       : text;
