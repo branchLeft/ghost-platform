@@ -18,6 +18,8 @@ export interface Page {
   readonly signOutLabel: string;
   /** Already-escaped markup. */
   readonly body: string;
+  /** The build the page came from; when set, a footer shows it. */
+  readonly version?: string;
 }
 
 /** The shell both applications render: navigation, a landing area and sign-out. */
@@ -25,12 +27,16 @@ export function renderPage(page: Page): string {
   const nav = page.nav
     .map((item) => `<a href="${escapeHtml(item.href)}">${escapeHtml(item.label)}</a>`)
     .join('');
+  const footer =
+    page.version === undefined
+      ? ''
+      : `<footer>PORTAL_VERSION_LABEL ${escapeHtml(page.version)}</footer>`;
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(page.title)}</title><link rel="stylesheet" href="/shell.css"></head><body>` +
     `<header><strong>${escapeHtml(page.title)}</strong><nav>${nav}</nav>` +
     `<form method="post" action="/logout"><button type="submit">${escapeHtml(page.signOutLabel)}</button></form></header>` +
-    `<main>${page.body}</main></body></html>`
+    `<main>${page.body}</main>${footer}</body></html>`
   );
 }
