@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
-import { renderPage, STYLESHEET } from '../shell/html.js';
+import { renderPage } from '../shell/html.js';
+import { staticFile } from '../shell/staticFiles.js';
 import { handleAccount, type AccountDeps, type AccountPorts } from './accountRoute.js';
 import { handleDemoRequest, type DemoRequestPorts } from './demoRequestRoute.js';
 import type { DemoRequestChoices } from './demoRequestPage.js';
@@ -66,7 +67,7 @@ const HEADERS: Readonly<Record<string, string>> = {
 function send(
   response: ServerResponse,
   status: number,
-  body: string,
+  body: string | Buffer,
   type = 'text/html; charset=utf-8'
 ): void {
   response.writeHead(status, { ...HEADERS, 'content-type': type });
@@ -141,10 +142,11 @@ export function createFrontDoor(options: FrontDoorOptions) {
         ? send(response, 200, 'OK')
         : refuse(response, 405, 'METHOD_NOT_ALLOWED');
     }
-    // The shell's stylesheet, the same string the tenant portal serves. Read before any session.
-    if (path === '/shell.css') {
+    // The shell's stylesheet and fonts, from the table the tenant portal shares. Read before any session.
+    const asset = staticFile(path);
+    if (asset !== undefined) {
       return method === 'GET' || method === 'HEAD'
-        ? send(response, 200, STYLESHEET, 'text/css; charset=utf-8')
+        ? send(response, 200, asset.body, asset.type)
         : refuse(response, 405, 'METHOD_NOT_ALLOWED');
     }
     const isForm = path === '/' || path === '/request';

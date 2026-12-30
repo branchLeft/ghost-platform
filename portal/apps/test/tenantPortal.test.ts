@@ -329,7 +329,15 @@ describe('the tenant portal surface', () => {
   it('answers health, the stylesheet, unknown paths and wrong methods', async () => {
     const browser = new Browser(app.origin);
     expect((await browser.request('/healthz')).body).toBe('ok');
-    expect((await browser.request('/shell.css')).headers.get('content-type')).toBe('text/css');
+    expect((await browser.request('/shell.css')).headers.get('content-type')).toBe(
+      'text/css; charset=utf-8'
+    );
+    for (const font of ['/fonts/jost.woff2', '/fonts/courier-prime.woff2']) {
+      const reply = await browser.request(font);
+      expect(reply.status).toBe(200);
+      expect(reply.headers.get('content-type')).toBe('font/woff2');
+    }
+    expect((await browser.request('/fonts/nope.woff2')).status).toBe(404);
     expect((await browser.request('/nope')).status).toBe(404);
     expect((await browser.request('/__proto__')).status).toBe(404);
     expect((await browser.request('/logout')).status).toBe(405);
