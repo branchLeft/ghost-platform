@@ -6,8 +6,10 @@ import type {
   ExistingSmtp,
   ExistingUser,
   ExistingUserGrant,
+  InviteText,
   LoginPolicyFields,
   LabelPolicyValues,
+  MailType,
   PersonContact,
   Restrictions,
   ZitadelClient,
@@ -142,7 +144,24 @@ function asStringArray(value: unknown): string[] {
     : [];
 }
 
-const INVITE_TEXT_PATH = '/admin/v1/text/message/invite_user/en';
+const LOGIN_TEXT_PATH = '/admin/v1/text/login/en';
+const messageTextPath = (type: MailType): string => `/admin/v1/text/message/${type}/en`;
+
+/** The seven mail fields of a message text, from the body the service returns. */
+function readMessageText(path: string, body: Record<string, unknown>): InviteText {
+  const text = asRecord(body['customText']);
+  if (!text) throw new ZitadelShapeError(path, 'customText');
+  const field = (key: string): string => (typeof text[key] === 'string' ? text[key] : '');
+  return {
+    title: field('title'),
+    preHeader: field('preHeader'),
+    subject: field('subject'),
+    greeting: field('greeting'),
+    text: field('text'),
+    buttonText: field('buttonText'),
+    footerText: field('footerText'),
+  };
+}
 const LOGIN_POLICY_PATH = '/admin/v1/policies/login';
 const RESTRICTIONS_PATH = '/admin/v1/restrictions';
 
@@ -454,23 +473,32 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
       const body = await call(path, { grantedOrgId, roleKeys }, ownerOrgId);
       return { id: requireString(body, 'grantId', path) };
     },
-    async getInviteText() {
-      const path = INVITE_TEXT_PATH;
-      const text = asRecord((await call(path, undefined, undefined, 'GET'))['customText']);
-      if (!text) throw new ZitadelShapeError(path, 'customText');
-      const field = (key: string): string => (typeof text[key] === 'string' ? text[key] : '');
-      return {
-        title: field('title'),
-        preHeader: field('preHeader'),
-        subject: field('subject'),
-        greeting: field('greeting'),
-        text: field('text'),
-        buttonText: field('buttonText'),
-        footerText: field('footerText'),
-      };
+    async getMessageText(type) {
+      const path = messageTextPath(type);
+      return readMessageText(path, await call(path, undefined, undefined, 'GET'));
     },
-    async setInviteText(text) {
-      await call(INVITE_TEXT_PATH, text, undefined, 'PUT');
+    async setMessageText(type, text) {
+      await call(messageTextPath(type), text, undefined, 'PUT');
+    },
+    async getLoginText() {
+      const path = LOGIN_TEXT_PATH;
+      const custom = asRecord((await call(path, undefined, undefined, 'GET'))['customText']);
+      if (!custom) throw new ZitadelShapeError(path, 'customText');
+      const texts: Record<string, Record<string, string>> = {};
+      for (const [screen, value] of Object.entries(custom)) {
+        if (screen === 'details' || screen === 'isDefault') continue;
+        const fields = asRecord(value);
+        if (!fields) continue;
+        const strings: Record<string, string> = {};
+        for (const [field, word] of Object.entries(fields)) {
+          if (typeof word === 'string') strings[field] = word;
+        }
+        texts[screen] = strings;
+      }
+      return texts;
+    },
+    async setLoginText(texts) {
+      await call(LOGIN_TEXT_PATH, { language: 'en', ...texts }, undefined, 'PUT');
     },
     async getActiveLabelPolicy(): Promise<ExistingLabelPolicy> {
       const policy = asRecord((await call(LABEL_PATH, undefined, undefined, 'GET'))['policy']);

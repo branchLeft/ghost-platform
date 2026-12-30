@@ -1,9 +1,13 @@
 import type {
   ExistingLabelPolicy,
   ExistingSmtp,
+  InviteText,
   LabelPolicyValues,
+  LoginTexts,
+  MailType,
   ZitadelClient,
 } from './client.js';
+import { LOGIN_TEXTS, MAIL_TEXTS } from './loginWording.js';
 import { assertInvariants, ROLE_PROSPECT } from './desired.js';
 import type { BrandingAssets, DesiredBranding } from './desired.js';
 import { ConfigError } from './errors.js';
@@ -202,7 +206,8 @@ export async function reconcile(
     record(await ensureSmtp(client, desired.smtp, secrets.smtpPassword));
   }
 
-  record(await ensureInviteFooter(client));
+  for (const type of MAIL_TYPES) record(await ensureMailText(client, type));
+  record(await ensureLoginText(client));
 
   if (desired.branding && assets) {
     record(await ensureBranding(client, desired.branding, assets));
@@ -263,16 +268,45 @@ async function ensureRestrictions(client: ZitadelClient, signUp: DesiredSignUp):
   return { kind: 'restriction', name, status: 'updated' };
 }
 
-/** A blank footer for the invitation mail. Zitadel's default text has none, and
- * its mail template then logs a "missing translation" warning on every
- * invitation, with the code and the address in the log line. Supplying the
- * footer (one space: nothing shows) removes the warning; a footer someone has
- * written is left as it is. */
-async function ensureInviteFooter(client: ZitadelClient): Promise<Action> {
-  const name = 'invite_user';
-  const current = await client.getInviteText();
-  if (current.footerText !== '') return { kind: 'text', name, status: 'unchanged' };
-  await client.setInviteText({ ...current, footerText: ' ' });
+/** The mail types whose english text the reconciler sets. */
+const MAIL_TYPES: readonly MailType[] = [
+  'invite_user',
+  'passwordreset',
+  'verifyemail',
+  'password_change',
+];
+
+/** A mail's english text, set to the approved words. A field the approved words
+ * leave out keeps the text the service holds. Nothing is written when every
+ * approved field already holds its word. */
+async function ensureMailText(client: ZitadelClient, type: MailType): Promise<Action> {
+  const current: InviteText = await client.getMessageText(type);
+  const approved = MAIL_TEXTS[type];
+  const fields = Object.keys(approved) as (keyof InviteText)[];
+  if (fields.every((field) => current[field] === approved[field])) {
+    return { kind: 'text', name: type, status: 'unchanged' };
+  }
+  await client.setMessageText(type, { ...current, ...approved });
+  return { kind: 'text', name: type, status: 'created' };
+}
+
+/** The log-in pages' english text, set to the approved words, screen by screen.
+ * The service replaces its whole set on a write, so every other screen is sent
+ * back as the service holds it. Nothing is written when every approved field
+ * already holds its word. */
+async function ensureLoginText(client: ZitadelClient): Promise<Action> {
+  const name = 'login';
+  const current = await client.getLoginText();
+  const same = Object.entries(LOGIN_TEXTS).every(([screen, fields]) =>
+    Object.entries(fields).every(([field, word]) => current[screen]?.[field] === word)
+  );
+  if (same) return { kind: 'text', name, status: 'unchanged' };
+  const wanted: Record<string, Record<string, string>> = { ...current };
+  for (const [screen, fields] of Object.entries(LOGIN_TEXTS)) {
+    wanted[screen] = { ...current[screen], ...fields };
+  }
+  const texts: LoginTexts = wanted;
+  await client.setLoginText(texts);
   return { kind: 'text', name, status: 'created' };
 }
 

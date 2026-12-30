@@ -70,8 +70,12 @@ describe('a check-only run says what a run would do, and does it never', () => {
         'would-create organisation branchleft-prospects',
         'would-create grant branchleft-prospects',
         'would-create text invite_user',
+        'would-create text passwordreset',
+        'would-create text verifyemail',
+        'would-create text password_change',
+        'would-create text login',
         'differs branding login',
-        'summary 0 as-wanted, 15 would-create, 3 differs',
+        'summary 0 as-wanted, 19 would-create, 3 differs',
       ].join('\n') + '\n'
     );
     expect(fake.writes).toBe(0);
@@ -277,7 +281,7 @@ describe('sabotage: a check-only run writes nothing', () => {
   it('with every method let through as a read, the same harm', async () => {
     const module = await cutModule(
       'const READS: ReadonlySet<string> = new Set([',
-      'const READS: ReadonlySet<string> = new Set(["createOrg","createProject","createRole","createApplication","createGrant","setInviteText","createSmtp","activateSmtp","deleteSmtp",'
+      'const READS: ReadonlySet<string> = new Set(["createOrg","createProject","createRole","createApplication","createGrant","setMessageText","createSmtp","activateSmtp","deleteSmtp",'
     );
     const fake = new FakeZitadel();
     await module.checkReconcile(fake, desired(), {}, ASSETS);
