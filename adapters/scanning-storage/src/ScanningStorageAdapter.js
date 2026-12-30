@@ -11,12 +11,21 @@ const GhostErrors = require('@tryghost/errors');
 
 const { defineScanningStorageAdapter } = require('./scanning-storage');
 const { createPdqKnownMaterialCheck } = require('./checks');
-const { IN_PROCESS_FAKE, PRODUCTION, resolveVerdictSource } = require('./verdict-source');
+const {
+  IN_PROCESS_FAKE,
+  PRODUCTION,
+  resolveVerdictSource,
+} = require('./verdict-source');
 const { createSocketVerdictTransport } = require('./socket-verdict-transport');
 const { resolveTierPolicy } = require('./tier-policy');
 const { SafetyPolicy } = require('./policy');
 const { getProcessMetrics, configureProcessExport } = require('./metrics');
-const { digestBytes, digestVerdictKey, pdqHashOfImage, decoderLoadError } = require('./pdq');
+const {
+  digestBytes,
+  digestVerdictKey,
+  pdqHashOfImage,
+  decoderLoadError,
+} = require('./pdq');
 
 // The wrapped adapter is resolved the same way Ghost's own adapter manager
 // resolves any adapter: by name, from this same directory. Ghost's built
@@ -44,7 +53,10 @@ function loadImageTransform() {
   }
 }
 
-const Adapter = defineScanningStorageAdapter(StorageBase, { loadWrappedAdapterClass, GhostErrors });
+const Adapter = defineScanningStorageAdapter(StorageBase, {
+  loadWrappedAdapterClass,
+  GhostErrors,
+});
 
 // The transport for `verdictSource=production`: the local unix socket the
 // host end listens on, named by `verdictSocketPath`. Only that setting names
@@ -54,7 +66,9 @@ const Adapter = defineScanningStorageAdapter(StorageBase, { loadWrappedAdapterCl
 function socketTransportFor(config) {
   if (config.verdictSource !== PRODUCTION) return undefined;
   try {
-    return createSocketVerdictTransport({ socketPath: config.verdictSocketPath });
+    return createSocketVerdictTransport({
+      socketPath: config.verdictSocketPath,
+    });
   } catch {
     return undefined;
   }
@@ -68,23 +82,25 @@ function socketTransportFor(config) {
 // operator sees.
 module.exports = class ScanningStorageAdapter extends Adapter {
   constructor(config = {}) {
-    const { kind, verdictClient, refuseUploadsReason, trustedPictures } = resolveVerdictSource(config, {
-      transport: socketTransportFor(config),
-      logger: config.holdLogger || console,
-    });
+    const { kind, verdictClient, refuseUploadsReason, trustedPictures } =
+      resolveVerdictSource(config, {
+        transport: socketTransportFor(config),
+        logger: config.holdLogger || console,
+      });
     // What the verdict source is asked about. The hash source takes a PDQ hash
     // and nothing else, so `production` asks about that. The in-process fake is
     // a test double with no hash source behind it: its seeds (`refuse`,
     // `unavailable`, `resolvePath`) name bytes by digest, as its documentation
     // says, and so it is asked about the digest, for any bytes (a theme's
     // templates, a file that is not a picture) as before.
-    const computeVerdictKey = kind === IN_PROCESS_FAKE ? digestVerdictKey : pdqHashOfImage;
+    const computeVerdictKey =
+      kind === IN_PROCESS_FAKE ? digestVerdictKey : pdqHashOfImage;
     // Without the image decoder no upload has a hash, so every one is held:
     // safe and also total, so it is said once, loudly, at construction.
     const decoderError = kind === PRODUCTION ? decoderLoadError() : null;
     if (decoderError) {
       (config.holdLogger || console).error(
-        `ScanningStorageAdapter: PDQ_DECODER_UNAVAILABLE the image decoder could not be loaded (${decoderError.message}): no upload can be hashed, so every upload is held`
+        `ScanningStorageAdapter: PDQ_DECODER_UNAVAILABLE the image decoder could not be loaded (${decoderError.message}): no upload can be hashed, so every upload is held`,
       );
     }
     // One registry for the process, exported only when both keys are set
@@ -110,8 +126,12 @@ module.exports = class ScanningStorageAdapter extends Adapter {
       allowVideoAudio: resolveTierPolicy(config).allowVideoAudio,
       allowNonImage: resolveTierPolicy(config).allowNonImage,
       holdRetryMs: config.holdRetryMs ? Number(config.holdRetryMs) : undefined,
-      holdMaxRetryMs: config.holdMaxRetryMs ? Number(config.holdMaxRetryMs) : undefined,
-      holdMaxFailures: config.holdMaxFailures ? Number(config.holdMaxFailures) : undefined,
+      holdMaxRetryMs: config.holdMaxRetryMs
+        ? Number(config.holdMaxRetryMs)
+        : undefined,
+      holdMaxFailures: config.holdMaxFailures
+        ? Number(config.holdMaxFailures)
+        : undefined,
     });
   }
 };
