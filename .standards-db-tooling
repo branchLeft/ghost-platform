@@ -261,3 +261,8 @@ analytics-store/erase_site.py
 
 # Its test: no ClickHouse; it reads the statements the job plans back, never runs them.
 analytics-store/test_erase_site.py
+
+# Test of the sign-up address: as an administrator it seeds and reads the register and the address
+# with raw statements, and as the front door's login it attempts the reads and writes the grants
+# must refuse, then lets the lapsed sign-up's erasure run. Every statement is the thing being proven.
+portal/data/test/signupAddress.test.ts
