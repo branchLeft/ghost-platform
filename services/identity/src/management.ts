@@ -344,6 +344,28 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         clientId: requireString(body, 'clientId', path),
       };
     },
+    async updateApplication(ownerOrgId, projectId, applicationId, application: DesiredApplication) {
+      const path = `/management/v1/projects/${encodeURIComponent(projectId)}/apps/${encodeURIComponent(applicationId)}/oidc_config`;
+      await call(
+        path,
+        {
+          redirectUris: application.redirectUris,
+          postLogoutRedirectUris: application.postLogoutRedirectUris,
+          responseTypes: ['OIDC_RESPONSE_TYPE_CODE'],
+          grantTypes: ['OIDC_GRANT_TYPE_AUTHORIZATION_CODE'],
+          appType: 'OIDC_APP_TYPE_WEB',
+          authMethodType: 'OIDC_AUTH_METHOD_TYPE_NONE',
+          version: 'OIDC_VERSION_1_0',
+          devMode: application.devMode,
+          accessTokenType: 'OIDC_TOKEN_TYPE_JWT',
+          accessTokenRoleAssertion: true,
+          idTokenRoleAssertion: true,
+          idTokenUserinfoAssertion: true,
+        },
+        ownerOrgId,
+        'PUT'
+      );
+    },
     async findGrant(ownerOrgId, projectId, grantedOrgId): Promise<ExistingGrant | null> {
       const path = `/management/v1/projects/${encodeURIComponent(projectId)}/grants/_search`;
       const matches = results(await call(path, {}, ownerOrgId), path).filter(

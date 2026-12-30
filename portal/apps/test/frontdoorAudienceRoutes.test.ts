@@ -147,7 +147,7 @@ const signedInListed = () => Promise.resolve(SIGNED_IN_LISTED);
 describe('the listed audience refuses every route but the open ones', () => {
   it('answers a signed-out caller with the bare 404 on every route, /account included', async () => {
     open = await serve({ session: signedOut, listed: true });
-    for (const path of [...LISTED_ROUTES, '/logout', '/no-such-page']) {
+    for (const path of [...LISTED_ROUTES, '/no-such-page']) {
       const answer = await get(open.port, path);
       expect(answer, path).toEqual({ status: 404, body: 'NOT_FOUND' });
     }
@@ -163,7 +163,7 @@ describe('the listed audience refuses every route but the open ones', () => {
 
   it('answers a signed-in address the account list does not accept with the bare 404', async () => {
     open = await serve({ session: signedInUnlisted, listed: true });
-    for (const path of [...LISTED_ROUTES, '/logout']) {
+    for (const path of LISTED_ROUTES) {
       expect((await get(open.port, path)).status, path).toBe(404);
     }
   });
@@ -186,10 +186,10 @@ describe('the listed audience refuses every route but the open ones', () => {
     expect((await get(open.port, '/healthz')).status).toBe(200);
   });
 
-  it('always answers /healthz and the sign-in start and return paths, to anybody', async () => {
+  it('always answers /healthz, the sign-in start and return paths and sign-out, to anybody', async () => {
     open = await serve({ session: signedOut, listed: true });
     expect(await get(open.port, '/healthz')).toEqual({ status: 200, body: 'OK' });
-    for (const path of ['/login', CALLBACK_PATH]) {
+    for (const path of ['/login', CALLBACK_PATH, '/logout']) {
       expect(await get(open.port, path), path).toEqual({ status: 200, body: 'SIGN_IN' });
     }
   });

@@ -136,6 +136,17 @@ describe('managementClient', () => {
     ).toBeNull();
   });
 
+  it("updates an existing application's OIDC configuration with a PUT on its oidc_config", async () => {
+    const { client, calls } = harness(() => ({ body: {} }));
+    await client.updateApplication('o', 'p', 'a1', app);
+    expect(calls[0]?.method).toBe('PUT');
+    expect(calls[0]?.url).toMatch(/\/management\/v1\/projects\/p\/apps\/a1\/oidc_config$/);
+    expect(calls[0]?.body).toMatchObject({
+      postLogoutRedirectUris: app.postLogoutRedirectUris,
+      redirectUris: app.redirectUris,
+    });
+  });
+
   it('creates a public PKCE client with code flow only and no implicit grant', async () => {
     const { client, calls } = harness(() => ({ body: { appId: 'a1', clientId: 'c1' } }));
     expect(await client.createApplication('o', 'p', app)).toEqual({ id: 'a1', clientId: 'c1' });

@@ -91,8 +91,45 @@ describe('reconcile', () => {
     const fake = new FakeZitadel();
     await reconcile(fake, desired());
     const app = fake.apps.get('owner-console')!;
-    fake.apps.set('owner-console', { ...app, postLogoutRedirectUris: [] });
+    fake.apps.set('owner-console', {
+      ...app,
+      postLogoutRedirectUris: ['https://elsewhere.example.test/'],
+    });
     expect((await reconcile(fake, desired())).drift).toBe(true);
+  });
+
+  it('adds the post-logout URI an application created before the change lacks, and no drift follows', async () => {
+    const fake = new FakeZitadel();
+    await reconcile(fake, desired());
+    const app = fake.apps.get('owner-console')!;
+    const before = app.postLogoutRedirectUris.filter((uri) => !uri.endsWith('/login'));
+    fake.apps.set('owner-console', { ...app, postLogoutRedirectUris: before });
+    const result = await reconcile(fake, desired());
+    expect(result.drift).toBe(false);
+    expect(result.actions.find((a) => a.name === 'owner-console')?.status).toBe('updated');
+    expect(fake.apps.get('owner-console')?.postLogoutRedirectUris).toContain(
+      desired().applications[0]!.postLogoutRedirectUris[1]
+    );
+    const writes = fake.writes;
+    const second = await reconcile(fake, desired());
+    expect(fake.writes).toBe(writes);
+    expect(second.actions.find((a) => a.name === 'owner-console')?.status).toBe('unchanged');
+  });
+
+  it('reports, and does not remove, a post-logout URI the desired state does not name', async () => {
+    const fake = new FakeZitadel();
+    await reconcile(fake, desired());
+    const app = fake.apps.get('owner-console')!;
+    const extra = 'https://elsewhere.example.test/';
+    fake.apps.set('owner-console', {
+      ...app,
+      postLogoutRedirectUris: [...app.postLogoutRedirectUris, extra],
+    });
+    const writes = fake.writes;
+    const result = await reconcile(fake, desired());
+    expect(result.drift).toBe(true);
+    expect(fake.writes).toBe(writes);
+    expect(fake.apps.get('owner-console')?.postLogoutRedirectUris).toContain(extra);
   });
 
   it('reports a tenant grant that gained the owner role', async () => {
