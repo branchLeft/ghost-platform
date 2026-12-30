@@ -134,7 +134,11 @@ export interface ZitadelClient {
   deleteSmtp(id: string): Promise<void>;
   findUser(ownerOrgId: string, userName: string): Promise<ExistingUser | null>;
   /** The user's grant on the project, if there is one. */
-  findUserGrant(orgId: string, userId: string, projectId: string): Promise<ExistingUserGrant | null>;
+  findUserGrant(
+    orgId: string,
+    userId: string,
+    projectId: string
+  ): Promise<ExistingUserGrant | null>;
   /** Makes a grant of the project to a user. An empty `projectGrantId` means the
    * project is in the user's own organisation. */
   createUserGrant(
@@ -146,7 +150,12 @@ export interface ZitadelClient {
   ): Promise<void>;
   /** Replaces the role keys of an existing user grant. Callers pass the old keys
    * with the new one added: this never removes a role. */
-  updateUserGrant(orgId: string, userId: string, grantId: string, roleKeys: readonly string[]): Promise<void>;
+  updateUserGrant(
+    orgId: string,
+    userId: string,
+    grantId: string,
+    roleKeys: readonly string[]
+  ): Promise<void>;
   /** The instance's default login policy, with the request fields only. */
   getLoginPolicy(): Promise<LoginPolicyFields>;
   /** Replaces the default login policy: the caller sends every field, as read. */

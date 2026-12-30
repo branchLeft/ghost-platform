@@ -6,7 +6,16 @@ import { FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
 
 const desired = () => desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }));
 const LOGIN = 'owner-login-example';
-const OWNER_USER = { id: 'user-1', userName: LOGIN, isHuman: true, state: 'USER_STATE_ACTIVE', email: 'o@example.test', emailVerified: true, givenName: '', familyName: '' };
+const OWNER_USER = {
+  id: 'user-1',
+  userName: LOGIN,
+  isHuman: true,
+  state: 'USER_STATE_ACTIVE',
+  email: 'o@example.test',
+  emailVerified: true,
+  givenName: '',
+  familyName: '',
+};
 
 describe('owner role grant', () => {
   it('proves an unconfigured input grants nothing, even when the user exists and is verified', async () => {
@@ -41,7 +50,11 @@ describe('owner role grant', () => {
   it('adds the owner role to an existing grant and keeps the roles already held', async () => {
     const fake = new FakeZitadel();
     fake.users.set(LOGIN, { ...OWNER_USER });
-    fake.userGrants.set('user-1', { id: 'ug-9', projectGrantId: '', roleKeys: [ROLE_TENANT_ADMIN] });
+    fake.userGrants.set('user-1', {
+      id: 'ug-9',
+      projectGrantId: '',
+      roleKeys: [ROLE_TENANT_ADMIN],
+    });
     const result = await reconcile(fake, desired(), {}, { ownerLogin: LOGIN });
     expect(fake.userGrants.get('user-1')?.roleKeys).toEqual([ROLE_TENANT_ADMIN, ROLE_OWNER]);
     expect(result.actions.find((a) => a.name === 'owner login')?.status).toBe('updated');
