@@ -12,6 +12,7 @@ import { validateConfig } from '../src/config.js';
 import { ROLE_TENANT_ADMIN, desiredState } from '../src/desired.js';
 import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
+import { readBrandingAssets } from '../src/brandingAssets.js';
 import { readSmtpPassword } from '../src/smtp.js';
 import { api, createUser, instanceUrl, projectGrantId, signIn } from './signin.js';
 import type { TestUser } from './signin.js';
@@ -102,7 +103,7 @@ async function expectPersonSignsIn(saved: Saved): Promise<void> {
 
 /** The reconciler's read-only check finds the configuration as wanted. */
 async function expectCheckFindsNothing(): Promise<void> {
-  const report = await checkReconcile(client, desiredState(config), reconcileSecrets());
+  const report = await checkReconcile(client, desiredState(config), reconcileSecrets(), readBrandingAssets());
   expect(report.problem).toBeUndefined();
   expect(report.code).toBe(0);
 }
@@ -142,7 +143,7 @@ describe.skipIf(phase !== 'before')(
   'the previous sign-in service version, before the upgrade',
   () => {
     it('reconciles the rehearsal tenant, and a person made there signs in', async () => {
-      const result = await reconcile(client, desiredState(config), reconcileSecrets());
+      const result = await reconcile(client, desiredState(config), reconcileSecrets(), readBrandingAssets());
       expect(result.drift).toBe(false);
       const orgId = result.outputs.tenantOrgIds['rehearsal'] ?? '';
       expect(orgId).not.toBe('');
@@ -175,7 +176,7 @@ describe.skipIf(phase !== 'after')(
     it('finds the configuration as wanted, and a second run changes nothing', async () => {
       await expectCheckFindsNothing();
 
-      const again = await reconcile(client, desiredState(config), reconcileSecrets());
+      const again = await reconcile(client, desiredState(config), reconcileSecrets(), readBrandingAssets());
       expect(again.drift).toBe(false);
       expect(again.actions.every((action) => action.status === 'unchanged')).toBe(true);
     });

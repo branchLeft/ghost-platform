@@ -5,6 +5,7 @@ import { validateConfig } from '../src/config.js';
 import { desiredState, ROLE_OWNER, ROLE_PROSPECT, ROLE_TENANT_ADMIN } from '../src/desired.js';
 import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
+import { readBrandingAssets } from '../src/brandingAssets.js';
 import type { Outputs } from '../src/reconcile.js';
 import { withConfirmedAddress } from '../src/confirmedAddress.js';
 import { createTokenVerifier } from '../src/verifier.js';
@@ -71,7 +72,7 @@ async function signInByAddress(
 }
 
 beforeAll(async () => {
-  outputs = (await reconcile(client, desiredState(config))).outputs;
+  outputs = (await reconcile(client, desiredState(config), {}, readBrandingAssets())).outputs;
   if (outputs.prospectOrgId === undefined) throw new Error('no prospect organisation');
   prospectOrgId = outputs.prospectOrgId;
   customer = await createUser({

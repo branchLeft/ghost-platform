@@ -7,6 +7,7 @@ import { validateConfig } from '../src/config.js';
 import { desiredState } from '../src/desired.js';
 import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
+import { readBrandingAssets } from '../src/brandingAssets.js';
 import { readSmtpPassword } from '../src/smtp.js';
 import { confirmationCodeFrom } from './confirmationMail.js';
 import { instanceUrl } from './signin.js';
@@ -89,7 +90,7 @@ beforeAll(async () => {
   writeFileSync(join(stateDir, 'sink-password'), smtpPassword);
   await reconcile(client, desiredState(config), {
     smtpPassword: readSmtpPassword(passwordPath),
-  });
+  }, readBrandingAssets());
 });
 
 describe('a new log-in confirms its address from the mail the sign-in service sent', () => {
