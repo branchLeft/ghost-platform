@@ -34,11 +34,14 @@ const SCENARIOS: readonly Scenario[] = [
   },
 ];
 
-/** How many writes one uninterrupted run makes. */
+/** How many writes one uninterrupted move makes, over the passes it needs (the release is sent, then confirmed). */
 async function writesOf(scenario: Scenario): Promise<number> {
   const world = new PromotionWorld();
   scenario.setup(world);
-  await world.run();
+  for (let pass = 0; pass < 4; pass += 1) {
+    const result = await world.run();
+    if (result !== 'died' && result.status === 'complete') break;
+  }
   return world.writes;
 }
 
@@ -64,13 +67,16 @@ for (const scenario of SCENARIOS) {
         const world = new PromotionWorld();
         scenario.setup(world);
         world.deathAt = death;
-        const first = await world.run();
-        expect(world.invariants()).toEqual([]);
-        world.revive();
-        const second = await world.run();
+        // A death is one-shot (the write count only rises): `dead` is cleared between passes, and the move goes on.
+        let finished = false;
+        for (let pass = 0; pass < 4; pass += 1) {
+          const result = await world.run();
+          if (result !== 'died' && result.status === 'complete') finished = true;
+          expect(world.invariants()).toEqual([]);
+          world.dead = false;
+        }
         assertEnd(world);
-        if (first !== 'died' && first.status === 'complete') expect(world.promoted).toBe(true);
-        if (second !== 'died' && second.status === 'complete') expect(world.promoted).toBe(true);
+        if (finished) expect(world.promoted).toBe(true);
       });
     }
   });
@@ -93,7 +99,10 @@ function assertWayOut(world: PromotionWorld): void {
 }
 
 async function passes(world: PromotionWorld, count: number): Promise<void> {
-  for (let i = 0; i < count; i += 1) await world.run().catch(() => undefined);
+  for (let i = 0; i < count; i += 1) {
+    await world.run().catch(() => undefined);
+    world.dead = false;
+  }
 }
 
 for (const scenario of SCENARIOS) {
@@ -117,6 +126,8 @@ for (const scenario of SCENARIOS) {
           // And a fresh approval then runs through.
           if (!world.promoted) {
             world.onHostCall = undefined;
+            // The expiry fires once, at its write; a fresh run that reaches that write again must not expire it again.
+            world.expireAt = undefined;
             world.freshApproval();
             await passes(world, 6);
             expect(world.promoted).toBe(true);
@@ -135,7 +146,7 @@ for (const scenario of SCENARIOS) {
         world.markEndsApproval = true;
         world.deathAt = death;
         await world.run();
-        world.revive();
+        world.dead = false;
         world.freshApproval();
         await passes(world, 6);
         expect(world.invariants()).toEqual([]);
