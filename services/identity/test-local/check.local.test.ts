@@ -16,6 +16,7 @@ import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
 import { readSmtpPassword } from '../src/smtp.js';
 import { api, instanceUrl } from './signin.js';
+import { readBrandingAssets } from '../src/brandingAssets.js';
 
 // The check-only run against a real Zitadel, through the command line as an
 // operator runs it: it says what a run would do and changes nothing. "Nothing"
@@ -102,7 +103,7 @@ beforeAll(() => {
 }, 120000);
 
 describe('a check-only run on a real Zitadel', () => {
-  it('says the objects would be created but the two sign-up settings differ on an instance nobody has set up, and creates nothing', async (context) => {
+  it('says the objects would be created except the three that differ, in this order, on an instance nobody has set up, and creates nothing', async (context) => {
     if (await client.findOrg('branchleft-owner')) {
       // CI always starts blank and runs this file first (test-local/sequencer.ts),
       // so a set-up instance there means the order broke: fail, do not skip.
@@ -117,13 +118,28 @@ describe('a check-only run on a real Zitadel', () => {
     const before = { event: await newestEvent(), view: await view(['checkone']) };
     const run = check(configFile('blank.json', [{ slug: 'checkone', displayName: 'CHECKONE' }]));
     expect(run.status).toBe(3);
-    const lines = objectLines(run.stdout);
-    expect(lines.length).toBeGreaterThan(8);
-    expect(lines.filter((l) => !l.startsWith('would-create '))).toEqual([
-      'differs policy default-login',
-      'differs restriction public-org-registration',
-    ]);
-    expect(lines).toContain('would-create organisation tenant-checkone');
+    expect(run.stdout).toBe(
+      [
+        'differs policy default-login',
+        'differs restriction public-org-registration',
+        'would-create organisation branchleft-owner',
+        'would-create project portal',
+        'would-create role owner',
+        'would-create role tenant-admin',
+        'would-create role prospect',
+        'would-create application owner-console',
+        'would-create application tenant-portal',
+        'would-create application prospect-front-door',
+        'would-create organisation tenant-checkone',
+        'would-create grant tenant-checkone',
+        'would-create organisation branchleft-prospects',
+        'would-create grant branchleft-prospects',
+        'would-create smtp provider',
+        'would-create text invite_user',
+        'differs branding login',
+        'summary 0 as-wanted, 14 would-create, 3 differs',
+      ].join('\n') + '\n'
+    );
     expect(await newestEvent()).toBe(before.event);
     expect(await view(['checkone'])).toBe(before.view);
     expect(await client.findOrg('tenant-checkone')).toBeNull();
@@ -135,7 +151,7 @@ describe('a check-only run on a real Zitadel', () => {
     const config = validateConfig(configuration(tenants));
     await reconcile(client, desiredState(config), {
       smtpPassword: readSmtpPassword(passwordFile),
-    });
+    }, readBrandingAssets());
     const before = { event: await newestEvent(), view: await view(['checkone']) };
     const run = check(configFile('settled.json', tenants));
     expect(run.status).toBe(0);

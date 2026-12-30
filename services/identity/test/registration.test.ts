@@ -4,7 +4,7 @@ import { checkReconcile } from '../src/check.js';
 import { validateConfig } from '../src/config.js';
 import { desiredState } from '../src/desired.js';
 import { reconcile } from '../src/reconcile.js';
-import { DEFAULT_LOGIN_POLICY, FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
+import { ASSETS, DEFAULT_LOGIN_POLICY, FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
 
 const desired = () => desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }));
 
@@ -42,7 +42,7 @@ describe('the sign-up settings', () => {
 
   it('closes both settings on an open instance, and reports each as updated', async () => {
     const fake = new FakeZitadel();
-    const result = await reconcile(fake, desired());
+    const result = await reconcile(fake, desired(), {}, ASSETS);
     expect(fake.loginPolicy.allowRegister).toBe(false);
     expect(fake.restrictions.disallowPublicOrgRegistration).toBe(true);
     expect(result.actions).toContainEqual(
@@ -59,7 +59,7 @@ describe('the sign-up settings', () => {
 
   it('sets both before any organisation is made', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, desired());
+    await reconcile(fake, desired(), {}, ASSETS);
     const firstOrg = fake.events.indexOf('createOrg');
     expect(firstOrg).toBeGreaterThan(-1);
     expect(fake.events.indexOf('setLoginPolicy')).toBeGreaterThan(-1);
@@ -72,7 +72,7 @@ describe('the sign-up settings', () => {
     const fake = new FakeZitadel();
     fake.loginPolicy = { ...CLOSED_LOGIN };
     fake.restrictions = { disallowPublicOrgRegistration: true };
-    const result = await reconcile(fake, desired());
+    const result = await reconcile(fake, desired(), {}, ASSETS);
     expect(fake.events).not.toContain('setLoginPolicy');
     expect(fake.events).not.toContain('setRestrictions');
     expect(result.actions).toContainEqual(
@@ -86,21 +86,21 @@ describe('the sign-up settings', () => {
   it('sends back every other login policy field exactly as it was read', async () => {
     const fake = new FakeZitadel();
     fake.loginPolicy = { ...CUSTOMISED_LOGIN };
-    await reconcile(fake, desired());
+    await reconcile(fake, desired(), {}, ASSETS);
     expect(fake.loginPolicy).toEqual({ ...CUSTOMISED_LOGIN, allowRegister: false });
   });
 
   it('does not create an organisation when the login policy write is refused', async () => {
     const fake = new FakeZitadel();
     fake.failWrite = 'setLoginPolicy';
-    await expect(reconcile(fake, desired())).rejects.toThrow('refused');
+    await expect(reconcile(fake, desired(), {}, ASSETS)).rejects.toThrow('refused');
     expect(fake.orgs.size).toBe(0);
   });
 
   it('fails the run when the restrictions write is refused', async () => {
     const fake = new FakeZitadel();
     fake.failWrite = 'setRestrictions';
-    await expect(reconcile(fake, desired())).rejects.toThrow('refused');
+    await expect(reconcile(fake, desired(), {}, ASSETS)).rejects.toThrow('refused');
     expect(fake.orgs.size).toBe(0);
   });
 });
@@ -108,7 +108,7 @@ describe('the sign-up settings', () => {
 describe('the check of the sign-up settings', () => {
   it('reports both settings as differs on an open instance, exits 3, and writes nothing', async () => {
     const fake = new FakeZitadel();
-    const report = await checkReconcile(fake, desired(), {});
+    const report = await checkReconcile(fake, desired(), {}, ASSETS);
     expect(report.code).toBe(3);
     expect(report.text).toContain('differs policy default-login');
     expect(report.text).toContain('differs restriction public-org-registration');
@@ -118,8 +118,8 @@ describe('the check of the sign-up settings', () => {
 
   it('reads both settings from the instance and reports them as-wanted once closed', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, desired());
-    const report = await checkReconcile(fake, desired(), {});
+    await reconcile(fake, desired(), {}, ASSETS);
+    const report = await checkReconcile(fake, desired(), {}, ASSETS);
     expect(report.code).toBe(0);
     expect(report.text).toContain('as-wanted policy default-login');
     expect(report.text).toContain('as-wanted restriction public-org-registration');

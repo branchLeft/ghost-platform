@@ -1,5 +1,5 @@
 import type { ZitadelClient } from './client.js';
-import type { DesiredState } from './desired.js';
+import type { BrandingAssets, DesiredState } from './desired.js';
 import { ConfigError } from './errors.js';
 import { ZitadelApiError, ZitadelShapeError, ZitadelTimeoutError } from './management.js';
 import { reconcile } from './reconcile.js';
@@ -38,6 +38,8 @@ export const READS: ReadonlySet<string> = new Set([
   'findUser',
   'getLoginPolicy',
   'getRestrictions',
+  'getActiveLabelPolicy',
+  'readLabelAsset',
 ]);
 
 const DRY = 'dry:';
@@ -114,11 +116,12 @@ function problemOf(error: unknown): { code: CheckCode; problem: string } {
 export async function checkReconcile(
   client: ZitadelClient,
   desired: DesiredState,
-  secrets: ReconcileSecrets
+  secrets: ReconcileSecrets,
+  assets?: BrandingAssets
 ): Promise<CheckReport> {
   const guarded = readOnlyClient(client, () => undefined);
   try {
-    const result = await reconcile(guarded, desired, secrets);
+    const result = await reconcile(guarded, desired, secrets, assets);
     const lines = result.actions.map(
       (action) => `${WORDS[action.status] ?? 'differs'} ${action.kind} ${nameOf(action)}`
     );
