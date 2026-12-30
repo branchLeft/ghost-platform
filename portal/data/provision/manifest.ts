@@ -253,7 +253,7 @@ const DEMO_HOLD = '0040_demo_upgrade_hold';
 /** A hold is refused while the owner's stop is on record (0045 replaces the guard's body). */
 const DEMO_HOLD_STOP = '0045_hold_refuses_stop';
 /** The identity organisation is unique on the account; the register's own uniqueness is dropped. */
-const ORG_ON_ACCOUNT = '0048_identity_org_on_account';
+const ORG_ON_ACCOUNT = '0050_identity_org_on_account';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
@@ -2534,7 +2534,7 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         ],
       },
     ],
-    // The identity organisation is unique on the account, not on each tenant row (0048).
+    // The identity organisation is unique on the account, not on each tenant row (0050).
     revised: [
       {
         since: ORG_ON_ACCOUNT,
