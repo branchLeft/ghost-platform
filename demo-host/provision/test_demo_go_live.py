@@ -545,12 +545,13 @@ class OwnTrialOnlyTests(unittest.TestCase):
             self.attempt(serve(**{**UNWIRED_EVERYWHERE, "0": {**UNWIRED, "notReal": ["x"]}}))
         self.assertEqual(self.dest.read_text(encoding="utf-8"), "old\n")
 
-    def test_the_flag_takes_one_or_two_different_slots_or_none(self):
+    def test_the_flag_takes_one_to_seven_different_slots_or_none(self):
         self.assertIsNone(dgl.own_trial_slots(None))
         self.assertEqual(dgl.own_trial_slots(["4"]), ("4",))
         self.assertEqual(dgl.own_trial_slots(["1", "2"]), ("1", "2"))
         self.assertEqual(dgl.own_trial_slots(["none"]), ())
-        for values in ([], ["0", "1", "2"], ["1", "1"], ["9"], ["x"], ["1\nREFUSED"],
+        self.assertEqual(dgl.own_trial_slots(list(dgl.SLOT_NAMES)), dgl.SLOT_NAMES)
+        for values in ([], ["0", "1", "2", "3", "4", "5", "6", "0"], ["1", "1"], ["9"], ["x"], ["1\nREFUSED"],
                        ["none", "none"], ["none", "1"], ["1", "none"], ["0", "1", "1"]):
             with self.subTest(values=values), self.assertRaises(dgl.GoLiveRefused):
                 dgl.own_trial_slots(values)
@@ -581,7 +582,7 @@ class OwnTrialOnlyTests(unittest.TestCase):
     def test_cli_with_no_slot_refuses(self):
         code, stdout, stderr = self.run_cli(["--own-trial-only"], UNWIRED)
         self.assertEqual(code, 1)
-        self.assertIn("one or two different slot numbers, or none; got 0 values", stderr)
+        self.assertIn("one to seven different slot numbers, or none; got 0 values", stderr)
         self.assertEqual(stdout, "")
         self.assertFalse(self.dest.exists())
 
@@ -599,10 +600,10 @@ class OwnTrialOnlyTests(unittest.TestCase):
         self.assertIn("demo open for no slot (own trial)", stdout)
         self.assertTrue(self.dest.exists())
 
-    def test_cli_with_three_slots_refuses(self):
-        code, _, stderr = self.run_cli(["--own-trial-only", "1", "2", "3"], UNWIRED)
+    def test_cli_with_eight_values_refuses(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "0", "1", "2", "3", "4", "5", "6", "0"], UNWIRED)
         self.assertEqual(code, 1)
-        self.assertIn("got 3 values", stderr)
+        self.assertIn("got 8 values", stderr)
         self.assertFalse(self.dest.exists())
 
     def test_cli_with_a_repeated_slot_refuses(self):
@@ -775,6 +776,11 @@ class OwnTrialRoutesTests(unittest.TestCase):
         with self.assertRaisesRegex(dgl.GoLiveRefused, "routes slot 0, 2, 3, 4, 5, 6, which --own-trial-only does not name"):
             self.go(per_slot_caddyfile(*dgl.SLOT_NAMES), own=("1",))
         self.assertFalse(self.dest.exists())
+
+    def test_all_seven_slots_named_install_the_front_door_that_routes_all_seven(self):
+        text = front_door_caddyfile(*dgl.SLOT_NAMES)
+        self.go(text, own=dgl.SLOT_NAMES)
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), text)
 
     def test_a_named_pair_installs_the_front_door_that_routes_exactly_that_pair(self):
         text = front_door_caddyfile("1", "2")

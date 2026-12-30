@@ -24,9 +24,9 @@ prints one `REFUSED:` line and writes nothing (a previous file is untouched).
 
 ## The own-trial door: `--own-trial-only`
 
-`--own-trial-only` takes **one or two different slot numbers** of the slot table
+`--own-trial-only` takes **one to seven different slot numbers** of the slot table
 (0 to 6), or the word `none`. It skips **only** check 2 (the production verdict
-source). Three or more values, a repeated slot, a slot outside the table, `none`
+source). More than seven values, a repeated slot, a slot outside the table, `none`
 with a slot number, or the flag with no value refuse before the broker is read.
 
 `none` is the front door before its first trial: it routes no slot, so every trial
