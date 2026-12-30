@@ -10,10 +10,12 @@ on:
     branches: [main]
     paths:
       - 'analytics-store/**'
+      - 'analytics-read/**'
       - '.github/workflows/analytics-store-ci.yml'
   pull_request:
     paths:
       - 'analytics-store/**'
+      - 'analytics-read/**'
       - '.github/workflows/analytics-store-ci.yml'
 
 permissions:
@@ -47,3 +49,7 @@ jobs:
       - name: Store rule tests, with sabotage cases
         working-directory: analytics-store
         run: python3 -m unittest test_store_check -v
+
+      - name: Read listener gates and site check, with sabotage cases
+        working-directory: analytics-read
+        run: python3 -m unittest test_gate test_token_check -v
