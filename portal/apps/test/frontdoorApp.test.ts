@@ -57,6 +57,8 @@ function options(
   return {
     publicOrigin,
     allowPlaceholderCopy: true,
+    // The signed-in prospect is the configured alpha owner, so these sign-up tests run as the owner.
+    alphaOwnerSubject: SIGNED_IN.subject,
     session: () => session(),
     demo: {
       submit: (input) => {
