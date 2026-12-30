@@ -138,7 +138,7 @@ describe('the front door pages say what the owner approved', () => {
 
   it('the paid sign-up', async () => {
     const form = seen(await signUp('GET'));
-    const start = said('paid-form.1', 'paid-form.2');
+    const start = said('paid-form.1', 'paid-form.2', 'paid-form.note');
     const [name, publication, tagline, send] = [
       words['paid-form.3'],
       formWords['form-about.1'],
