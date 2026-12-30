@@ -435,7 +435,6 @@ describe('the fonts', () => {
   });
 });
 
-
 describe('the sign-out button on a front door page', () => {
   it('carries the approved label', async () => {
     session = () => Promise.resolve(undefined);
