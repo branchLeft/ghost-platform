@@ -51,6 +51,11 @@ _MV_TARGET = re.compile(
     r"(?:DEFINER\s*=\s*\S+\s+SQL\s+SECURITY\s+DEFINER\s+)?AS",
     re.IGNORECASE,
 )
+_STORAGE_CREATE = re.compile(
+    r"\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMPORARY\s+)?(?:TABLE|MATERIALIZED\s+VIEW|VIEW|DICTIONARY)\b",
+    re.IGNORECASE,
+)
+_ALTER_TABLE = re.compile(r"\bALTER\s+TABLE\b", re.IGNORECASE)
 _MV_WORDS = re.compile(r"\bCREATE\s+MATERIALIZED\s+VIEW\b", re.IGNORECASE)
 _MV_DEFINER = re.compile(r"DEFINER\s*=\s*\S+\s+SQL\s+SECURITY\s+DEFINER\s+AS", re.IGNORECASE)
 _TTL = re.compile(r"TTL\s+timestamp\s*\+\s*INTERVAL", re.IGNORECASE)
@@ -105,13 +110,34 @@ def _statements(sql: str) -> list[str]:
     return [chunk.strip() for chunk in sql.split(";") if chunk.strip()]
 
 
-def _tables(sql: str) -> dict[str, str]:
-    """Every created table, mapped to its whole CREATE statement."""
+class UnreadableSchema(ValueError):
+    """A statement creates storage or alters a table in a form this reader cannot name. Never skipped."""
+
+
+def _unreadable(message: str, problems: list[str] | None) -> None:
+    if problems is None:
+        raise UnreadableSchema(message)
+    problems.append(message)
+
+
+def _tables(sql: str, problems: list[str] | None = None) -> dict[str, str]:
+    """Every created table, mapped to its whole CREATE statement.
+
+    Fails loudly on any statement that creates storage in a form the reader does not name
+    (CREATE OR REPLACE, ON CLUSTER, a view without TO, and so on), and on any ALTER TABLE that
+    adds or changes a site column: skipping such a table would leave its rows unerased. With
+    `problems` given, each such statement is appended there instead of raised.
+    """
     tables: dict[str, str] = {}
     for statement in _statements(sql):
         match = _CREATE_TABLE.search(statement)
         if match:
             tables[match.group(1)] = statement
+        elif _STORAGE_CREATE.search(statement):
+            if _MV_TARGET.match(statement) is None:
+                _unreadable(f"cannot name the table this statement creates: {statement[:120]!r}", problems)
+        elif _ALTER_TABLE.search(statement) and "site_uuid" in statement:
+            _unreadable(f"an ALTER changes a site column, which cannot be read: {statement[:120]!r}", problems)
     return tables
 
 
@@ -126,11 +152,8 @@ def check(raw_sql: str, period: str) -> Report:
     report = Report()
     sql = strip_comments(raw_sql)
     statements = _statements(sql)
-    tables = {
-        name: statement
-        for name, statement in _tables(sql).items()
-        if "site_uuid" in statement
-    }
+    all_tables = _tables(sql, report.violations)
+    tables = {name: statement for name, statement in all_tables.items() if "site_uuid" in statement}
     if not tables:
         report.violations.append("no table holds site_uuid; the store has nothing to isolate")
 

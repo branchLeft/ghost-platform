@@ -22,7 +22,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from store_check import read_period, render, site_tables
+from store_check import UnreadableSchema, read_period, render, site_tables
 
 HERE = Path(__file__).resolve().parent
 REGISTERED_SITE_TABLES: frozenset[str] = frozenset({"analytics.analytics_events", "analytics._mv_hits"})
@@ -48,7 +48,10 @@ def plan_erasure(
 ) -> list[str]:
     """One lightweight DELETE per site table, in schema order. Raises ErasureRefused on any mismatch."""
     site = checked_site_id(site)
-    tables = site_tables(raw_sql)
+    try:
+        tables = site_tables(raw_sql)
+    except UnreadableSchema as error:
+        raise ErasureRefused(str(error)) from error
     if not tables:
         raise ErasureRefused("no table in the schema holds site_uuid; nothing to erase")
     unregistered = [table for table in tables if table not in registered]

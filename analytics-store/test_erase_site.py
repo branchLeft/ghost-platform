@@ -55,6 +55,36 @@ class EraseSiteTests(unittest.TestCase):
         self.assertEqual(len(statements), 3)
         self.assertIn(f"DELETE FROM {ROGUE_TABLE} WHERE site_uuid = 'site-a'", statements)
 
+    def test_every_other_spelling_of_a_site_table_is_refused_and_runs_nothing(self) -> None:
+        # Each of these creates a table holding site_uuid that the reader cannot name. Skipping
+        # any of them would leave that site's rows in it after an erasure reported success.
+        spellings = {
+            "create without IF NOT EXISTS": (
+                "CREATE TABLE analytics.rogue_a (`site_uuid` String) ENGINE = MergeTree ORDER BY site_uuid;"
+            ),
+            "create or replace": (
+                "CREATE OR REPLACE TABLE analytics.rogue_b (`site_uuid` String) "
+                "ENGINE = MergeTree ORDER BY site_uuid;"
+            ),
+            "create on cluster": (
+                "CREATE TABLE IF NOT EXISTS analytics.rogue_c ON CLUSTER c (`site_uuid` String) "
+                "ENGINE = MergeTree ORDER BY site_uuid;"
+            ),
+            "materialised view with its own storage": (
+                "CREATE MATERIALIZED VIEW IF NOT EXISTS analytics.rogue_d ENGINE = MergeTree ORDER BY site_uuid "
+                "AS SELECT site_uuid FROM analytics.analytics_events;"
+            ),
+            "alter adds a site column": (
+                "ALTER TABLE analytics.analytics_events ADD COLUMN `site_uuid` String;"
+            ),
+        }
+        for name, ddl in spellings.items():
+            with self.subTest(spelling=name):
+                ran: list[str] = []
+                with self.assertRaises(ErasureRefused):
+                    erase(_sql() + "\n" + ddl, "site-a", ran.append)
+                self.assertEqual(ran, [])
+
     def test_registered_table_missing_from_schema_is_refused(self) -> None:
         with self.assertRaises(ErasureRefused) as raised:
             plan_erasure(_sql(), "site-a", REGISTERED_SITE_TABLES | {ROGUE_TABLE})
