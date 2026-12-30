@@ -29,6 +29,9 @@ import backup_manifest as bm
 import restore_drill as rd
 
 HAVE_AGE = shutil.which("age") is not None and shutil.which("age-keygen") is not None
+HAVE_AGE_PQ = HAVE_AGE and subprocess.run(
+    ["age-keygen", "-pq", "-o", os.devnull], capture_output=True
+).returncode == 0
 DIGEST = "@sha256:" + "a" * 64
 NOW = datetime.datetime(2026, 10, 4, 4, 20, tzinfo=datetime.timezone.utc)
 
@@ -269,6 +272,56 @@ class RecipientCheckTests(unittest.TestCase):
     def test_non_x25519_recipient_fails(self):
         with self.assertRaisesRegex(rd.RecipientAuditError, "not an X25519"):
             rd.check_single_recipient(b"age-encryption.org/v1\n-> scrypt salt 18\nbody\n--- mac\n", "obj")
+
+
+# A post-quantum (age1pq1) recipient wraps the file key with the hybrid
+# mlkem768x25519 stanza. The header is checked structurally, so a synthetic
+# header with dummy text exercises the same code path without running age.
+PQ_STANZA_HEADER = (
+    b"age-encryption.org/v1\n"
+    b"-> mlkem768x25519 ZHVtbXk\n"
+    + b"QUJD" * 24 + b"\n" * 1
+    + b"--- bWFj\n"
+)
+X25519_STANZA_HEADER = b"age-encryption.org/v1\n-> X25519 ZHVtbXk\nQUJD\n--- bWFj\n"
+
+
+class PostQuantumRecipientTests(unittest.TestCase):
+    def test_one_mlkem768x25519_recipient_passes(self):
+        rd.check_single_recipient(PQ_STANZA_HEADER, "obj")
+
+    def test_mlkem_stanza_with_second_x25519_recipient_fails(self):
+        two = PQ_STANZA_HEADER.replace(b"--- bWFj", b"-> X25519 ZHVtbXk\nQUJD\n--- bWFj")
+        with self.assertRaisesRegex(rd.RecipientAuditError, "names 2 recipients"):
+            rd.check_single_recipient(two, "obj")
+
+    def test_two_mlkem_recipients_fail(self):
+        two = PQ_STANZA_HEADER.replace(b"--- bWFj", b"-> mlkem768x25519 ZHVtbXk\nQUJD\n--- bWFj")
+        with self.assertRaisesRegex(rd.RecipientAuditError, "names 2 recipients"):
+            rd.check_single_recipient(two, "obj")
+
+    def test_x25519_still_passes(self):
+        rd.check_single_recipient(X25519_STANZA_HEADER, "obj")
+
+    def test_unknown_stanza_type_fails(self):
+        header = b"age-encryption.org/v1\n-> mlkem768x25519X ZHVtbXk\nQUJD\n--- bWFj\n"
+        with self.assertRaisesRegex(rd.RecipientAuditError, "not an X25519 or mlkem768x25519"):
+            rd.check_single_recipient(header, "obj")
+
+
+@unittest.skipUnless(HAVE_AGE and HAVE_AGE_PQ, "needs an age binary with post-quantum keys")
+class PostQuantumAgeTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        path = self.dir / "pq.key"
+        subprocess.run(["age-keygen", "-pq", "-o", str(path)], check=True, capture_output=True)
+        self.recipient = next(
+            line.split(": ", 1)[1] for line in path.read_text().splitlines() if line.startswith("# public key: ")
+        )
+
+    def test_real_pq_ciphertext_passes(self):
+        rd.check_single_recipient(_encrypt(b"dummy text", self.recipient), "obj")
 
 
 def _copy(name="primary"):

@@ -331,7 +331,9 @@ def choose_for_week(items: Sequence, now: datetime.datetime):
 def check_single_recipient(data: bytes, what: str) -> None:
     """Reads an age header structurally: the version line, then stanzas up
     to the `--- ` MAC line. Exactly one stanza, and it must be X25519,
-    or the tenant's key is not the only thing that can open this object."""
+    or the tenant's key is not the only thing that can open this object.
+    An X25519 recipient or a post-quantum (age1pq1, mlkem768x25519) recipient
+    both count; neither is a second recipient."""
     lines = data.split(b"\n")
     if not lines or lines[0] != AGE_HEADER_LINE:
         raise RecipientAuditError(f"{what} is not an age v1 ciphertext")
@@ -351,8 +353,10 @@ def check_single_recipient(data: bytes, what: str) -> None:
             f"{what} names {len(stanzas)} recipients, expected exactly 1 -- a second recipient "
             "would keep this backup readable after the tenant's key is destroyed"
         )
-    if not stanzas[0].startswith(b"-> X25519 "):
-        raise RecipientAuditError(f"{what}'s one recipient is not an X25519 key: {stanzas[0][:24]!r}")
+    if not stanzas[0].startswith((b"-> X25519 ", b"-> mlkem768x25519 ")):
+        raise RecipientAuditError(
+            f"{what}'s one recipient is not an X25519 or mlkem768x25519 key: {stanzas[0][:24]!r}"
+        )
 
 
 class ObjectStore:
