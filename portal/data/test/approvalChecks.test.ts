@@ -6,6 +6,7 @@ import {
   TenantSignInNotReadyError,
   TenantTrialError,
   failedChecks,
+  isPaidSignUp,
   signInOf,
   signInRefusalOf,
 } from '../src/approvalChecks.js';
@@ -121,6 +122,28 @@ describe('the rules, as pure functions', () => {
     expect(failedChecks(tenant('none:demo-tenant', 'demo-tenant', 0, null, null), null)).toEqual(
       []
     );
+  });
+
+  it('lets a paid sign-up with no trial through the trial rule, and refuses every other', () => {
+    const real = 'org-12';
+    // The sign-up's own mark, held by its account, and the real organisation that replaced it.
+    expect(failedChecks(tenant(PENDING, 'site', null, KEY, null), 'paid')).toEqual([]);
+    expect(failedChecks(tenant(real, 'site', null, KEY, null), 'paid')).toEqual([]);
+    expect(isPaidSignUp(tenant(PENDING, 'site', null, KEY, null))).toBe(true);
+    // Unpaid is still refused, by payment.
+    expect(failedChecks(tenant(PENDING, 'site', null, KEY, null), null)).toEqual(['not-paid']);
+    // No sign-up key, or a mark the account does not vouch for: no trial, so refused.
+    expect(failedChecks(tenant(real, 'site', null, null, null), 'paid')).toEqual(['no-trial']);
+    expect(failedChecks(tenant(PENDING, 'site', null, null, null), 'paid')).toEqual([
+      'no-trial',
+      'sign-in-not-ready',
+    ]);
+    expect(
+      failedChecks(tenant(`pending:${'cd'.repeat(32)}`, 'site', null, KEY, null), 'paid')
+    ).toEqual(['no-trial', 'sign-in-not-ready']);
+    expect(isPaidSignUp(tenant(real, 'site', null, null, null))).toBe(false);
+    // A trial of its own is never needed to be checked for a sign-up: the trial is there.
+    expect(failedChecks(tenant(PENDING, 'site', null, KEY, 'trial'), 'paid')).toEqual([]);
   });
 
   it('reads an organisation as ready, exempt or refused', () => {
