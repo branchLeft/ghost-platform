@@ -73,6 +73,12 @@ export interface CheckedTenant {
   readonly signupKey: string | null;
   /** The trial the tenant came from, linked by the database at sign-up; null when there is none. */
   readonly demoId: string | null;
+  /**
+   * True when the sign-up's key matches a trial that has not ended but was not linked at sign-up (it
+   * was queued, being built, or frozen then). Such a sign-up has no trial to promote yet, so it is
+   * refused. Optional: left out, it is false.
+   */
+  readonly unlinkedTrialOpen?: boolean;
 }
 
 const DEMO_TENANT = { name: 'demo-tenant', organisation: 'none:demo-tenant', slot: 0 } as const;
@@ -128,8 +134,11 @@ export function failedChecks(
   if (isDemoTenantSlotZero(tenant)) return [];
   const failed: CheckFailure[] = [];
   // First: a tenant with no trial of its own is refused, unless a paid sign-up made it (see
-  // `isPaidSignUp`).
-  if (tenant.demoId === null && !isPaidSignUp(tenant)) failed.push('no-trial');
+  // `isPaidSignUp`). A sign-up whose trial is still open but was not linked is refused too: that
+  // trial is not promoted by an approval, and the customer would be given an empty site.
+  if (tenant.demoId === null && (tenant.unlinkedTrialOpen === true || !isPaidSignUp(tenant))) {
+    failed.push('no-trial');
+  }
   if (payment !== 'paid') failed.push('not-paid');
   if (tenant.tenantName === null) failed.push('name-missing');
   if (signInOf(tenant) === 'refused') failed.push('sign-in-not-ready');

@@ -285,7 +285,7 @@ describe('sabotage: the trial rule', () => {
   it('RED: without it a paid, named tenant with no trial passes every check; GREEN: it is refused', async () => {
     const broken = await importSabotaged<typeof ApprovalChecks>(
       'approvalChecks.ts',
-      "  if (tenant.demoId === null && !isPaidSignUp(tenant)) failed.push('no-trial');\n",
+      "  if (tenant.demoId === null && (tenant.unlinkedTrialOpen === true || !isPaidSignUp(tenant))) {\n    failed.push('no-trial');\n  }\n",
       ''
     );
     const real = await import('../src/approvalChecks.js');
@@ -295,6 +295,25 @@ describe('sabotage: the trial rule', () => {
       slot: null,
       signupKey: null,
       demoId: null,
+    };
+    expect(broken.failedChecks(tenant, 'paid')).toEqual([]);
+    expect(real.failedChecks(tenant, 'paid')).toEqual(['no-trial']);
+  });
+
+  it('RED: without the unlinked-trial clause a paid sign-up with an open, unlinked trial passes; GREEN: it is refused', async () => {
+    const broken = await importSabotaged<typeof ApprovalChecks>(
+      'approvalChecks.ts',
+      'tenant.unlinkedTrialOpen === true || ',
+      ''
+    );
+    const real = await import('../src/approvalChecks.js');
+    const tenant = {
+      tenantName: 'site',
+      zitadelOrgId: 'pending:' + 'ab'.repeat(32),
+      slot: null,
+      signupKey: 'ab'.repeat(32),
+      demoId: null,
+      unlinkedTrialOpen: true,
     };
     expect(broken.failedChecks(tenant, 'paid')).toEqual([]);
     expect(real.failedChecks(tenant, 'paid')).toEqual(['no-trial']);

@@ -1773,12 +1773,27 @@ async function checkedOf(tx: Tx, row: typeof tenantRegister.$inferSelect): Promi
     .select({ signupKey: account.signupKey })
     .from(account)
     .where(eq(account.accountId, row.accountId));
+  // A trial the sign-up's key names that has not ended, and was not linked at sign-up. Ended means
+  // failed, killed, purged or promoted; a trial with no state yet is open.
+  const unlinked = await tx.execute(sql`
+    SELECT 1
+    FROM portal.demo_request r
+    JOIN portal.account a
+      ON a.signup_key = encode(sha256(convert_to(r.verified_subject, 'UTF8')), 'hex')
+    WHERE a.account_id = ${row.accountId}
+      AND COALESCE(
+        (SELECT e.to_state FROM portal.demo_state_event e
+          WHERE e.demo_id = r.demo_id ORDER BY e.sequence DESC LIMIT 1),
+        'VERIFIED'
+      ) <> ALL (ARRAY['FAILED', 'KILLED', 'PURGED', 'PROMOTED']::text[])
+    LIMIT 1`);
   return {
     tenantName: row.tenantName,
     zitadelOrgId: row.zitadelOrgId,
     slot: row.slot,
     signupKey: held?.signupKey ?? null,
     demoId: row.demoId,
+    unlinkedTrialOpen: row.demoId === null && unlinked.rows.length > 0,
   };
 }
 

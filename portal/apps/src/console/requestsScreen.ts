@@ -378,17 +378,19 @@ export function createRequestsScreen(
     ) {
       return SIGNUP_LAPSED_PATH;
     }
-    // The same rules the database holds, before the API is asked, so the API's ledger never
-    // holds an approval the database refused. A request already approved is only recorded again.
-    if (waiting?.tier === 'essentials') {
-      const stopped = await stoppedBy(waiting, reference);
-      if (stopped !== undefined) return stopped;
-    }
+    // The address is read before any rule can record a payment: a sign-up with none on record is
+    // refused here, so no payment is marked and then the approval fails.
     let body: { signup_address: string } | undefined;
     if (waiting?.tier === 'essentials') {
       const address = await signupAddressOf(waiting.demo_id, waiting.tenant_id);
       if (address === undefined) throw new ProvisioningError('signup-address');
       body = { signup_address: address };
+    }
+    // The same rules the database holds, before the API is asked, so the API's ledger never
+    // holds an approval the database refused. A request already approved is only recorded again.
+    if (waiting?.tier === 'essentials') {
+      const stopped = await stoppedBy(waiting, reference);
+      if (stopped !== undefined) return stopped;
     }
     const result = await approvePromotionRequest({
       ...call(),
