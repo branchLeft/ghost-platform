@@ -67,7 +67,7 @@ async function view(slugs: string[]): Promise<string> {
   const owner = orgs[0]?.[1];
   const project = owner ? await client.findProject(owner.id, 'portal') : null;
   const smtp = await client.listSmtp();
-  const text = await client.getInviteText();
+  const text = await client.getMessageText('invite_user');
   return JSON.stringify({ orgs, project, smtp, text });
 }
 
@@ -136,8 +136,12 @@ describe('a check-only run on a real Zitadel', () => {
         'would-create grant branchleft-prospects',
         'would-create smtp provider',
         'would-create text invite_user',
+        'would-create text passwordreset',
+        'would-create text verifyemail',
+        'would-create text password_change',
+        'would-create text login',
         'differs branding login',
-        'summary 0 as-wanted, 14 would-create, 3 differs',
+        'summary 0 as-wanted, 18 would-create, 3 differs',
       ].join('\n') + '\n'
     );
     expect(await newestEvent()).toBe(before.event);

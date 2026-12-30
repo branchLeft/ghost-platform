@@ -1,0 +1,466 @@
+[
+  {
+    "path": "loginText.title",
+    "value": "Log in."
+  },
+  {
+    "path": "loginText.description",
+    "value": "Use the email address you signed up with."
+  },
+  {
+    "path": "loginText.loginNameLabel",
+    "value": "Email address"
+  },
+  {
+    "path": "loginText.loginNamePlaceholder",
+    "value": "you@example.com"
+  },
+  {
+    "path": "loginText.nextButtonText",
+    "value": "Continue to password"
+  },
+  {
+    "path": "loginText.registerButtonText",
+    "value": "Make a log-in"
+  },
+  {
+    "path": "passwordText.title",
+    "value": "Your password."
+  },
+  {
+    "path": "passwordText.description",
+    "value": "Enter the password for this email address."
+  },
+  {
+    "path": "passwordText.passwordLabel",
+    "value": "Password"
+  },
+  {
+    "path": "passwordText.resetLinkText",
+    "value": "I forgot my password"
+  },
+  {
+    "path": "passwordText.nextButtonText",
+    "value": "Log in"
+  },
+  {
+    "path": "passwordText.hasUppercase",
+    "value": "An uppercase letter"
+  },
+  {
+    "path": "passwordText.hasLowercase",
+    "value": "A lowercase letter"
+  },
+  {
+    "path": "passwordText.hasNumber",
+    "value": "A number"
+  },
+  {
+    "path": "passwordText.hasSymbol",
+    "value": "A symbol"
+  },
+  {
+    "path": "passwordText.confirmation",
+    "value": "Both passwords match"
+  },
+  {
+    "path": "initializeUserText.title",
+    "value": "Choose your password."
+  },
+  {
+    "path": "initializeUserText.description",
+    "value": "The code comes from the email we sent you. Choose a password and you can log in."
+  },
+  {
+    "path": "initializeUserText.codeLabel",
+    "value": "Code from your email"
+  },
+  {
+    "path": "initializeUserText.newPasswordLabel",
+    "value": "New password"
+  },
+  {
+    "path": "initializeUserText.newPasswordConfirmLabel",
+    "value": "The same password again"
+  },
+  {
+    "path": "initializeUserText.nextButtonText",
+    "value": "Set my password"
+  },
+  {
+    "path": "initializeUserText.resendButtonText",
+    "value": "Send the code again"
+  },
+  {
+    "path": "initializeDoneText.title",
+    "value": "Your password is set."
+  },
+  {
+    "path": "initializeDoneText.description",
+    "value": "Your email address is confirmed too. You can log in now."
+  },
+  {
+    "path": "initializeDoneText.nextButtonText",
+    "value": "Log in"
+  },
+  {
+    "path": "initializeDoneText.cancelButtonText",
+    "value": "Cancel"
+  },
+  {
+    "path": "passwordResetDoneText.title",
+    "value": "Check your email."
+  },
+  {
+    "path": "passwordResetDoneText.description",
+    "value": "We have sent you a link to set a new password."
+  },
+  {
+    "path": "passwordResetDoneText.nextButtonText",
+    "value": "Carry on"
+  },
+  {
+    "path": "initPasswordText.title",
+    "value": "Set a new password."
+  },
+  {
+    "path": "initPasswordText.description",
+    "value": "Enter the code from our email, then choose a new password."
+  },
+  {
+    "path": "initPasswordText.codeLabel",
+    "value": "Code from your email"
+  },
+  {
+    "path": "initPasswordText.newPasswordLabel",
+    "value": "New password"
+  },
+  {
+    "path": "initPasswordText.newPasswordConfirmLabel",
+    "value": "The same password again"
+  },
+  {
+    "path": "initPasswordText.nextButtonText",
+    "value": "Set my password"
+  },
+  {
+    "path": "initPasswordText.resendButtonText",
+    "value": "Send the code again"
+  },
+  {
+    "path": "initPasswordDoneText.title",
+    "value": "Your new password is set."
+  },
+  {
+    "path": "initPasswordDoneText.description",
+    "value": "Use it the next time you log in."
+  },
+  {
+    "path": "initPasswordDoneText.nextButtonText",
+    "value": "Carry on"
+  },
+  {
+    "path": "initPasswordDoneText.cancelButtonText",
+    "value": "Cancel"
+  },
+  {
+    "path": "passwordChangeText.title",
+    "value": "Change your password."
+  },
+  {
+    "path": "passwordChangeText.description",
+    "value": "Enter your current password, then the new one."
+  },
+  {
+    "path": "passwordChangeText.expiredDescription",
+    "value": "Your password has expired. Enter it once more, then choose a new one."
+  },
+  {
+    "path": "passwordChangeText.oldPasswordLabel",
+    "value": "Current password"
+  },
+  {
+    "path": "passwordChangeText.newPasswordLabel",
+    "value": "New password"
+  },
+  {
+    "path": "passwordChangeText.newPasswordConfirmLabel",
+    "value": "The same password again"
+  },
+  {
+    "path": "passwordChangeText.cancelButtonText",
+    "value": "Cancel"
+  },
+  {
+    "path": "passwordChangeText.nextButtonText",
+    "value": "Change my password"
+  },
+  {
+    "path": "passwordChangeDoneText.title",
+    "value": "Your password is changed."
+  },
+  {
+    "path": "passwordChangeDoneText.description",
+    "value": "Use the new one from now on."
+  },
+  {
+    "path": "passwordChangeDoneText.nextButtonText",
+    "value": "Carry on"
+  },
+  {
+    "path": "registrationUserText.title",
+    "value": "Make your log-in."
+  },
+  {
+    "path": "registrationUserText.description",
+    "value": "You log in with your email address. We send a link to it, and you choose a password from there."
+  },
+  {
+    "path": "registrationUserText.emailLabel",
+    "value": "Email address"
+  },
+  {
+    "path": "registrationUserText.firstnameLabel",
+    "value": "First name"
+  },
+  {
+    "path": "registrationUserText.lastnameLabel",
+    "value": "Last name"
+  },
+  {
+    "path": "registrationUserText.tosAndPrivacyLabel",
+    "value": "Our terms"
+  },
+  {
+    "path": "registrationUserText.tosConfirm",
+    "value": "I accept the"
+  },
+  {
+    "path": "registrationUserText.tosLinkText",
+    "value": "terms of service"
+  },
+  {
+    "path": "registrationUserText.privacyConfirm",
+    "value": "I accept the"
+  },
+  {
+    "path": "registrationUserText.privacyLinkText",
+    "value": "privacy policy"
+  },
+  {
+    "path": "registrationUserText.backButtonText",
+    "value": "I have a log-in"
+  },
+  {
+    "path": "registrationUserText.nextButtonText",
+    "value": "Make my log-in"
+  },
+  {
+    "path": "emailVerificationText.title",
+    "value": "Check your email."
+  },
+  {
+    "path": "emailVerificationText.description",
+    "value": "We have sent a code to your address. Enter it here."
+  },
+  {
+    "path": "emailVerificationText.codeLabel",
+    "value": "Code from your email"
+  },
+  {
+    "path": "emailVerificationText.nextButtonText",
+    "value": "Confirm my address"
+  },
+  {
+    "path": "emailVerificationText.resendButtonText",
+    "value": "Send the code again"
+  },
+  {
+    "path": "emailVerificationDoneText.title",
+    "value": "Your address is confirmed."
+  },
+  {
+    "path": "emailVerificationDoneText.description",
+    "value": "You can carry on from here."
+  },
+  {
+    "path": "emailVerificationDoneText.nextButtonText",
+    "value": "Carry on"
+  },
+  {
+    "path": "emailVerificationDoneText.cancelButtonText",
+    "value": "Cancel"
+  },
+  {
+    "path": "emailVerificationDoneText.loginButtonText",
+    "value": "Log in"
+  },
+  {
+    "path": "initMfaPromptText.title",
+    "value": "Add a second step."
+  },
+  {
+    "path": "initMfaPromptText.description",
+    "value": "With a second step, a stolen password is not enough to log in. You can skip this for now."
+  },
+  {
+    "path": "initMfaPromptText.otpOption",
+    "value": "An authenticator app"
+  },
+  {
+    "path": "initMfaPromptText.u2fOption",
+    "value": "This device: fingerprint, face or PIN"
+  },
+  {
+    "path": "initMfaPromptText.nextButtonText",
+    "value": "Set it up"
+  },
+  {
+    "path": "initMfaPromptText.skipButtonText",
+    "value": "Skip for now"
+  },
+  {
+    "path": "logoutText.title",
+    "value": "You are logged out."
+  },
+  {
+    "path": "logoutText.description",
+    "value": "Log in again whenever you need to."
+  },
+  {
+    "path": "logoutText.loginButtonText",
+    "value": "Log in"
+  },
+  {
+    "path": "successLoginText.title",
+    "value": "You are logged in."
+  },
+  {
+    "path": "successLoginText.autoRedirectDescription",
+    "value": "We are taking you back to PublicPress. If nothing happens, press the button."
+  },
+  {
+    "path": "successLoginText.redirectedDescription",
+    "value": "You can close this window now."
+  },
+  {
+    "path": "successLoginText.nextButtonText",
+    "value": "Take me back"
+  },
+  {
+    "path": "footerText.tos",
+    "value": "Terms of service"
+  },
+  {
+    "path": "footerText.privacyPolicy",
+    "value": "Privacy policy"
+  },
+  {
+    "path": "footerText.help",
+    "value": "Help"
+  },
+  {
+    "path": "footerText.supportEmail",
+    "value": "Email support"
+  },
+  {
+    "path": "mail.invite_user.subject",
+    "value": "Choose your password for PublicPress"
+  },
+  {
+    "path": "mail.invite_user.preHeader",
+    "value": "One step, then you can log in."
+  },
+  {
+    "path": "mail.invite_user.title",
+    "value": "Your PublicPress log-in."
+  },
+  {
+    "path": "mail.invite_user.greeting",
+    "value": "Hello,"
+  },
+  {
+    "path": "mail.invite_user.text",
+    "value": "Someone used this email address to make a PublicPress log-in. If that was you, press the button to choose a password. You log in with this email address. If it was not you, you can ignore this email."
+  },
+  {
+    "path": "mail.invite_user.buttonText",
+    "value": "Choose my password"
+  },
+  {
+    "path": "mail.invite_user.footerText",
+    "value": "PublicPress, a platform, ecosystem & community for independent journalism. Operated by BRANCHLEFT LTD."
+  },
+  {
+    "path": "mail.passwordreset.subject",
+    "value": "Set a new PublicPress password"
+  },
+  {
+    "path": "mail.passwordreset.preHeader",
+    "value": "A link to set a new password."
+  },
+  {
+    "path": "mail.passwordreset.title",
+    "value": "Set a new password."
+  },
+  {
+    "path": "mail.passwordreset.greeting",
+    "value": "Hello,"
+  },
+  {
+    "path": "mail.passwordreset.text",
+    "value": "Someone asked to reset the password for {{.PreferredLoginName}}. If that was you, press the button and choose a new one. If the page asks for a code, it is {{.Code}}. If it was not you, ignore this email and your password stays as it is."
+  },
+  {
+    "path": "mail.passwordreset.buttonText",
+    "value": "Set a new password"
+  },
+  {
+    "path": "mail.verifyemail.subject",
+    "value": "Confirm your email address"
+  },
+  {
+    "path": "mail.verifyemail.preHeader",
+    "value": "A code to confirm your address."
+  },
+  {
+    "path": "mail.verifyemail.title",
+    "value": "Confirm your address."
+  },
+  {
+    "path": "mail.verifyemail.greeting",
+    "value": "Hello,"
+  },
+  {
+    "path": "mail.verifyemail.text",
+    "value": "Press the button to confirm that this address is yours. If the page asks for a code, it is {{.Code}}. If you did not give us this address, ignore this email."
+  },
+  {
+    "path": "mail.verifyemail.buttonText",
+    "value": "Confirm my address"
+  },
+  {
+    "path": "mail.password_change.subject",
+    "value": "Your PublicPress password is set"
+  },
+  {
+    "path": "mail.password_change.preHeader",
+    "value": "If this was not you, reset it now."
+  },
+  {
+    "path": "mail.password_change.title",
+    "value": "Your password is set."
+  },
+  {
+    "path": "mail.password_change.greeting",
+    "value": "Hello,"
+  },
+  {
+    "path": "mail.password_change.text",
+    "value": "The password for {{.PreferredLoginName}} has just been set or changed. If that was not you, reset it now from the log-in page."
+  },
+  {
+    "path": "mail.password_change.buttonText",
+    "value": "Log in"
+  }
+]
