@@ -4,8 +4,7 @@ import { desiredState, PASSWORD_FLOOR } from '../src/desired.js';
 import { reconcile, strongerComplexity } from '../src/reconcile.js';
 import { FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
 
-const desired = () =>
-  desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }));
+const desired = () => desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }));
 
 const complexityAction = (actions: readonly { name: string; status: string }[]) =>
   actions.find((action) => action.name === 'password-complexity');

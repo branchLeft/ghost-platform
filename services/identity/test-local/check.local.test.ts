@@ -102,7 +102,7 @@ beforeAll(() => {
 }, 120000);
 
 describe('a check-only run on a real Zitadel', () => {
-  it('says the objects would be created but the two sign-up settings differ on an instance nobody has set up, and creates nothing', async (context) => {
+  it('says the objects would be created but the three settings differ on an instance nobody has set up, and creates nothing', async (context) => {
     if (await client.findOrg('branchleft-owner')) {
       // CI always starts blank and runs this file first (test-local/sequencer.ts),
       // so a set-up instance there means the order broke: fail, do not skip.
@@ -121,6 +121,7 @@ describe('a check-only run on a real Zitadel', () => {
     expect(lines.length).toBeGreaterThan(8);
     expect(lines.filter((l) => !l.startsWith('would-create '))).toEqual([
       'differs policy default-login',
+      'differs policy password-complexity',
       'differs restriction public-org-registration',
     ]);
     expect(lines).toContain('would-create organisation tenant-checkone');
