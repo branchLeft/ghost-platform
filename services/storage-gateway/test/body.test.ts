@@ -20,6 +20,7 @@ import type { CredentialRecord } from '../src/contracts.js';
 import {
   SPOOL_THRESHOLD_BYTES,
   SpoolBudget,
+  SpoolWaitExpired,
   receiveBody,
   resolveBodyCeiling,
   sweepSpoolDir,
@@ -721,5 +722,29 @@ describe('SpoolBudget: the process-wide spool cap', () => {
   it('refuses a budget that is not a positive whole number of bytes', () => {
     expect(() => new SpoolBudget(0)).toThrow();
     expect(() => new SpoolBudget(1.5)).toThrow();
+  });
+});
+
+describe('SpoolBudget: a wait for room is bounded', () => {
+  it('rejects a reservation that stays unfunded past its wait, and holds nothing', async () => {
+    const budget = new SpoolBudget(1000);
+    const first = await budget.reserve(1000);
+    await expect(budget.reserve(500, undefined, 30)).rejects.toBeInstanceOf(SpoolWaitExpired);
+    expect(budget.reservedBytes).toBe(1000);
+    first();
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('answers a body whose spool wait runs out as upstream-throttled, with no file left', async () => {
+    const budget = new SpoolBudget(3000);
+    const holder = await budget.reserve(2500);
+    const result = await receiveBody(
+      sourceOf(bytesOf(2000), 300),
+      options({ spoolBudget: budget, ceilingBytes: 2000, spoolWaitMs: 30 })
+    );
+    expect(result).toMatchObject({ ok: false, refusal: { code: 'upstream-throttled' } });
+    expect(await spoolFiles()).toEqual([]);
+    holder();
+    expect(budget.reservedBytes).toBe(0);
   });
 });

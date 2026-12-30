@@ -86,12 +86,18 @@ async function upload(rig: Rig, tenant: Minted, name: string, size = 2000): Prom
   });
 }
 
+// A refused wait for a place is what these tests look for; the injected wait keeps them quick.
+const WAIT_MS = 1_000;
+
 describe('a replayed request', () => {
   let rig: Rig;
   let tenant: Minted;
 
   beforeAll(async () => {
-    rig = await startRig({ env: { STORAGE_GATEWAY_SPOOL_THRESHOLD_BYTES: '1024' } });
+    rig = await startRig({
+      uploadWaitMs: WAIT_MS,
+      env: { STORAGE_GATEWAY_SPOOL_THRESHOLD_BYTES: '1024' },
+    });
     tenant = await rig.mint(nextFolder(), 16);
   });
 
@@ -159,6 +165,7 @@ describe('a replayed request', () => {
 describe('a signature the gateway answered "try again" to', () => {
   it('can be sent again as it was, in the same second, and is not taken for a replay', async () => {
     const rig = await startRig({
+      uploadWaitMs: WAIT_MS,
       env: {
         STORAGE_GATEWAY_MAX_CONCURRENT_UPLOADS: '4',
         STORAGE_GATEWAY_MAX_CONCURRENT_UPLOADS_PER_TENANT: '1',
@@ -183,7 +190,7 @@ describe('a signature the gateway answered "try again" to', () => {
   });
 
   it('can be sent again when the client cut the body short', async () => {
-    const rig = await startRig();
+    const rig = await startRig({ uploadWaitMs: WAIT_MS });
     try {
       const tenant = await rig.mint(nextFolder(), 16);
       const signed = await upload(rig, tenant, 'cut.bin');
@@ -200,7 +207,7 @@ describe('a signature the gateway answered "try again" to', () => {
 
 describe('a full replay guard', () => {
   it('refuses a request it cannot remember with a retryable 503, and logs why', async () => {
-    const rig = await startRig({ replayLimit: 1 });
+    const rig = await startRig({ uploadWaitMs: WAIT_MS, replayLimit: 1 });
     try {
       const tenant = await rig.mint(nextFolder(), 16);
       const first = await rig.sign(tenant, { method: 'GET', path: OBJECT(tenant.folder, 'a.png') });
@@ -229,7 +236,7 @@ describe('the per-tenant upload cap', () => {
   };
 
   it('stops one tenant at its cap, lets another tenant on, and lets the first on again when it frees', async () => {
-    const rig = await startRig({ env: ENV });
+    const rig = await startRig({ uploadWaitMs: WAIT_MS, env: ENV });
     try {
       const a = await rig.mint(nextFolder(), 16);
       const b = await rig.mint(nextFolder(), 16);
@@ -256,7 +263,7 @@ describe('the per-tenant upload cap', () => {
   });
 
   it('gives the slot back on every way an upload can end', async () => {
-    const rig = await startRig({ env: ENV });
+    const rig = await startRig({ uploadWaitMs: WAIT_MS, env: ENV });
     try {
       const a = await rig.mint(nextFolder(), 16);
       // Ends in a digest mismatch: same length, other bytes.
@@ -285,7 +292,7 @@ describe('the per-tenant upload cap', () => {
   });
 
   it('cannot be used up by requests that only name the tenant key', async () => {
-    const rig = await startRig({ env: ENV });
+    const rig = await startRig({ uploadWaitMs: WAIT_MS, env: ENV });
     try {
       const a = await rig.mint(nextFolder(), 16);
       const held = [
@@ -326,6 +333,7 @@ describe('Connection: close on a refused request', () => {
 
   beforeAll(async () => {
     rig = await startRig({
+      uploadWaitMs: WAIT_MS,
       env: {
         STORAGE_GATEWAY_MAX_CONCURRENT_UPLOADS: '3',
         STORAGE_GATEWAY_MAX_CONCURRENT_UPLOADS_PER_TENANT: '1',

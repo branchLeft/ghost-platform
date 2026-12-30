@@ -9,6 +9,7 @@ import { KIND_SNIFF_BYTES, kindProbe, type KindClaims, type KindVerdict } from '
 import { refusal } from './refusal.js';
 import { fileSource, memorySource, type ByteSource } from './pictures/source.js';
 import type { UpstreamBody } from './upstream.js';
+import { MAX_WAIT_MS } from './upload-queue.js';
 
 const MIB = 1024 * 1024;
 /** The kind gate first judges the bytes once this many have arrived, then again every step. */
@@ -23,6 +24,16 @@ const KIND_PROBE_STEP = 4096;
  * reservation could never fit is refused, never left waiting.
  */
 export const SPOOL_BUDGET_BYTES = 4 * 1024 * MIB;
+
+/**
+ * How long a body may wait for spool room before it is answered as a retryable
+ * 503 (upstream-throttled). Equal to the upload queue's wait, so one tenant's
+ * large reservation cannot hold another tenant's upload past that bound.
+ */
+export const SPOOL_WAIT_MS = MAX_WAIT_MS;
+
+/** A reservation that waited past its bound. */
+export class SpoolWaitExpired extends Error {}
 
 export class SpoolBudget {
   readonly capacityBytes: number;
@@ -48,14 +59,29 @@ export class SpoolBudget {
    * if `signal` aborts while waiting. The caller must have checked that `bytes`
    * is at most the capacity.
    */
-  reserve(bytes: number, signal?: AbortSignal): Promise<() => void> {
+  reserve(
+    bytes: number,
+    signal?: AbortSignal,
+    waitMs: number = SPOOL_WAIT_MS
+  ): Promise<() => void> {
     return new Promise<() => void>((resolve, reject) => {
-      const onAbort = (): void => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const drop = (): void => {
         const index = this.#waiters.findIndex((waiter) => waiter.grant === grant);
         if (index >= 0) this.#waiters.splice(index, 1);
+        if (timer !== undefined) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = (): void => {
+        drop();
         reject(new Error('the spool reservation was aborted'));
       };
+      const onExpired = (): void => {
+        drop();
+        reject(new SpoolWaitExpired('the spool budget stayed full past its wait'));
+      };
       const grant = (): void => {
+        if (timer !== undefined) clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
         this.#available -= bytes;
         let released = false;
@@ -71,6 +97,7 @@ export class SpoolBudget {
         return;
       }
       signal?.addEventListener('abort', onAbort, { once: true });
+      timer = setTimeout(onExpired, waitMs);
       this.#waiters.push({ bytes, grant });
       this.#drain();
     });
@@ -167,6 +194,8 @@ export interface ReceiveBodyOptions {
    * full. Absent: spooling is not budgeted (tests and single-body callers only).
    */
   readonly spoolBudget?: SpoolBudget;
+  /** How long a body waits for spool room. Defaults to {@link SPOOL_WAIT_MS}. */
+  readonly spoolWaitMs?: number;
 }
 
 export type ReceiveBodyResult =
@@ -396,7 +425,11 @@ export async function receiveBody(
         spool === undefined &&
         total > threshold
       ) {
-        release = await opts.spoolBudget.reserve(reserveBytes, opts.signal);
+        release = await opts.spoolBudget.reserve(
+          reserveBytes,
+          opts.signal,
+          opts.spoolWaitMs ?? SPOOL_WAIT_MS
+        );
       }
       try {
         if (spool === undefined && total > threshold) {
@@ -431,7 +464,9 @@ export async function receiveBody(
       return { ok: true, body: received };
     }
   } catch (error) {
-    refused = error instanceof SpoolError ? 'internal-error' : 'body-incomplete';
+    if (error instanceof SpoolError) refused = 'internal-error';
+    else if (error instanceof SpoolWaitExpired) refused = 'upstream-throttled';
+    else refused = 'body-incomplete';
   } finally {
     opts.signal?.removeEventListener('abort', onAbort);
     if (received === undefined) {
