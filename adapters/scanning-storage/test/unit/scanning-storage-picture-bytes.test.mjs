@@ -137,3 +137,35 @@ describe('an upload refused because this site is holding its limit of files', ()
     expect(logged.some((line) => line.includes('UPLOAD_REFUSED_HOLD_FULL'))).toBe(true);
   });
 });
+
+describe('save() hands the wrapped adapter the stored bytes, not the bytes as sent', () => {
+  it('gives the wrapped save() a file with its metadata removed', async () => {
+    const { instance } = buildAdapter();
+    const sent = withTextAfterIhdr(await realPng(90));
+    expect(sent.includes(Buffer.from('tEXt', 'latin1'))).toBe(true);
+    const upload = path.join(tmpDir, 'upload-metadata.png');
+    await fs.writeFile(upload, sent);
+    await instance.save({ name: 'photo.png', path: upload }, undefined);
+    const handed = instance.wrapped.saved[0].file;
+    const given = await fs.readFile(handed.path);
+    expect(given.includes(Buffer.from('tEXt', 'latin1'))).toBe(false);
+    expect(given.includes(Buffer.from('IHDR', 'latin1'))).toBe(true);
+  });
+});
+
+describe('the hold limit holds under concurrent uploads', () => {
+  it('accepts exactly the limit when twenty uploads of new bytes arrive at once', async () => {
+    const uploads = [];
+    for (let red = 1; red <= 20; red += 1) uploads.push(await realPng(red));
+    const { instance } = buildAdapter({
+      unavailable: uploads.map((buffer) => digestBytes(buffer)),
+      holdMaxFiles: 1,
+    });
+    const results = await Promise.allSettled(
+      uploads.map((buffer, i) => instance.saveRaw(buffer, `2026/11/c${i}.png`))
+    );
+    const accepted = results.filter((result) => result.status === 'fulfilled');
+    expect(accepted).toHaveLength(1);
+    expect(instance.hold.entries.size).toBe(1);
+  });
+});

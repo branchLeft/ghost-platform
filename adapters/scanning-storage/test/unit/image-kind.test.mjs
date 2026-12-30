@@ -375,7 +375,7 @@ describe('stored picture bytes', () => {
     const head = bytes.isoFileBytes({ first: 'heic' });
     const large = Buffer.alloc(24);
     large.writeUInt32BE(1, 0);
-    large.write('free', 4, 'latin1');
+    large.write('mdat', 4, 'latin1');
     large.writeBigUInt64BE(24n, 8);
     const withLarge = Buffer.concat([head, large]);
     expect(storedPictureBytes(withLarge).bytes).toEqual(withLarge);
@@ -422,8 +422,8 @@ describe('stored picture bytes', () => {
     expect(storedPictureBytes(gif).refused).toBe(true);
   });
 
-  it('passes a GIF with a block it cannot walk through unchanged', () => {
+  it('refuses a GIF with a block it cannot walk', () => {
     const broken = gifWith(Buffer.from([0x99, 0x00]));
-    expect(storedPictureBytes(broken).bytes).toEqual(broken);
+    expect(storedPictureBytes(broken)).toEqual({ refused: true });
   });
 });
