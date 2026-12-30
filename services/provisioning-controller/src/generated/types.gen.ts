@@ -197,6 +197,14 @@ export type PromotionRequest = {
     /**
      * Consents the customer gave on asking again while this request was still pending, oldest first. Each is kept on record; none replaces `consent`. At most 50; a later one is refused (`consent-limit`).
      */
+    /**
+     * Where the customer's email is sent from, as the customer chose. Absent for requests made before it was asked.
+     */
+    mail?: 'ours' | 'sweego' | 'mailgun';
+    /**
+     * How often an `essentials` request is paid. Absent for requests made before it was asked.
+     */
+    period?: 'monthly' | 'yearly';
     repeat_consents: Array<ConsentRecord>;
     request_id: Uuid;
     requested_at: string;

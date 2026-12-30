@@ -246,6 +246,8 @@ export const zPromotionRequest = z.object({
     earlier_approvals: z.array(zApproval),
     earlier_failures: z.array(zPromotionFailure),
     failure: zPromotionFailure.nullable(),
+    mail: z.enum(['ours', 'sweego', 'mailgun']).optional(),
+    period: z.enum(['monthly', 'yearly']).optional(),
     repeat_consents: z.array(zConsentRecord).max(50),
     request_id: zUuid,
     requested_at: z.iso.datetime(),

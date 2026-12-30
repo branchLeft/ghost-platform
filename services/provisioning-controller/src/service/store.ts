@@ -127,6 +127,12 @@ export interface StoreOptions {
   readonly admits?: (tenantId: string) => boolean;
 }
 
+/** How an Essentials request is paid and where its email is sent, as the customer chose them. */
+export type EssentialsChoices = {
+  readonly period: 'monthly' | 'yearly';
+  readonly mail: 'ours' | 'sweego' | 'mailgun';
+};
+
 /** Most repeat consents one pending request keeps; a later one is refused (`consent-limit`). */
 export const REPEAT_CONSENT_LIMIT = 50;
 
@@ -447,7 +453,12 @@ export class ProvisioningStore {
     return found !== undefined && this.refused(found.tenant_id) ? undefined : found;
   }
 
-  createRequest(tenantId: string, tier: PromotionTier, consent?: ConsentRecord): CreateOutcome {
+  createRequest(
+    tenantId: string,
+    tier: PromotionTier,
+    consent?: ConsentRecord,
+    choices?: EssentialsChoices
+  ): CreateOutcome {
     this.refresh?.();
     if (this.refused(tenantId)) return { kind: 'no-demo' };
     const record = this.tenants.get(tenantId);
@@ -469,7 +480,7 @@ export class ProvisioningStore {
           request.tenant_id === tenantId && request.state === 'failed' && request.tier === tier
       )
       .sort((a, b) => b.requested_at.localeCompare(a.requested_at))[0];
-    if (failed !== undefined) return this.reopen(failed, consent);
+    if (failed !== undefined) return this.reopen(failed, consent, choices);
     if (!PROMOTABLE.includes(record.demo.state)) return { kind: 'not-promotable' };
     const request: PromotionRequest = {
       request_id: this.newId(),
@@ -480,6 +491,7 @@ export class ProvisioningStore {
       requested_at: this.now().toISOString(),
       approval: null,
       consent: consent === undefined ? null : { ...consent },
+      ...(choices === undefined ? {} : { period: choices.period, mail: choices.mail }),
       repeat_consents: [],
       earlier_approvals: [],
       failure: null,
@@ -498,9 +510,17 @@ export class ProvisioningStore {
     return { kind: 'recorded', request };
   }
 
-  private reopen(failed: PromotionRequest, consent: ConsentRecord | undefined): CreateOutcome {
+  private reopen(
+    failed: PromotionRequest,
+    consent: ConsentRecord | undefined,
+    choices: EssentialsChoices | undefined
+  ): CreateOutcome {
     const asked: PromotionRequest = {
       ...failed,
+      // The choices are kept as first recorded; they are read on a reopen only where none was recorded.
+      ...(choices === undefined || failed.period !== undefined
+        ? {}
+        : { period: choices.period, mail: choices.mail }),
       state: 'pending',
       failure: null,
       earlier_failures:

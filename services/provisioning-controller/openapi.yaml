@@ -913,6 +913,16 @@ components:
           oneOf:
             - $ref: '#/components/schemas/ConsentRecord'
             - type: 'null'
+        period:
+          type: string
+          enum: [monthly, yearly]
+          description: >-
+            How often an `essentials` request is paid. Absent for requests made before it was asked.
+        mail:
+          type: string
+          enum: [ours, sweego, mailgun]
+          description: >-
+            Where the customer's email is sent from, as the customer chose. Absent for requests made before it was asked.
         repeat_consents:
           type: array
           maxItems: 50

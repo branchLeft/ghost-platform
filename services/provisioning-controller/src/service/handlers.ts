@@ -49,7 +49,10 @@ export function createHandlers(
       const { tenant } = request.path;
       const why = authorizeTenant(credentials, context.rawRequest, tenant);
       if (why !== undefined) return Promise.resolve(refused(why));
-      const outcome = store.createRequest(tenant, request.body.tier, request.body.consent);
+      const { period, mail } = request.body;
+      const choices =
+        period === undefined || mail === undefined ? undefined : { period, mail };
+      const outcome = store.createRequest(tenant, request.body.tier, request.body.consent, choices);
       switch (outcome.kind) {
         case 'recorded':
           return Promise.resolve({ status: 201, body: outcome.request });
