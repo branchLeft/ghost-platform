@@ -117,7 +117,7 @@
   },
   {
     "path": "passwordResetDoneText.nextButtonText",
-    "value": "Carry on"
+    "value": "Continue"
   },
   {
     "path": "initPasswordText.title",
@@ -157,7 +157,7 @@
   },
   {
     "path": "initPasswordDoneText.nextButtonText",
-    "value": "Carry on"
+    "value": "Continue"
   },
   {
     "path": "initPasswordDoneText.cancelButtonText",
@@ -205,7 +205,7 @@
   },
   {
     "path": "passwordChangeDoneText.nextButtonText",
-    "value": "Carry on"
+    "value": "Continue"
   },
   {
     "path": "registrationUserText.title",
@@ -281,11 +281,11 @@
   },
   {
     "path": "emailVerificationDoneText.description",
-    "value": "You can carry on from here."
+    "value": "You can continue from here."
   },
   {
     "path": "emailVerificationDoneText.nextButtonText",
-    "value": "Carry on"
+    "value": "Continue"
   },
   {
     "path": "emailVerificationDoneText.cancelButtonText",
