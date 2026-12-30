@@ -103,7 +103,12 @@ async function expectPersonSignsIn(saved: Saved): Promise<void> {
 
 /** The reconciler's read-only check finds the configuration as wanted. */
 async function expectCheckFindsNothing(): Promise<void> {
-  const report = await checkReconcile(client, desiredState(config), reconcileSecrets(), readBrandingAssets());
+  const report = await checkReconcile(
+    client,
+    desiredState(config),
+    reconcileSecrets(),
+    readBrandingAssets()
+  );
   expect(report.problem).toBeUndefined();
   expect(report.code).toBe(0);
 }
@@ -143,7 +148,12 @@ describe.skipIf(phase !== 'before')(
   'the previous sign-in service version, before the upgrade',
   () => {
     it('reconciles the rehearsal tenant, and a person made there signs in', async () => {
-      const result = await reconcile(client, desiredState(config), reconcileSecrets(), readBrandingAssets());
+      const result = await reconcile(
+        client,
+        desiredState(config),
+        reconcileSecrets(),
+        readBrandingAssets()
+      );
       expect(result.drift).toBe(false);
       const orgId = result.outputs.tenantOrgIds['rehearsal'] ?? '';
       expect(orgId).not.toBe('');
@@ -176,7 +186,12 @@ describe.skipIf(phase !== 'after')(
     it('finds the configuration as wanted, and a second run changes nothing', async () => {
       await expectCheckFindsNothing();
 
-      const again = await reconcile(client, desiredState(config), reconcileSecrets(), readBrandingAssets());
+      const again = await reconcile(
+        client,
+        desiredState(config),
+        reconcileSecrets(),
+        readBrandingAssets()
+      );
       expect(again.drift).toBe(false);
       expect(again.actions.every((action) => action.status === 'unchanged')).toBe(true);
     });
