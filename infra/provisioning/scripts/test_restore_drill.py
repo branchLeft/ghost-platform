@@ -29,9 +29,7 @@ import backup_manifest as bm
 import restore_drill as rd
 
 HAVE_AGE = shutil.which("age") is not None and shutil.which("age-keygen") is not None
-HAVE_AGE_PQ = HAVE_AGE and subprocess.run(
-    ["age-keygen", "-pq", "-o", os.devnull], capture_output=True
-).returncode == 0
+HAVE_AGE_PQ = HAVE_AGE and subprocess.run(["age-keygen", "-pq"], capture_output=True).returncode == 0
 DIGEST = "@sha256:" + "a" * 64
 NOW = datetime.datetime(2026, 10, 4, 4, 20, tzinfo=datetime.timezone.utc)
 
