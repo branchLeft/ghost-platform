@@ -1777,5 +1777,31 @@
       "reservedFontNames": ["Raleway"],
       "modification": "none"
     }
+  ],
+  "serviceFonts": [
+    {
+      "family": "Jost",
+      "dir": "jost",
+      "upstream": "https://github.com/google/fonts",
+      "commit": "392d8403c9bcff1bdb011c16a24b0d5436eb35d0",
+      "licence": {
+        "spdx": "OFL-1.1",
+        "file": "OFL.txt",
+        "sourcePath": "ofl/jost/OFL.txt",
+        "copyright": "Copyright 2020 The Jost Project Authors (https://github.com/indestructible-type)",
+        "sha256": "1af3438a4d5f0ed2bdbc5751a5a67ebf6d537334161184b7fbb68503ef0ea0c5"
+      },
+      "reservedFontNames": [],
+      "modification": "none",
+      "shipped": [
+        {
+          "path": "services/identity/assets/jost.woff2",
+          "sha256": "7726a5cd6f3c0e876c028ea2a643d45f7aad4b0f164b70966c669f4a4668f4b9"
+        }
+      ],
+      "licenceCopies": [
+        "services/identity/assets/licences/jost/OFL.txt"
+      ]
+    }
   ]
 }
