@@ -113,6 +113,39 @@ export async function listRequests(tx: Tx): Promise<DemoRequestView[]> {
   return rows.map(deriveRequestView);
 }
 
+/** An open request the lifecycle has not admitted yet; `begun` when it is already at VERIFIED. */
+export interface UnadmittedRequest {
+  readonly demoId: string;
+  readonly begun: boolean;
+}
+
+/**
+ * The open requests with no state event, or whose latest state is VERIFIED,
+ * oldest submission first.
+ */
+export async function unadmittedRequestsOldestFirst(tx: Tx): Promise<UnadmittedRequest[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const rows = await tx
+    .select({ demoId: demoRequest.demoId, toState: latest.toState })
+    .from(demoRequest)
+    .leftJoin(latest, eq(latest.demoId, demoRequest.demoId))
+    .where(
+      and(
+        eq(demoRequest.claimOpen, true),
+        or(isNull(latest.demoId), eq(latest.toState, 'VERIFIED'))
+      )
+    )
+    .orderBy(asc(demoRequest.submittedAt), asc(demoRequest.demoId));
+  return rows.map((row) => ({ demoId: row.demoId, begun: row.toState !== null }));
+}
+
 /**
  * How many demos are in any of `states` right now: each demo counts once, by
  * its latest row. Read inside the caller's transaction, so a count taken under

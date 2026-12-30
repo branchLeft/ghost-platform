@@ -15,23 +15,29 @@ decide; it picks the order and the slot. In order:
    to change it): a demo left in PROVISIONING by a killed process is moved to FAILED
    before anything new is claimed. Its hostname stays unretired, so its slot stays
    held until a person frees it.
-3. `store.claimedDemoIds()`, oldest claim first. For each demo, in that order:
+3. `store.promoteWaiting(places)` gives free places to the longest-waiting requests.
+4. `store.unadmittedRequests()`, oldest submission first: each open request with no
+   state is begun (`beginDemo`), and each at VERIFIED is admitted (`admit`), to
+   CLAIMED or WAITING. No person's click is involved. A held-back test address is
+   offered again on a later pass, writing nothing. A throw is logged by class name,
+   counted as `errored`, and the next request goes on.
+5. `store.claimedDemoIds()`, oldest claim first. For each demo, in that order:
    `store.boundSlots()` is read again (a demo just provisioned has bound its
    slot), the lowest candidate slot (`slots`) that no binding holds is chosen, and
    `provisionDemo` runs on it. No free slot stops the loop (`lifecycle: no free
    slot`); the remaining demos stay CLAIMED for the next pass.
-4. One demo never stops the next. `DemoNotClaimedError` and
+6. One demo never stops the next. `DemoNotClaimedError` and
    `DemoRecordMissingError` (the demo moved on, or has no request or term) are
    logged by their reason code and counted as `left`; any other throw is logged by
    its class name only, never its message (which may hold an address or a
    passphrase), and counted as `errored`.
-5. The heartbeat is written once, after the loop, and only when the pass reached
+7. The heartbeat is written once, after the loop, and only when the pass reached
    its end. A throw from the guard, the sweep, `claimedDemoIds` or `boundSlots`
    fails the pass: `runLifecyclePass` rejects, the caller exits non-zero, and no
    heartbeat is written, so a monitor sees a worker that is not finishing. A
    heartbeat that cannot be written also fails the pass.
 
-`LifecycleWorkerStore` is `LifecycleStore` plus the four methods above; the portal
+`LifecycleWorkerStore` is `LifecycleStore` plus the methods above; the portal
 data layer's `ProvisionerDb` has them with these shapes and is passed in as it is
 (this package does not depend on the portal). `provision` is the provisioning
 step's `ProvisionDeps` as given: it carries `sendArrival`, which this module never
