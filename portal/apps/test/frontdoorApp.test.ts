@@ -420,9 +420,11 @@ describe('the form page: its own policy, and one script of ours', () => {
   const FORM_POLICY =
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-  function getWithHeaders(
-    path: string
-  ): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }> {
+  function getWithHeaders(path: string): Promise<{
+    status: number;
+    headers: Record<string, string | string[] | undefined>;
+    body: string;
+  }> {
     return new Promise((resolve, reject) => {
       const port = Number(new URL(origin).port);
       const req = httpRequest({ host: '127.0.0.1', port, method: 'GET', path }, (res) => {
@@ -431,16 +433,14 @@ describe('the form page: its own policy, and one script of ours', () => {
         res.on('data', (chunk: string) => {
           body += chunk;
         });
-        res.on('end', () =>
-          resolve({ status: res.statusCode ?? 0, headers: res.headers, body })
-        );
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
       });
       req.on('error', reject);
       req.end();
     });
   }
 
-  it("serves the form with the policy that opens a script from our own origin, and no other script", async () => {
+  it('serves the form with the policy that opens a script from our own origin, and no other script', async () => {
     const reply = await getWithHeaders('/request');
     expect(reply.headers['content-security-policy']).toBe(FORM_POLICY);
     expect(FORM_POLICY).not.toContain('unsafe-inline');
