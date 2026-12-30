@@ -44,6 +44,9 @@ const frontDoor = createFrontDoor({
   demo: prospect,
   acceptsAccount: config.acceptsAccount,
   allowPlaceholderCopy: config.allowPlaceholderCopy,
+  ...(config.alphaOwnerSubject === undefined
+    ? {}
+    : { alphaOwnerSubject: config.alphaOwnerSubject }),
   choices: {
     themes: CURATED_THEMES,
     fonts: CURATED_FONTS,
