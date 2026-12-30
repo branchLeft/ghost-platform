@@ -8,6 +8,7 @@ import type {
   LoginPolicyFields,
   LoginTexts,
   MailType,
+  PasswordComplexity,
   Restrictions,
   LabelPolicyValues,
   ZitadelClient,
@@ -86,6 +87,13 @@ export class FakeZitadel implements ZitadelClient {
   /** A write with this name is refused, as an instance that rejects it would. */
   failWrite: string | null = null;
   loginPolicy: LoginPolicyFields = { ...DEFAULT_LOGIN_POLICY };
+  passwordComplexity: PasswordComplexity = {
+    minLength: 8,
+    hasUppercase: false,
+    hasLowercase: false,
+    hasNumber: false,
+    hasSymbol: false,
+  };
   restrictions: Restrictions = { disallowPublicOrgRegistration: false };
   private counter = 0;
 
@@ -233,6 +241,17 @@ export class FakeZitadel implements ZitadelClient {
     this.writes += 1;
     this.smtp.delete(id);
   }
+  async getPasswordComplexity() {
+    return { ...this.passwordComplexity };
+  }
+
+  async setPasswordComplexity(policy: PasswordComplexity) {
+    this.writes += 1;
+    this.events.push('setPasswordComplexity');
+    if (this.failWrite === 'setPasswordComplexity') throw new Error('refused');
+    this.passwordComplexity = { ...policy };
+  }
+
   async getLoginPolicy() {
     return { ...this.loginPolicy };
   }

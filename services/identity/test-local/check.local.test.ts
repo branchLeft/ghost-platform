@@ -103,7 +103,7 @@ beforeAll(() => {
 }, 120000);
 
 describe('a check-only run on a real Zitadel', () => {
-  it('says the objects would be created except the three that differ, in this order, on an instance nobody has set up, and creates nothing', async (context) => {
+  it('says the objects would be created except the four that differ, in this order, on an instance nobody has set up, and creates nothing', async (context) => {
     if (await client.findOrg('branchleft-owner')) {
       // CI always starts blank and runs this file first (test-local/sequencer.ts),
       // so a set-up instance there means the order broke: fail, do not skip.
@@ -121,6 +121,7 @@ describe('a check-only run on a real Zitadel', () => {
     expect(run.stdout).toBe(
       [
         'differs policy default-login',
+        'differs policy password-complexity',
         'differs restriction public-org-registration',
         'would-create organisation branchleft-owner',
         'would-create project portal',
@@ -141,7 +142,7 @@ describe('a check-only run on a real Zitadel', () => {
         'would-create text password_change',
         'would-create text login',
         'differs branding login',
-        'summary 0 as-wanted, 18 would-create, 3 differs',
+        'summary 0 as-wanted, 18 would-create, 4 differs',
       ].join('\n') + '\n'
     );
     expect(await newestEvent()).toBe(before.event);
