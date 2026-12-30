@@ -10,6 +10,7 @@ import type {
   LabelPolicyValues,
   ZitadelClient,
 } from '../src/client.js';
+import { LabelPolicyUnchangedError } from '../src/management.js';
 import type { SmtpConfig } from '../src/config.js';
 import type { BrandingAssets, DesiredApplication } from '../src/desired.js';
 
@@ -225,6 +226,12 @@ export class FakeZitadel implements ZitadelClient {
     return { ...this.activeLabel };
   }
   async updateLabelPolicy(values: LabelPolicyValues) {
+    // As Zitadel does: a write that changes nothing on the draft is refused.
+    const current: LabelPolicyValues = this.draftLabel ?? this.activeLabel;
+    const keys = Object.keys(values) as (keyof LabelPolicyValues)[];
+    if (keys.every((key) => current[key] === values[key])) {
+      throw new LabelPolicyUnchangedError(400, '/admin/v1/policies/label');
+    }
     this.writes += 1;
     this.draftLabel = { ...values };
   }

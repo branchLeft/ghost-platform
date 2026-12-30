@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ASSET_BYTES,
+  LabelPolicyUnchangedError,
   managementClient,
   ZitadelApiError,
   ZitadelShapeError,
@@ -176,5 +177,35 @@ describe('branding policy calls', () => {
       method: 'POST',
       url: 'http://zitadel.test/admin/v1/policies/label/_activate',
     });
+  });
+});
+
+describe('label policy write refused as unchanged', () => {
+  it('maps the NotChanged refusal to LabelPolicyUnchangedError, and any other refusal stays generic', async () => {
+    const unchanged = harness(() => ({
+      status: 400,
+      json: { message: 'Errors.Instance.LabelPolicy.NotChanged (INSTANCE-x)' },
+    }));
+    await expect(
+      unchanged.client.updateLabelPolicy({
+        primaryColor: '#3255a4',
+        warnColor: '#cd3d56',
+        backgroundColor: '#fafaf7',
+        fontColor: '#000000',
+        primaryColorDark: '#2073c4',
+        backgroundColorDark: '#121212',
+        warnColorDark: '#ff3b5b',
+        fontColorDark: '#ffffff',
+        hideLoginNameSuffix: false,
+        disableWatermark: true,
+        themeMode: 'THEME_MODE_LIGHT',
+      })
+    ).rejects.toBeInstanceOf(LabelPolicyUnchangedError);
+    const other = harness(() => ({ status: 400, json: { message: 'bad colour' } }));
+    const error = await other.client
+      .updateLabelPolicy({} as never)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ZitadelApiError);
+    expect(error).not.toBeInstanceOf(LabelPolicyUnchangedError);
   });
 });
