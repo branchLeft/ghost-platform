@@ -17,6 +17,8 @@ vi.mock('../src/tenant/promotionRequest.js', () => ({ requestPromotion }));
 const SCOPE = { tenantId: '11111111-1111-4111-8111-111111111111' } as TenantScope;
 const FORM = new URLSearchParams({ consent: 'yes', period: 'monthly', mail: 'ours' });
 const SETTINGS = {} as ProvisioningSettings;
+/** The configured alpha owner: the signed-in subject these cases send as. */
+const SUBJECT = 'test';
 
 /** A hold port that records every call in order, with the answer each test sets. */
 function fakeHolds(answer: { holdId: string; created: boolean } | Error) {
@@ -42,10 +44,10 @@ const reader = {
 };
 
 function send(holds: ReturnType<typeof fakeHolds>) {
-  const routes = createEssentialsRoutes(SETTINGS, { ...reader, ...holds });
+  const routes = createEssentialsRoutes(SETTINGS, { ...reader, ...holds }, undefined, SUBJECT);
   const action = routes.actions[ESSENTIALS_SEND_PATH];
   if (action === undefined) throw new Error('no send action');
-  return action(SCOPE, { subject: 'test' }, FORM);
+  return action(SCOPE, { subject: SUBJECT }, FORM);
 }
 
 describe('the essentials request holds the trial before it asks the API', () => {

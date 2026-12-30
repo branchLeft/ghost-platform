@@ -62,6 +62,8 @@ const signUp = async (method: string, outcome?: Error, who: typeof WHO | typeof 
       {
         ports: { signUp: () => (outcome ? Promise.reject(outcome) : Promise.resolve('created')) },
         limit: () => ({ giveBack: () => undefined }),
+        // The configured owner is the signed-in person, so the gate passes and the page under test renders.
+        alphaOwnerSubject: WHO.verifiedSubject,
       }
     )
   ).body;
