@@ -82,8 +82,9 @@ export interface DesiredState {
   readonly applications: readonly DesiredApplication[];
   readonly grants: readonly DesiredGrant[];
   readonly signUp: DesiredSignUp;
-  /** The default login policy's forceMfa: every sign-in on that policy needs a second factor. */
-  readonly requireSecondFactor: boolean;
+  /** The default login policy's forceMfa when the configuration sets it: true or false
+   * is written as given; undefined (absent) leaves forceMfa as read from the live policy. */
+  readonly requireSecondFactor: boolean | undefined;
   /** The instance's mail provider; absent when the configuration names none. */
   readonly smtp?: SmtpConfig;
 }
@@ -275,7 +276,7 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
       roleKeys: [ROLE_TENANT_ADMIN],
     })),
     signUp: { ...SIGN_UP_FORMS_OFF },
-    requireSecondFactor: config.requireSecondFactor === true,
+    requireSecondFactor: config.requireSecondFactor,
     ...(config.smtp ? { smtp: config.smtp } : {}),
   };
   assertInvariants(state);

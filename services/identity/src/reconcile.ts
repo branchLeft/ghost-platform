@@ -226,20 +226,19 @@ function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
 async function ensureLoginPolicy(
   client: ZitadelClient,
   signUp: DesiredSignUp,
-  requireSecondFactor: boolean
+  requireSecondFactor: boolean | undefined
 ): Promise<Action> {
   const name = 'default-login';
   const current = await client.getLoginPolicy();
-  if (
-    current.allowRegister === signUp.allowRegister &&
-    current.forceMfa === requireSecondFactor
-  ) {
+  // Absent: forceMfa is not configured, so the value as read is written back.
+  const forceMfa = requireSecondFactor ?? current.forceMfa;
+  if (current.allowRegister === signUp.allowRegister && current.forceMfa === forceMfa) {
     return { kind: 'policy', name, status: 'unchanged' };
   }
   await client.setLoginPolicy({
     ...current,
     allowRegister: signUp.allowRegister,
-    forceMfa: requireSecondFactor,
+    forceMfa,
   });
   return { kind: 'policy', name, status: 'updated' };
 }

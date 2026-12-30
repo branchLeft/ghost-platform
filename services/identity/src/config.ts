@@ -38,9 +38,11 @@ export interface IdentityConfig {
   readonly hostnames: Hostnames;
   readonly tenants: readonly TenantEntry[];
   readonly smtp?: SmtpConfig;
-  /** Whether the default login policy forces a second factor at sign-in. Absent
-   * means off. Off until the sign-in change is reconciled for existing logins
-   * (workspace#6242): turning it on prompts every login on the default policy. */
+  /** Whether the default login policy forces a second factor at sign-in. True or
+   * false is written as given. Absent means the reconciler leaves forceMfa as it
+   * is in the live policy, so a value set by hand is not reset. To turn it off,
+   * set false; removing the key does not. Turning it on prompts every login on
+   * the default policy (workspace#6242). */
   readonly requireSecondFactor?: boolean;
 }
 

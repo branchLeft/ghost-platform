@@ -87,8 +87,8 @@ describe('the sign-up settings', () => {
     const fake = new FakeZitadel();
     fake.loginPolicy = { ...CUSTOMISED_LOGIN };
     await reconcile(fake, desired());
-    // forceMfa is configured too (workspace#6242): off by default, so it is written off here.
-    expect(fake.loginPolicy).toEqual({ ...CUSTOMISED_LOGIN, allowRegister: false, forceMfa: false });
+    // forceMfa is not configured (workspace#6242), so the value as read (true) is written back.
+    expect(fake.loginPolicy).toEqual({ ...CUSTOMISED_LOGIN, allowRegister: false });
   });
 
   it('does not create an organisation when the login policy write is refused', async () => {
