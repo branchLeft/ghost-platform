@@ -1,4 +1,6 @@
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { connect, enterRole, type Tx } from '../src/db.js';
 import { InvalidSafetyReportError } from '../src/owner/safetyReport.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { createFixture, OWNER_LOGIN, type Fixture } from './helpers.js';
@@ -17,6 +19,14 @@ beforeAll(async () => {
 afterAll(async () => {
   await fx.close();
 });
+
+// Runs work as the portal admin account (portal_owner), as the collector does. The login alone
+// has no schema privilege until it enters the role.
+const asPortalOwner = <T>(work: (tx: Tx) => Promise<T>): Promise<T> =>
+  connect(fx.owner).transaction(async (tx) => {
+    await enterRole(tx, 'portal_owner');
+    return work(tx);
+  });
 
 const rows = async (): Promise<
   { site_label: string; item_number: number; outcome: string; recorded_by_login: string }[]
@@ -95,9 +105,10 @@ describe('recording a safety report', () => {
       reportMadeAt: new Date('2026-12-22T09:00:00.000Z'),
     });
     const read = (
-      await fx.owner.query(
-        'SELECT site_label, item_number, outcome, report_made_at, recorded_at FROM portal.safety_report WHERE site_label = $1',
-        ['site-read']
+      await asPortalOwner((tx) =>
+        tx.execute(
+          sql`SELECT site_label, item_number, outcome, report_made_at, recorded_at FROM portal.safety_report WHERE site_label = ${'site-read'}`
+        )
       )
     ).rows;
     expect(read).toHaveLength(1);
@@ -106,17 +117,20 @@ describe('recording a safety report', () => {
 
   it('refuses the portal admin account any edit of a recorded row', async () => {
     await expect(
-      fx.owner.query("UPDATE portal.safety_report SET outcome = 'test'")
-    ).rejects.toThrow(/permission denied|append-only/);
-    await expect(fx.owner.query('DELETE FROM portal.safety_report')).rejects.toThrow(
-      /permission denied|append-only/
-    );
+      asPortalOwner((tx) => tx.execute(sql`UPDATE portal.safety_report SET outcome = 'test'`))
+    ).rejects.toThrow(/permission denied for table safety_report/);
+    await expect(
+      asPortalOwner((tx) => tx.execute(sql`DELETE FROM portal.safety_report`))
+    ).rejects.toThrow(/permission denied for table safety_report/);
   });
 
   it('does not let the portal admin account read the login or the id', async () => {
     await expect(
-      fx.owner.query('SELECT recorded_by_login FROM portal.safety_report')
-    ).rejects.toThrow(/permission denied/);
+      asPortalOwner((tx) => tx.execute(sql`SELECT recorded_by_login FROM portal.safety_report`))
+    ).rejects.toThrow(/permission denied for table safety_report/);
+    await expect(
+      asPortalOwner((tx) => tx.execute(sql`SELECT safety_report_id FROM portal.safety_report`))
+    ).rejects.toThrow(/permission denied for table safety_report/);
   });
 
   it('refuses an update or delete of a recorded row, from any login', async () => {

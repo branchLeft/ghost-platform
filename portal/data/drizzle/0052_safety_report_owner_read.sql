@@ -1,5 +1,5 @@
 -- The portal admin account (portal_owner) reads the owner's safety reports, so the
--- control plane's collector can write one recorded-report series per row (#5836).
+-- control plane's collector can write one recorded-report series per row.
 -- Additive: one column grant and nothing else. No policy, no change to the table,
 -- its append-only guard or its insert grant.
 --

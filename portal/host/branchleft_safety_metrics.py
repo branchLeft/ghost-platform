@@ -1,8 +1,10 @@
 """Turns the owner's safety-report rows into one recorded-report series per site and item.
 
 Each series is `safety_report_recorded_timestamp_seconds{tenant, item}`, valued at the
-row's recorded time in epoch seconds. Only the newest row for each site and item counts,
-by its recorded time. The outcome is not a label. Written as a Prometheus textfile.
+newest report's report_made_at (the time the report was made, not the time the row was
+written) in epoch seconds. A report made before an item was sealed therefore stays below
+the seal. Only the newest report for each site and item counts, by its report time.
+The outcome is not a label. Written as a Prometheus textfile.
 Reading the rows out of the database is not here: it arrives as JSON on standard input.
 """
 
@@ -55,12 +57,16 @@ def row_from_json(obj: dict[str, Any]) -> Row:
 
 
 def newest_per_site_and_item(rows: Iterable[Row]) -> list[Row]:
-    """The row with the latest recorded time for each (tenant, item). Ties break on outcome, so order does not matter."""
+    """The row with the latest report time for each (tenant, item). Ties break on recorded time, then outcome, so order does not matter."""
     newest: dict[tuple[str, int], Row] = {}
     for r in rows:
         key = (r.tenant, r.item)
         current = newest.get(key)
-        if current is None or (r.recorded_at, r.outcome) > (current.recorded_at, current.outcome):
+        if current is None or (r.report_made_at, r.recorded_at, r.outcome) > (
+            current.report_made_at,
+            current.recorded_at,
+            current.outcome,
+        ):
             newest[key] = r
     return sorted(newest.values(), key=lambda r: (r.tenant, r.item))
 
@@ -72,7 +78,7 @@ def escape_label(value: str) -> str:
 def render(rows: Sequence[Row]) -> str:
     lines = [f'# TYPE {METRIC} gauge']
     for r in newest_per_site_and_item(rows):
-        epoch = int(r.recorded_at.timestamp())
+        epoch = int(r.report_made_at.timestamp())
         lines.append(f'{METRIC}{{tenant="{escape_label(r.tenant)}",item="{r.item}"}} {epoch}')
     return '\n'.join(lines) + '\n'
 

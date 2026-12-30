@@ -23,31 +23,46 @@ def row(tenant: str, item: int, outcome: str, recorded: str, made: str = '2026-1
 
 
 class NewestRowPerSiteAndItem(unittest.TestCase):
-    def test_keeps_the_newest_recorded_row_for_each_site_and_item(self) -> None:
+    def test_keeps_the_newest_report_for_each_site_and_item(self) -> None:
         rows = [
-            row('site-a', 1, 'reported', '2026-12-22T10:00:00+00:00'),
-            row('site-a', 1, 'test', '2026-12-23T10:00:00+00:00'),
-            row('site-a', 2, 'reported', '2026-12-22T11:00:00+00:00'),
+            row('site-a', 1, 'reported', '2026-12-22T10:00:00+00:00', made='2026-12-22T09:00:00+00:00'),
+            row('site-a', 1, 'test', '2026-12-23T10:00:00+00:00', made='2026-12-23T09:00:00+00:00'),
+            row('site-a', 2, 'reported', '2026-12-22T11:00:00+00:00', made='2026-12-22T10:00:00+00:00'),
         ]
         newest = m.newest_per_site_and_item(rows)
         self.assertEqual(len(newest), 2)
         by_key = {(r.tenant, r.item): r for r in newest}
         self.assertEqual(by_key[('site-a', 1)].outcome, 'test')
 
-    def test_keeps_both_when_recorded_at_is_equal_order_independent(self) -> None:
-        a = row('site-a', 1, 'reported', '2026-12-22T10:00:00+00:00')
-        b = row('site-a', 1, 'test', '2026-12-22T10:00:00+00:00')
+    def test_picks_by_report_time_not_by_recorded_time(self) -> None:
+        # Report A was made later but recorded later too; report B was recorded last but made earlier.
+        a = row('site-a', 1, 'reported', '2026-12-13T10:00:00+00:00', made='2026-12-12T09:00:00+00:00')
+        b = row('site-a', 1, 'test', '2026-12-14T10:00:00+00:00', made='2026-12-10T09:00:00+00:00')
+        (kept,) = m.newest_per_site_and_item([a, b])
+        self.assertEqual(kept.outcome, 'reported')
+
+    def test_keeps_both_when_report_time_is_equal_order_independent(self) -> None:
+        a = row('site-a', 1, 'reported', '2026-12-22T10:00:00+00:00', made='2026-12-22T09:00:00+00:00')
+        b = row('site-a', 1, 'test', '2026-12-22T10:00:00+00:00', made='2026-12-22T09:00:00+00:00')
         self.assertEqual(m.newest_per_site_and_item([a, b]), m.newest_per_site_and_item([b, a]))
 
 
 class RenderSeries(unittest.TestCase):
-    def test_writes_one_line_per_site_and_item_with_recorded_epoch_seconds(self) -> None:
-        text = m.render([row('site-a', 3, 'reported', '2026-12-22T10:00:00+00:00')])
+    def test_writes_one_line_per_site_and_item_with_report_made_epoch_seconds(self) -> None:
+        text = m.render([row('site-a', 3, 'reported', '2026-12-22T10:00:00+00:00', made='2026-12-22T09:00:00+00:00')])
         self.assertIn('# TYPE safety_report_recorded_timestamp_seconds gauge', text)
         self.assertIn(
-            'safety_report_recorded_timestamp_seconds{tenant="site-a",item="3"} 1797933600',
+            'safety_report_recorded_timestamp_seconds{tenant="site-a",item="3"} 1797930000',
             text,
         )
+
+    def test_value_is_the_report_time_so_a_report_made_before_a_seal_stays_below_it(self) -> None:
+        # Report made 1 Dec 2026, recorded 20 Dec 2026; the item was sealed 10 Dec 2026.
+        text = m.render([row('site-a', 1, 'reported', '2026-12-20T09:00:00+00:00', made='2026-12-01T09:00:00+00:00')])
+        value = int(text.strip().split()[-1])
+        sealed = int(m.parse_time('2026-12-10T00:00:00+00:00').timestamp())
+        self.assertEqual(value, int(m.parse_time('2026-12-01T09:00:00+00:00').timestamp()))
+        self.assertLess(value, sealed)
 
     def test_label_values_are_escaped(self) -> None:
         text = m.render([row('a"b\\c\nd', 1, 'reported', '2026-12-22T10:00:00+00:00')])
