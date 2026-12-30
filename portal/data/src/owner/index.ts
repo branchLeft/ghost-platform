@@ -97,6 +97,7 @@ import {
   TenantTrialError,
   assertApprovable,
   failedChecks,
+  isPaidSignUp,
   signInOf,
   signInRefusalOf,
   type CheckedTenant,
@@ -773,11 +774,12 @@ export class OwnerDb {
    * recorded and placed nowhere. The rules and their reasons are in this
    * package's README ("The approval places").
    *
-   * An approval is the promotion of the trial the customer came from. A tenant
-   * with no trial and a demo slot are refused (`TenantTrialError`), and so is a
-   * `move` naming any other trial. The `move` (the consented move the approval
-   * starts) is written in this same transaction, so an approval and its move are
-   * both on record or neither is. An approval recorded before this rule is
+   * An approval is the promotion of the trial the customer came from. A demo
+   * slot is refused (`TenantTrialError`), and so is a tenant with no trial unless
+   * a paid sign-up made it (`isPaidSignUp`), and a `move` naming any trial other
+   * than the tenant's own (or any trial, for a sign-up with none). The `move` (the
+   * consented move the approval starts) is written in this same transaction, so an
+   * approval and its move are both on record or neither is. An approval recorded before this rule is
    * replayed as it was, with no move where the tenant has no trial.
    */
   async approveAndPlace(
@@ -836,9 +838,15 @@ export class OwnerDb {
         if (inserted || row.host === null) {
           assertApprovable(await checkedOf(tx, row), await paymentOf(tx, row.tenantId));
         }
-        if (move !== undefined && row.demoId !== null) {
-          if (move.demoId !== row.demoId) throw new TenantTrialError('other-trial');
-          await recordMoveApprovalIn(tx, move);
+        if (move !== undefined) {
+          if (row.demoId === null) {
+            // A paid sign-up with no trial has no trial for a move to name, so a move is refused.
+            // A replay of an approval recorded before this rule keeps its record as it was.
+            if (inserted) throw new TenantTrialError('other-trial');
+          } else {
+            if (move.demoId !== row.demoId) throw new TenantTrialError('other-trial');
+            await recordMoveApprovalIn(tx, move);
+          }
         }
         if (row.host !== null || settings === undefined) return placedView(recorded, row);
 
@@ -997,6 +1005,10 @@ export class OwnerDb {
       // With no estate settings nothing is allocated, so there is no capacity to read.
       let place: ApprovalReadiness['place'] = settings === undefined ? 'not-allocated' : 'placed';
       if (demoId !== undefined && row.demoId !== null && demoId !== row.demoId) {
+        blockers.unshift('other-trial');
+      }
+      // A paid sign-up with no trial has none, so any trial a request names is not its own.
+      if (demoId !== undefined && row.demoId === null && isPaidSignUp(checked)) {
         blockers.unshift('other-trial');
       }
       if (settings !== undefined && row.host === null) {
