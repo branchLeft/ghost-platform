@@ -4,7 +4,8 @@ import type { TokenVerifier } from 'ghost-platform-identity/dist/index.js';
 import { createClientLimit, type ClientLimitOptions } from './clientLimit.js';
 import { assertCookiePrefix, cookieName, parseCookies, setCookie } from './cookies.js';
 import { portalErrorLine, signInRefusedLine, type PortalErrorStep } from './errorLine.js';
-import { escapeHtml, renderPage, STYLESHEET, type NavItem } from './html.js';
+import { escapeHtml, renderPage, type NavItem } from './html.js';
+import { STATIC_FILES } from './staticFiles.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
 import { authorizeUrl, expiryOf, exchangeCode, newPkce, type OidcClient } from './oidc.js';
 import { PendingLoginSealer } from './pendingLogin.js';
@@ -143,7 +144,13 @@ function identityOf(session: SessionRecord<unknown>): Signed {
   };
 }
 
-function send(response: ServerResponse, status: number, type: string, body: string, extra = {}) {
+function send(
+  response: ServerResponse,
+  status: number,
+  type: string,
+  body: string | Buffer,
+  extra = {}
+) {
   response.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, ...extra });
   response.end(body);
 }
@@ -409,7 +416,16 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     const callbackPath = new URL(options.redirectUri).pathname;
     const routes: Record<string, { method: string; run: () => void | Promise<void> }> = {
       '/healthz': { method: 'GET', run: () => text(response, 200, 'ok') },
-      '/shell.css': { method: 'GET', run: () => send(response, 200, 'text/css', STYLESHEET) },
+      // The shell's stylesheet and fonts, from the one static table both applications share.
+      ...Object.fromEntries(
+        STATIC_FILES.map(
+          ([path, asset]) =>
+            [
+              path,
+              { method: 'GET', run: () => send(response, 200, asset.type, asset.body) },
+            ] as const
+        )
+      ),
       '/login': { method: 'GET', run: () => beginLogin(response) },
       [callbackPath]: { method: 'GET', run: () => signIn(request, response) },
       '/logout': { method: 'POST', run: () => signOut(request, response) },
