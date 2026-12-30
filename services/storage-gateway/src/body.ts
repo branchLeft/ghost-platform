@@ -10,6 +10,77 @@ import type { UpstreamBody } from './upstream.js';
 
 const MIB = 1024 * 1024;
 
+/**
+ * The most spool bytes this gateway process holds at once, across all uploads:
+ * 4 GiB. An upload reserves its declared length (or its ceiling when none was
+ * declared) when it first spools, and gives the reservation back when its body
+ * is disposed or refused. An upload that does not fit waits; one whose
+ * reservation could never fit is refused, never left waiting.
+ */
+export const SPOOL_BUDGET_BYTES = 4 * 1024 * MIB;
+
+export class SpoolBudget {
+  readonly capacityBytes: number;
+  #available: number;
+  readonly #waiters: Array<{ readonly bytes: number; readonly grant: () => void }> = [];
+
+  constructor(capacityBytes: number) {
+    if (!Number.isSafeInteger(capacityBytes) || capacityBytes <= 0) {
+      throw new Error('the spool budget must be a positive whole number of bytes');
+    }
+    this.capacityBytes = capacityBytes;
+    this.#available = capacityBytes;
+  }
+
+  /** Bytes currently reserved by spooling uploads. */
+  get reservedBytes(): number {
+    return this.capacityBytes - this.#available;
+  }
+
+  /**
+   * Waits, first come first served, until `bytes` are free, then takes them.
+   * Resolves to a release function, which is safe to call more than once. Rejects
+   * if `signal` aborts while waiting. The caller must have checked that `bytes`
+   * is at most the capacity.
+   */
+  reserve(bytes: number, signal?: AbortSignal): Promise<() => void> {
+    return new Promise<() => void>((resolve, reject) => {
+      const onAbort = (): void => {
+        const index = this.#waiters.findIndex((waiter) => waiter.grant === grant);
+        if (index >= 0) this.#waiters.splice(index, 1);
+        reject(new Error('the spool reservation was aborted'));
+      };
+      const grant = (): void => {
+        signal?.removeEventListener('abort', onAbort);
+        this.#available -= bytes;
+        let released = false;
+        resolve(() => {
+          if (released) return;
+          released = true;
+          this.#available += bytes;
+          this.#drain();
+        });
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.#waiters.push({ bytes, grant });
+      this.#drain();
+    });
+  }
+
+  #drain(): void {
+    while (this.#waiters.length > 0) {
+      const head = this.#waiters[0];
+      if (head === undefined || head.bytes > this.#available) return;
+      this.#waiters.shift();
+      head.grant();
+    }
+  }
+}
+
 /** A body this size or smaller stays in memory; past it the body is spooled to disk. */
 export const SPOOL_THRESHOLD_BYTES = 4 * MIB;
 
@@ -83,6 +154,12 @@ export interface ReceiveBodyOptions {
   };
   /** Test seam: open a spool file. */
   readonly openSpool?: (path: string) => Promise<SpoolFile>;
+  /**
+   * The process-wide spool budget. A body that spools reserves its declared
+   * length, or its ceiling when none was declared, and waits if the budget is
+   * full. Absent: spooling is not budgeted (tests and single-body callers only).
+   */
+  readonly spoolBudget?: SpoolBudget;
 }
 
 export type ReceiveBodyResult =
@@ -98,6 +175,7 @@ export class ReceivedBody implements UpstreamBody {
   readonly size: number;
   #memory: Buffer | undefined;
   readonly #path: string | undefined;
+  readonly #release: (() => void) | undefined;
   #disposed = false;
 
   constructor(parts: {
@@ -105,11 +183,13 @@ export class ReceivedBody implements UpstreamBody {
     readonly size: number;
     readonly memory?: Buffer;
     readonly path?: string;
+    readonly release?: () => void;
   }) {
     this.sha256 = parts.sha256;
     this.size = parts.size;
     this.#memory = parts.memory;
     this.#path = parts.path;
+    this.#release = parts.release;
   }
 
   /** A fresh stream of the whole body: one for each upstream attempt. */
@@ -122,9 +202,13 @@ export class ReceivedBody implements UpstreamBody {
   /** Frees the body and deletes its spool file. Safe to call more than once. */
   async dispose(): Promise<void> {
     if (this.#disposed) return;
-    if (this.#path !== undefined) await unlinkQuietly(this.#path);
-    this.#memory = undefined;
-    this.#disposed = true;
+    try {
+      if (this.#path !== undefined) await unlinkQuietly(this.#path);
+    } finally {
+      this.#memory = undefined;
+      this.#disposed = true;
+      this.#release?.();
+    }
   }
 }
 
@@ -203,6 +287,13 @@ export async function receiveBody(
     source.destroy();
     return fail('body-incomplete');
   }
+  // A reservation larger than the whole budget could never be granted, so it is
+  // refused now rather than left waiting for room that will not come.
+  const reserveBytes = declared ?? opts.ceilingBytes;
+  if (opts.spoolBudget !== undefined && reserveBytes > opts.spoolBudget.capacityBytes) {
+    source.destroy();
+    return fail('body-too-large');
+  }
 
   const onAbort = (): void => {
     source.destroy();
@@ -216,6 +307,7 @@ export async function receiveBody(
   let spoolPath: string | undefined;
   let refused: RefusalCode | undefined;
   let received: ReceivedBody | undefined;
+  let release: (() => void) | undefined;
 
   try {
     for await (const piece of source) {
@@ -230,6 +322,17 @@ export async function receiveBody(
       }
       hash.update(chunk);
       total += chunk.length;
+      // The budget is taken before the first spooled byte, and waited for
+      // outside the spool-error mapping below, so a wait that is aborted is a
+      // refusal of the client's stream, not a failed spool.
+      if (
+        opts.spoolBudget !== undefined &&
+        release === undefined &&
+        spool === undefined &&
+        total > threshold
+      ) {
+        release = await opts.spoolBudget.reserve(reserveBytes, opts.signal);
+      }
       try {
         if (spool === undefined && total > threshold) {
           spoolPath = join(opts.spoolDir, `${SPOOL_PREFIX}${randomUUID()}${SPOOL_SUFFIX}`);
@@ -258,6 +361,7 @@ export async function receiveBody(
         sha256: hash.digest('hex'),
         size: total,
         ...(spoolPath === undefined ? { memory: Buffer.concat(held, total) } : { path: spoolPath }),
+        ...(release === undefined ? {} : { release }),
       });
       return { ok: true, body: received };
     }
@@ -273,6 +377,7 @@ export async function receiveBody(
         // The file is removed next; a failed close changes nothing.
       }
       if (spoolPath !== undefined) await unlinkQuietly(spoolPath).catch(() => undefined);
+      release?.();
     }
   }
   return fail(refused ?? 'internal-error');

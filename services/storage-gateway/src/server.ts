@@ -2,7 +2,13 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { PassThrough, pipeline, type Readable } from 'node:stream';
 import { admit } from './admit.js';
-import { receiveBody, resolveBodyCeiling, type ReceivedBody } from './body.js';
+import {
+  SPOOL_BUDGET_BYTES,
+  SpoolBudget,
+  receiveBody,
+  resolveBodyCeiling,
+  type ReceivedBody,
+} from './body.js';
 import type {
   AllowedOperation,
   CredentialStore,
@@ -154,6 +160,8 @@ export function createGatewayHandler(
   let uploadsInFlight = 0;
   /** The same, by tenant folder; an entry is removed when it falls to zero, so the map stays small. */
   const uploadsByTenant = new Map<string, number>();
+  /** Spool bytes held by every upload in this process: an upload that does not fit waits. */
+  const spoolBudget = new SpoolBudget(SPOOL_BUDGET_BYTES);
 
   /**
    * A spent signature stays spent unless the answer was "try again": the
@@ -300,6 +308,7 @@ export function createGatewayHandler(
         if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
         const received = await receiveBody(guardedBody(req), {
           ceilingBytes: capBytes,
+          spoolBudget,
           spoolDir: deps.spoolDir,
           ...(deps.spoolThresholdBytes === undefined
             ? {}

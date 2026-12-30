@@ -19,6 +19,7 @@ import type { RefusalLogEntry } from '../src/admit.js';
 import type { CredentialRecord } from '../src/contracts.js';
 import {
   SPOOL_THRESHOLD_BYTES,
+  SpoolBudget,
   receiveBody,
   resolveBodyCeiling,
   sweepSpoolDir,
@@ -662,5 +663,63 @@ describe('receiveBody: a bad spool threshold fails closed', () => {
       thresholdBytes: 1000,
     });
     expect(body.size).toBe(1000);
+  });
+});
+
+describe('SpoolBudget: the process-wide spool cap', () => {
+  it('lets eight declared uploads spool at once and makes the ninth wait for room', async () => {
+    const budget = new SpoolBudget(8 * 1000);
+    const size = 1000;
+    const sources = Array.from({ length: 9 }, () => bytesOf(size));
+    const results = sources.map((data) =>
+      receiveBody(sourceOf(data, 300), options({ spoolBudget: budget, declaredLength: size }))
+    );
+    const outcome = await Promise.race([
+      results[8]?.then(() => 'done'),
+      new Promise((resolve) => setTimeout(() => resolve('waiting'), 50)),
+    ]);
+    expect(outcome).toBe('waiting');
+    expect(budget.reservedBytes).toBe(8 * 1000);
+
+    const first = await results[0];
+    if (first?.ok !== true) throw new Error('the first upload must be accepted');
+    await first.body.dispose();
+    const ninth = await results[8];
+    if (ninth?.ok !== true) throw new Error('the ninth upload must be accepted once room frees');
+    expect(ninth.body.size).toBe(size);
+    expect(budget.reservedBytes).toBe(8 * 1000);
+    await ninth.body.dispose();
+    for (const result of results.slice(1, 8)) {
+      const settled = await result;
+      if (settled.ok) await settled.body.dispose();
+    }
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('refuses at once an upload whose reservation could never fit the whole budget', async () => {
+    const budget = new SpoolBudget(1000);
+    const result = await receiveBody(
+      sourceOf(bytesOf(2000), 300),
+      options({ spoolBudget: budget, ceilingBytes: 2000 })
+    );
+    expect(result).toMatchObject({ ok: false, refusal: { code: 'body-too-large' } });
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('gives the reservation back when a spooled body is refused mid-stream', async () => {
+    const budget = new SpoolBudget(10_000);
+    const data = bytesOf(3000);
+    const result = await receiveBody(
+      sourceOf(data, 300),
+      options({ spoolBudget: budget, ceilingBytes: 2000 })
+    );
+    expect(result.ok).toBe(false);
+    expect(budget.reservedBytes).toBe(0);
+    expect(await spoolFiles()).toEqual([]);
+  });
+
+  it('refuses a budget that is not a positive whole number of bytes', () => {
+    expect(() => new SpoolBudget(0)).toThrow();
+    expect(() => new SpoolBudget(1.5)).toThrow();
   });
 });

@@ -23,12 +23,13 @@ export interface AdminResponse {
 }
 
 /**
- * The most a mint may set as a tenant's upload ceiling, in MiB (5 GiB). It is
- * a sanity bound against a typo or an unbounded value, not a tier value: the
- * per-tier ceilings are the owner's and the provisioning controller passes
- * them on each mint.
+ * The most a mint may set as a tenant's upload ceiling, in MiB (4 GiB). This is
+ * the one upload cap at the Professional tier, and it equals the gateway's total
+ * spool budget (`SPOOL_BUDGET_BYTES` in body.ts), so any one upload always fits
+ * in the budget and waits only for other uploads to finish. Plans below
+ * Professional never reach this gateway's video path (scanning-storage refuses it).
  */
-export const MAX_UPLOAD_CEILING_MIB = 5 * 1024;
+export const MAX_UPLOAD_CEILING_MIB = 4 * 1024;
 
 export type AdminOperation = 'mint' | 'disable' | 'disable-folder' | 'state';
 
