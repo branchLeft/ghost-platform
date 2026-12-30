@@ -33,12 +33,16 @@ afterAll(async () => {
 });
 
 /** A LIVE trial whose term began `daysAgo` days ago; the table keeps a term seven days long. */
-async function liveStartedDaysAgo(daysAgo: number): Promise<{ demoId: string; address: string }> {
+async function liveStartedDaysAgo(
+  daysAgo: number,
+  withLabel = false
+): Promise<{ demoId: string; address: string }> {
   const address = `${randomUUID()}@example.test`;
   const request = { ...trialRequest(`subject-${address}`), verifiedAddress: address };
   const { demoId } = await prospect.submit(request);
   await provisioner.beginDemo(demoId);
   await provisioner.transition(demoId, 'CLAIMED');
+  if (withLabel) await provisioner.allocateHostname(demoId);
   const issued = new Date(Date.now() - daysAgo * DAY);
   await fx.adminDb.insert(demoStateEvent).values({
     demoId,
@@ -153,3 +157,69 @@ describe('a trial with no end date', () => {
     expect(removed?.code).toBe('42501');
   });
 });
+
+/** The demo ids a front-door session bound to `address` can read from the mark table. */
+async function markRowsSeenBy(address: string | undefined): Promise<string[]> {
+  const client = await fx.prospect.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SET LOCAL ROLE portal_prospect');
+    if (address !== undefined) {
+      await client.query("SELECT set_config('portal.prospect_address', $1, true)", [address]);
+    }
+    const { rows } = await client.query<{ demo_id: string }>(
+      'SELECT demo_id FROM portal.demo_open_term ORDER BY demo_id'
+    );
+    await client.query('COMMIT');
+    return rows.map((row) => row.demo_id).sort();
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+describe('the front door reads its own no-end-date mark', () => {
+  it('sees only the mark of its own trial, and nothing when nothing is bound', async () => {
+    const mine = await liveStartedDaysAgo(1);
+    const theirs = await liveStartedDaysAgo(1);
+    await owner.giveNoEndDate(mine.demoId);
+    await owner.giveNoEndDate(theirs.demoId);
+
+    expect(await markRowsSeenBy(mine.address)).toEqual([mine.demoId]);
+    expect(await markRowsSeenBy(theirs.address)).toEqual([theirs.demoId]);
+    expect(await markRowsSeenBy(undefined)).toEqual([]);
+  });
+
+  it('shows a running trial with no end date a null end, and the stored end otherwise', async () => {
+    const flagged = await liveStartedDaysAgo(1, true);
+    const plain = await liveStartedDaysAgo(1, true);
+    await owner.giveNoEndDate(flagged.demoId);
+
+    expect((await prospect.ownTrial(flagged.address))?.endsAt).toBeNull();
+    expect((await prospect.ownTrial(plain.address))?.endsAt).toBeInstanceOf(Date);
+  });
+
+  it('shows the stored end once the customer has ended a flagged trial (EXPIRING)', async () => {
+    const flagged = await liveStartedDaysAgo(1, true);
+    await owner.giveNoEndDate(flagged.demoId);
+    const current = await provisioner.currentState(flagged.demoId);
+    if (current === undefined) throw new Error('the trial has no state');
+    await fx.adminDb.insert(demoStateEvent).values({
+      demoId: flagged.demoId,
+      sequence: current.sequence + 1,
+      previousSequence: current.sequence,
+      fromState: 'LIVE',
+      toState: 'EXPIRING',
+      leaseIssuedAt: current.leaseIssuedAt,
+      leaseEndsAt: current.leaseEndsAt,
+      recordedAt: new Date(),
+    });
+
+    const view = await prospect.ownTrial(flagged.address);
+    expect(view?.state).toBe('EXPIRING');
+    expect(view?.endsAt).toEqual(current.leaseEndsAt);
+  });
+});
+
