@@ -67,12 +67,12 @@ describe('the front door configuration', () => {
   });
 
   it('reads the picture check as the gateway does, and refuses any other value', () => {
-    expect(loadFrontDoorConfig({ ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'false' }, read).pictureCheck).toBe(
-      false
-    );
-    expect(() => loadFrontDoorConfig({ ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'yes' }, read)).toThrow(
-      ConfigError
-    );
+    expect(
+      loadFrontDoorConfig({ ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'false' }, read).pictureCheck
+    ).toBe(false);
+    expect(() =>
+      loadFrontDoorConfig({ ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'yes' }, read)
+    ).toThrow(ConfigError);
   });
 
   it('takes its port from PORT, and refuses one that is not a port', () => {

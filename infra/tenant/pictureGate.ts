@@ -30,7 +30,7 @@ export function assertPictureGate(
   if (descriptor.gate.kind !== 'none') return;
   if (descriptor.slug === OWNER_BLOG_SLUG && blogHasOtherUploaders !== true) return;
   throw new Error(
-    'GhostTenant: the image check is off, so every site except the owner\'s blog must keep ' +
+    "GhostTenant: the image check is off, so every site except the owner's blog must keep " +
       'its passphrase gate. An ungated site is refused until the image check is on.'
   );
 }

@@ -45,10 +45,11 @@ import {
   mailRouteOf,
 } from './mail.js';
 
-export type InvariantId = 'INV-1' | 'INV-2' | 'INV-3';
+/** `PICTURE-GATE` names the image-check rule, which is not numbered like INV-1..3. */
+export type InvariantId = 'INV-1' | 'INV-2' | 'INV-3' | 'PICTURE-GATE';
 
 /**
- * Thrown by exactly one of the three named checks below. `invariant` and the
+ * Thrown by exactly one of the named checks below. `invariant` and the
  * message both name which one, so a test can assert either.
  */
 export class InvariantViolationError extends Error {
@@ -1496,7 +1497,7 @@ function checkPictureGate(descriptor: TenantStackDescriptor, options: ValidateOp
   if (ownersBlog) return;
   throw new InvariantViolationError(
     'PICTURE-GATE',
-    'the image check is off, so every site except the owner\'s blog must keep its passphrase gate. ' +
+    "the image check is off, so every site except the owner's blog must keep its passphrase gate. " +
       'An ungated site is refused until the image check is on.'
   );
 }

@@ -56,7 +56,6 @@ export interface GhostTenantArgs {
   blogHasOtherUploaders?: boolean;
 }
 
-
 /**
  * The fields whose change destroys or orphans live tenant data rather than
  * updating it, read by `scripts/assert-no-tenant-deletes.py` out of the

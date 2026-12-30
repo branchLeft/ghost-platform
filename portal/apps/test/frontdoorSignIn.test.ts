@@ -40,6 +40,7 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
         accountsEveryone: false,
         allowPlaceholderCopy: true,
         port: 0,
+        pictureCheck: false,
       },
       { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }
     );
