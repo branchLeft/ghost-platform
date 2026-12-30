@@ -182,9 +182,10 @@ describe('branding policy calls', () => {
 
 describe('label policy write refused as unchanged', () => {
   it('maps the NotChanged refusal to LabelPolicyUnchangedError, and any other refusal stays generic', async () => {
+    // The body as Zitadel v4.23.2 sends it: the i18n key is translated, the id is kept.
     const unchanged = harness(() => ({
       status: 400,
-      json: { message: 'Errors.Instance.LabelPolicy.NotChanged (INSTANCE-x)' },
+      json: { message: 'Default Private Label Policy has not been changed (INSTANCE-28fHe)' },
     }));
     await expect(
       unchanged.client.updateLabelPolicy({
