@@ -547,9 +547,8 @@ a real address is refused.
 A wrong or missing value stops the worker at start, and the error names the
 variable, never its value or the file path. The mail goes to the prospect's
 address alone; the owner still gets their own separate copy, with the
-passphrase. Addresses that are never mailed a
-trial site: any address on `.invalid` (held in the test sink), and any address
-the setting does not accept.
+passphrase. An address on `.invalid` goes only to the test sink, and an address
+the setting does not accept is refused.
 
 ## Running
 
