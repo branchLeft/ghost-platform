@@ -387,4 +387,43 @@ describe('stored picture bytes', () => {
     expect(storedPictureBytes(withToEnd).refused).toBeUndefined();
     expect(storedPictureBytes(withToEnd).bytes).toEqual(withToEnd);
   });
+
+  // A 1x1 GIF with the blocks given. Each block is written as its own bytes.
+  function gifWith(...blocks) {
+    const screen = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0, 0, 0]);
+    const image = Buffer.from([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0x02, 0x02, 0x44, 0x01, 0x00]);
+    return Buffer.concat([screen, ...blocks, image, Buffer.from([0x3b])]);
+  }
+  const loop = Buffer.concat([
+    Buffer.from([0x21, 0xff, 11]),
+    Buffer.from('NETSCAPE2.0', 'latin1'),
+    Buffer.from([3, 1, 0, 0, 0]),
+  ]);
+  const unknownApplication = Buffer.concat([
+    Buffer.from([0x21, 0xff, 11]),
+    Buffer.from('XMP DataXMP', 'latin1'),
+    Buffer.from([2, 0x41, 0x42, 0]),
+  ]);
+  const comment = Buffer.from([0x21, 0xfe, 3, 0x61, 0x62, 0x63, 0]);
+  const graphicControl = Buffer.from([0x21, 0xf9, 4, 0, 0, 0, 0, 0]);
+
+  it('keeps a GIF loop count and graphics control, and drops comments and other applications', () => {
+    const gif = gifWith(loop, unknownApplication, comment, graphicControl);
+    const { bytes: stored, refused } = storedPictureBytes(gif);
+    expect(refused).toBeUndefined();
+    expect(stored.includes(Buffer.from('NETSCAPE2.0'))).toBe(true);
+    expect(stored.includes(Buffer.from('XMP DataXMP'))).toBe(false);
+    expect(stored.includes(Buffer.from('abc'))).toBe(false);
+    expect(stored.length).toBe(gif.length - unknownApplication.length - comment.length);
+  });
+
+  it('refuses bytes after the trailer of a GIF', () => {
+    const gif = Buffer.concat([gifWith(loop), Buffer.from('hidden-after-trailer')]);
+    expect(storedPictureBytes(gif).refused).toBe(true);
+  });
+
+  it('passes a GIF with a block it cannot walk through unchanged', () => {
+    const broken = gifWith(Buffer.from([0x99, 0x00]));
+    expect(storedPictureBytes(broken).bytes).toEqual(broken);
+  });
 });
