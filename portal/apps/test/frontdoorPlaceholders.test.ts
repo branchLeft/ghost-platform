@@ -418,7 +418,8 @@ describe('handleSignup answers each state with its own copy', () => {
   it.each(cases)('%s', async (_name, cls, extra, status, marker) => {
     const result = await handleSignup(request, {
       ports: { signUp: () => failWith(cls, extra) },
-      limit: LIMIT, alphaOwnerSubject: SIGNED_IN.subject,
+      limit: LIMIT,
+      alphaOwnerSubject: SIGNED_IN.subject,
     });
     expect(result.status).toBe(status);
     expect(result.body).toContain(marker);
