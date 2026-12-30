@@ -48,6 +48,7 @@ async function serve(options: {
               }
             : undefined
         ),
+      ownTrial: () => Promise.resolve(undefined),
       requestEnd: () => Promise.resolve({ demoId: 'unused' }),
       signUp: () => Promise.resolve('created'),
       ...{ requestAccount: () => Promise.resolve() },

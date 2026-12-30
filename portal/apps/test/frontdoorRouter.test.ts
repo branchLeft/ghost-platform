@@ -40,6 +40,7 @@ beforeAll(async () => {
     demo: {
       submit: () => Promise.resolve({ demoId: 'unused' }),
       ownRequest: () => Promise.resolve(undefined),
+      ownTrial: () => Promise.resolve(undefined),
       requestEnd: () => Promise.resolve({ demoId: 'unused' }),
       signUp: () => Promise.resolve('created'),
       ...{ requestAccount: () => Promise.resolve() },

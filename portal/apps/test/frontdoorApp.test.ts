@@ -64,6 +64,7 @@ function options(
         return Promise.resolve({ demoId: 'demo-id' });
       },
       ownRequest: () => Promise.resolve(undefined),
+      ownTrial: () => Promise.resolve(undefined),
       requestEnd: (address) => {
         ended.push(address);
         return Promise.resolve({ demoId: 'demo-id' });
