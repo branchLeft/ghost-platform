@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { stackFromRow, type StackFacts } from '../../src/stackFromRow.js';
+import {
+  ownMailgunBesideBulkKeyRefusal,
+  stackFromRow,
+  type StackFacts,
+} from '../../src/stackFromRow.js';
 import type { RegisterEntry } from '../../src/ports.js';
 
 // The demo tenant's register row, as shared-infra's register.json holds it.
@@ -242,6 +246,36 @@ describe('stackFromRow', () => {
     expect(env['mail__from']).toBe('hello@demo-tenant.branchleft.co.uk');
     expect(env['mail__options__auth__pass']).toEqual({ secret: 'GHOST_BULK_EMAIL_API_KEY' });
     expect(env['bulkEmail__mailgun__apiKey']).toEqual({ secret: 'GHOST_BULK_EMAIL_API_KEY' });
+  });
+
+  it('builds a customer-bulk mail site: the own-Mailgun switch on, no bulkEmail__ key, the spool key kept', () => {
+    const result = stackFromRow({ ...demoRow, mail: true, bulkProvider: 'customer' }, demoFacts);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const env = result.entry.environment;
+    expect(env['mail__ownMailgun']).toBe(true);
+    expect(Object.keys(env).filter((k) => k.startsWith('bulkEmail__'))).toEqual([]);
+    expect(env['mail__options__auth__pass']).toEqual({ secret: 'GHOST_BULK_EMAIL_API_KEY' });
+  });
+
+  it('builds an ours or absent mail site with no switch', () => {
+    const rows: RegisterEntry[] = [
+      { ...demoRow, mail: true },
+      { ...demoRow, mail: true, bulkProvider: 'ours' },
+    ];
+    for (const row of rows) {
+      const result = stackFromRow(row, demoFacts);
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.entry.environment['mail__ownMailgun']).toBeUndefined();
+    }
+  });
+
+  it('names the switch beside a bulk key as a refusal, and nothing when they are apart', () => {
+    const beside = { mail__ownMailgun: true, bulkEmail__mailgun__apiKey: { secret: 'X' } };
+    expect(ownMailgunBesideBulkKeyRefusal(beside)).toMatch(/mail__ownMailgun.*bulkEmail__/);
+    const alone = { mail__ownMailgun: true, mail__transport: 'SMTP' };
+    expect(ownMailgunBesideBulkKeyRefusal(alone)).toBeUndefined();
+    expect(ownMailgunBesideBulkKeyRefusal({ bulkEmail__mailgun__domain: 'x' })).toBeUndefined();
   });
 
   it('builds a mail-off site with no transport or bulk keys, as before', () => {

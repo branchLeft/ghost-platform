@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FieldValidationError } from '../src/brand.js';
 import type { BulkMailSpec, TenantDescriptor } from '../src/descriptor.js';
-import { tenantEnvironment } from '../src/environment.js';
+import { refuseOwnMailgunBesideBulkKey, tenantEnvironment } from '../src/environment.js';
 import { BULK_PROVIDER_VALUES, DEFAULT_BULK_PROVIDER, bulkProviderOf } from '../src/mail.js';
 import { secretsEnvPath } from '../src/naming.js';
 import { render } from '../src/render.js';
@@ -60,6 +60,12 @@ function withoutBulkKeys(
   return Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('bulkEmail__')));
 }
 
+function withoutSwitch(
+  env: Record<string, string | number | boolean>
+): Record<string, string | number | boolean> {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => key !== 'mail__ownMailgun'));
+}
+
 function refusalOf(fn: () => unknown): unknown {
   try {
     fn();
@@ -106,7 +112,7 @@ describe('a customer site differs from ours only in the bulk keys', () => {
   ])('%s: every other key and value equals the ours render', (_label, make) => {
     const ours = envOf(withBulkProvider(make(), 'ours'));
     const customer = envOf(withBulkProvider(make(), 'customer'));
-    expect(withoutBulkKeys(customer)).toEqual(withoutBulkKeys(ours));
+    expect(withoutSwitch(withoutBulkKeys(customer))).toEqual(withoutBulkKeys(ours));
   });
 
   it('the mail__ keys equal the ours render, and there are some', () => {
@@ -115,7 +121,7 @@ describe('a customer site differs from ours only in the bulk keys', () => {
     const mailKeys = (env: Record<string, string | number | boolean>) =>
       Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('mail__')));
     expect(Object.keys(mailKeys(ours)).length).toBeGreaterThan(0);
-    expect(mailKeys(customer)).toEqual(mailKeys(ours));
+    expect(mailKeys(customer)).toEqual({ ...mailKeys(ours), mail__ownMailgun: true });
   });
 
   it('the ours render really carries the bulk keys this comparison leaves out', () => {
@@ -123,6 +129,39 @@ describe('a customer site differs from ours only in the bulk keys', () => {
     expect(ours.bulkEmail__mailgun__baseUrl).toBeDefined();
     expect(ours.bulkEmail__mailgun__domain).toBeDefined();
     expect(String(ours.bulkEmail__mailgun__apiKey)).toContain('GHOST_BULK_EMAIL_API_KEY');
+  });
+});
+
+describe('a customer site turns on the own-Mailgun module and no bulk key', () => {
+  it.each([
+    ['the entry tenant', entryTenantDescriptor],
+    ['the tenant fixture', tenantDescriptor],
+  ])('%s: the switch is on, and no bulkEmail__ key is rendered', (_label, make) => {
+    const env = envOf(withBulkProvider(make(), 'customer'));
+    expect(env.mail__ownMailgun).toBe(true);
+    expect(Object.keys(env).filter((key) => key.startsWith('bulkEmail__'))).toEqual([]);
+  });
+
+  it('ours and absent render no switch', () => {
+    const ours = envOf(withBulkProvider(entryTenantDescriptor(), 'ours'));
+    expect(ours.mail__ownMailgun).toBeUndefined();
+    expect(envOf(entryTenantDescriptor()).mail__ownMailgun).toBeUndefined();
+  });
+
+  it('refuses the switch beside a bulk key, by name, in any order of keys', () => {
+    const env = envOf(withBulkProvider(entryTenantDescriptor(), 'customer'));
+    const beside = /mail__ownMailgun.*bulkEmail__/;
+    const domain = { ...env, bulkEmail__mailgun__domain: 'x' };
+    const apiKey = { ...env, bulkEmail__mailgun__apiKey: 'x' };
+    expect(() => refuseOwnMailgunBesideBulkKey(domain)).toThrow(beside);
+    expect(() => refuseOwnMailgunBesideBulkKey(apiKey)).toThrow(beside);
+  });
+
+  it('accepts the switch alone and the ours bulk keys alone', () => {
+    const customer = envOf(withBulkProvider(entryTenantDescriptor(), 'customer'));
+    const ours = envOf(withBulkProvider(entryTenantDescriptor(), 'ours'));
+    expect(() => refuseOwnMailgunBesideBulkKey(customer)).not.toThrow();
+    expect(() => refuseOwnMailgunBesideBulkKey(ours)).not.toThrow();
   });
 });
 

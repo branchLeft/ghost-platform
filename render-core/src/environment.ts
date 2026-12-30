@@ -18,7 +18,13 @@ import type {
   TenantKind,
   TransportSpec,
 } from './descriptor.js';
-import { bulkProviderOf, credentialDomainOf, renderSendingAddress } from './mail.js';
+import {
+  OWN_MAILGUN_SWITCH,
+  bulkProviderOf,
+  credentialDomainOf,
+  ownMailgunOn,
+  renderSendingAddress,
+} from './mail.js';
 import {
   bareHttpsOrigin,
   mediaBucketName,
@@ -486,7 +492,32 @@ function bulkMailEnvironment(
     env.bulkEmail__mailgun__domain =
       mail.bulk?.domain ?? credentialDomainOf(mail.identity, zones, uid);
   }
+  if (ownMailgunOn(mail)) {
+    env[OWN_MAILGUN_SWITCH] = true;
+  }
   return env;
+}
+
+/**
+ * A site's bulk mail goes through its own Mailgun (the switch) or through ours (the `bulkEmail__`
+ * keys), never both: Ghost prefers its `bulkEmail__` keys to the key the customer saves, so both
+ * together would send newsletters through our server. Returns the refusal, or `undefined`.
+ * Checked on every rendered environment (tenantEnvironment) and copied into the controller's stackFromRow.
+ */
+export function ownMailgunBesideBulkKeyRefusal(env: Record<string, unknown>): string | undefined {
+  if (env[OWN_MAILGUN_SWITCH] !== true) return undefined;
+  const bulk = Object.keys(env).filter((key) => key.startsWith('bulkEmail__'));
+  if (bulk.length === 0) return undefined;
+  return (
+    `${OWN_MAILGUN_SWITCH} cannot render beside ${bulk.join(', ')}: a site's bulk mail goes ` +
+    'through its own Mailgun or ours, never both.'
+  );
+}
+
+/** Throws the refusal from ownMailgunBesideBulkKeyRefusal, if there is one. */
+export function refuseOwnMailgunBesideBulkKey(env: Record<string, unknown>): void {
+  const refusal = ownMailgunBesideBulkKeyRefusal(env);
+  if (refusal !== undefined) throw new Error(refusal);
 }
 
 /**
@@ -815,5 +846,6 @@ export function tenantEnvironment(
     );
   }
 
+  refuseOwnMailgunBesideBulkKey(escaped);
   return escaped;
 }

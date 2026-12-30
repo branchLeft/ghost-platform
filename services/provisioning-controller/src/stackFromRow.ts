@@ -150,11 +150,32 @@ function secretReferencesOf(
   return refs;
 }
 
-/** render-core's transport and bulk-mail keys for a site sent through the host's spool, signed in as `domain`. */
+/** render-core's own-Mailgun switch (mail.ts's OWN_MAILGUN_SWITCH): on for a customer's own bulk account. */
+const OWN_MAILGUN_SWITCH = 'mail__ownMailgun';
+
+/**
+ * A site's bulk mail goes through its own Mailgun (the switch) or through ours (the `bulkEmail__`
+ * keys), never both. Copied from render-core's environment.ts (ownMailgunBesideBulkKeyRefusal),
+ * which renders the same environment; returns the refusal, or undefined.
+ */
+export function ownMailgunBesideBulkKeyRefusal(env: Record<string, unknown>): string | undefined {
+  if (env[OWN_MAILGUN_SWITCH] !== true) return undefined;
+  const bulk = Object.keys(env).filter((key) => key.startsWith('bulkEmail__'));
+  if (bulk.length === 0) return undefined;
+  return (
+    `${OWN_MAILGUN_SWITCH} cannot render beside ${bulk.join(', ')}: a site's bulk mail goes ` +
+    'through its own Mailgun or ours, never both.'
+  );
+}
+
+/**
+ * render-core's transport and bulk-mail keys for a site sent through the host's spool, signed in as
+ * `domain`. A customer's own bulk account (not ours) renders the own-Mailgun switch and no bulk key.
+ */
 function mailEnvironmentOf(domain: string, ours: boolean): Record<string, EnvironmentValue> {
   const bulk: Record<string, EnvironmentValue> = ours
     ? { bulkEmail__mailgun__baseUrl: MAIL_SPOOL_BASE_URL, bulkEmail__mailgun__domain: domain }
-    : {};
+    : { [OWN_MAILGUN_SWITCH]: true };
   return {
     mail__transport: 'SMTP',
     mail__options__host: MAIL_SPOOL_SERVICE,
@@ -278,6 +299,10 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
       ? GATEWAY_MULTIPART_THRESHOLD_BYTES
       : MULTIPART_THRESHOLD_BYTES;
     environment[`${p}__wrappedConfig__multipartChunkSizeBytes`] = MULTIPART_CHUNK_BYTES;
+  }
+  const beside = ownMailgunBesideBulkKeyRefusal(environment);
+  if (beside !== undefined) {
+    return { ok: false, refusals: [{ field: 'bulkProvider', reason: beside }] };
   }
   return { ok: true, entry: { size: size as StackSize, mail, environment } };
 }

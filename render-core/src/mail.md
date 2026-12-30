@@ -128,6 +128,10 @@ site that sends newsletters from a Mailgun-shaped account its owner holds and
 types into Ghost itself; the platform then renders none of the three
 `bulkEmail__*` keys, so Ghost's own settings are the ones it reads. Everything
 else is unchanged, and the spool's SMTP key stays required for log-in mail.
+`customer` also turns on the own-Mailgun switch, `mail__ownMailgun` (Ghost reads
+it as `mail:ownMailgun`), on a site that is enabled. The switch and any
+`bulkEmail__*` key never render together: `ownMailgunBesideBulkKeyRefusal` refuses
+the pair, in the renderer and in the controller's stackFromRow alike.
 `bulkProviderOf` is the one place the default lives.
 
 It is not `mail.route`. `route` says where the mail collector sends drained

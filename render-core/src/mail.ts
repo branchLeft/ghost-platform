@@ -24,12 +24,24 @@ export const MAX_SWEEGO_ALLOWANCE = 100_000_000;
 /**
  * Whose bulk account a paying tenant's newsletters go through: `ours` is the platform's bulk path
  * (the host spool and its three `bulkEmail__*` keys); `customer` is an account the site's owner holds,
- * so the platform renders none of those keys. See mail.md#bulk-provider.
+ * so the platform renders none of those keys and turns on the own-Mailgun switch. See mail.md#bulk-provider.
  */
 export const BULK_PROVIDER_VALUES = ['ours', 'customer'] as const;
 
+/**
+ * The switch that turns on the module which sends a `customer` site's mail through the
+ * customer's own Mailgun. Ghost reads it as `mail:ownMailgun`, so it renders as `mail__ownMailgun`.
+ * It is on exactly when the site is enabled and its bulk provider is `customer`. See mail.md#bulk-provider.
+ */
+export const OWN_MAILGUN_SWITCH = 'mail__ownMailgun';
+
 /** What an absent `mail.bulkProvider` means. */
 export const DEFAULT_BULK_PROVIDER: BulkProvider = 'ours';
+
+/** Whether a descriptor's mail turns on the own-Mailgun switch. See OWN_MAILGUN_SWITCH. */
+export function ownMailgunOn(mail: Pick<MailSpec, 'enabled' | 'bulkProvider'>): boolean {
+  return mail.enabled && bulkProviderOf(mail) === 'customer';
+}
 
 /** The bulk provider a descriptor's mail uses: its `bulkProvider`, or `ours` when it carries none. See mail.md#bulk-provider. */
 export function bulkProviderOf(mail: Pick<MailSpec, 'bulkProvider'>): BulkProvider {
