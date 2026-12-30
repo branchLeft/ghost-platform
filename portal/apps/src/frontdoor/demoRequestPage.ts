@@ -448,6 +448,7 @@ export function renderDemoRequestForm(
       ({ name }, index) => `<li${index + 1 === step ? ' aria-current="step"' : ''}>${name}</li>`
     ).join('') +
     `</ol><h1>${heading}</h1><p>${body}</p>` +
+    (step === 1 ? `<p><a href="/signup">Ask for Essentials</a></p>` : '') +
     (refused.length === 0
       ? ''
       : `<p role="alert">We can't use all of your answers yet. The reason is beside each one.</p>`) +
