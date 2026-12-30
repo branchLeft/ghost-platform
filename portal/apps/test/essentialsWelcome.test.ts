@@ -11,7 +11,9 @@ describe('the Essentials welcome', () => {
 
   it('carries the approved welcome words, the approved line and the approved button', () => {
     expect(html).toContain('Welcome to PublicPress!');
-    expect(html).toContain('Your request is with us. We look at every one ourselves, then email you an invoice.');
+    expect(html).toContain(
+      'Your request is with us. We look at every one ourselves, then email you an invoice.'
+    );
     expect(html).toContain('Back to your site');
   });
 
@@ -40,7 +42,11 @@ describe('the Essentials welcome', () => {
   });
 
   it('stands still under prefers-reduced-motion', () => {
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*#welcome \* \{\s*animation: none !important;/);
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*#welcome > i \{\s*display: none;/);
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*#welcome \* \{\s*animation: none !important;/
+    );
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\) \{\s*#welcome > i \{\s*display: none;/
+    );
   });
 });

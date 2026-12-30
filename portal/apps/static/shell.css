@@ -743,6 +743,7 @@ form:not(:has([data-own-words]:checked)) .own-words {
   overflow: hidden;
   display: grid;
   place-items: center;
+  pointer-events: none;
   animation: welcome-away 0.01s linear 5s forwards;
 }
 
@@ -770,6 +771,7 @@ form:not(:has([data-own-words]:checked)) .own-words {
 #welcome-say {
   position: relative;
   z-index: 1;
+  pointer-events: auto;
   display: grid;
   justify-items: center;
   gap: 1.2rem;

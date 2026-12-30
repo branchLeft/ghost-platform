@@ -590,8 +590,8 @@ describe("an answer in the prospect's own words", () => {
       );
       expect(html.match(/ value="other" data-own-words/g)).toHaveLength(1);
       expect(html.match(/ data-own-words/g)).toHaveLength(1);
-      expect(staticFile('/shell.css')?.body.toString('utf8')).toContain(
-        'form:not(:has([data-own-words]:checked)) .own-words{display:none}'
+      expect(staticFile('/shell.css')?.body.toString('utf8')).toMatch(
+        /form:not\(:has\(\[data-own-words\]:checked\)\) \.own-words\s*\{\s*display:\s*none;?\s*\}/
       );
     }
   );
