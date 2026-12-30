@@ -1,6 +1,6 @@
 import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { OwnerDb } from 'ghost-platform-portal-data/owner';
+import { ApprovalConflictError, OwnerDb } from 'ghost-platform-portal-data/owner';
 import { createFixture, TENANT_A, type Fixture, seedApproval } from '../../data/test/helpers.js';
 import {
   DbApprovalLedger,
@@ -189,6 +189,40 @@ describe('an approval the database write lost reaches the table', () => {
     await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     await browser.request('/requests');
     expect(await rows()).toHaveLength(1);
+  });
+});
+
+describe('an approval the table can never take is refused for good, not retried', () => {
+  it('a conflicting id is reported once, not counted as unrecorded, and not written again', async () => {
+    let calls = 0;
+    const conflicting = () => {
+      calls += 1;
+      return Promise.reject(new ApprovalConflictError());
+    };
+    rig = await startRig({ registered: [TENANT_A], recordApproval: conflicting });
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
+    const faults: string[] = [];
+    const reconciler = createApprovalReconciler(
+      { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
+      conflicting,
+      (line) => faults.push(line)
+    );
+    expect(await reconciler.run()).toEqual({
+      seen: 1,
+      recorded: 0,
+      failed: 0,
+      missing: 0,
+      refused: 1,
+      tenants: [TENANT_TWO],
+    });
+    expect(faults).toHaveLength(1);
+    expect(faults[0]).toContain('cannot be written again');
+    // The second pass does not ask the table again, and says nothing new.
+    await reconciler.run();
+    expect(calls).toBe(1);
+    expect(faults).toHaveLength(1);
+    const queue = await (await rig.ownerBrowser()).request('/requests');
+    expect(queue.body).not.toContain('APPROVALS_NOT_RECORDED');
   });
 });
 

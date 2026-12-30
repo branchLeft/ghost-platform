@@ -1,5 +1,6 @@
 import {
   ACCEPTABLE_KINDS,
+  ApprovalConflictError,
   NoPlacementCapacityError,
   TenantNameMissingError,
   TenantNotPaidError,
@@ -139,6 +140,8 @@ export async function recordApprovalOf(
 
 /** The step named when an approval's tenant is not in the register. */
 export const TENANT_NOT_REGISTERED = 'approval-tenant-not-registered';
+/** The id is recorded already with a different tenant, time or scopes: it can never be written. */
+export const APPROVAL_CONFLICT = 'approval-conflict';
 
 /**
  * The step an approval's refusal is named by. Three are waiting, not failing: the approval is with
@@ -156,6 +159,7 @@ function stepOf(error: unknown): string {
   // A tenant the register does not hold: its own named step, so the reconciler reports it once
   // and goes on, trying it again each pass in case the row appears.
   if (error instanceof TenantNotRegisteredError) return TENANT_NOT_REGISTERED;
+  if (error instanceof ApprovalConflictError) return APPROVAL_CONFLICT;
   if (error instanceof TenantNotPaidError) return NOT_PAID;
   if (error instanceof TenantSignInNotReadyError) return SIGN_IN_NOT_READY;
   if (error instanceof TenantNameMissingError) return NAME_MISSING;
