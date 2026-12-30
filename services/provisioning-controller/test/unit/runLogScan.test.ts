@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { STEP_IDS, executeOnboarding } from '../../src/index.js';
 import { APPROVAL, ENTRY, World } from '../support/doubles.js';
 
-// The log scan (branchLeft/workspace#1795): one whole onboarding run whose every step fails with
+// The log scan: one whole onboarding run whose every step fails with
 // secret-shaped text. Every place the controller writes a run to is then scanned: the state
 // records, the progress report, and every console line. None may carry a value.
 
