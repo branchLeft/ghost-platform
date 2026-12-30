@@ -1,6 +1,18 @@
 import { OTHER, type CuratedChoice } from 'ghost-platform-portal-data/prospect';
 import { escapeHtml } from '../shell/html.js';
 import { DEMO_LOGO_COPY } from './demoLogoCopy.js';
+import { LOOK_SCRIPT_PATH } from './lookScript.js';
+
+/** The step that shows the sketch of the visitor's site beside its choices. */
+const HOW_IT_LOOKS_STEP = 3;
+/**
+ * The sketch the script draws in: a placeholder the script fills, and the approved caption. Empty
+ * without script; the form's choices still work.
+ */
+const LOOK_SKETCH =
+  '<figure class="shown"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>your trial site</span></div>' +
+  '<div class="site" id="look-site" aria-hidden="true"></div></div>' +
+  '<figcaption>How your front page could look, with your first stories in it.</figcaption></figure>';
 
 /**
  * The demo request form at the front door: structure, parsing and the
@@ -457,7 +469,9 @@ export function renderDemoRequestForm(
     carried
       .map((name) => `<input type="hidden" name="${name}" value="${escapeHtml(text[name] ?? '')}">`)
       .join('') +
-    here.map((name) => inputs[name]()).join('') +
+    (step === HOW_IT_LOOKS_STEP
+      ? `<div class="look"><div class="fields">${here.map((name) => inputs[name]()).join('')}</div>${LOOK_SKETCH}</div>`
+      : here.map((name) => inputs[name]()).join('')) +
     (last
       ? summary(text, choices) +
         `<p>${escapeHtml(DEMO_EXPLAINER_WORDING)}</p>` +
@@ -466,6 +480,8 @@ export function renderDemoRequestForm(
     // The way on comes first: it is the button the Enter key presses.
     `<p>${last ? button(DEMO_SEND, 'Make my trial site') : button(String(step + 1), 'Next')}` +
     (step === 1 ? '' : ` ${button(String(step - 1), 'Back')}`) +
-    '</p></form>'
+    '</p></form>' +
+    // The one script of ours: it draws the sketch above from the answers. The form works without it.
+    `<script src="${LOOK_SCRIPT_PATH}" defer></script>`
   );
 }
