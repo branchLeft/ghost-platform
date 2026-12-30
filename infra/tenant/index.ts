@@ -1,4 +1,5 @@
 import * as pulumi from '@pulumi/pulumi';
+import { assertPictureGate, pictureCheckFromEnv } from './pictureGate';
 import {
   SECRET_ENV_KEYS,
   adaptersVolumeName,
@@ -55,16 +56,6 @@ export interface GhostTenantArgs {
   blogHasOtherUploaders?: boolean;
 }
 
-/**
- * `STORAGE_GATEWAY_PICTURE_CHECK` as the storage gateway reads it: unset or
- * `false` is off, `true` is on, and any other value stops the deploy. Off is the
- * fail-closed reading, so an unset variable keeps every ungated site refused.
- */
-export function pictureCheckFromEnv(value: string | undefined): boolean {
-  if (value === undefined || value === 'false') return false;
-  if (value === 'true') return true;
-  throw new Error('STORAGE_GATEWAY_PICTURE_CHECK must be true or false');
-}
 
 /**
  * The fields whose change destroys or orphans live tenant data rather than
@@ -172,11 +163,14 @@ export class GhostTenant extends pulumi.ComponentResource {
     // name, so this fails closed. See naming.md#the-tenant-name-claim.
     const descriptor = validateTenantStack(args.descriptor, args.zones, {
       claimantRepo: process.env['GITHUB_REPOSITORY'],
-      pictureCheck: pictureCheckFromEnv(process.env['STORAGE_GATEWAY_PICTURE_CHECK']),
-      ...(args.blogHasOtherUploaders === undefined
-        ? {}
-        : { blogHasOtherUploaders: args.blogHasOtherUploaders }),
     });
+    // The picture switch is read here, from the deploy environment, and enforced
+    // before anything renders. Unset is off, so the fail-closed reading holds.
+    assertPictureGate(
+      descriptor,
+      pictureCheckFromEnv(process.env['STORAGE_GATEWAY_PICTURE_CHECK']),
+      args.blogHasOtherUploaders
+    );
     const artefacts = render(descriptor, args.zones, undefined, {
       activeColour: args.activeColour === undefined ? DEFAULT_ACTIVE_COLOUR : args.activeColour,
       ...(args.widgets === undefined ? {} : { widgets: args.widgets }),
