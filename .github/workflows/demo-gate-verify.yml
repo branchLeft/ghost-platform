@@ -1,0 +1,78 @@
+name: Verify the demo-gate image attestation
+
+# Verifies one pushed demo-gate image digest against the attestation that
+# branchLeft/ghost-platform's demo-gate-image workflow stored, and uploads the
+# `gh attestation verify --format json` output. ansible/tools/carry_demo_gate.py
+# reads that output; it is the one file a carry needs from the registry.
+#
+# Started by hand with the digest. It changes nothing: no host, no pin, no pull
+# request. The digest must be named as sha256:<64 hex>, and the signer and the
+# source ref are fixed here, as the image workflow itself sets them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: "The pushed demo-gate image digest, sha256:<64 hex>"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify and upload the demo-gate attestation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Read only: the registry read, the verification and the upload. No token here can write
+    # to the registry or to the repository.
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DIGEST: ${{ inputs.digest }}
+    steps:
+      - name: Check the digest is named as a digest
+        run: |
+          if ! printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "::error::the digest must be sha256:<64 lower-case hex>"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR for reading
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the attestation and write the output
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/verify"
+          gh attestation verify "oci://ghcr.io/branchleft/demo-gate@${DIGEST}" \
+            --repo branchLeft/ghost-platform \
+            --signer-workflow branchLeft/ghost-platform/.github/workflows/demo-gate-image.yml \
+            --source-ref refs/heads/main \
+            --deny-self-hosted-runners \
+            --format json > "$RUNNER_TEMP/verify/verified.json"
+          echo "wrote the verify output for ${DIGEST}"
+
+      - name: Upload the verify output
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: demo-gate-verified
+          path: ${{ runner.temp }}/verify/verified.json
+          if-no-files-found: error
+          retention-days: 7
