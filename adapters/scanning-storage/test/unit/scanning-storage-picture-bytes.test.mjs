@@ -47,7 +47,7 @@ const keyByDigest = async (buffer) => ({
   hash: require('node:crypto').createHash('sha256').update(buffer).digest('hex'),
 });
 
-function buildAdapter({ unavailable = [], holdMaxFiles } = {}) {
+function buildAdapter({ unavailable = [], holdMaxFiles, holdMaxBytes } = {}) {
   const Adapter = defineScanningStorageAdapter(FakeStorageBase, {
     loadWrappedAdapterClass: makeLoadWrappedAdapterClass({ FakeAdapter: FakeWrappedAdapter }),
     GhostErrors,
@@ -82,6 +82,7 @@ function buildAdapter({ unavailable = [], holdMaxFiles } = {}) {
     allowNonImage: true,
   };
   if (holdMaxFiles !== undefined) options.holdMaxFiles = holdMaxFiles;
+  if (holdMaxBytes !== undefined) options.holdMaxBytes = holdMaxBytes;
   const instance = new Adapter(options);
   return { instance, logged, refusals };
 }
@@ -178,5 +179,22 @@ describe('save() of a picture with nothing to strip', () => {
     await fs.writeFile(upload, sent);
     await instance.save({ name: 'clean.png', path: upload }, undefined);
     expect((await fs.readFile(instance.wrapped.saved[0].file.path)).equals(sent)).toBe(true);
+  });
+});
+
+describe('the hold byte limit holds under concurrent uploads', () => {
+  it('counts bytes still being written against the limit', async () => {
+    const first = await realPng(101);
+    const second = await realPng(102);
+    const limit = Math.max(first.length, second.length) + 1;
+    const { instance } = buildAdapter({
+      unavailable: [digestBytes(first), digestBytes(second)],
+      holdMaxBytes: limit,
+    });
+    const results = await Promise.allSettled([
+      instance.saveRaw(first, '2026/11/b1.png'),
+      instance.saveRaw(second, '2026/11/b2.png'),
+    ]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
   });
 });
