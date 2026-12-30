@@ -1,5 +1,5 @@
-import type { ExistingSmtp, ZitadelClient } from './client.js';
-import { assertInvariants, ROLE_PROSPECT } from './desired.js';
+import type { ExistingSmtp, PasswordComplexity, ZitadelClient } from './client.js';
+import { assertInvariants, PASSWORD_FLOOR, ROLE_PROSPECT } from './desired.js';
 import { ConfigError } from './errors.js';
 import { ensureOrg } from './organisation.js';
 import { isManaged, smtpDescription } from './smtp.js';
@@ -76,6 +76,7 @@ export async function reconcile(
   // The sign-up settings come first: once the sign-in forms are off, no
   // organisation or user below can be made through them.
   record(await ensureLoginPolicy(client, desired.signUp));
+  record(await ensurePasswordComplexity(client));
   record(await ensureRestrictions(client, desired.signUp));
 
   const ownerOrg = await ensureOrg(client, desired.ownerOrgName, record);
@@ -215,6 +216,39 @@ function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
     existing.user === smtp.senderAddress &&
     existing.tls === smtp.tls
   );
+}
+
+/** Raises the instance's password complexity to PASSWORD_FLOOR. Each field takes
+ * the stronger of the floor and the live value, so a stronger policy set by hand
+ * is never weakened and is not counted as drift. */
+export function strongerComplexity(
+  live: PasswordComplexity,
+  floor: PasswordComplexity
+): PasswordComplexity {
+  return {
+    minLength: Math.max(live.minLength, floor.minLength),
+    hasUppercase: live.hasUppercase || floor.hasUppercase,
+    hasLowercase: live.hasLowercase || floor.hasLowercase,
+    hasNumber: live.hasNumber || floor.hasNumber,
+    hasSymbol: live.hasSymbol || floor.hasSymbol,
+  };
+}
+
+async function ensurePasswordComplexity(client: ZitadelClient): Promise<Action> {
+  const name = 'password-complexity';
+  const current = await client.getPasswordComplexity();
+  const wanted = strongerComplexity(current, PASSWORD_FLOOR);
+  if (
+    wanted.minLength === current.minLength &&
+    wanted.hasUppercase === current.hasUppercase &&
+    wanted.hasLowercase === current.hasLowercase &&
+    wanted.hasNumber === current.hasNumber &&
+    wanted.hasSymbol === current.hasSymbol
+  ) {
+    return { kind: 'policy', name, status: 'unchanged' };
+  }
+  await client.setPasswordComplexity(wanted);
+  return { kind: 'policy', name, status: 'updated' };
 }
 
 /** Closes self-registration on the default login policy. The write replaces the

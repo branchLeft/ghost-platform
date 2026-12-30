@@ -1,3 +1,4 @@
+import type { PasswordComplexity } from './client.js';
 import type { IdentityConfig, SmtpConfig } from './config.js';
 import { ConfigError } from './errors.js';
 
@@ -70,6 +71,17 @@ export interface DesiredSignUp {
 export const SIGN_UP_FORMS_OFF: DesiredSignUp = {
   allowRegister: false,
   disallowPublicOrgRegistration: true,
+};
+
+/** The floor for the instance's password complexity. The reconciler raises the
+ * live policy to this and never lowers it: a stronger value set by hand stays.
+ * Length over symbols, since symbol rules are the ones older users trip on. */
+export const PASSWORD_FLOOR: PasswordComplexity = {
+  minLength: 12,
+  hasUppercase: true,
+  hasLowercase: true,
+  hasNumber: true,
+  hasSymbol: false,
 };
 
 export interface DesiredState {

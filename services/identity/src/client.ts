@@ -76,6 +76,16 @@ export interface LoginPolicyFields {
   readonly forceMfaLocalOnly: boolean;
 }
 
+/** The instance's default password complexity policy: the minimum length and
+ * the character classes a password must include. Sent whole on each write. */
+export interface PasswordComplexity {
+  readonly minLength: number;
+  readonly hasUppercase: boolean;
+  readonly hasLowercase: boolean;
+  readonly hasNumber: boolean;
+  readonly hasSymbol: boolean;
+}
+
 /** The instance restriction on public organisation registration. The allowed
  * languages are not read or written: the write leaves them as they are. */
 export interface Restrictions {
@@ -139,6 +149,8 @@ export interface ZitadelClient {
   deleteSmtp(id: string): Promise<void>;
   findUser(ownerOrgId: string, userName: string): Promise<ExistingUser | null>;
   /** The instance's default login policy, with the request fields only. */
+  getPasswordComplexity(): Promise<PasswordComplexity>;
+  setPasswordComplexity(policy: PasswordComplexity): Promise<void>;
   getLoginPolicy(): Promise<LoginPolicyFields>;
   /** Replaces the default login policy: the caller sends every field, as read. */
   setLoginPolicy(policy: LoginPolicyFields): Promise<void>;

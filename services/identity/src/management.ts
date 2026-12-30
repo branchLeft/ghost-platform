@@ -6,6 +6,7 @@ import type {
   ExistingUser,
   ExistingUserGrant,
   LoginPolicyFields,
+  PasswordComplexity,
   PersonContact,
   Restrictions,
   ZitadelClient,
@@ -111,6 +112,7 @@ function asStringArray(value: unknown): string[] {
 
 const INVITE_TEXT_PATH = '/admin/v1/text/message/invite_user/en';
 const LOGIN_POLICY_PATH = '/admin/v1/policies/login';
+const PASSWORD_COMPLEXITY_PATH = '/admin/v1/policies/password/complexity';
 const RESTRICTIONS_PATH = '/admin/v1/restrictions';
 
 type LoginPolicyKind = 'boolean' | 'text' | 'duration' | 'passwordless';
@@ -603,6 +605,34 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         { projectId, projectGrantId, roleKeys },
         orgId
       );
+    },
+    async getPasswordComplexity(): Promise<PasswordComplexity> {
+      const path = PASSWORD_COMPLEXITY_PATH;
+      const policy = asRecord((await call(path, undefined, undefined, 'GET'))['policy']);
+      if (!policy) throw new ZitadelShapeError(path, 'a policy');
+      // The proto3 JSON writes a uint64 as a string; an absent value is the default, zero.
+      const length = policy['minLength'];
+      const minLength =
+        typeof length === 'number' ? length : typeof length === 'string' ? Number(length) : 0;
+      if (!Number.isInteger(minLength) || minLength < 0) {
+        throw new ZitadelShapeError(path, 'a whole minLength');
+      }
+      const flag = (key: string): boolean => {
+        const value = policy[key];
+        if (value === undefined) return false;
+        if (typeof value !== 'boolean') throw new ZitadelShapeError(path, key);
+        return value;
+      };
+      return {
+        minLength,
+        hasUppercase: flag('hasUppercase'),
+        hasLowercase: flag('hasLowercase'),
+        hasNumber: flag('hasNumber'),
+        hasSymbol: flag('hasSymbol'),
+      };
+    },
+    async setPasswordComplexity(policy) {
+      await call(PASSWORD_COMPLEXITY_PATH, { ...policy }, undefined, 'PUT');
     },
     async getLoginPolicy() {
       const path = LOGIN_POLICY_PATH;
