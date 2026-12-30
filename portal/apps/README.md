@@ -716,6 +716,10 @@ In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit
 - **The `429` page here is not the sign-in's.** That one says to wait a few minutes; this one
   says 24 hours, the longest wait there can be. The `retry-after` header has the seconds left.
 
+`FRONTDOOR_PROBLEM_EMAIL` is optional: one e-mail address where a person reports a problem.
+The sign-up form shows it beside the trial note. Unset, the line does not render; set to
+anything that is not one plain address, the process stops at start.
+
 `FRONTDOOR_TRUSTED_PROXIES` is required: the address the edge connects from, with the
 meaning `PORTAL_TRUSTED_PROXIES` has below. The front door's sign-in is limited by it too.
 The counts are in the process's memory: a restart starts them again, and a second process
