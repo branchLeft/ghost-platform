@@ -4,6 +4,7 @@ import { PassThrough, pipeline, type Readable } from 'node:stream';
 import { admit } from './admit.js';
 import {
   SPOOL_BUDGET_BYTES,
+  SPOOL_TENANT_SHARE_BYTES,
   SpoolBudget,
   receiveBody,
   resolveBodyCeiling,
@@ -199,8 +200,9 @@ export function createGatewayHandler(
     maxPerTenant: deps.maxConcurrentUploadsPerTenant,
     ...(deps.uploadWaitMs === undefined ? {} : { maxWaitMs: deps.uploadWaitMs }),
   });
-  /** Spool bytes held by every upload in this process: an upload that does not fit waits. */
-  const spoolBudget = new SpoolBudget(SPOOL_BUDGET_BYTES);
+  /** Spool bytes held by every upload in this process. An upload that does not fit waits;
+   *  a tenant at its share waits even while the budget has room. */
+  const spoolBudget = new SpoolBudget(SPOOL_BUDGET_BYTES, SPOOL_TENANT_SHARE_BYTES);
 
   /**
    * A spent signature stays spent unless the answer was "try again": the
@@ -355,6 +357,7 @@ export function createGatewayHandler(
         const received = await receiveBody(guardedBody(req), {
           ceilingBytes: capBytes,
           spoolBudget,
+          spoolTenant: tenant.folder,
           spoolDir: deps.spoolDir,
           kind: {
             name: route.key,

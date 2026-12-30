@@ -725,6 +725,66 @@ describe('SpoolBudget: the process-wide spool cap', () => {
   });
 });
 
+describe('SpoolBudget: each tenant holds at most its share', () => {
+  it('makes a tenant at its share wait while the budget still has room for another tenant', async () => {
+    const budget = new SpoolBudget(4000, 2000);
+    const a1 = await budget.reserve(2000, undefined, 5000, 'a');
+    let aSecond = false;
+    const a2 = budget.reserve(1000, undefined, 5000, 'a').then((release) => {
+      aSecond = true;
+      return release;
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(aSecond).toBe(false);
+    // Tenant b fits in the budget's remaining room and its own share: it goes at once.
+    const b1 = await budget.reserve(1000, undefined, 5000, 'b');
+    expect(budget.reservedBy('b')).toBe(1000);
+    expect(budget.reservedBy('a')).toBe(2000);
+    // A's second reservation goes once A gives back part of its share.
+    a1();
+    (await a2)();
+    b1();
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('refuses at once an upload whose reservation exceeds the tenant share', async () => {
+    const budget = new SpoolBudget(1000, 500);
+    const result = await receiveBody(
+      sourceOf(bytesOf(600), 300),
+      options({ spoolBudget: budget, ceilingBytes: 600, spoolTenant: 'a' })
+    );
+    expect(result).toMatchObject({ ok: false, refusal: { code: 'body-too-large' } });
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('refuses a share that is not a positive whole number at most the budget', () => {
+    expect(() => new SpoolBudget(1000, 0)).toThrow();
+    expect(() => new SpoolBudget(1000, 1001)).toThrow();
+  });
+});
+
+describe('SpoolBudget: a waiter that leaves lets the next one through', () => {
+  it('grants the waiter behind one that expired, with no release needed', async () => {
+    const budget = new SpoolBudget(1000);
+    // Three tenants, so only budget room decides who waits: the 500-byte waiter
+    // is queued first and cannot fit in the 300 bytes left, so the 200-byte one
+    // waits behind it until the 500-byte one expires.
+    const holder = await budget.reserve(700, undefined, 5000, 'h');
+    const expired = budget.reserve(500, undefined, 30, 'a');
+    const behind = budget.reserve(200, undefined, 5000, 'b');
+    await expect(expired).rejects.toBeInstanceOf(SpoolWaitExpired);
+    const outcome = await Promise.race([
+      behind.then(() => 'granted'),
+      new Promise((resolve) => setTimeout(() => resolve('still waiting'), 100)),
+    ]);
+    expect(outcome).toBe('granted');
+    expect(budget.reservedBytes).toBe(900);
+    holder();
+    (await behind)();
+    expect(budget.reservedBytes).toBe(0);
+  });
+});
+
 describe('SpoolBudget: a wait for room is bounded', () => {
   it('rejects a reservation that stays unfunded past its wait, and holds nothing', async () => {
     const budget = new SpoolBudget(1000);

@@ -26,6 +26,14 @@ const KIND_PROBE_STEP = 4096;
 export const SPOOL_BUDGET_BYTES = 4 * 1024 * MIB;
 
 /**
+ * The most spool bytes one tenant may hold at once: half the budget, 2 GiB. A
+ * tenant at its share waits even while the budget has room, so one tenant
+ * cannot keep every other tenant's upload waiting. A reservation larger than
+ * this share is refused at once, as it could never be granted.
+ */
+export const SPOOL_TENANT_SHARE_BYTES = SPOOL_BUDGET_BYTES / 2;
+
+/**
  * How long a body may wait for spool room before it is answered as a retryable
  * 503 (upstream-throttled). Equal to the upload queue's wait, so one tenant's
  * large reservation cannot hold another tenant's upload past that bound.
@@ -37,14 +45,31 @@ export class SpoolWaitExpired extends Error {}
 
 export class SpoolBudget {
   readonly capacityBytes: number;
+  readonly tenantShareBytes: number;
   #available: number;
-  readonly #waiters: Array<{ readonly bytes: number; readonly grant: () => void }> = [];
+  /** Bytes held per tenant. A tenant with no reservation has no entry. */
+  readonly #held = new Map<string, number>();
+  readonly #waiters: Array<{
+    readonly tenant: string;
+    readonly bytes: number;
+    readonly grant: () => void;
+  }> = [];
 
-  constructor(capacityBytes: number) {
+  constructor(capacityBytes: number, tenantShareBytes: number = capacityBytes) {
     if (!Number.isSafeInteger(capacityBytes) || capacityBytes <= 0) {
       throw new Error('the spool budget must be a positive whole number of bytes');
     }
+    if (
+      !Number.isSafeInteger(tenantShareBytes) ||
+      tenantShareBytes <= 0 ||
+      tenantShareBytes > capacityBytes
+    ) {
+      throw new Error(
+        'the tenant share must be a positive whole number of bytes, at most the budget'
+      );
+    }
     this.capacityBytes = capacityBytes;
+    this.tenantShareBytes = tenantShareBytes;
     this.#available = capacityBytes;
   }
 
@@ -53,16 +78,24 @@ export class SpoolBudget {
     return this.capacityBytes - this.#available;
   }
 
+  /** Bytes currently reserved by one tenant. */
+  reservedBy(tenant: string): number {
+    return this.#held.get(tenant) ?? 0;
+  }
+
   /**
-   * Waits, first come first served, until `bytes` are free, then takes them.
-   * Resolves to a release function, which is safe to call more than once. Rejects
-   * if `signal` aborts while waiting. The caller must have checked that `bytes`
-   * is at most the capacity.
+   * Waits until `bytes` are free in the budget and the tenant is within its
+   * share, then takes them. Budget room is first come first served; a tenant
+   * at its share is passed over, so it does not hold up the others. Resolves to
+   * a release function, which is safe to call more than once. Rejects if
+   * `signal` aborts while waiting, or the wait runs out. The caller must have
+   * checked that `bytes` is at most the tenant share.
    */
   reserve(
     bytes: number,
     signal?: AbortSignal,
-    waitMs: number = SPOOL_WAIT_MS
+    waitMs: number = SPOOL_WAIT_MS,
+    tenant = ''
   ): Promise<() => void> {
     return new Promise<() => void>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -71,6 +104,8 @@ export class SpoolBudget {
         if (index >= 0) this.#waiters.splice(index, 1);
         if (timer !== undefined) clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
+        // A waiter that leaves may have been the one holding back the next.
+        this.#drain();
       };
       const onAbort = (): void => {
         drop();
@@ -84,11 +119,15 @@ export class SpoolBudget {
         if (timer !== undefined) clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
         this.#available -= bytes;
+        this.#held.set(tenant, this.reservedBy(tenant) + bytes);
         let released = false;
         resolve(() => {
           if (released) return;
           released = true;
           this.#available += bytes;
+          const left = this.reservedBy(tenant) - bytes;
+          if (left > 0) this.#held.set(tenant, left);
+          else this.#held.delete(tenant);
           this.#drain();
         });
       };
@@ -98,17 +137,28 @@ export class SpoolBudget {
       }
       signal?.addEventListener('abort', onAbort, { once: true });
       timer = setTimeout(onExpired, waitMs);
-      this.#waiters.push({ bytes, grant });
+      this.#waiters.push({ tenant, bytes, grant });
       this.#drain();
     });
   }
 
+  /**
+   * Grants waiters in arrival order while the budget has room for the next one.
+   * A waiter whose tenant is at its share is passed over and does not block the
+   * waiters behind it.
+   */
   #drain(): void {
-    while (this.#waiters.length > 0) {
-      const head = this.#waiters[0];
-      if (head === undefined || head.bytes > this.#available) return;
-      this.#waiters.shift();
-      head.grant();
+    let i = 0;
+    while (i < this.#waiters.length) {
+      const waiter = this.#waiters[i];
+      if (waiter === undefined) return;
+      if (this.reservedBy(waiter.tenant) + waiter.bytes > this.tenantShareBytes) {
+        i += 1;
+        continue;
+      }
+      if (waiter.bytes > this.#available) return;
+      this.#waiters.splice(i, 1);
+      waiter.grant();
     }
   }
 }
@@ -196,6 +246,8 @@ export interface ReceiveBodyOptions {
   readonly spoolBudget?: SpoolBudget;
   /** How long a body waits for spool room. Defaults to {@link SPOOL_WAIT_MS}. */
   readonly spoolWaitMs?: number;
+  /** The tenant whose share this body's reservation counts against. */
+  readonly spoolTenant?: string;
 }
 
 export type ReceiveBodyResult =
@@ -342,7 +394,7 @@ export async function receiveBody(
   // A reservation larger than the whole budget could never be granted, so it is
   // refused now rather than left waiting for room that will not come.
   const reserveBytes = declared ?? opts.ceilingBytes;
-  if (opts.spoolBudget !== undefined && reserveBytes > opts.spoolBudget.capacityBytes) {
+  if (opts.spoolBudget !== undefined && reserveBytes > opts.spoolBudget.tenantShareBytes) {
     source.destroy();
     return fail('body-too-large');
   }
@@ -428,7 +480,8 @@ export async function receiveBody(
         release = await opts.spoolBudget.reserve(
           reserveBytes,
           opts.signal,
-          opts.spoolWaitMs ?? SPOOL_WAIT_MS
+          opts.spoolWaitMs ?? SPOOL_WAIT_MS,
+          opts.spoolTenant
         );
       }
       try {
