@@ -44,6 +44,10 @@
     "value": "Log in"
   },
   {
+    "path": "passwordText.minLength",
+    "value": "At least"
+  },
+  {
     "path": "passwordText.hasUppercase",
     "value": "An uppercase letter"
   },
