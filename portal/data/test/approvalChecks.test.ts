@@ -111,6 +111,15 @@ describe('the rules, as pure functions', () => {
     demoId,
   });
 
+  it('lets an Essentials tenant with no trial past the trial rule; payment still applies', () => {
+    const essentials = { ...tenant('org-1', 'site', null, null, null), tier: 'ESSENTIAL' };
+    expect(failedChecks(essentials, 'paid')).toEqual([]);
+    expect(failedChecks(essentials, null)).toEqual(['not-paid']);
+    // A Professional tenant with no trial is still refused.
+    const professional = { ...essentials, tier: 'PROFESSIONAL' };
+    expect(failedChecks(professional, 'paid')).toEqual(['no-trial']);
+  });
+
   it('refuses a tenant that came from no trial, before anything else', () => {
     expect(failedChecks(tenant('org-1', 'site', null, null, null), 'paid')).toEqual(['no-trial']);
     expect(failedChecks(tenant('org-1', 'site', null, null, null), null)).toEqual([

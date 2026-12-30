@@ -862,6 +862,7 @@ for a customer who has left, `/requests/return-refused` (`APPROVAL_RETURN_REFUSE
 not tried again), or, for a customer who asked for erasure after the API took it,
 `/requests/erasure-requested` (`APPROVAL_ERASURE_REQUESTED`: never recorded, not tried
 again). A tenant with no trial to promote, a demo slot among them, is refused
+(an Essentials tenant with no trial is not: it is approved on a fresh paid site)
 at `/requests/blocked/no-trial` (`APPROVE_BLOCKED_NO_TRIAL`) before anything is sent or
 recorded. The approval and the move it starts are one database transaction, from the
 click and from the reconcile alike. The reconcile counts a waiting approval under its reason

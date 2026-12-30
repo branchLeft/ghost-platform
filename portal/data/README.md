@@ -497,8 +497,10 @@ authority. It uses only the owner role's existing grants.
 of the trial the tenant came from, `tenant_register.demo_id`, which the database
 links at sign-up: the one trial the same verified person has running (`LIVE`,
 `REBUILDING`, `EXTENDED` or `EXPIRING`), and none if there are two. A tenant with none, and a demo slot the operator registered, are
-refused (`TenantTrialError`, `no-trial`) before the other rules, and so is a request
-that names another trial (`other-trial`). The console hands `approveAndPlace` the
+refused (`TenantTrialError`, `no-trial`) before the other rules, except an Essentials
+tenant (`tier` `ESSENTIAL`) with none, which is approved on a fresh paid site with no
+trial slot to move (the owner's ruling: no trial slot). A request that
+names another trial is refused (`other-trial`). The console hands `approveAndPlace` the
 move the approval starts (the request, the trial, the consent and the window), and
 the approval, the place and the `move_approval` row are one transaction: if the
 table refuses the move, no approval is on record either. An approval recorded

@@ -774,7 +774,10 @@ export class OwnerDb {
    * package's README ("The approval places").
    *
    * An approval is the promotion of the trial the customer came from. A tenant
-   * with no trial and a demo slot are refused (`TenantTrialError`), and so is a
+   * with no trial and a demo slot are refused (`TenantTrialError`), except an
+   * Essentials tenant with no trial, which is approved on a fresh paid site with
+   * no trial slot to move (the owner's ruling: no trial slot). A tenant with no trial
+   * that is not Essentials is refused, and so is a
    * `move` naming any other trial. The `move` (the consented move the approval
    * starts) is written in this same transaction, so an approval and its move are
    * both on record or neither is. An approval recorded before this rule is
@@ -1751,6 +1754,7 @@ async function checkedOf(tx: Tx, row: typeof tenantRegister.$inferSelect): Promi
     slot: row.slot,
     signupKey: held?.signupKey ?? null,
     demoId: row.demoId,
+    tier: row.tier,
   };
 }
 

@@ -82,6 +82,21 @@ async function newTenant(): Promise<string> {
   return tenantId;
 }
 
+/** A paid real tenant on the Essentials tier that came from no trial; returns its id. */
+async function newEssentialsTenantWithoutTrial(): Promise<string> {
+  counter += 1;
+  const tenantId = tenantIdOf(counter);
+  await owner.registerTenant({
+    tenantId,
+    zitadelOrgId: `org-${String(counter)}`,
+    kind: 'REAL',
+    tenantName: `site-${String(counter)}`,
+  });
+  await owner.setTier(tenantId, 'ESSENTIAL', 'test');
+  await owner.markPaid(tenantId, `INV-${String(counter)}`);
+  return tenantId;
+}
+
 const approvalFor = (tenantId: string, scopes: readonly string[] = ONBOARDING) => {
   counter += 1;
   return {
@@ -316,6 +331,37 @@ describe('what is not placed', () => {
     expect(result.facts).toBeNull();
     expect((await owner.settingsOf(tenantId))?.placement.host).toBeNull();
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+  });
+
+  it('approves an Essentials tenant with no trial, on a fresh site', async () => {
+    const host = freshHost();
+    const tenantId = await newEssentialsTenantWithoutTrial();
+    const approval = approvalFor(tenantId);
+    const result = await owner.approveAndPlace(approval, estate([host]));
+    expect(result.approval.approvalId).toBe(approval.approvalId);
+    expect(result.placement).toEqual({ ring: 'entry', host, slot: 1 });
+    expect((await owner.approvalsOf(tenantId)).map((a) => a.approvalId)).toEqual([
+      approval.approvalId,
+    ]);
+  });
+
+  it('still refuses a Professional tenant with no trial, and records nothing', async () => {
+    const host = freshHost();
+    counter += 1;
+    const tenantId = tenantIdOf(counter);
+    await owner.registerTenant({
+      tenantId,
+      zitadelOrgId: `org-${String(counter)}`,
+      kind: 'REAL',
+      tenantName: `site-${String(counter)}`,
+    });
+    await owner.setTier(tenantId, 'PROFESSIONAL', 'test');
+    await owner.markPaid(tenantId, `INV-${String(counter)}`);
+    await expect(
+      owner.approveAndPlace(approvalFor(tenantId), estate([host]))
+    ).rejects.toBeInstanceOf(TenantTrialError);
+    expect((await owner.settingsOf(tenantId))?.placement.host).toBeNull();
+    expect(await owner.approvalsOf(tenantId)).toEqual([]);
   });
 
   it('refuses a demo slot, and records and places nothing', async () => {

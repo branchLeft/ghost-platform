@@ -73,6 +73,8 @@ export interface CheckedTenant {
   readonly signupKey: string | null;
   /** The trial the tenant came from, linked by the database at sign-up; null when there is none. */
   readonly demoId: string | null;
+  /** The tenant's tier on the register; an Essentials tenant may be approved with no trial. */
+  readonly tier?: string | null;
 }
 
 const DEMO_TENANT = { name: 'demo-tenant', organisation: 'none:demo-tenant', slot: 0 } as const;
@@ -115,7 +117,9 @@ export function failedChecks(
   if (isDemoTenantSlotZero(tenant)) return [];
   const failed: CheckFailure[] = [];
   // First: with no trial nothing else can make the approval possible, so payment is not asked for.
-  if (tenant.demoId === null) failed.push('no-trial');
+  // An Essentials tenant with no trial is approved on a fresh paid site, with no trial slot to
+  // promote (the owner's ruling: no trial slot). Every other tenant needs its trial.
+  if (tenant.demoId === null && tenant.tier !== 'ESSENTIAL') failed.push('no-trial');
   if (payment !== 'paid') failed.push('not-paid');
   if (tenant.tenantName === null) failed.push('name-missing');
   if (signInOf(tenant) === 'refused') failed.push('sign-in-not-ready');
