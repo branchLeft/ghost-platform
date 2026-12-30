@@ -18,7 +18,7 @@ import {
   SIGNUPS_PER_DOMAIN,
   type RequestLimits,
 } from '../src/frontdoor/requestLimit.js';
-import { STYLESHEET } from '../src/shell/html.js';
+import { staticFile } from '../src/shell/staticFiles.js';
 import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
@@ -358,7 +358,7 @@ describe('the stylesheet path', () => {
     try {
       const reply = await send('GET', '/shell.css');
       expect(reply.status).toBe(200);
-      expect(reply.body).toBe(STYLESHEET);
+      expect(reply.body).toBe(staticFile('/shell.css')?.body.toString('utf8'));
       expect(reads).toBe(0);
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
@@ -401,6 +401,49 @@ describe('the stylesheet path', () => {
     }
   });
 });
+
+/** One GET or HEAD on the real server, returning the status, type and the bytes exactly. */
+function fetchBytes(
+  method: string,
+  path: string
+): Promise<{ status: number; type: string | undefined; body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const port = Number(new URL(origin).port);
+    const req = httpRequest({ host: '127.0.0.1', port, method, path }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () =>
+        resolve({
+          status: res.statusCode ?? 0,
+          type: res.headers['content-type'],
+          body: Buffer.concat(chunks),
+        })
+      );
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('the fonts', () => {
+  it.each(['/fonts/jost.woff2', '/fonts/courier-prime.woff2'])(
+    'serves %s signed out, as font/woff2 with the file’s exact bytes',
+    async (path) => {
+      const asset = staticFile(path);
+      expect(asset).toBeDefined();
+      const reply = await fetchBytes('GET', path);
+      expect(reply.status).toBe(200);
+      expect(reply.type).toBe('font/woff2');
+      expect(reply.body.equals(asset?.body ?? Buffer.alloc(0))).toBe(true);
+    }
+  );
+
+  it('answers 404 to a font name the table does not list', async () => {
+    expect((await fetchBytes('GET', '/fonts/nope.woff2')).status).toBe(404);
+    expect((await fetchBytes('GET', '/static/shell.css')).status).toBe(404);
+  });
+});
+
 
 describe('the sign-out button on a front door page', () => {
   it('carries the approved label', async () => {

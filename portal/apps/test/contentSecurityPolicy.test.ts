@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../src/contentSecurityPolicy.js';
 
 const POLICY =
-  "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+  "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 const APPS = ['../src/shell/app.ts', '../src/frontdoor/app.ts'];
 

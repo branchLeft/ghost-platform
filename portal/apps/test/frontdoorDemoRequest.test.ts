@@ -15,7 +15,8 @@ import {
 } from '../src/frontdoor/demoRequestPage.js';
 import { handleDemoRequest, type DemoRequestRequest } from '../src/frontdoor/demoRequestRoute.js';
 import type { LogoVerdictSource } from '../src/frontdoor/logoCheck.js';
-import { escapeHtml, STYLESHEET } from '../src/shell/html.js';
+import { escapeHtml } from '../src/shell/html.js';
+import { staticFile } from '../src/shell/staticFiles.js';
 import approved from './fixtures/approvedFormWords.json' with { type: 'json' };
 
 const CHOICES: DemoRequestChoices = {
@@ -599,7 +600,7 @@ describe("an answer in the prospect's own words", () => {
       );
       expect(html.match(/ value="other" data-own-words/g)).toHaveLength(1);
       expect(html.match(/ data-own-words/g)).toHaveLength(1);
-      expect(STYLESHEET).toContain(
+      expect(staticFile('/shell.css')?.body.toString('utf8')).toContain(
         'form:not(:has([data-own-words]:checked)) .own-words{display:none}'
       );
     }
