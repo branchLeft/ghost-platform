@@ -115,6 +115,12 @@ def _tables(sql: str) -> dict[str, str]:
     return tables
 
 
+def site_tables(raw_sql: str) -> list[str]:
+    """Every table in the rendered schema that holds a site column, in schema order."""
+    sql = strip_comments(raw_sql)
+    return [name for name, statement in _tables(sql).items() if "site_uuid" in statement]
+
+
 def check(raw_sql: str, period: str) -> Report:
     """Checks the schema fail-closed: comments are blanked first, and anything the regexes do not read is a violation."""
     report = Report()

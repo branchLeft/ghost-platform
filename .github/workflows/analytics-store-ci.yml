@@ -46,4 +46,4 @@ jobs:
 
       - name: Store rule tests, with sabotage cases
         working-directory: analytics-store
-        run: python3 -m unittest test_store_check -v
+        run: python3 -m unittest test_store_check test_erase_site -v
