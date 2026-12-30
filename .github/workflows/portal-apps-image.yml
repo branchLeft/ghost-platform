@@ -148,14 +148,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The portal's semantic version, read from the apps package.json. The
+      # image tag stays the commit SHA; only the version the app shows is this.
+      - name: Read the portal version
+        id: version
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("portal/apps/package.json"))["version"])')"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::portal/apps/package.json has no semantic version (got: '$version')"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Build image
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PORTAL_VERSION: ${{ steps.version.outputs.version }}
         run: |
           docker build \
             --file portal/Dockerfile \
             --secret id=node_auth_token,env=NODE_AUTH_TOKEN \
-            --build-arg PORTAL_VERSION="$IMAGE_TAG" \
+            --build-arg PORTAL_VERSION="$PORTAL_VERSION" \
             --tag "$IMAGE:$IMAGE_TAG" \
             .
 
