@@ -198,3 +198,16 @@ describe('the hold byte limit holds under concurrent uploads', () => {
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
   });
 });
+
+describe('identical bytes held twice at once share one verdict', () => {
+  it('holds the same picture from two concurrent uploads as one entry', async () => {
+    const picture = await realPng(130);
+    const { instance } = buildAdapter({ unavailable: [digestBytes(picture)] });
+    const results = await Promise.allSettled([
+      instance.saveRaw(picture, '2026/11/same-a.png'),
+      instance.saveRaw(picture, '2026/11/same-b.png'),
+    ]);
+    expect(results.every((result) => result.status === 'fulfilled')).toBe(true);
+    expect(instance.hold.entries.size).toBe(1);
+  });
+});
