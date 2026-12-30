@@ -767,7 +767,7 @@ describe('the statements the command writes', () => {
     for (const identity of [
       'portal.x; DROP',
       texts(3),
-      texts(5),
+      texts(6),
       'portal.x(pg_catalog.int4)',
       'portal.x(pg_catalog.text[])',
       'portal.x(pg_catalog.uuid[][])',
