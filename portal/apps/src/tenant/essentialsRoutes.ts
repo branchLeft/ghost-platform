@@ -57,6 +57,20 @@ export interface RouteSet {
 
 export const NO_ROUTES: RouteSet = { nav: [], pages: {}, actions: {} };
 
+/**
+ * Whether the signed-in subject may upgrade a trial to Essentials during the alpha. Default
+ * refusing: with no owner configured nobody may, and otherwise only the configured owner's
+ * subject. The owner is read from configuration, never from a name in this code.
+ */
+export function mayUpgradeDuringAlpha(
+  alphaOwnerSubject: string | undefined,
+  subject: string
+): boolean {
+  return (
+    alphaOwnerSubject !== undefined && alphaOwnerSubject !== '' && subject === alphaOwnerSubject
+  );
+}
+
 /** Where each answer of the contract lands. A closed table: nothing from the request picks it. */
 const LANDING: Readonly<Record<PromotionOutcome, string>> = {
   REQUESTED: ESSENTIALS_SENT_PATH,
@@ -129,7 +143,8 @@ async function hasTrial(reader: TrialReader, scope: TenantScope): Promise<boolea
 export function createEssentialsRoutes(
   settings: ProvisioningSettings | undefined,
   reader: TrialReader & UpgradeHolds,
-  thirdPartyOff?: ThirdPartyOff
+  thirdPartyOff?: ThirdPartyOff,
+  alphaOwnerSubject?: string
 ): RouteSet {
   if (settings === undefined) return NO_ROUTES;
   const pages: Record<string, PromotionPage> = {
@@ -142,7 +157,11 @@ export function createEssentialsRoutes(
     [ESSENTIALS_UNAVAILABLE_PATH]: async () => renderEssentialsUnavailable(),
   };
   const actions: Record<string, PromotionAction> = {
-    [ESSENTIALS_SEND_PATH]: async (scope, _identity, form) => {
+    [ESSENTIALS_SEND_PATH]: async (scope, identity, form) => {
+      // Server-side and first: a non-owner is refused before the form, the trial, or the API is read.
+      if (!mayUpgradeDuringAlpha(alphaOwnerSubject, identity.subject)) {
+        throw new PromotionError('ALPHA_OWNER_ONLY');
+      }
       const tenant = scope.tenantId;
       // Only the box is read. The consent's id and time are made here, never taken from the browser.
       if (form.get('consent') !== 'yes') throw new PromotionError('CONSENT_NOT_GIVEN');
