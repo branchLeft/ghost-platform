@@ -122,8 +122,12 @@ describe('the broker HTTP endpoints (LLD-2 §03)', () => {
       // A demo's support identity must equal its own owner (validate()).
       supportIdentity: 'owner@example.com' as EmailAddress,
     });
-    const first = descriptorForSlot('0' as SlotName, { breakGlass: breakGlass('ARRIVAL-KEY-FIRST') });
-    const second = descriptorForSlot('0' as SlotName, { breakGlass: breakGlass('ARRIVAL-KEY-SECOND') });
+    const first = descriptorForSlot('0' as SlotName, {
+      breakGlass: breakGlass('ARRIVAL-KEY-FIRST'),
+    });
+    const second = descriptorForSlot('0' as SlotName, {
+      breakGlass: breakGlass('ARRIVAL-KEY-SECOND'),
+    });
 
     const fresh = await broker.signedFetch('POST', '/reconcile', { slot: '0', descriptor: first });
     expect(fresh.status).toBe(200);
