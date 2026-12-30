@@ -27,6 +27,11 @@ export interface TenantPortalConfig {
   readonly provisioning?: ProvisioningSettings;
   /** Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`; otherwise a tenant is never shown an unfilled placeholder. */
   readonly allowPlaceholderCopy: boolean;
+  /**
+   * Set by `PORTAL_ALPHA_OWNER_SUBJECT`: the sign-in subject of the one owner who may upgrade a
+   * trial to Essentials during the alpha. Absent, nobody may upgrade.
+   */
+  readonly alphaOwnerSubject?: string;
   /** Set by `PORTAL_MODERATION_ON=1`; otherwise /moderation is the coming-soon page and the settings, queue and held items are not served. */
   readonly moderationOn: boolean;
 }
@@ -40,6 +45,12 @@ export function parseSwitch(name: string, value: string | undefined): boolean {
 
 export function parseAllowPlaceholderCopy(value: string | undefined): boolean {
   return parseSwitch('PORTAL_ALLOW_PLACEHOLDER_COPY', value);
+}
+
+/** The alpha owner's sign-in subject, trimmed; unset or blank is absent, so nobody may upgrade. */
+export function parseAlphaOwnerSubject(value: string | undefined): string | undefined {
+  const subject = value?.trim() ?? '';
+  return subject === '' ? undefined : subject;
 }
 
 /**
@@ -56,6 +67,7 @@ export function loadTenantConfig(
   const origin = parseOrigin(env['PORTAL_PUBLIC_ORIGIN']);
   const trustedProxies = parseTrustedProxyList(env, 'PORTAL_TRUSTED_PROXIES');
   const provisioning = loadProvisioningSettings(env, read);
+  const alphaOwnerSubject = parseAlphaOwnerSubject(env['PORTAL_ALPHA_OWNER_SUBJECT']);
   return {
     issuer: requireEnv(env, 'PORTAL_ISSUER_URL'),
     clientId: outputs.clientIds.portal,
@@ -67,6 +79,7 @@ export function loadTenantConfig(
     port: parsePort(env['PORT'], 8080),
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
     moderationOn: parseSwitch('PORTAL_MODERATION_ON', env['PORTAL_MODERATION_ON']),
+    ...(alphaOwnerSubject === undefined ? {} : { alphaOwnerSubject }),
     ...(trustedProxies === undefined ? {} : { trustedProxies }),
     ...(provisioning === undefined ? {} : { provisioning }),
   };
