@@ -29,6 +29,10 @@
       "types": "./dist/controlPlaneDemoGate.d.ts",
       "default": "./dist/controlPlaneDemoGate.js"
     },
+    "./demo-reaper": {
+      "types": "./dist/controlPlaneDemoReaper.d.ts",
+      "default": "./dist/controlPlaneDemoReaper.js"
+    },
     "./demo-stop": {
       "types": "./dist/controlPlaneDemoStop.d.ts",
       "default": "./dist/controlPlaneDemoStop.js"
