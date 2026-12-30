@@ -330,13 +330,6 @@
       "when": 1798302000000,
       "tag": "0046_trial_record_erasure",
       "breakpoints": true
-    },
-    {
-      "idx": 47,
-      "version": "7",
-      "when": 1798304000000,
-      "tag": "0048_identity_org_on_account",
-      "breakpoints": true
     }
   ]
 }
