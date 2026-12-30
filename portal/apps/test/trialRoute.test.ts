@@ -39,13 +39,10 @@ describe('the signed-in trial route', () => {
 
   it('refuses a request with nobody signed in before the port is called', async () => {
     let called = false;
-    const reply = await ask(
-      () => {
-        called = true;
-        return Promise.resolve(TRIAL);
-      },
-      undefined
-    );
+    const reply = await ask(() => {
+      called = true;
+      return Promise.resolve(TRIAL);
+    }, undefined);
     expect(reply.status).toBe(401);
     expect(called).toBe(false);
   });
