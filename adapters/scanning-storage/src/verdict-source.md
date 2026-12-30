@@ -52,3 +52,19 @@ A log line cannot raise an alert here, so both states are also metrics, when
 export is configured (`metrics.md`): `scanning_storage_unconfigured_instances`
 above zero is the first line, and `scanning_storage_uploads_refused_total`
 with `reason="unconfigured"` is the second.
+
+## Trusted pictures (`trusted-pictures`)
+
+workspace#6248. `storage__images__verdictSource=trusted-pictures` is the one
+value that stores pictures with no verdict asked. It is for a trial site whose
+owner is on the sealed approved list, and it is never the default: any other
+value, a typo included, is still "no source" and refuses as before.
+
+What it does, on the images feature only: a picture that is not a video or
+audio file goes to the wrapped adapter stored unchecked (no hold, no copy
+record), after the sealed-digest refusal has run. Not-a-picture bytes, a
+picture with a video or sound track, and a theme tree keep their existing path.
+Media and files never receive the value, so they keep refusing every upload.
+
+Nothing in this repository sets it yet. Who may have it is decided where the
+descriptor is written, not here; until that is wired no host renders it.

@@ -1333,7 +1333,7 @@ export function servedHostnameOf(
   return normalizeDomain(fqdn);
 }
 
-const VERDICT_SOURCE_KINDS: readonly string[] = ['none', 'production'];
+const VERDICT_SOURCE_KINDS: readonly string[] = ['none', 'production', 'trusted-pictures'];
 
 /**
  * `safety.verdictSource` is optional; when present it is exactly one of the
@@ -1346,7 +1346,7 @@ function assertVerdictSource(safety: Record<string, unknown>): void {
   if (typeof value !== 'string' || !VERDICT_SOURCE_KINDS.includes(value)) {
     throw new FieldValidationError(
       'safety.verdictSource',
-      `safety.verdictSource must be "none" or "production" when given, got ${JSON.stringify(value)}.`
+      `safety.verdictSource must be "none", "production" or "trusted-pictures" when given, got ${JSON.stringify(value)}.`
     );
   }
 }
