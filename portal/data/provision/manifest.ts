@@ -246,6 +246,8 @@ const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 const DEMO_END = '0027_demo_end_request';
 /** The owner's stop, on record: the stop worker carries each one out. */
 const DEMO_STOP = '0043_demo_stop_request';
+/** The owner's "no end date" for one trial: the reaper leaves such a trial. */
+const DEMO_OPEN_TERM = '0051_demo_open_term';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -1336,6 +1338,17 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // The owner's login gives a trial no end date from the admin screen and reads which have
+    // one; the reaper's role reads it. No role updates or deletes a row.
+    {
+      kind: 'table',
+      identity: 'portal.demo_open_term',
+      since: DEMO_OPEN_TERM,
+      grants: [
+        { grantee: 'ownerRole', privileges: ['SELECT', 'INSERT'] },
+        { grantee: 'provisionerRole', privileges: ['SELECT'] },
+      ],
+    },
     // ProspectDb.requestAccount inserts and can read nothing back, so the front
     // door cannot be made to say who has asked. No other role holds anything on it.
     {
@@ -1420,6 +1433,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.move_approval': { enabled: true, forced: false },
   'portal.demo_end_request': { enabled: true, forced: false },
   'portal.demo_stop_request': { enabled: true, forced: false },
+  'portal.demo_open_term': { enabled: true, forced: false },
   // One role may insert and none may read: there is no row to keep from anyone.
   'portal.account_request': { enabled: false, forced: false },
   'portal.erasure_owed': { enabled: false, forced: false },
@@ -2251,6 +2265,25 @@ export const POLICIES: readonly PolicyEntry[] = [
     'portal.demo_stop_request',
     'provisioner_read',
     DEMO_STOP,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  // The owner's login alone gives a trial no end date; the reaper's role reads it.
+  policy(
+    'portal.demo_open_term',
+    'open_term_insert',
+    DEMO_OPEN_TERM,
+    'a',
+    'null',
+    '(EXISTS ( SELECT 1\n   FROM portal.demo_request\n  WHERE (demo_request.demo_id = demo_open_term.demo_id)))',
+    'ownerRole'
+  ),
+  policy(
+    'portal.demo_open_term',
+    'provisioner_read',
+    DEMO_OPEN_TERM,
     'r',
     'true',
     'null',
@@ -3374,6 +3407,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'trigger demo_upgrade_hold_guard CREATE TRIGGER demo_upgrade_hold_guard BEFORE INSERT ON portal.demo_upgrade_hold FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_guard()',
       'trigger demo_upgrade_hold_frozen CREATE TRIGGER demo_upgrade_hold_frozen BEFORE DELETE OR UPDATE ON portal.demo_upgrade_hold FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_frozen()',
       'trigger demo_upgrade_hold_no_truncate CREATE TRIGGER demo_upgrade_hold_no_truncate BEFORE TRUNCATE ON portal.demo_upgrade_hold FOR EACH STATEMENT EXECUTE FUNCTION portal.demo_upgrade_hold_frozen()',
+    ],
+  },
+  'portal.demo_open_term': {
+    since: DEMO_OPEN_TERM,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column set_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default set_at now()',
+      'constraint demo_open_term_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id) ON DELETE CASCADE',
+      'constraint demo_open_term_pkey PRIMARY KEY (demo_id)',
+      'index portal.demo_open_term_pkey CREATE UNIQUE INDEX demo_open_term_pkey ON ' +
+        'portal.demo_open_term USING btree (demo_id)',
     ],
   },
   'portal.demo_stop_request': {
