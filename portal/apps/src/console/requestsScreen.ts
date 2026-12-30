@@ -249,6 +249,7 @@ const blockedPath = (blocker: ApprovalBlocker | 'not-registered'): string =>
   `${BLOCKED_PATH}/${blocker}`;
 const BLOCKERS: readonly (ApprovalBlocker | 'not-registered')[] = [
   'no-trial',
+  'trial-not-ended',
   'other-trial',
   'no-open-hold',
   'not-paid',
@@ -597,6 +598,8 @@ function blockedLine(blocker: ApprovalBlocker | 'not-registered'): string {
   switch (blocker) {
     case 'no-trial':
       return 'APPROVE_BLOCKED_NO_TRIAL';
+    case 'trial-not-ended':
+      return 'APPROVE_BLOCKED_TRIAL_NOT_ENDED';
     case 'other-trial':
       return 'APPROVE_BLOCKED_OTHER_TRIAL';
     case 'no-open-hold':

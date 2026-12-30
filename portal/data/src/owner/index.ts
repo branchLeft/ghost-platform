@@ -322,6 +322,8 @@ export interface OpenHold {
 export type ApprovalBlocker =
   /** The tenant came from no trial, or is a demo slot: there is nothing to promote. */
   | 'no-trial'
+  /** The sign-up's trial has not ended but was not linked to it at sign-up: nothing to promote yet. */
+  | 'trial-not-ended'
   /** The request names a trial that is not the one the tenant came from. */
   | 'other-trial'
   /** The trial's upgrade hold is not open: the move cannot be approved. */

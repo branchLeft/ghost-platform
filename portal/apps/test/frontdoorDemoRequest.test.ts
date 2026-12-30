@@ -105,6 +105,16 @@ function setup(
 }
 
 describe('the demo request form', () => {
+  it('links to the paid sign-up on the first step only', () => {
+    const link = `<p><a href="/signup">${approved['essentials-link.1']}</a></p>`;
+    expect(renderDemoRequestForm(CHOICES)).toContain(link);
+    for (const step of [2, 3, 4]) {
+      expect(renderDemoRequestForm(CHOICES, { step, text: {}, refused: [] })).not.toContain(
+        'href="/signup"'
+      );
+    }
+  });
+
   it('shows the two onboarding questions, the new-to-Ghost answer and the import source', () => {
     const html = renderDemoRequestForm(CHOICES, { step: 2, text: {}, refused: [] });
     expect(html).toContain(approved['form-ghost.1']);

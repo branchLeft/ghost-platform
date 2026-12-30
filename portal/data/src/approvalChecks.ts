@@ -15,11 +15,13 @@ import { isPendingOrganisation } from './signup.js';
  * (`other-trial`). An approval is always the promotion of the trial the customer came from.
  */
 export class TenantTrialError extends Error {
-  constructor(readonly reason: 'no-trial' | 'other-trial') {
+  constructor(readonly reason: 'no-trial' | 'other-trial' | 'trial-not-ended') {
     super(
       reason === 'no-trial'
         ? 'the tenant came from no trial'
-        : 'the approval names a trial this tenant did not come from'
+        : reason === 'trial-not-ended'
+          ? 'the trial this sign-up came from has not ended and was not linked to it'
+          : 'the approval names a trial this tenant did not come from'
     );
     this.name = 'TenantTrialError';
   }
@@ -118,7 +120,7 @@ export function isPaidSignUp(tenant: CheckedTenant): boolean {
 
 /** The rules the approval is held to, in the order they are reported. */
 export type CheckFailure =
-  'no-trial' | 'not-paid' | 'name-missing' | 'sign-in-not-ready' | 'no-open-hold';
+  'no-trial' | 'trial-not-ended' | 'not-paid' | 'name-missing' | 'sign-in-not-ready' | 'no-open-hold';
 
 /**
  * Every rule a real tenant fails. `payment` is null when the tenant has no
@@ -136,8 +138,9 @@ export function failedChecks(
   // First: a tenant with no trial of its own is refused, unless a paid sign-up made it (see
   // `isPaidSignUp`). A sign-up whose trial is still open but was not linked is refused too: that
   // trial is not promoted by an approval, and the customer would be given an empty site.
-  if (tenant.demoId === null && (tenant.unlinkedTrialOpen === true || !isPaidSignUp(tenant))) {
-    failed.push('no-trial');
+  if (tenant.demoId === null) {
+    if (tenant.unlinkedTrialOpen === true) failed.push('trial-not-ended');
+    else if (!isPaidSignUp(tenant)) failed.push('no-trial');
   }
   if (payment !== 'paid') failed.push('not-paid');
   if (tenant.tenantName === null) failed.push('name-missing');
@@ -168,6 +171,7 @@ export function assertApprovable(tenant: CheckedTenant, payment: PaymentState | 
   const [first] = failedChecks(tenant, payment);
   // The trial comes before payment, as in `failedChecks`.
   if (first === 'no-trial') throw new TenantTrialError('no-trial');
+  if (first === 'trial-not-ended') throw new TenantTrialError('trial-not-ended');
   if (first === 'not-paid') throw new TenantNotPaidError();
   if (first === 'name-missing') throw new TenantNameMissingError();
   if (first === 'sign-in-not-ready') throw new TenantSignInNotReadyError();

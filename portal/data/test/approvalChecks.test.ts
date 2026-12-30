@@ -157,7 +157,7 @@ describe('the rules, as pure functions', () => {
 
   it('refuses a paid sign-up whose trial is open but was not linked, even with its own mark', () => {
     const open = { ...tenant(PENDING, 'site', null, KEY, null), unlinkedTrialOpen: true };
-    expect(failedChecks(open, 'paid')).toEqual(['no-trial']);
+    expect(failedChecks(open, 'paid')).toEqual(['trial-not-ended']);
     expect(failedChecks({ ...open, unlinkedTrialOpen: false }, 'paid')).toEqual([]);
     // A linked trial is never refused by this rule.
     expect(
@@ -559,7 +559,7 @@ describe('a sign-up whose trial is open but was not linked', () => {
     expect(row.demoId).toBeNull();
     await owner.markPaid(row.tenantId, `INV-unlinked-${String(counter)}`);
     expect(await owner.approvalReadinessOf(row.tenantId, estate())).toMatchObject({
-      blockers: ['no-trial'],
+      blockers: ['trial-not-ended'],
     });
     await expect(owner.approveAndPlace(approvalFor(row.tenantId), estate())).rejects.toBeInstanceOf(
       TenantTrialError
