@@ -6,6 +6,8 @@ import type {
   ExistingUser,
   InviteText,
   LoginPolicyFields,
+  LoginTexts,
+  MailType,
   Restrictions,
   LabelPolicyValues,
   ZitadelClient,
@@ -36,6 +38,18 @@ export const DEFAULT_LOGIN_POLICY: LoginPolicyFields = {
 
 /** An in-memory stand-in with the one behaviour the reconciler depends on:
  * the same name resolves to the same record, and a write is counted. */
+function blankMail(): InviteText {
+  return {
+    title: '',
+    preHeader: '',
+    subject: '',
+    greeting: '',
+    text: '',
+    buttonText: '',
+    footerText: '',
+  };
+}
+
 export class FakeZitadel implements ZitadelClient {
   orgs = new Map<string, string>();
   projects = new Map<string, string>();
@@ -153,12 +167,28 @@ export class FakeZitadel implements ZitadelClient {
     buttonText: 'Accept invite',
     footerText: '',
   };
-  async getInviteText() {
-    return { ...this.inviteText };
+  /** The other mail types' english texts, as the service holds them. */
+  mailTexts: Record<Exclude<MailType, 'invite_user'>, InviteText> = {
+    passwordreset: blankMail(),
+    verifyemail: blankMail(),
+    password_change: blankMail(),
+  };
+  async getMessageText(type: MailType) {
+    return type === 'invite_user' ? { ...this.inviteText } : { ...this.mailTexts[type] };
   }
-  async setInviteText(text: InviteText) {
+  async setMessageText(type: MailType, text: InviteText) {
     this.writes += 1;
-    this.inviteText = { ...text };
+    if (type === 'invite_user') this.inviteText = { ...text };
+    else this.mailTexts[type] = { ...text };
+  }
+  /** The log-in pages' english texts: an empty set until one is written. */
+  loginTexts: LoginTexts = {};
+  async getLoginText() {
+    return JSON.parse(JSON.stringify(this.loginTexts)) as LoginTexts;
+  }
+  async setLoginText(texts: LoginTexts) {
+    this.writes += 1;
+    this.loginTexts = JSON.parse(JSON.stringify(texts)) as LoginTexts;
   }
   async listSmtp() {
     return [...this.smtp.values()].map(({ password: _password, ...rest }) => rest);
