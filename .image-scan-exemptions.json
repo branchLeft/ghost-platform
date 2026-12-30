@@ -846,6 +846,126 @@
       "granted": "2026-12-27",
       "expires": "2027-01-26",
       "approved-by": "https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libcrypto3",
+      "version": "3.5.10-r0",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "digest": "sha256:46c5cebe3a2e384dee9f48b8e44c37e0b118465fc871733b61452a0d6d4b676a",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720445702, 2026-12-30) reports CVE-2026-120664 in libcrypto3 3.5.10-r0 with 'no fix exists'. On Alpine 3.24, the newest libcrypto3 build in the v3.24 main APKINDEX is 3.5.10-r0 (fetched 2026-12-30), and the Alpine secdb for v3.24 lists no fixed version for this CVE. The Alpine 3.24 upgrade in the Dockerfile already takes the newest build. Revisit when Alpine publishes a libcrypto3 build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libssl3",
+      "version": "3.5.10-r0",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "digest": "sha256:46c5cebe3a2e384dee9f48b8e44c37e0b118465fc871733b61452a0d6d4b676a",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720445702, 2026-12-30) reports CVE-2026-120664 in libssl3 3.5.10-r0 with 'no fix exists'. On Alpine 3.24, the newest libssl3 build in the v3.24 main APKINDEX is 3.5.10-r0 (fetched 2026-12-30), and the Alpine secdb for v3.24 lists no fixed version for this CVE. The Alpine 3.24 upgrade in the Dockerfile already takes the newest build. Revisit when Alpine publishes a libssl3 build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox",
+      "version": "1.37.0-r35",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "digest": "sha256:46c5cebe3a2e384dee9f48b8e44c37e0b118465fc871733b61452a0d6d4b676a",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720445702, 2026-12-30) reports CVE-2026-157324 in busybox 1.37.0-r35 with 'no fix exists'. On Alpine 3.24, the newest busybox build in the v3.24 main APKINDEX is 1.37.0-r35 (fetched 2026-12-30), and the Alpine secdb for v3.24 lists no fixed version for this CVE. Revisit when Alpine publishes a busybox build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox-binsh",
+      "version": "1.37.0-r35",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "digest": "sha256:46c5cebe3a2e384dee9f48b8e44c37e0b118465fc871733b61452a0d6d4b676a",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720445702, 2026-12-30) reports CVE-2026-157324 in busybox-binsh 1.37.0-r35 with 'no fix exists'. This package is the same busybox build as busybox 1.37.0-r35 (APKINDEX v3.24 main, fetched 2026-12-30), the newest, and the Alpine secdb for v3.24 lists no fixed version for this CVE. Revisit when Alpine publishes a busybox build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "ssl_client",
+      "version": "1.37.0-r35",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "digest": "sha256:46c5cebe3a2e384dee9f48b8e44c37e0b118465fc871733b61452a0d6d4b676a",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720445702, 2026-12-30) reports CVE-2026-157324 in ssl_client 1.37.0-r35 with 'no fix exists'. This package is the same busybox build as busybox 1.37.0-r35 (APKINDEX v3.24 main, fetched 2026-12-30), the newest, and the Alpine secdb for v3.24 lists no fixed version for this CVE. Revisit when Alpine publishes a busybox build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libcrypto3",
+      "version": "3.5.10-r0",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "digest": "sha256:af21d1fa822d813ea22e114ae9bfc532233415c11ad84a1cdc9b32cbf7ec6c72",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720085029, 2026-12-30) reports CVE-2026-120664 in libcrypto3 3.5.10-r0 with 'no fix exists'. On Alpine 3.24, the newest libcrypto3 build in the v3.24 main APKINDEX is 3.5.10-r0 (fetched 2026-12-30), and the Alpine secdb for v3.24 lists no fixed version for this CVE. The Dockerfile's Alpine 3.24 upgrade already takes the newest build. Revisit when Alpine publishes a libcrypto3 build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libssl3",
+      "version": "3.5.10-r0",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "digest": "sha256:af21d1fa822d813ea22e114ae9bfc532233415c11ad84a1cdc9b32cbf7ec6c72",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720085029, 2026-12-30) reports CVE-2026-120664 in libssl3 3.5.10-r0 with 'no fix exists'. On Alpine 3.24, the newest libssl3 build in the v3.24 main APKINDEX is 3.5.10-r0 (fetched 2026-12-30), and the Alpine secdb for v3.24 lists no fixed version for this CVE. The Dockerfile's Alpine 3.24 upgrade already takes the newest build. Revisit when Alpine publishes a libssl3 build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox",
+      "version": "1.37.0-r35",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "digest": "sha256:af21d1fa822d813ea22e114ae9bfc532233415c11ad84a1cdc9b32cbf7ec6c72",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720085029, 2026-12-30) reports CVE-2026-157324 in busybox 1.37.0-r35 with 'no fix exists'. On Alpine 3.24, the newest busybox build in the v3.24 main APKINDEX is 1.37.0-r35 (fetched 2026-12-30), and the Alpine secdb for v3.24 lists no fixed version for this CVE. Revisit when Alpine publishes a busybox build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox-binsh",
+      "version": "1.37.0-r35",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "digest": "sha256:af21d1fa822d813ea22e114ae9bfc532233415c11ad84a1cdc9b32cbf7ec6c72",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720085029, 2026-12-30) reports CVE-2026-157324 in busybox-binsh 1.37.0-r35 with 'no fix exists'. This package is the same busybox build as busybox 1.37.0-r35 (APKINDEX v3.24 main, fetched 2026-12-30), the newest, and the Alpine secdb for v3.24 lists no fixed version for this CVE. Revisit when Alpine publishes a busybox build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "ssl_client",
+      "version": "1.37.0-r35",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "digest": "sha256:af21d1fa822d813ea22e114ae9bfc532233415c11ad84a1cdc9b32cbf7ec6c72",
+      "severity": "high",
+      "kind": "no-fix",
+      "reason": "No fix exists yet. The image scan (run 52720085029, 2026-12-30) reports CVE-2026-157324 in ssl_client 1.37.0-r35 with 'no fix exists'. This package is the same busybox build as busybox 1.37.0-r35 (APKINDEX v3.24 main, fetched 2026-12-30), the newest, and the Alpine secdb for v3.24 lists no fixed version for this CVE. Revisit when Alpine publishes a busybox build with a fix; the entry expires 2027-01-06.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
     }
   ]
 }
