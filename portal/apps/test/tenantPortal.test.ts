@@ -310,9 +310,9 @@ describe('the tenant portal session', () => {
     expect((await browser.request('/')).status).toBe(200);
     expect(
       (await browser.request('/logout', { method: 'POST', headers: { origin: app.origin } })).status
-    ).toBe(302);
+    ).toBe(200);
     expect((await browser.request('/')).status).toBe(302);
-    expect((await browser.request('/logout', { method: 'POST' })).status).toBe(302);
+    expect((await browser.request('/logout', { method: 'POST' })).status).toBe(200);
   });
 
   it('is never read from a header or a query: a made-up session id gets nothing', async () => {
@@ -332,7 +332,8 @@ describe('the tenant portal surface', () => {
     expect((await browser.request('/shell.css')).headers.get('content-type')).toBe('text/css');
     expect((await browser.request('/nope')).status).toBe(404);
     expect((await browser.request('/__proto__')).status).toBe(404);
-    expect((await browser.request('/logout')).status).toBe(405);
+    expect((await browser.request('/logout')).status).toBe(302);
+    expect((await browser.request('/logout', { method: 'PUT' })).status).toBe(405);
     expect((await browser.request('/', { method: 'POST' })).status).toBe(405);
   });
 

@@ -47,6 +47,20 @@ export function authorizeUrl(client: OidcClient, state: string, challenge: strin
   return url.toString();
 }
 
+/**
+ * Where the browser goes to end the sign-in service's own session, so that the
+ * next sign-in asks for a password instead of returning the person at once.
+ * The return must be a registered post-logout URI of this client.
+ */
+export function endSessionUrl(client: OidcClient, postLogoutRedirectUri: string): string {
+  const url = new URL(`${trimSlash(client.issuer)}/oidc/v1/end_session`);
+  url.search = new URLSearchParams({
+    client_id: client.clientId,
+    post_logout_redirect_uri: postLogoutRedirectUri,
+  }).toString();
+  return url.toString();
+}
+
 /** Exchanges the code for the access token. Any failure is null, never a detail. */
 export async function exchangeCode(
   client: OidcClient,
