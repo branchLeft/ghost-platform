@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEMO_EXPLAINER_WORDING } from '../src/frontdoor/demoRequestPage.js';
 import {
   placeShare,
   renderWaitingPage,
@@ -59,6 +60,12 @@ describe('renderWaitingPage', () => {
     expect(html).toContain('WAITING_POSITION_LABEL 2');
     expect(html.match(/<li data-place=/g)).toHaveLength(3);
     expect(html.match(/<time /g)).toHaveLength(2);
+  });
+
+  it('says the approved trial limit once, on the way in', () => {
+    const html = renderWaitingPage({ position: 1, places: [{ kind: 'free' }], now: NOW });
+    expect(html.split(DEMO_EXPLAINER_WORDING)).toHaveLength(2);
+    expect(html).toContain(DEMO_EXPLAINER_WORDING);
   });
 
   it('never shows a place with a time when it is frozen or being reset', () => {
