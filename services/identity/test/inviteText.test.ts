@@ -5,6 +5,7 @@ import * as committedReconcile from '../src/reconcile.js';
 import { reconcile } from '../src/reconcile.js';
 import { managementClient } from '../src/management.js';
 import type { FetchLike } from '../src/management.js';
+import { MAIL_TEXTS } from '../src/loginWording.js';
 import { ASSETS, FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
 import { removeSabotageCopies, withCuts } from './sabotage.js';
 
@@ -12,14 +13,13 @@ afterAll(removeSabotageCopies);
 
 const desired = () => desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }));
 
-describe('the invitation mail has a footer, so Zitadel logs no missing translation', () => {
-  it('is given a blank footer when it has none, keeping the rest of the text', async () => {
+describe('the invitation mail carries the approved text, footer included', () => {
+  it('is set to the approved words on the first run, keeping the rest of the text', async () => {
     const fake = new FakeZitadel();
     const before = { ...fake.inviteText };
     const result = await reconcile(fake, desired(), {}, ASSETS);
-    expect(fake.inviteText.footerText.trim()).toBe('');
+    expect(fake.inviteText).toEqual({ ...before, ...MAIL_TEXTS.invite_user });
     expect(fake.inviteText.footerText).not.toBe('');
-    expect({ ...fake.inviteText, footerText: '' }).toEqual({ ...before, footerText: '' });
     expect(result.actions).toContainEqual({ kind: 'text', name: 'invite_user', status: 'created' });
   });
 
@@ -36,11 +36,11 @@ describe('the invitation mail has a footer, so Zitadel logs no missing translati
     });
   });
 
-  it('is never written over when someone has set a footer', async () => {
+  it('is set back to the approved words when its footer has been changed', async () => {
     const fake = new FakeZitadel();
     fake.inviteText = { ...fake.inviteText, footerText: 'Their words' };
     await reconcile(fake, desired(), {}, ASSETS);
-    expect(fake.inviteText.footerText).toBe('Their words');
+    expect(fake.inviteText.footerText).toBe(MAIL_TEXTS.invite_user.footerText);
   });
 });
 
@@ -76,9 +76,9 @@ describe('the invitation text over the management interface', () => {
 
   it('reads the english text with a GET that carries no body, and puts it back with a footer', async () => {
     const { client, calls } = harness();
-    const text = await client.getInviteText();
+    const text = await client.getMessageText('invite_user');
     expect(text).toEqual({ ...body, footerText: '' });
-    await client.setInviteText({ ...text, footerText: ' ' });
+    await client.setMessageText('invite_user', { ...text, footerText: ' ' });
     expect(calls[0]).toEqual({
       url: 'http://z.test/admin/v1/text/message/invite_user/en',
       method: 'GET',
@@ -98,7 +98,7 @@ describe('sabotage: the footer', () => {
       [
         {
           file: 'reconcile.ts',
-          from: 'record(await ensureInviteFooter(client));',
+          from: 'for (const type of MAIL_TYPES) record(await ensureMailText(client, type));',
           to: '',
         },
       ],
@@ -107,22 +107,5 @@ describe('sabotage: the footer', () => {
     const fake = new FakeZitadel();
     await module.reconcile(fake, desired(), {}, ASSETS);
     expect(fake.inviteText.footerText).toBe('');
-  });
-
-  it('without looking first, a footer someone set is written over', async () => {
-    const module = await withCuts<typeof committedReconcile>(
-      [
-        {
-          file: 'reconcile.ts',
-          from: "if (current.footerText !== '') return { kind: 'text', name, status: 'unchanged' };",
-          to: '',
-        },
-      ],
-      'reconcile.ts'
-    );
-    const fake = new FakeZitadel();
-    fake.inviteText = { ...fake.inviteText, footerText: 'Their words' };
-    await module.reconcile(fake, desired(), {}, ASSETS);
-    expect(fake.inviteText.footerText).not.toBe('Their words');
   });
 });
