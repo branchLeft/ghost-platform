@@ -12,6 +12,7 @@ import {
   type DemoState,
   type DemoEventView,
 } from '../src/demoLifecycle.js';
+import { LEASE_DAYS } from '../src/demoStates.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
 import { demoStateEvent } from '../src/schema.js';
 import {
@@ -277,7 +278,7 @@ describe('the lease: seven days from the database clock, on entry to PROVISIONIN
         demoStateEvent.leaseIssuedAt,
         demoStateEvent.leaseEndsAt
       )
-    ).toBe(7 * 24 * 3600);
+    ).toBe(LEASE_DAYS * 24 * 3600);
     expect(row.lease_issued_at).toBe(row.recorded_at);
   });
 

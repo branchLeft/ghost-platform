@@ -47,7 +47,7 @@ import { CUSTOM_DOMAIN_FQDN_PATTERN, VERIFICATION_TOKEN_PATTERN } from './custom
 import {
   DEMO_STATES,
   LABEL_PATTERN,
-  LEASE_DAYS,
+  MIN_LEASE_DAYS,
   NEXT_STATES,
   STATES_BEFORE_LEASE,
   STATES_WITH_LEASE,
@@ -974,7 +974,7 @@ export const demoStateEvent = portal.table(
     ),
     check(
       'demo_state_event_term_set',
-      sql`${table.toState} <> 'PROVISIONING' OR (${table.leaseIssuedAt} = ${table.recordedAt} AND ${table.leaseEndsAt} = ${table.leaseIssuedAt} + make_interval(hours => ${sql.raw(String(LEASE_DAYS * 24))}))`
+      sql`${table.toState} <> 'PROVISIONING' OR (${table.leaseIssuedAt} = ${table.recordedAt} AND ${table.leaseEndsAt} >= ${table.leaseIssuedAt} + make_interval(hours => ${sql.raw(String(MIN_LEASE_DAYS * 24))}))`
     ),
     check(
       'demo_state_event_extension_only_extended',

@@ -112,8 +112,15 @@ export const STATES_WITH_LEASE: readonly DemoState[] = [
   'PURGED',
 ];
 
-/** The term in days, set on entry to PROVISIONING (owner ruling). */
-export const LEASE_DAYS = 7;
+/**
+ * The term in days, set on entry to PROVISIONING. Long for alpha so a site is not
+ * reaped at seven days. Ten years stands in for open-ended: a lease must end,
+ * because `leaseEndsAt` is not null.
+ */
+export const LEASE_DAYS = 3650;
+
+/** The shortest term the database accepts on entry to PROVISIONING. */
+export const MIN_LEASE_DAYS = 7;
 
 /** What one self-service extension adds to the end of the term (owner ruling). */
 export const EXTENSION_DAYS = 7;

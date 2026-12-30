@@ -4,7 +4,6 @@ import {
   ForbiddenTransitionError,
   ExtensionRefusedError,
   InvalidDemoIdError,
-  LEASE_DAYS,
   assertExtensionAllowed,
   assertTransitionAllowed,
   generateLabel,
@@ -17,6 +16,8 @@ import {
   LABEL_LENGTH,
   LABEL_LETTER_MASK,
   LABEL_PATTERN,
+  LEASE_DAYS,
+  MIN_LEASE_DAYS,
   SLOT_HOLDING_STATES,
   STATES_BEFORE_LEASE,
   STATES_WITH_LEASE,
@@ -92,8 +93,9 @@ describe('the closed state list and transition set', () => {
     expect([...either].sort()).toEqual(['FAILED', 'FROZEN', 'KILLED']);
   });
 
-  it('holds the rulings: seven days and a 7 day extension', () => {
-    expect(LEASE_DAYS).toBe(7);
+  it('holds the rulings: a long alpha term, at least seven days, and a 7 day extension', () => {
+    expect(MIN_LEASE_DAYS).toBe(7);
+    expect(LEASE_DAYS).toBeGreaterThanOrEqual(MIN_LEASE_DAYS);
     expect(EXTENSION_DAYS).toBe(7);
   });
 });
