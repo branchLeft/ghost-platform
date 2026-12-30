@@ -111,6 +111,10 @@ module.exports = class ScanningStorageAdapter extends Adapter {
       holdRetryMs: config.holdRetryMs ? Number(config.holdRetryMs) : undefined,
       holdMaxRetryMs: config.holdMaxRetryMs ? Number(config.holdMaxRetryMs) : undefined,
       holdMaxFailures: config.holdMaxFailures ? Number(config.holdMaxFailures) : undefined,
+      // Numbers, as the retry settings above are: an env-sourced string would
+      // otherwise fail the registry's number check and silently take the default.
+      holdMaxBytes: config.holdMaxBytes ? Number(config.holdMaxBytes) : undefined,
+      holdMaxFiles: config.holdMaxFiles ? Number(config.holdMaxFiles) : undefined,
     });
   }
 };

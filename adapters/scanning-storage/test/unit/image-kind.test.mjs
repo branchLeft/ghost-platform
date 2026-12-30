@@ -353,4 +353,38 @@ describe('stored picture bytes', () => {
     const text = Buffer.from('plain text, not a picture');
     expect(storedPictureBytes(text).bytes).toEqual(text);
   });
+
+  it('keeps the orientation of a WebP picture and drops its other metadata', async () => {
+    const oriented = await sharp(webp).withMetadata({ orientation: 6 }).webp().toBuffer();
+    const { bytes: stored } = storedPictureBytes(oriented);
+    expect((await sharp(stored).metadata()).orientation).toBe(6);
+    expect(stored.includes(Buffer.from('XMP '))).toBe(false);
+  });
+
+  it('drops the other EXIF fields of a WebP picture, keeping only its orientation', async () => {
+    const withExif = await sharp(webp)
+      .withExif({ IFD0: { Copyright: 'stored-test' } })
+      .webp()
+      .toBuffer();
+    const { bytes: stored } = storedPictureBytes(withExif);
+    expect(stored.includes(Buffer.from('stored-test'))).toBe(false);
+    expect((await sharp(stored).metadata()).format).toBe('webp');
+  });
+
+  it('walks a HEIF box with a 64-bit size, and a last box that runs to the end of the file', () => {
+    const head = bytes.isoFileBytes({ first: 'heic' });
+    const large = Buffer.alloc(24);
+    large.writeUInt32BE(1, 0);
+    large.write('free', 4, 'latin1');
+    large.writeBigUInt64BE(24n, 8);
+    const withLarge = Buffer.concat([head, large]);
+    expect(storedPictureBytes(withLarge).bytes).toEqual(withLarge);
+
+    const toEnd = Buffer.alloc(16);
+    toEnd.writeUInt32BE(0, 0);
+    toEnd.write('mdat', 4, 'latin1');
+    const withToEnd = Buffer.concat([head, toEnd]);
+    expect(storedPictureBytes(withToEnd).refused).toBeUndefined();
+    expect(storedPictureBytes(withToEnd).bytes).toEqual(withToEnd);
+  });
 });

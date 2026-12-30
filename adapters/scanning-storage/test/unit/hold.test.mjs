@@ -1256,4 +1256,13 @@ describe('HoldRegistry per-site limits', () => {
     await second.registry.hold(digestBytes(b), b, target);
     expect(second.registry.heldSummary().count).toBe(1);
   });
+
+  it('falls back to the default limits when a configured limit is not a usable number', async () => {
+    const { registry } = await makeRegistry('LocalImagesStorage:/cap-test', {
+      maxHeldFiles: 'many',
+      maxHeldBytes: -1,
+    });
+    expect(registry.maxHeldFiles).toBe(1000);
+    expect(registry.maxHeldBytes).toBe(256 * 1024 * 1024);
+  });
 });
