@@ -25,11 +25,11 @@ class Reply:
     headers: Mapping[str, tuple[str, ...]]
     body: str
 
-    def cookie(self) -> str:
-        """The gate's cookie as a request would send it back (`name=value`), or empty."""
+    def cookie(self, name: str = COOKIE_NAME) -> str:
+        """The gate's cookie, or the named one, as a request would send it back (`name=value`), or empty."""
         for value in self.headers.get("set-cookie", ()):
             pair = value.split(";", 1)[0]
-            if pair.startswith(COOKIE_NAME + "="):
+            if pair.startswith(name + "="):
                 return pair
         return ""
 
@@ -90,12 +90,8 @@ class Edge(Protocol):
         """The unsent messages queued for `lease`, by name; empty when none is."""
         ...
 
-    def mint_arrival_link(self) -> str:
-        """The emailed arrival link for this slot, as a path with its single-use token."""
-        ...
-
-    def run_mail_probe(self, working: bool) -> None:
-        """Ask the slot's mail path to prove itself: it proves only when `working`."""
+    def mint_arrival_link(self, tie: str) -> str:
+        """The portal's sign-in link for this slot, tied to `tie`, as a path with its single-use token."""
         ...
 
     def scan_edge_log(self, passphrase: str) -> LogScan:
@@ -184,11 +180,8 @@ class LiveEdge:
     def queued_mail(self, lease: str) -> tuple[str, ...]:
         raise LiveRecycleError("a live run cannot see the mail queue: the broker owns the spool")
 
-    def mint_arrival_link(self) -> str:
-        raise LiveRecycleError("a live run cannot mint the arrival link: the broker mints and mails it")
-
-    def run_mail_probe(self, working: bool) -> None:
-        raise LiveRecycleError("a live run cannot prove the mail path: the broker owns the mail path")
+    def mint_arrival_link(self, tie: str) -> str:
+        raise LiveRecycleError("a live run cannot mint the arrival link: the portal signs it")
 
     def scan_edge_log(self, passphrase: str) -> LogScan:
         raise LiveRecycleError("a live run cannot read the edge access log: the edge host owns it")

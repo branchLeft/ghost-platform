@@ -1,9 +1,10 @@
 import { renderTrialPage, type TrialView } from './trialPage.js';
 import { SIGNED_OUT_LINKS } from './accountPage.js';
+import { isRunning, trialStartUrl } from './trialSignIn.js';
 
 /**
  * The front door's trial route: `GET /trial` shows the signed-in prospect their own trial, its
- * address, end date, state and progress. It reads and shows nothing else. The data layer's
+ * address, end date, state and progress, and, for a running trial, the button into its admin. The data layer's
  * column grants and row policies (migration 0049) make the trial the signed-in address's own.
  *
  * A request with nobody signed in is refused 401 before the port is called. A customer with no
@@ -31,6 +32,8 @@ export interface TrialDeps {
   readonly ports: TrialPorts;
   /** The clock, so a test can fix the progress. */
   readonly now?: () => Date;
+  /** The zone trial sites sit under; absent leaves the button out. */
+  readonly zone?: string | undefined;
 }
 
 const SIGN_IN_REQUIRED =
@@ -42,5 +45,9 @@ export async function handleTrial(request: TrialRequest, deps: TrialDeps): Promi
   if (request.method !== 'GET') return { status: 405, body: '' };
   const trial = await deps.ports.ownTrial(request.verifiedAddress);
   const now = deps.now ?? (() => new Date());
-  return { status: 200, body: renderTrialPage(trial, now()) };
+  const openUrl =
+    deps.zone !== undefined && trial !== undefined && isRunning(trial.state)
+      ? trialStartUrl(trial.label, deps.zone)
+      : undefined;
+  return { status: 200, body: renderTrialPage(trial, now(), openUrl) };
 }

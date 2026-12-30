@@ -51,9 +51,10 @@ export const NO_TRIAL =
 
 /**
  * The page for a signed-in customer. With no trial it shows `NO_TRIAL`. With a trial it
- * shows the address, the end date, the state and a bar of the time gone by at `now`.
+ * shows the address, the end date, the state and a bar of the time gone by at `now`. With
+ * `openUrl`, the way into the site's admin is offered too.
  */
-export function renderTrialPage(trial: TrialView | undefined, now: Date): string {
+export function renderTrialPage(trial: TrialView | undefined, now: Date, openUrl?: string): string {
   if (trial === undefined) return NO_TRIAL;
   const share = elapsedShare(trial, now);
   const percent = Math.round(share * 100);
@@ -63,6 +64,9 @@ export function renderTrialPage(trial: TrialView | undefined, now: Date): string
     `<dl><dt>TRIAL_ADDRESS</dt><dd>${escapeHtml(trial.label)}</dd>` +
     `<dt>TRIAL_ENDS</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
     `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
-    `<progress value="${percent}" max="100" aria-label="TRIAL_PROGRESS_LABEL">${percent}%</progress>`
+    `<progress value="${percent}" max="100" aria-label="TRIAL_PROGRESS_LABEL">${percent}%</progress>` +
+    (openUrl === undefined
+      ? ''
+      : `<p><a href="${escapeHtml(openUrl)}">TRIAL_OPEN_SITE_BUTTON</a></p>`)
   );
 }

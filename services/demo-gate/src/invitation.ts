@@ -1,6 +1,6 @@
 import { createPublicKey, verify, type KeyObject } from 'node:crypto';
 
-/** The emailed arrival link's token: invitation.md. */
+/** The sign-in link's token: invitation.md. */
 export interface InvitationClaims {
   readonly sub: string;
   readonly aud: string;
@@ -8,6 +8,8 @@ export interface InvitationClaims {
   readonly iat: number;
   readonly exp: number;
   readonly jti: string;
+  /** SHA-256, in hex, of the secret held by the one browser the link was made for. */
+  readonly tie: string;
 }
 
 export type InvitationRefusal =
@@ -26,6 +28,7 @@ export const MAX_INVITATION_LENGTH = 4096;
 const MAX_JTI_LENGTH = 128;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const TIE_HASH = /^[0-9a-f]{64}$/;
 
 /** The minter's public key as the adapter's configuration holds it; anything else refuses to load. */
 export function parseInvitationPublicKey(text: string): KeyObject {
@@ -85,12 +88,14 @@ export function verifyInvitation(
   if (typeof claims !== 'object' || claims === null || Array.isArray(claims)) {
     return { ok: false, reason: 'claims' };
   }
-  const { sub, aud, host: claimedHost, iat, exp, jti } = claims as Record<string, unknown>;
+  const { sub, aud, host: claimedHost, iat, exp, jti, tie } = claims as Record<string, unknown>;
   if (
     !isNonEmptyString(sub, 320) ||
     !isNonEmptyString(aud, 253) ||
     !isNonEmptyString(claimedHost, 253) ||
     !isNonEmptyString(jti, MAX_JTI_LENGTH) ||
+    typeof tie !== 'string' ||
+    !TIE_HASH.test(tie) ||
     !Number.isSafeInteger(iat) ||
     !Number.isSafeInteger(exp)
   ) {
@@ -106,5 +111,8 @@ export function verifyInvitation(
     return { ok: false, reason: 'issued-in-the-future' };
   }
   if (claimedHost.toLowerCase() !== host) return { ok: false, reason: 'host' };
-  return { ok: true, claims: { sub, aud, host: claimedHost, iat: issuedAt, exp: expiresAt, jti } };
+  return {
+    ok: true,
+    claims: { sub, aud, host: claimedHost, iat: issuedAt, exp: expiresAt, jti, tie },
+  };
 }

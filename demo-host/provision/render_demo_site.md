@@ -121,9 +121,8 @@ visitor's own slot header is not removed` (both spellings) are in
 ## The gates
 
 - **Every path is gated.** There are exactly two handlers: the gate's own
-  paths, `/__gate/login`, the emailed link's `/__gate/enter` (each carries a
-  body, which `forward_auth` does not forward, and neither can hold a session
-  yet) and the public font `/__gate/jost.woff2` (a visitor with no passphrase
+  paths, `/__gate/login`, the portal sign-in's `/__gate/start` and
+  `/__gate/enter` (none can hold a session yet) and the public font `/__gate/jost.woff2` (a visitor with no passphrase
   needs it to draw the page), and a catch-all that opens with `forward_auth`. No path matcher can stand in front
   of the catch-all, so `/ghost/` and `/ghost/api/admin/` cannot be exempted
   without adding a handler, which the unit test counts.

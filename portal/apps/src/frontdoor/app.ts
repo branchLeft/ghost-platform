@@ -10,6 +10,8 @@ import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import { refusalPage } from './refusalPage.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
 import { handleTrial, type TrialPorts } from './trialRoute.js';
+import { handleTrialOpen, TRIAL_OPEN_PATH, type TrialSignInSettings } from './trialSignIn.js';
+import { createAttemptCeiling } from 'ghost-platform-request-guard/dist/index.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 import type { RequestLimits } from './requestLimit.js';
 import { unfilledSlots } from './placeholderGuard.js';
@@ -56,9 +58,15 @@ export interface FrontDoorOptions {
   readonly allowPlaceholderCopy?: boolean;
   /** Where a person reports a problem on the sign-up form; undefined leaves the line out. */
   readonly problemEmail?: string | undefined;
+  /** Signing in to a trial's admin; undefined offers no button and no `/trial/open`. */
+  readonly trialSignIn?: TrialSignInSettings | undefined;
   /** Receives one line per swallowed error: the step and the error's name only. */
   readonly onError?: (line: string) => void;
 }
+
+/** Sign-in links one address may have in ten minutes. */
+export const SIGN_IN_LINKS_PER_WINDOW = 20;
+const SIGN_IN_WINDOW_MS = 10 * 60 * 1000;
 
 /** A posted form carries a logo, base64, so its body is larger than a form of text. */
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -119,6 +127,13 @@ export function createFrontDoor(options: FrontDoorOptions) {
     options.onError(JSON.stringify({ event: 'frontdoor.copy_withheld', slots }));
   };
 
+  const signInLinks = createAttemptCeiling({
+    limit: SIGN_IN_LINKS_PER_WINDOW,
+    windowMs: SIGN_IN_WINDOW_MS,
+    maxSources: 100_000,
+    onFull: 'evict-oldest',
+  });
+
   // A form is closed when the copy it can show holds an unfilled slot, on GET and POST alike: a
   // route whose result page is unfilled is refused before its form is served. The logo words count
   // only on the request form, and only when logos are on. Decided once, at start, from the copy
@@ -131,13 +146,44 @@ export function createFrontDoor(options: FrontDoorOptions) {
     if (slots.length > 0) closed.set(path, slots);
   }
 
+  /** A route's result as the page that is sent, or the refusal it amounts to. */
+  function answer(
+    response: ServerResponse,
+    result: { status: number; body: string; retryAfterSeconds?: number | undefined }
+  ): void {
+    if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
+    if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
+      response.setHeader('retry-after', String(result.retryAfterSeconds));
+      return refuse(response, result.status, 'TOO_MANY_TODAY');
+    }
+    const page =
+      result.body === ''
+        ? ''
+        : renderPage({
+            title: 'PublicPress',
+            nav: [],
+            signOutLabel: 'Log out',
+            body: result.body,
+          });
+    const slots = unfilledSlots(page);
+    if (slots.length > 0 && options.allowPlaceholderCopy !== true) {
+      withheld(slots);
+      // A signed-out caller keeps its 401; every other refusal is a 404, never a 5xx.
+      return result.status === 401
+        ? send(response, 401, 'UNAUTHORIZED')
+        : send(response, 404, 'NOT_FOUND');
+    }
+    return send(response, result.status, page);
+  }
+
   return async function frontDoor(
     request: IncomingMessage,
     response: ServerResponse
   ): Promise<void> {
     let path: string;
+    let query: URLSearchParams;
     try {
-      path = new URL(request.url ?? '/', options.publicOrigin).pathname;
+      ({ pathname: path, searchParams: query } = new URL(request.url ?? '/', options.publicOrigin));
     } catch {
       // A target no URL parser accepts (for example `//[`) is a bad request, not a crash.
       return refuse(response, 400, 'BAD_REQUEST');
@@ -163,7 +209,8 @@ export function createFrontDoor(options: FrontDoorOptions) {
     const isSignup = path === '/signup';
     const isAccount = path === '/account';
     const isTrial = path === '/trial';
-    if (!isForm && !isProvision && !isEnd && !isSignup && !isAccount && !isTrial) {
+    const isTrialOpen = path === TRIAL_OPEN_PATH && options.trialSignIn !== undefined;
+    if (!isForm && !isProvision && !isEnd && !isSignup && !isAccount && !isTrial && !isTrialOpen) {
       return refuse(response, 404, 'NOT_FOUND');
     }
     if (method === 'POST' && request.headers.origin !== options.publicOrigin) {
@@ -190,6 +237,31 @@ export function createFrontDoor(options: FrontDoorOptions) {
     }
 
     try {
+      if (isTrialOpen && options.trialSignIn !== undefined) {
+        const opened = await handleTrialOpen(
+          { method, verifiedAddress: session?.address, query },
+          {
+            ports: options.demo,
+            settings: options.trialSignIn,
+            limit: (address) => {
+              const verdict = signInLinks.attempt(address, now());
+              return verdict.allowed ? undefined : verdict.retryAfterSeconds;
+            },
+            now: () => new Date(now()),
+            log: options.onError,
+          }
+        );
+        if (opened.location !== undefined) {
+          response.writeHead(opened.status, {
+            ...HEADERS,
+            'referrer-policy': 'no-referrer',
+            location: opened.location,
+          });
+          response.end();
+          return;
+        }
+        return answer(response, opened);
+      }
       let fields: Readonly<Record<string, string | undefined>> = {};
       if (method === 'POST') {
         const form = await readForm(request, isAccount ? MAX_ACCOUNT_BODY_BYTES : MAX_BODY_BYTES);
@@ -209,7 +281,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
         : isTrial
           ? await handleTrial(
               { method, verifiedAddress: session?.address },
-              { ports: options.demo }
+              { ports: options.demo, zone: options.trialSignIn?.zone }
             )
           : isSignup
             ? await handleSignup(
@@ -244,29 +316,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
                     },
                     { ports: options.demo, choices: options.choices, logo: options.logo }
                   );
-      if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
-      if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
-        response.setHeader('retry-after', String(result.retryAfterSeconds));
-        return refuse(response, result.status, 'TOO_MANY_TODAY');
-      }
-      const page =
-        result.body === ''
-          ? ''
-          : renderPage({
-              title: 'PublicPress',
-              nav: [],
-              signOutLabel: 'Log out',
-              body: result.body,
-            });
-      const slots = unfilledSlots(page);
-      if (slots.length > 0 && options.allowPlaceholderCopy !== true) {
-        withheld(slots);
-        // A signed-out caller keeps its 401; every other refusal is a 404, never a 5xx.
-        return result.status === 401
-          ? send(response, 401, 'UNAUTHORIZED')
-          : send(response, 404, 'NOT_FOUND');
-      }
-      return send(response, result.status, page);
+      return answer(response, result);
     } catch (error) {
       report('route', error);
       return refuse(response, 500, 'FAILED');
