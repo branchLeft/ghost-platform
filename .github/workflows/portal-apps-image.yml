@@ -155,6 +155,7 @@ jobs:
           docker build \
             --file portal/Dockerfile \
             --secret id=node_auth_token,env=NODE_AUTH_TOKEN \
+            --build-arg PORTAL_VERSION="$IMAGE_TAG" \
             --tag "$IMAGE:$IMAGE_TAG" \
             .
 
