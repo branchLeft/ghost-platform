@@ -9,6 +9,7 @@ import {
 } from '@branchleft/ghost-platform-render-core';
 import { makeTempDir } from '../../src/atomicFile.js';
 import {
+  arrivalPublicKeyOf,
   clearLeaseAndHash,
   LEASE_RECORD_MODE,
   writeLeaseAndHash,
@@ -132,5 +133,56 @@ describe('leaseStore', () => {
       '1' as SlotName
     );
     expect(record.hashId).toBe(hashIdOf(otherHash));
+  });
+});
+
+describe('the arrival key on a slots entry', () => {
+  let dir: string;
+  let config: LeaseStoreConfig;
+
+  beforeEach(async () => {
+    dir = await makeTempDir('broker-arrival-key-');
+    config = { slotsPath: join(dir, 'slots.json'), leaseDir: dir, nowMs: () => 1_700_000_000_000 };
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('carries the arrival key of a demo whose break-glass is enabled, and no other field for it', async () => {
+    const slot = '0' as SlotName;
+    await writeLeaseAndHash(config, 'k7m.demo.test', slot, HASH, { arrivalPublicKey: 'PUBKEY' });
+    const slots = JSON.parse(await readFile(config.slotsPath, 'utf8'));
+    expect(slots.slots).toEqual([
+      {
+        host: 'k7m.demo.test',
+        slot: '0',
+        gate: { kind: 'passphrase', argon2idHash: HASH },
+        arrivalPublicKey: 'PUBKEY',
+      },
+    ]);
+  });
+
+  it('writes no arrival key when the descriptor has none, so the gate answers the route as off', async () => {
+    await writeLeaseAndHash(config, 'k7m.demo.test', '0' as SlotName, HASH);
+    const slots = JSON.parse(await readFile(config.slotsPath, 'utf8'));
+    expect(slots.slots[0]).not.toHaveProperty('arrivalPublicKey');
+  });
+
+  it('keeps the arrival key on a same-tenancy colour swap', async () => {
+    const slot = '0' as SlotName;
+    await writeLeaseAndHash(config, 'k7m.demo.test', slot, HASH, { arrivalPublicKey: 'PUBKEY' });
+    await writeLeaseAndHash(config, 'k7m.demo.test', slot, HASH, {
+      keepTiedLease: true,
+      arrivalPublicKey: 'PUBKEY',
+    });
+    const slots = JSON.parse(await readFile(config.slotsPath, 'utf8'));
+    expect(slots.slots[0].arrivalPublicKey).toBe('PUBKEY');
+  });
+
+  it('reads the key from an enabled break-glass and gives none for a disabled one', () => {
+    const base = { kind: 'enabled', publicKey: 'PUBKEY', tenant: 'x', supportIdentity: 'a@b.co' };
+    expect(arrivalPublicKeyOf({ breakGlass: base } as never)).toBe('PUBKEY');
+    expect(arrivalPublicKeyOf({ breakGlass: { kind: 'disabled' } } as never)).toBeUndefined();
   });
 });

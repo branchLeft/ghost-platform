@@ -39,6 +39,8 @@ export const NOW_S = NOW_MS / 1000;
 export const MAX_INVALID_ATTEMPTS = 4;
 export const PASSPHRASE = 'correct horse battery';
 export const keys = generateKeyPair();
+/** The key of the other demo: its links verify with this key only. */
+export const otherKeys = generateKeyPair();
 
 const FORM = 'application/x-www-form-urlencoded';
 const SOURCE = { 'x-forwarded-for': '203.0.113.7' };
@@ -63,6 +65,7 @@ export interface ArrivalHarness {
   readonly now: { ms: number };
   readonly proofDir: string;
   readonly ledgerDir: string;
+  readonly slots: Map<string, GatedHost>;
   send(
     method: string,
     path: string,
@@ -110,8 +113,26 @@ export async function startArrivalHarness(
   const now = { ms: startMs };
   const startS = Math.floor(startMs / 1000);
   const slots = new Map<string, GatedHost>([
-    [HOST, { host: HOST, slot: SLOT, hash, hashId }],
-    [OTHER_HOST, { host: OTHER_HOST, slot: OTHER_SLOT, hash, hashId }],
+    [
+      HOST,
+      {
+        host: HOST,
+        slot: SLOT,
+        hash,
+        hashId,
+        arrivalKey: parseInvitationPublicKey(keys.publicKeyBase64),
+      },
+    ],
+    [
+      OTHER_HOST,
+      {
+        host: OTHER_HOST,
+        slot: OTHER_SLOT,
+        hash,
+        hashId,
+        arrivalKey: parseInvitationPublicKey(otherKeys.publicKeyBase64),
+      },
+    ],
   ]);
   const deps: GateDeps = {
     slots: async () => slots,
@@ -138,7 +159,6 @@ export async function startArrivalHarness(
     ...(withArrival
       ? {
           arrival: {
-            publicKey: parseInvitationPublicKey(keys.publicKeyBase64),
             ledger: createFileLedger(ledgerDir),
             mailProofOf: createMailProofReader(proofDir),
             mailProofMaxAgeSeconds: 600,
@@ -174,6 +194,7 @@ export async function startArrivalHarness(
     now,
     proofDir,
     ledgerDir,
+    slots,
     send,
     follow: (token, host = HOST, method = 'GET') =>
       send(method, `/__gate/enter?t=${encodeURIComponent(token)}`, { host, ...SOURCE }),

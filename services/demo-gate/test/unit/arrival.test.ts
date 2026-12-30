@@ -13,8 +13,11 @@ import {
   LEASE_1,
   LEASE_2,
   MAX_INVALID_ATTEMPTS,
+  keys,
   NOW_S,
   OTHER_HOST,
+  otherKeys,
+  OTHER_SLOT,
   SLOT,
   startArrivalHarness,
   type ArrivalHarness,
@@ -203,6 +206,29 @@ describe('the arrival link', () => {
     await exchange(`${token}x`);
     expect(h.logs.length).toBeGreaterThan(0);
     for (const line of h.logs) expect(line).not.toContain(token.slice(0, 20));
+  });
+
+  it("checks each demo's link with that demo's own key, and no other's", async () => {
+    proveMail(OTHER_SLOT);
+    const own = mintInvitation(otherKeys.privateKey, { host: OTHER_HOST }, NOW_S);
+    expect((await follow(own, OTHER_HOST)).status).toBe(200);
+    const borrowed = mintInvitation(keys.privateKey, { host: OTHER_HOST }, NOW_S);
+    const reply = await exchange(borrowed, OTHER_HOST, { 'x-forwarded-for': '203.0.113.90' });
+    expect(reply.status).toBe(401);
+    expect(reply.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('answers a demo with no arrival key as it does when the route is off: a bare 404', async () => {
+    const gated = h.slots.get(OTHER_HOST);
+    if (gated === undefined) throw new Error('no fixture');
+    h.slots.set(OTHER_HOST, {
+      host: gated.host,
+      slot: gated.slot,
+      hash: gated.hash,
+      hashId: gated.hashId,
+    });
+    expect((await follow(mint({ host: OTHER_HOST }), OTHER_HOST)).status).toBe(404);
+    expect((await exchange(mint({ host: OTHER_HOST }), OTHER_HOST)).status).toBe(404);
   });
 
   it('has no arrival route when it is not configured', async () => {
