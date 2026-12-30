@@ -1,4 +1,5 @@
 import { parseAcceptance } from '../shell/acceptance.js';
+import { ALPHA_OWNER_VARIABLE, parseAlphaOwnerSubject } from '../shell/alphaOwner.js';
 import {
   ConfigError,
   parseOrigin,
@@ -34,6 +35,8 @@ export interface FrontDoorConfig {
   readonly port: number;
   /** Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`; otherwise a page with an unfilled placeholder is refused. */
   readonly allowPlaceholderCopy: boolean;
+  /** Set by `PORTAL_ALPHA_OWNER_SUBJECT`: the one subject who may sign up with no trial during the alpha. Absent, nobody may. */
+  readonly alphaOwnerSubject?: string;
 }
 
 /** Off unless the variable is exactly `1`; `0`, empty and unset are off, anything else stops the process. */
@@ -72,6 +75,7 @@ export function loadFrontDoorConfig(
   }
   // Required, unlike the portal's: without it every visitor would count as one.
   const trustedProxies = parseTrustedProxyList(env, 'FRONTDOOR_TRUSTED_PROXIES');
+  const alphaOwnerSubject = parseAlphaOwnerSubject(env[ALPHA_OWNER_VARIABLE]);
   if (trustedProxies === undefined) {
     throw new ConfigError('FRONTDOOR_TRUSTED_PROXIES is required');
   }
@@ -89,5 +93,6 @@ export function loadFrontDoorConfig(
     accountsEveryone: env['FRONTDOOR_ACCOUNTS'] === 'everyone',
     port: parsePort(env['PORT'], 8082),
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
+    ...(alphaOwnerSubject === undefined ? {} : { alphaOwnerSubject }),
   };
 }
