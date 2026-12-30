@@ -34,6 +34,9 @@ export interface ExistingUser {
   readonly isHuman: boolean;
   readonly state: string;
   readonly email: string | null;
+  /** Whether Zitadel holds the address as verified. A grant of the owner role
+   * is made only to a user whose address is verified. */
+  readonly emailVerified: boolean;
   readonly givenName: string;
   readonly familyName: string;
 }
@@ -194,6 +197,20 @@ export interface ZitadelClient {
   /** Only ever called on a provider this reconciler created and has replaced. */
   deleteSmtp(id: string): Promise<void>;
   findUser(ownerOrgId: string, userName: string): Promise<ExistingUser | null>;
+  /** The user's grant on the project, if there is one. */
+  findUserGrant(orgId: string, userId: string, projectId: string): Promise<ExistingUserGrant | null>;
+  /** Makes a grant of the project to a user. An empty `projectGrantId` means the
+   * project is in the user's own organisation. */
+  createUserGrant(
+    orgId: string,
+    userId: string,
+    projectId: string,
+    projectGrantId: string,
+    roleKeys: readonly string[]
+  ): Promise<void>;
+  /** Replaces the role keys of an existing user grant. Callers pass the old keys
+   * with the new one added: this never removes a role. */
+  updateUserGrant(orgId: string, userId: string, grantId: string, roleKeys: readonly string[]): Promise<void>;
   /** The instance's default login policy, with the request fields only. */
   getPasswordComplexity(): Promise<PasswordComplexity>;
   setPasswordComplexity(policy: PasswordComplexity): Promise<void>;
