@@ -97,6 +97,19 @@ export function signInOf(tenant: CheckedTenant): SignInState {
     : 'refused';
 }
 
+/**
+ * Whether a tenant is the one a paid sign-up made with no trial: its account holds the sign-up's
+ * key, and its organisation is still the sign-up's own mark or a real identity-provider id. Only
+ * such a tenant may be approved without a trial; every other tenant with none is refused.
+ */
+export function isPaidSignUp(tenant: CheckedTenant): boolean {
+  if (tenant.signupKey === null) return false;
+  return (
+    tenant.zitadelOrgId === `pending:${tenant.signupKey}` ||
+    REAL_ORGANISATION.test(tenant.zitadelOrgId)
+  );
+}
+
 /** The rules the approval is held to, in the order they are reported. */
 export type CheckFailure =
   'no-trial' | 'not-paid' | 'name-missing' | 'sign-in-not-ready' | 'no-open-hold';
@@ -114,8 +127,9 @@ export function failedChecks(
 ): CheckFailure[] {
   if (isDemoTenantSlotZero(tenant)) return [];
   const failed: CheckFailure[] = [];
-  // First: with no trial nothing else can make the approval possible, so payment is not asked for.
-  if (tenant.demoId === null) failed.push('no-trial');
+  // First: a tenant with no trial of its own is refused, unless a paid sign-up made it (see
+  // `isPaidSignUp`).
+  if (tenant.demoId === null && !isPaidSignUp(tenant)) failed.push('no-trial');
   if (payment !== 'paid') failed.push('not-paid');
   if (tenant.tenantName === null) failed.push('name-missing');
   if (signInOf(tenant) === 'refused') failed.push('sign-in-not-ready');
