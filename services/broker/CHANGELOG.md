@@ -3,6 +3,16 @@
 All notable changes to the broker release bundle (`broker-vX.Y.Z`, built from
 `services/broker`) are recorded here.
 
+## 0.2.6
+
+### Patch Changes
+
+- 6610d52: The slots file records each demo's arrival public key, so the demo gate checks every arrival link with that demo's own key.
+- e1ef47c: A demo's description carries a break-glass key when the lifecycle worker is given one; with none it says `disabled`, as before.
+- de083b2: Demo-edge image push module, mirroring the sidecar push.
+- f21fec2: The broker builds with render-core 0.16.0. Demo slot files gain the settings render-core added since 0.11.0.
+- e65b825: The lifecycle pass begins and admits each saved trial request, so a request no longer waits unstarted.
+
 ## 0.2.5
 
 ### Patch Changes
