@@ -58,9 +58,39 @@ export function renderEssentialsForm(wording: ConsentWording, thirdPartyOffLine 
   );
 }
 
-/** Also the answer to asking again while the request is still waiting: nothing new is made. */
+/** The P mark from the welcome design, on a 1340 square. */
+const WELCOME_P =
+  'M813.0 511.0Q813.0 590.0 774.0 641.0Q735.0 692.0 668.5 717.0Q602.0 742.0 522.0 742.0H70.0V616.0H126.0V22.0Q126.0 0.0 148.0 0.0H228.5V616.0H278.5V0.0H355.0Q381.0 0.0 381.0 23.0V273.0Q381.0 284.0 392.0 284.0H542.0Q622.0 284.0 682.5 310.0Q743.0 336.0 778.0 386.5Q813.0 437.0 813.0 511.0ZM633.0 514.0Q633.0 465.0 602.0 437.0Q571.0 409.0 518.0 409.0H395.0Q381.0 409.0 381.0 428.0V599.0Q381.0 616.0 400.0 616.0H511.0Q547.0 616.0 575.0 605.0Q603.0 594.0 618.0 571.5Q633.0 549.0 633.0 514.0Z';
+
+function welcomeLogoLayer(id: string, fill: string): string {
+  return (
+    `<svg id="${id}" viewBox="0 0 1340 1340" aria-hidden="true">` +
+    `<path d="${WELCOME_P}" fill="${fill}" transform="translate(244.5,1020) scale(1,-1)"/></svg>`
+  );
+}
+
+/**
+ * Also the answer to asking again while the request is still waiting: nothing new is made.
+ * The welcome plays once over the page and then leaves it; the page below keeps the same words.
+ */
 export function renderEssentialsSent(): string {
-  return '<h1>Your request.</h1>';
+  return (
+    '<div id="welcome">' +
+    '<i id="roll-yellow"></i><i id="roll-pink"></i><i id="roll-blue"></i>' +
+    '<div id="welcome-say">' +
+    '<div id="welcome-logo">' +
+    welcomeLogoLayer('logo-yellow', '#ffe800') +
+    welcomeLogoLayer('logo-pink', '#ff48b0') +
+    welcomeLogoLayer('logo-paper', '#fafaf7') +
+    '</div>' +
+    '<p id="welcome-title">Welcome to PublicPress!</p>' +
+    '<p id="welcome-line">Your request is with us. We look at every one ourselves, then email you an invoice.</p>' +
+    '<a id="welcome-go" href="/site">Back to your site</a>' +
+    '</div></div>' +
+    '<h1>Your request.</h1>' +
+    '<p>Your request is with us. We look at every one ourselves, then email you an invoice.</p>' +
+    '<p><a href="/site">Back to your site</a></p>'
+  );
 }
 
 export function renderEssentialsOtherRequestOpen(): string {
