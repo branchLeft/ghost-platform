@@ -22,6 +22,7 @@ export const LOGIN_TEXTS: LoginTexts = {
     passwordLabel: 'Password',
     resetLinkText: 'I forgot my password',
     nextButtonText: 'Log in',
+    minLength: 'At least',
     hasUppercase: 'An uppercase letter',
     hasLowercase: 'A lowercase letter',
     hasNumber: 'A number',
