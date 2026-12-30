@@ -186,13 +186,13 @@ const NOT_BUILT: Record<string, Excused> = {
 };
 
 /** The keys only render-core sets for a gateway tenant: Ghost trusts the storage gateway's CA file. The
- * builder does not set it yet; the controller places the file on the app host in a later part of #6117. */
+ * builder does not set it yet; the controller places the file on the app host. */
 const GATEWAY_ONLY: Record<string, Excused> = {
   NODE_EXTRA_CA_CERTS: {
     render: 'value:/var/lib/ghost/gateway-ca/authority.pem',
     builder: ABSENT,
     reason:
-      'render-core trusts the gateway CA for a gateway tenant; the builder has not set it yet (workspace#6117)',
+      'render-core trusts the gateway CA for a gateway tenant; the builder has not set it yet',
   },
 };
 
@@ -304,7 +304,11 @@ describe('customer stack parity: the same customer, built by render-core and by 
       checkMix(
         mediaMode,
         true,
-        { ...NOT_BUILT, ...DIFFERENT, ...(mediaMode === 's3' ? BUILDER_ONLY_FOLDER_PREFIX : {}) },
+        {
+          ...NOT_BUILT,
+          ...DIFFERENT,
+          ...(mediaMode === 's3' ? BUILDER_ONLY_FOLDER_PREFIX : GATEWAY_ONLY),
+        },
         'ours'
       );
     }
@@ -316,7 +320,11 @@ describe('customer stack parity: the same customer, built by render-core and by 
       checkMix(
         mediaMode,
         true,
-        { ...NOT_BUILT, ...DIFFERENT, ...(mediaMode === 's3' ? BUILDER_ONLY_FOLDER_PREFIX : {}) },
+        {
+          ...NOT_BUILT,
+          ...DIFFERENT,
+          ...(mediaMode === 's3' ? BUILDER_ONLY_FOLDER_PREFIX : GATEWAY_ONLY),
+        },
         'customer'
       );
       const built = stackFromRow(row(mediaMode, true, 'customer'), FACTS);
