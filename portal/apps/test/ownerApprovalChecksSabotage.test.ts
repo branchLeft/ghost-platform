@@ -452,8 +452,8 @@ describe('sabotage: each waiting row shows its own customer names', () => {
   it('RED: the names are taken from the row beside it; GREEN: each row shows its own', async () => {
     const copy = await broken(
       'requests-names-swapped',
-      'namesHtml(names.get(request.tenant_id))',
-      "namesHtml(names.get(pending[pending.length - 1 - index]?.tenant_id ?? ''))"
+      'namesHtml(request.tenant_id, names.get(request.tenant_id))',
+      "namesHtml(request.tenant_id, names.get(pending[pending.length - 1 - index]?.tenant_id ?? ''))"
     );
     const red = await queue(copy.createRequestsScreen);
     expect(rowFor(red, 1)).not.toContain('SWAP_SITE_ONE');
