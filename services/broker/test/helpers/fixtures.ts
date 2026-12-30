@@ -32,6 +32,9 @@ export const TEST_ZONES: ZoneConfig = {
   platformZone: 'platform-domain.example.test',
   ownedDomains: ['demo-domain.example.test', 'platform-domain.example.test'],
   demoMailDomain: 'demo-mail.example.test',
+  // The demo fixture's image, allowed to select break-glass (validate()'s
+  // image pin check). Without it, an enabled break-glass descriptor is refused.
+  imagesWithBreakGlassAdapter: [`ghost:alpine@sha256:${DIGEST}`],
 };
 
 export function demoDescriptor(overrides: Partial<TenantDescriptor> = {}): TenantDescriptor {

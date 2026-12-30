@@ -109,6 +109,37 @@ describe('the broker HTTP endpoints (LLD-2 §03)', () => {
     ]);
   });
 
+  // The broker writes a demo's break-glass public key from its own descriptor
+  // into the slots entry, on a fresh deploy and on a colour swap. Removing
+  // either `arrivalPublicKey: arrivalPublicKeyOf(descriptor)` call-site line
+  // turns this test red.
+  it("writes each demo's arrival key from its own descriptor into the slots entry, on a fresh deploy and on a colour swap", async () => {
+    broker = await startTestBroker();
+    const breakGlass = (publicKey: string) => ({
+      kind: 'enabled' as const,
+      publicKey,
+      tenant: 'demo-1',
+      // A demo's support identity must equal its own owner (validate()).
+      supportIdentity: 'owner@example.com' as EmailAddress,
+    });
+    const first = descriptorForSlot('0' as SlotName, { breakGlass: breakGlass('ARRIVAL-KEY-FIRST') });
+    const second = descriptorForSlot('0' as SlotName, { breakGlass: breakGlass('ARRIVAL-KEY-SECOND') });
+
+    const fresh = await broker.signedFetch('POST', '/reconcile', { slot: '0', descriptor: first });
+    expect(fresh.status).toBe(200);
+    const afterFresh = JSON.parse(await readFile(broker.slotsPath, 'utf8'));
+    expect(afterFresh.slots).toHaveLength(1);
+    expect(afterFresh.slots[0].arrivalPublicKey).toBe('ARRIVAL-KEY-FIRST');
+
+    // A second descriptor for the same host is a colour swap (colour "b").
+    const swap = await broker.signedFetch('POST', '/reconcile', { slot: '0', descriptor: second });
+    expect(swap.status).toBe(200);
+    expect(await swap.json()).toEqual({ slot: '0', phase: 'running', colour: 'b' });
+    const afterSwap = JSON.parse(await readFile(broker.slotsPath, 'utf8'));
+    expect(afterSwap.slots).toHaveLength(1);
+    expect(afterSwap.slots[0].arrivalPublicKey).toBe('ARRIVAL-KEY-SECOND');
+  });
+
   // --- "harness"-shaped proof: reconcile, replay the identical request, reset. ---
   it('harness: an identical (slot, descriptor) retry is idempotent -- no second side effect', async () => {
     broker = await startTestBroker();
