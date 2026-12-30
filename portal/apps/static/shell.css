@@ -906,4 +906,6 @@ form:not(:has([data-own-words]:checked)) .own-words {
   #welcome * {
     animation: none !important;
   }
+footer {
+  padding: 1rem var(--edge-r) 1rem var(--edge-l);
 }
