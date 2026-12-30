@@ -476,6 +476,9 @@ async function ensureOwnerGrant(
   if (existing.roleKeys.includes(ROLE_OWNER)) {
     return { kind: 'grant', name, status: 'unchanged' };
   }
-  await client.updateUserGrant(ownerOrgId, user.id, existing.id, [...existing.roleKeys, ROLE_OWNER]);
+  await client.updateUserGrant(ownerOrgId, user.id, existing.id, [
+    ...existing.roleKeys,
+    ROLE_OWNER,
+  ]);
   return { kind: 'grant', name, status: 'updated' };
 }
