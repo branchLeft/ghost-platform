@@ -58,6 +58,12 @@ export interface ProvisionDeps {
   readonly store: LifecycleStore;
   readonly broker: DemoBroker;
   readonly estate: DemoEstate;
+  /**
+   * Whether an owner address is on the sealed approved list (workspace#6248): its
+   * trial site then stores pictures without the verdict check. Absent, or refusing,
+   * means nobody.
+   */
+  readonly trustedPictures?: (address: string) => boolean;
   readonly gate: GateIssuer;
   /** The seams a test replaces: time and waiting. */
   readonly sleep: (ms: number) => Promise<void>;
@@ -176,7 +182,14 @@ async function attemptOnce(
     const issued = await deps.gate.issue();
     passphrase = issued.passphrase;
     descriptor = buildDemoDescriptor(
-      { slot, label, ownerEmail, expiresAt, argon2idHash: issued.argon2idHash },
+      {
+        slot,
+        label,
+        ownerEmail,
+        expiresAt,
+        argon2idHash: issued.argon2idHash,
+        trustedPictures: deps.trustedPictures?.(ownerEmail) === true,
+      },
       deps.estate
     );
   } catch (error) {

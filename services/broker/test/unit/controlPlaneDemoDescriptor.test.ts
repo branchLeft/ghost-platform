@@ -26,6 +26,16 @@ function build(slot = '3', overrides: Partial<Parameters<typeof buildDemoDescrip
 }
 
 describe('buildDemoDescriptor', () => {
+  it('names the trusted-pictures verdict source only for an approved-list owner', () => {
+    expect(build('3', { trustedPictures: true }).safety).toEqual({
+      near: true,
+      exact: true,
+      verdictSource: 'trusted-pictures',
+    });
+    expect(build('3', { trustedPictures: false }).safety).toEqual({ near: true, exact: true });
+    expect(build().safety).toEqual({ near: true, exact: true });
+  });
+
   it('builds a demo descriptor the broker accepts, expiring exactly at the term it was given', () => {
     const descriptor = build();
     expect(descriptor.kind).toBe('demo');

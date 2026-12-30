@@ -62,6 +62,12 @@ export interface LifecycleConfig {
   readonly arrivalAccepts: ((address: string) => boolean) | undefined;
   /** The "Your trial" page the trial mail points at. Set whenever `arrivalAccepts` is. */
   readonly trialPageUrl: string | undefined;
+  /**
+   * Whose trial site may store pictures without the verdict check (workspace#6248): the
+   * same sealed list as `arrivalAccepts`, and only when that list is what is set
+   * (`listed`). `everyone` never gives it. Undefined means nobody.
+   */
+  readonly trustedPicturesAccepts: ((address: string) => boolean) | undefined;
 }
 
 /**
@@ -306,6 +312,12 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
         ? undefined
         : (address: string) => arrival.accepts?.(address.trim().toLowerCase()) === true,
     trialPageUrl: arrival.trialPageUrl,
+    // The approved list and nothing else: `everyone` admits any address to trial mail,
+    // so it never reaches here. Unset, empty or unreadable gives nobody.
+    trustedPicturesAccepts:
+      env[names.arrivalAccounts] !== 'listed' || arrival.accepts === undefined
+        ? undefined
+        : (address: string) => arrival.accepts?.(address.trim().toLowerCase()) === true,
   };
 }
 

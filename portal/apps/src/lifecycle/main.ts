@@ -96,6 +96,8 @@ async function main(): Promise<number> {
         store,
         broker: createTunnelBroker({ baseUrl: config.brokerUrl, privateKeyRaw: key }),
         estate,
+        // The sealed approved list only (workspace#6248); unset means nobody.
+        trustedPictures: config.trustedPicturesAccepts,
         gate: issueDemoGate,
         sleep,
         nowMs: Date.now,
