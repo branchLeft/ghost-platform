@@ -160,6 +160,38 @@ describe('the log-in branding', () => {
     const served = await client.readLabelAsset(active.logoUrl);
     expect(Buffer.from(served ?? []).equals(Buffer.from(readBrandingAssets().logo))).toBe(true);
   });
+
+  it('repairs an asset-only change, where Zitadel refuses the unchanged values, and then settles', async () => {
+    // The values already match the active policy; only the logo bytes differ.
+    // Zitadel refuses the values write as NotChanged, and the reconciler must
+    // still upload both assets and activate.
+    const assets = readBrandingAssets();
+    const changedLogo = new TextEncoder().encode(
+      new TextDecoder().decode(assets.logo) + '\n<!-- asset-only repair proof -->\n'
+    );
+    const repaired = await reconcile(client, desiredState(config), {}, {
+      ...assets,
+      logo: changedLogo,
+    });
+    expect(repaired.actions.find((a) => a.kind === 'branding')?.status).toBe('updated');
+    const afterRepair = await client.getActiveLabelPolicy();
+    expect(afterRepair.primaryColor).toBe('#3255a4');
+    expect(afterRepair.themeMode).toBe('THEME_MODE_LIGHT');
+    const servedRepair = await client.readLabelAsset(afterRepair.logoUrl);
+    expect(Buffer.from(servedRepair ?? []).equals(Buffer.from(changedLogo))).toBe(true);
+
+    // Restoring the declared logo is also an asset-only repair.
+    const restored = await reconcile(client, desiredState(config), {}, assets);
+    expect(restored.actions.find((a) => a.kind === 'branding')?.status).toBe('updated');
+    const servedRestored = await client.readLabelAsset(
+      (await client.getActiveLabelPolicy()).logoUrl
+    );
+    expect(Buffer.from(servedRestored ?? []).equals(Buffer.from(assets.logo))).toBe(true);
+
+    // With the declared bytes served again, a further run changes nothing.
+    const settled = await reconcile(client, desiredState(config), {}, assets);
+    expect(settled.actions.find((a) => a.kind === 'branding')?.status).toBe('unchanged');
+  });
 });
 
 describe('with tokens Zitadel really signed', () => {
