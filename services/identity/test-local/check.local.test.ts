@@ -149,9 +149,14 @@ describe('a check-only run on a real Zitadel', () => {
   it('finds everything as wanted after a real run, exits 0, and changes nothing', async () => {
     const tenants = [{ slug: 'checkone', displayName: 'CHECKONE' }];
     const config = validateConfig(configuration(tenants));
-    await reconcile(client, desiredState(config), {
-      smtpPassword: readSmtpPassword(passwordFile),
-    }, readBrandingAssets());
+    await reconcile(
+      client,
+      desiredState(config),
+      {
+        smtpPassword: readSmtpPassword(passwordFile),
+      },
+      readBrandingAssets()
+    );
     const before = { event: await newestEvent(), view: await view(['checkone']) };
     const run = check(configFile('settled.json', tenants));
     expect(run.status).toBe(0);
