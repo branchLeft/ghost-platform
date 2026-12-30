@@ -250,6 +250,8 @@ const DEMO_STOP = '0043_demo_stop_request';
 const DEMO_OPEN_TERM = '0051_demo_open_term';
 /** An account holds at most one active demo: the register's BEFORE trigger and its function (0053). */
 const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
+/** The customer's page reads the "no end date" of its own trial (0054). */
+const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -1373,6 +1375,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'ownerRole', privileges: ['SELECT', 'INSERT'] },
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
+      added: [
+        {
+          since: OPEN_TERM_FRONT_DOOR,
+          grants: [{ grantee: 'prospectRole', privileges: ['SELECT'], columns: ['demo_id'] }],
+        },
+      ],
     },
     // ProspectDb.requestAccount inserts and can read nothing back, so the front
     // door cannot be made to say who has asked. No other role holds anything on it.
@@ -2325,6 +2333,15 @@ export const POLICIES: readonly PolicyEntry[] = [
     'true',
     'null',
     'provisionerRole'
+  ),
+  policy(
+    'portal.demo_open_term',
+    'own_open_term',
+    OPEN_TERM_FRONT_DOOR,
+    'r',
+    OWN_DEMO_REQUEST_SUBQUERY,
+    'null',
+    'prospectRole'
   ),
   // The provisioner (no bypass) keeps the reads and inserts it had, admitted by policy (0049).
   policy(
