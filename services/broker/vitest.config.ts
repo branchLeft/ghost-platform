@@ -20,6 +20,7 @@ export default defineConfig({
       exclude: [
         'src/server.ts',
         'src/testMailSinkMain.ts',
+        'src/controlPlaneDemoEdgePushCli.ts',
         'src/controlPlaneGatePushCli.ts',
         'src/controlPlaneSidecarPushCli.ts',
         'src/controlPlaneSlotImagePushCli.ts',
