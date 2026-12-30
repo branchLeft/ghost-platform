@@ -13,7 +13,7 @@ import { loadFrontDoorConfig } from './config.js';
 import { createRequestLimits } from './requestLimit.js';
 import { createFrontDoorSignIn } from './signIn.js';
 import { createFrontDoorRoute } from './wiring.js';
-import type { LogoVerdictSource } from './logoCheck.js';
+import { UNCHECKED_LOGO_VERDICTS, type LogoVerdictSource } from './logoCheck.js';
 
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
 const config = loadFrontDoorConfig(process.env);
@@ -52,7 +52,8 @@ const frontDoor = createFrontDoor({
     logos: false,
   },
   limits: createRequestLimits({ trustedProxies: config.trustedProxies }),
-  logo: { verdicts: noVerdicts },
+  // Off: logos are let through unchecked. On: they are checked, and with no safety client here they are refused.
+  logo: { verdicts: config.pictureCheck ? noVerdicts : UNCHECKED_LOGO_VERDICTS },
   onError: writeLine,
 });
 

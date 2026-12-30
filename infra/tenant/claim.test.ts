@@ -12,7 +12,9 @@ import {
   validateTenantSlug,
 } from './naming';
 import { TEST_ZONES, tenantZeroEquivalent } from './test/fixtures';
-import { installMocks } from './test/harness';
+import { installMocks, pictureCheckOn } from './test/harness';
+
+pictureCheckOn();
 
 const TENANT_ZERO_REPO = 'branchLeft/ghost-tenant-blog';
 // A template-generated duplicate runs in a repository of its own.

@@ -45,10 +45,11 @@ import {
   mailRouteOf,
 } from './mail.js';
 
-export type InvariantId = 'INV-1' | 'INV-2' | 'INV-3';
+/** `PICTURE-GATE` names the image-check rule, which is not numbered like INV-1..3. */
+export type InvariantId = 'INV-1' | 'INV-2' | 'INV-3' | 'PICTURE-GATE';
 
 /**
- * Thrown by exactly one of the three named checks below. `invariant` and the
+ * Thrown by exactly one of the named checks below. `invariant` and the
  * message both name which one, so a test can assert either.
  */
 export class InvariantViolationError extends Error {
@@ -1480,6 +1481,27 @@ function checkInv2(descriptor: TenantStackDescriptor): void {
   }
 }
 
+/**
+ * Picture-switch invariant: while the image check is off, every site except the
+ * owner's own blog keeps its passphrase gate. The owner's blog is ungated only
+ * while nobody else can upload to it. Enforced only when the caller passes
+ * `pictureCheck: false` explicitly; the deploy path always passes the real switch.
+ */
+function checkPictureGate(descriptor: TenantStackDescriptor, options: ValidateOptions): void {
+  if (options.pictureCheck !== false) return;
+  if (descriptor.gate.kind !== 'none') return;
+  const ownersBlog =
+    descriptor.kind === 'tenant' &&
+    isTenantZeroIdentity(descriptor.slug, options.tenantRecord) &&
+    options.blogHasOtherUploaders !== true;
+  if (ownersBlog) return;
+  throw new InvariantViolationError(
+    'PICTURE-GATE',
+    "the image check is off, so every site except the owner's blog must keep its passphrase gate. " +
+      'An ungated site is refused until the image check is on.'
+  );
+}
+
 /** INV-3 — object-storage media (`s3` or `gateway`) implies `backup.kind = "bucket-native"`. */
 function checkInv3(descriptor: TenantStackDescriptor): void {
   if (descriptor.media.kind !== 'local' && descriptor.backup.kind !== 'bucket-native') {
@@ -1658,6 +1680,18 @@ export function validate(
  */
 export interface ValidateOptions {
   readonly tenantRecord?: TenantRecord;
+  /**
+   * The image check switch (STORAGE_GATEWAY_PICTURE_CHECK). Only an explicit
+   * `false` enforces the passphrase rule: an ungated site is then refused unless
+   * it is the owner's own blog. Absent means the caller has not said, and nothing
+   * is enforced; production callers always pass the switch.
+   */
+  readonly pictureCheck?: boolean;
+  /**
+   * True once anyone other than the owner can upload to the owner's blog. The
+   * owner's blog exception ends then, even with the check off.
+   */
+  readonly blogHasOtherUploaders?: boolean;
 }
 
 /**
@@ -1847,6 +1881,7 @@ function validateFields(
   checkSiteUrlMatchesHostname(descriptor, zones);
 
   checkInv2(descriptor);
+  checkPictureGate(descriptor, options);
   checkInv3(descriptor);
   checkCodeInjectionHostnamePrecondition(descriptor);
   checkTierVariants(descriptor);

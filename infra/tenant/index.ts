@@ -1,4 +1,5 @@
 import * as pulumi from '@pulumi/pulumi';
+import { assertPictureGate, pictureCheckFromEnv } from './pictureGate';
 import {
   SECRET_ENV_KEYS,
   adaptersVolumeName,
@@ -49,6 +50,10 @@ export interface GhostTenantArgs {
    * welcome mail twice. A swap is the same render with the other colour,
    * applied stop-then-start. See index.md#one-colour-at-a-time. */
   activeColour?: Colour;
+  /** True once anyone other than the owner can upload to the owner's blog. The
+   * owner's blog's ungated exception ends then, even with the image check off.
+   * Absent means no other uploader, as render-core's own default. */
+  blogHasOtherUploaders?: boolean;
 }
 
 /**
@@ -158,6 +163,13 @@ export class GhostTenant extends pulumi.ComponentResource {
     const descriptor = validateTenantStack(args.descriptor, args.zones, {
       claimantRepo: process.env['GITHUB_REPOSITORY'],
     });
+    // The picture switch is read here, from the deploy environment, and enforced
+    // before anything renders. Unset is off, so the fail-closed reading holds.
+    assertPictureGate(
+      descriptor,
+      pictureCheckFromEnv(process.env['STORAGE_GATEWAY_PICTURE_CHECK']),
+      args.blogHasOtherUploaders
+    );
     const artefacts = render(descriptor, args.zones, undefined, {
       activeColour: args.activeColour === undefined ? DEFAULT_ACTIVE_COLOUR : args.activeColour,
       ...(args.widgets === undefined ? {} : { widgets: args.widgets }),

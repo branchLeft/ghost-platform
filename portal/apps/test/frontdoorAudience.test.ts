@@ -55,9 +55,12 @@ describe('FRONTDOOR_AUDIENCE', () => {
 
   it('is part of the loaded configuration, defaulting to listed', () => {
     expect(loadFrontDoorConfig(BASE, read).audience).toBe('listed');
-    expect(loadFrontDoorConfig({ ...BASE, FRONTDOOR_AUDIENCE: 'public' }, read).audience).toBe(
-      'public'
-    );
+    expect(
+      loadFrontDoorConfig(
+        { ...BASE, FRONTDOOR_AUDIENCE: 'public', STORAGE_GATEWAY_PICTURE_CHECK: 'true' },
+        read
+      ).audience
+    ).toBe('public');
   });
 });
 

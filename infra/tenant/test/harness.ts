@@ -41,3 +41,13 @@ export function unwrap<T>(output: pulumi.Output<T>): Promise<T> {
 export function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
+
+/**
+ * Turns the image check on for this test file's process, as a deploy with the
+ * check on would. The component reads the switch at construction, so this is
+ * called at module load. The picture-rule tests pass their switch explicitly
+ * and do not call it.
+ */
+export function pictureCheckOn(): void {
+  process.env['STORAGE_GATEWAY_PICTURE_CHECK'] = 'true';
+}

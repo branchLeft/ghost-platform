@@ -11,8 +11,10 @@ import type { TenantStackDescriptor } from '@branchleft/ghost-platform-render-co
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { GhostTenant as GhostTenantClass } from './index';
 import { TEST_ZONES, tenantZeroEquivalent } from './test/fixtures';
-import { installMocks } from './test/harness';
+import { installMocks, pictureCheckOn } from './test/harness';
 import { cleanupSabotageTmp, importSabotaged } from './test/sabotage';
+
+pictureCheckOn();
 
 const TENANT_ZERO_REPO = 'branchLeft/ghost-tenant-blog';
 // A template-generated duplicate runs in a repository of its own.

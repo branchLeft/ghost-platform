@@ -34,6 +34,21 @@ export interface FrontDoorConfig {
   readonly port: number;
   /** Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`; otherwise a page with an unfilled placeholder is refused. */
   readonly allowPlaceholderCopy: boolean;
+  /**
+   * The image check switch, `STORAGE_GATEWAY_PICTURE_CHECK`, the same variable the
+   * storage gateway reads. Off: a logo is let through unchecked. On: it is checked.
+   */
+  readonly pictureCheck: boolean;
+}
+
+/**
+ * `STORAGE_GATEWAY_PICTURE_CHECK`, read as the storage gateway reads it: unset or
+ * `false` is off, `true` is on, and any other value stops the process at start.
+ */
+export function parsePictureCheck(value: string | undefined): boolean {
+  if (value === undefined || value === 'false') return false;
+  if (value === 'true') return true;
+  throw new ConfigError('STORAGE_GATEWAY_PICTURE_CHECK must be true or false');
 }
 
 /** Off unless the variable is exactly `1`; `0`, empty and unset are off, anything else stops the process. */
@@ -75,6 +90,16 @@ export function loadFrontDoorConfig(
   if (trustedProxies === undefined) {
     throw new ConfigError('FRONTDOOR_TRUSTED_PROXIES is required');
   }
+  const pictureCheck = parsePictureCheck(env['STORAGE_GATEWAY_PICTURE_CHECK']);
+  const accountsEveryone = env['FRONTDOOR_ACCOUNTS'] === 'everyone';
+  const audience = parseAudience(env);
+  // Invariant: with the image check off, sign-up must stay with the approved list.
+  if (!pictureCheck && (accountsEveryone || audience === 'public')) {
+    throw new ConfigError(
+      'STORAGE_GATEWAY_PICTURE_CHECK is off, so sign-up must stay with the approved list: ' +
+        'FRONTDOOR_ACCOUNTS=everyone and FRONTDOOR_AUDIENCE=public are refused until the check is on'
+    );
+  }
   return {
     publicOrigin: origin.origin,
     secureCookies: origin.secureCookies,
@@ -85,9 +110,10 @@ export function loadFrontDoorConfig(
     databaseUrl: read(requireEnv(env, 'FRONTDOOR_DATABASE_URL_FILE')).trim(),
     acceptsAccount: parseAccepted(env, read),
     trustedProxies,
-    audience: parseAudience(env),
-    accountsEveryone: env['FRONTDOOR_ACCOUNTS'] === 'everyone',
+    audience,
+    accountsEveryone,
     port: parsePort(env['PORT'], 8082),
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
+    pictureCheck,
   };
 }
