@@ -72,6 +72,35 @@ export const SIGN_UP_FORMS_OFF: DesiredSignUp = {
   disallowPublicOrgRegistration: true,
 };
 
+/** The log-in service's branding, as declared. Light theme only; the watermark
+ * is off; the login-name suffix is not managed (it stays as the instance has it). */
+export interface DesiredBranding {
+  readonly primaryColor: string;
+  readonly backgroundColor: string;
+  readonly fontColor: string;
+  readonly themeMode: 'THEME_MODE_LIGHT';
+  readonly disableWatermark: boolean;
+  /** File names within the service's assets directory. */
+  readonly logoFile: string;
+  readonly fontFile: string;
+}
+
+export const BRANDING: DesiredBranding = {
+  primaryColor: '#3255a4',
+  backgroundColor: '#fafaf7',
+  fontColor: '#000000',
+  themeMode: 'THEME_MODE_LIGHT',
+  disableWatermark: true,
+  logoFile: 'wordmark.svg',
+  fontFile: 'jost.woff2',
+};
+
+/** The bytes of the branding assets, read by the command and passed in. */
+export interface BrandingAssets {
+  readonly logo: Uint8Array;
+  readonly font: Uint8Array;
+}
+
 export interface DesiredState {
   readonly ownerOrgName: string;
   readonly tenantOrgs: readonly DesiredTenantOrg[];
@@ -84,6 +113,8 @@ export interface DesiredState {
   readonly signUp: DesiredSignUp;
   /** The instance's mail provider; absent when the configuration names none. */
   readonly smtp?: SmtpConfig;
+  /** The log-in branding; set by `desiredState`, absent only in a hand-built state. */
+  readonly branding?: DesiredBranding;
 }
 
 /** The one sign-in return path. The reconciler registers it and both
@@ -274,6 +305,7 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
     })),
     signUp: { ...SIGN_UP_FORMS_OFF },
     ...(config.smtp ? { smtp: config.smtp } : {}),
+    branding: BRANDING,
   };
   assertInvariants(state);
   return state;
