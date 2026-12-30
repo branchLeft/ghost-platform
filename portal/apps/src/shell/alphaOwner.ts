@@ -21,3 +21,7 @@ export function mayUpgradeDuringAlpha(
     alphaOwnerSubject !== undefined && alphaOwnerSubject !== '' && subject === alphaOwnerSubject
   );
 }
+
+/** What a refused person reads, word for word, from the owner. Shown in place of the refused page. */
+export const ALPHA_REFUSAL_SENTENCE =
+  'Paid plans are not available until private beta. Reach out for more info.';
