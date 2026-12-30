@@ -9,7 +9,10 @@ describe('singleRecipientEnvelope', () => {
   });
 
   it('takes a recipient list whole, so it cannot widen into several recipients', () => {
-    const envelope = singleRecipientEnvelope('slot@demo.example', 'prospect@example.com,other@example.org');
+    const envelope = singleRecipientEnvelope(
+      'slot@demo.example',
+      'prospect@example.com,other@example.org'
+    );
     expect(envelope.to).toEqual({ name: '', address: 'prospect@example.com,other@example.org' });
   });
 });
