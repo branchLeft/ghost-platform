@@ -136,7 +136,7 @@ describe('managementClient', () => {
     ).toBeNull();
   });
 
-  it('updates an existing application\'s OIDC configuration with a PUT on its oidc_config', async () => {
+  it("updates an existing application's OIDC configuration with a PUT on its oidc_config", async () => {
     const { client, calls } = harness(() => ({ body: {} }));
     await client.updateApplication('o', 'p', 'a1', app);
     expect(calls[0]?.method).toBe('PUT');
