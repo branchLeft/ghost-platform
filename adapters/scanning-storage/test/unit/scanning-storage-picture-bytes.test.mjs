@@ -169,3 +169,14 @@ describe('the hold limit holds under concurrent uploads', () => {
     expect(instance.hold.entries.size).toBe(1);
   });
 });
+
+describe('save() of a picture with nothing to strip', () => {
+  it('hands the wrapped save() the bytes unchanged', async () => {
+    const { instance } = buildAdapter();
+    const sent = await realPng(120);
+    const upload = path.join(tmpDir, 'upload-clean.png');
+    await fs.writeFile(upload, sent);
+    await instance.save({ name: 'clean.png', path: upload }, undefined);
+    expect((await fs.readFile(instance.wrapped.saved[0].file.path)).equals(sent)).toBe(true);
+  });
+});
