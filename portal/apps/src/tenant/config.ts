@@ -10,6 +10,7 @@ import {
   type FileReader,
 } from '../shell/config.js';
 import { loadProvisioningSettings, type ProvisioningSettings } from './provisioningSettings.js';
+import { ALPHA_OWNER_VARIABLE, parseAlphaOwnerSubject } from '../shell/alphaOwner.js';
 
 export interface TenantPortalConfig {
   readonly issuer: string;
@@ -47,12 +48,6 @@ export function parseAllowPlaceholderCopy(value: string | undefined): boolean {
   return parseSwitch('PORTAL_ALLOW_PLACEHOLDER_COPY', value);
 }
 
-/** The alpha owner's sign-in subject, trimmed; unset or blank is absent, so nobody may upgrade. */
-export function parseAlphaOwnerSubject(value: string | undefined): string | undefined {
-  const subject = value?.trim() ?? '';
-  return subject === '' ? undefined : subject;
-}
-
 /**
  * Everything the tenant portal needs, from its own variables. The database
  * login's URL is read from a file, never the environment, and the application
@@ -67,7 +62,7 @@ export function loadTenantConfig(
   const origin = parseOrigin(env['PORTAL_PUBLIC_ORIGIN']);
   const trustedProxies = parseTrustedProxyList(env, 'PORTAL_TRUSTED_PROXIES');
   const provisioning = loadProvisioningSettings(env, read);
-  const alphaOwnerSubject = parseAlphaOwnerSubject(env['PORTAL_ALPHA_OWNER_SUBJECT']);
+  const alphaOwnerSubject = parseAlphaOwnerSubject(env[ALPHA_OWNER_VARIABLE]);
   return {
     issuer: requireEnv(env, 'PORTAL_ISSUER_URL'),
     clientId: outputs.clientIds.portal,

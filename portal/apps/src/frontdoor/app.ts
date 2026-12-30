@@ -49,6 +49,8 @@ export interface FrontDoorOptions {
   readonly allowPlaceholderCopy?: boolean;
   /** Receives one line per swallowed error: the step and the error's name only. */
   readonly onError?: (line: string) => void;
+  /** Set by `PORTAL_ALPHA_OWNER_SUBJECT`: the one subject who may sign up with no trial during the alpha. */
+  readonly alphaOwnerSubject?: string;
 }
 
 /** A posted form carries a logo, base64, so its body is larger than a form of text. */
@@ -206,6 +208,9 @@ export function createFrontDoor(options: FrontDoorOptions) {
               {
                 ports: options.demo,
                 limit: (address) => options.limits.signup(request, address, now()),
+                ...(options.alphaOwnerSubject === undefined
+                  ? {}
+                  : { alphaOwnerSubject: options.alphaOwnerSubject }),
               }
             )
           : isEnd
