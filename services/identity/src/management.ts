@@ -494,15 +494,10 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
       };
     },
     async updateLabelPolicy(values: LabelPolicyValues) {
-      await call(
-        LABEL_PATH,
-        values,
-        undefined,
-        'PUT',
-        (answer, status) =>
-          status === 400 && JSON.stringify(answer).includes(LABEL_NOT_CHANGED)
-            ? new LabelPolicyUnchangedError(status, LABEL_PATH)
-            : undefined
+      await call(LABEL_PATH, values, undefined, 'PUT', (answer, status) =>
+        status === 400 && JSON.stringify(answer).includes(LABEL_NOT_CHANGED)
+          ? new LabelPolicyUnchangedError(status, LABEL_PATH)
+          : undefined
       );
     },
     async uploadLabelAsset(kind, file, contentType) {
