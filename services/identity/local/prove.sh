@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Proves the reconciler against a real Zitadel and PostgreSQL in local
-# containers: two organisations created, a second run changing nothing. Arguments are passed
+# containers: two organisations created, a second run changing nothing; the
+# log-in branding applied by the first run, unchanged on a second, and the
+# served policy showing the declared values. Arguments are passed
 # to vitest, so `prove.sh test-local/oneLogin.local.test.ts` runs the one-login proof alone.
 # Creates no cloud resource and leaves nothing behind (volumes included).
 #

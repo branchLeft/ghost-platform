@@ -82,6 +82,31 @@ export interface Restrictions {
   readonly disallowPublicOrgRegistration: boolean;
 }
 
+/** The colour, watermark and theme values of the log-in branding. */
+export interface LabelPolicyValues {
+  readonly primaryColor: string;
+  readonly warnColor: string;
+  readonly backgroundColor: string;
+  readonly fontColor: string;
+  readonly primaryColorDark: string;
+  readonly backgroundColorDark: string;
+  readonly warnColorDark: string;
+  readonly fontColorDark: string;
+  readonly hideLoginNameSuffix: boolean;
+  readonly disableWatermark: boolean;
+  /** Zitadel's enum name, e.g. `THEME_MODE_LIGHT`. */
+  readonly themeMode: string;
+}
+
+/** The instance's active branding. The asset fields are URLs, not hashes: the
+ * bytes behind a URL are compared to decide whether an asset is right. */
+export interface ExistingLabelPolicy extends LabelPolicyValues {
+  /** Empty when no logo is set. */
+  readonly logoUrl: string;
+  /** Empty when no font is set. */
+  readonly fontUrl: string;
+}
+
 /** What the reconciler needs from Zitadel, and no more. Every read is by
  * name or by owning organisation, never by a position in a list, and nothing
  * here deletes: removing a tenant's organisation is a decision for a person. */
@@ -123,6 +148,16 @@ export interface ZitadelClient {
   listSmtp(): Promise<readonly ExistingSmtp[]>;
   getInviteText(): Promise<InviteText>;
   setInviteText(text: InviteText): Promise<void>;
+  /** The active branding (not the draft). */
+  getActiveLabelPolicy(): Promise<ExistingLabelPolicy>;
+  /** Replaces the draft branding's values; the draft is shown only once activated. */
+  updateLabelPolicy(values: LabelPolicyValues): Promise<void>;
+  /** Uploads an asset to the draft branding. `kind` selects the logo or the font. */
+  uploadLabelAsset(kind: 'logo' | 'font', file: Uint8Array, contentType: string): Promise<void>;
+  /** The bytes behind an asset URL the active branding reports; null for no URL. */
+  readLabelAsset(url: string): Promise<Uint8Array | null>;
+  /** Makes the draft branding the active one. */
+  activateLabelPolicy(): Promise<void>;
   /** Creates an inactive provider. `host` is `name:port`; the account name is
    * the sender address. */
   createSmtp(smtp: SmtpConfig, password: string, description: string): Promise<{ id: string }>;

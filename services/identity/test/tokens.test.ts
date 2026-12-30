@@ -5,7 +5,7 @@ import { reconcile } from '../src/reconcile.js';
 import type { Outputs } from '../src/reconcile.js';
 import { CLAIM_PROJECT_ROLES, CLAIM_RESOURCE_OWNER, verifyClaims } from '../src/tokens.js';
 import type { Claims, VerifierOptions } from '../src/tokens.js';
-import { FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
+import { ASSETS, FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
 
 const ISSUER = `https://${HOSTNAMES.identity}`;
 const NOW = 1_800_000_000;
@@ -35,7 +35,9 @@ async function setup(): Promise<{
 }> {
   const { outputs } = await reconcile(
     new FakeZitadel(),
-    desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }))
+    desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS })),
+    {},
+    ASSETS
   );
   projectClients = [outputs.clientIds.console, outputs.clientIds.portal];
   return {
