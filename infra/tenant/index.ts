@@ -49,6 +49,21 @@ export interface GhostTenantArgs {
    * welcome mail twice. A swap is the same render with the other colour,
    * applied stop-then-start. See index.md#one-colour-at-a-time. */
   activeColour?: Colour;
+  /** True once anyone other than the owner can upload to the owner's blog. The
+   * owner's blog's ungated exception ends then, even with the image check off.
+   * Absent means no other uploader, as render-core's own default. */
+  blogHasOtherUploaders?: boolean;
+}
+
+/**
+ * `STORAGE_GATEWAY_PICTURE_CHECK` as the storage gateway reads it: unset or
+ * `false` is off, `true` is on, and any other value stops the deploy. Off is the
+ * fail-closed reading, so an unset variable keeps every ungated site refused.
+ */
+export function pictureCheckFromEnv(value: string | undefined): boolean {
+  if (value === undefined || value === 'false') return false;
+  if (value === 'true') return true;
+  throw new Error('STORAGE_GATEWAY_PICTURE_CHECK must be true or false');
 }
 
 /**
@@ -157,6 +172,10 @@ export class GhostTenant extends pulumi.ComponentResource {
     // name, so this fails closed. See naming.md#the-tenant-name-claim.
     const descriptor = validateTenantStack(args.descriptor, args.zones, {
       claimantRepo: process.env['GITHUB_REPOSITORY'],
+      pictureCheck: pictureCheckFromEnv(process.env['STORAGE_GATEWAY_PICTURE_CHECK']),
+      ...(args.blogHasOtherUploaders === undefined
+        ? {}
+        : { blogHasOtherUploaders: args.blogHasOtherUploaders }),
     });
     const artefacts = render(descriptor, args.zones, undefined, {
       activeColour: args.activeColour === undefined ? DEFAULT_ACTIVE_COLOUR : args.activeColour,

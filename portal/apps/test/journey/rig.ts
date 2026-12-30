@@ -486,6 +486,9 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         FRONTDOOR_DATABASE_URL_FILE: prospectDatabase,
         FRONTDOOR_TRUSTED_PROXIES: '192.0.2.250',
         FRONTDOOR_AUDIENCE: 'public',
+        // Sign-up is open here, so the image check must be on: config refuses
+        // open sign-up while it is off.
+        STORAGE_GATEWAY_PICTURE_CHECK: 'true',
         // The same ring switch as the tenant portal: a ring under inspection may show the placeholders.
         ...(options.allowPlaceholderCopy === false ? {} : { PORTAL_ALLOW_PLACEHOLDER_COPY: '1' }),
       },

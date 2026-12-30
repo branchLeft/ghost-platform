@@ -1484,7 +1484,7 @@ function checkInv2(descriptor: TenantStackDescriptor): void {
  * Picture-switch invariant: while the image check is off, every site except the
  * owner's own blog keeps its passphrase gate. The owner's blog is ungated only
  * while nobody else can upload to it. Enforced only when the caller passes
- * `pictureCheck: false` explicitly.
+ * `pictureCheck: false` explicitly; the deploy path always passes the real switch.
  */
 function checkPictureGate(descriptor: TenantStackDescriptor, options: ValidateOptions): void {
   if (options.pictureCheck !== false) return;
@@ -1683,7 +1683,7 @@ export interface ValidateOptions {
    * The image check switch (STORAGE_GATEWAY_PICTURE_CHECK). Only an explicit
    * `false` enforces the passphrase rule: an ungated site is then refused unless
    * it is the owner's own blog. Absent means the caller has not said, and nothing
-   * is enforced.
+   * is enforced; production callers always pass the switch.
    */
   readonly pictureCheck?: boolean;
   /**
