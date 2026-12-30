@@ -3,7 +3,9 @@ import type { TenantStackDescriptor } from '@branchleft/ghost-platform-render-co
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { GhostTenant as GhostTenantClass } from './index';
 import { TEST_ZONES, tenantZeroEquivalent } from './test/fixtures';
-import { installMocks } from './test/harness';
+import { installMocks, pictureCheckOn } from './test/harness';
+
+pictureCheckOn();
 
 // The claimant handed to render core must be the repository Actions reports,
 // not a constant: render core's refusal (or acceptance) is the only claim check.

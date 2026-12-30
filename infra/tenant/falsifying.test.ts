@@ -10,7 +10,9 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { GhostTenant as GhostTenantClass } from './index';
 import { TEST_ZONES, demoDescriptor } from './test/fixtures';
-import { installMocks, unwrap } from './test/harness';
+import { installMocks, unwrap, pictureCheckOn } from './test/harness';
+
+pictureCheckOn();
 
 /**
  * The render core's falsifying test, run against this component: promote a
