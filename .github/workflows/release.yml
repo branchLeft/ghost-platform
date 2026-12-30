@@ -91,6 +91,20 @@ jobs:
         if: steps.pending.outputs.count != '0'
         run: npx --yes @changesets/cli@3.2.0 version
 
+      # Fails closed: changesets exits 0 without bumping when the root package is not
+      # versionable, so a silent no-op must be caught here, not merged.
+      - name: Check the changesets were consumed and the version bumped
+        if: steps.pending.outputs.count != '0'
+        run: |
+          set -euo pipefail
+          left=$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l | tr -d ' ')
+          if [ "$left" != "0" ]; then
+            echo "::error::$left changeset(s) left after changesets version"; exit 1
+          fi
+          if git diff --quiet -- package.json; then
+            echo "::error::changesets version did not bump package.json"; exit 1
+          fi
+
       - name: Mint the release token
         if: steps.pending.outputs.count != '0'
         id: token
@@ -111,19 +125,10 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.token.outputs.token }}
         run: |
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git checkout -B "$RELEASE_BRANCH"
-          git add -A
-          git -c user.name="github-actions[bot]" \
-            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "chore: version packages"
-          git push --force \
-            "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
-            "$RELEASE_BRANCH"
-          echo "changed=true" >> "$GITHUB_OUTPUT"
+          # Built through the API (scripts/release_commit.py), so GitHub signs the
+          # commit; a runner-made git commit is unsigned and main refuses it.
+          python3 scripts/release_commit.py --repo "$GITHUB_REPOSITORY" \
+            --branch "$RELEASE_BRANCH" --message "chore: version packages" --repo-dir .
 
       - name: Open or update the release pull request
         if: steps.pending.outputs.count != '0' && steps.commit.outputs.changed == 'true'
