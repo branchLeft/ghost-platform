@@ -105,19 +105,32 @@ export async function reconcile(
     const existing = await client.findApplication(ownerOrgId, projectId, application.name);
     if (existing) {
       clientIds[application.key] = existing.clientId;
-      const matches =
-        sameSet(existing.redirectUris, application.redirectUris) &&
-        sameSet(existing.postLogoutRedirectUris, application.postLogoutRedirectUris);
-      record(
-        matches
-          ? { kind: 'application', name: application.name, status: 'unchanged' }
-          : {
-              kind: 'application',
-              name: application.name,
-              status: 'drift',
-              detail: 'redirect URIs differ from the configured hostnames',
-            }
+      const redirectMatches = sameSet(existing.redirectUris, application.redirectUris);
+      const postLogoutMatches = sameSet(
+        existing.postLogoutRedirectUris,
+        application.postLogoutRedirectUris
       );
+      // Only additions are written: every post-logout URI the application
+      // already has is one the desired state names, so nothing is removed.
+      const onlyMissingPostLogout =
+        redirectMatches &&
+        !postLogoutMatches &&
+        existing.postLogoutRedirectUris.every((uri) =>
+          application.postLogoutRedirectUris.includes(uri)
+        );
+      if (redirectMatches && postLogoutMatches) {
+        record({ kind: 'application', name: application.name, status: 'unchanged' });
+      } else if (onlyMissingPostLogout) {
+        await client.updateApplication(ownerOrgId, projectId, existing.id, application);
+        record({ kind: 'application', name: application.name, status: 'updated' });
+      } else {
+        record({
+          kind: 'application',
+          name: application.name,
+          status: 'drift',
+          detail: 'redirect URIs differ from the configured hostnames',
+        });
+      }
     } else {
       const created = await client.createApplication(ownerOrgId, projectId, application);
       clientIds[application.key] = created.clientId;

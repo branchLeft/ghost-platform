@@ -98,6 +98,21 @@ export class FakeZitadel implements ZitadelClient {
     });
     return { id, clientId };
   }
+  async updateApplication(
+    _owner: string,
+    _project: string,
+    applicationId: string,
+    application: DesiredApplication
+  ) {
+    this.writes += 1;
+    const existing = [...this.apps.values()].find((app) => app.id === applicationId);
+    if (!existing) throw new Error(`no application ${applicationId}`);
+    this.apps.set(application.name, {
+      ...existing,
+      redirectUris: application.redirectUris,
+      postLogoutRedirectUris: application.postLogoutRedirectUris,
+    });
+  }
   async findGrant(_owner: string, _project: string, grantedOrgId: string) {
     return this.grants.get(grantedOrgId) ?? null;
   }

@@ -109,6 +109,14 @@ export interface ZitadelClient {
     projectId: string,
     application: DesiredApplication
   ): Promise<{ id: string; clientId: string }>;
+  /** Rewrites an existing application's OIDC configuration from the desired
+   * state. Used only to add post-logout URIs the application lacks. */
+  updateApplication(
+    ownerOrgId: string,
+    projectId: string,
+    applicationId: string,
+    application: DesiredApplication
+  ): Promise<void>;
   findGrant(
     ownerOrgId: string,
     projectId: string,
