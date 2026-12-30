@@ -97,9 +97,12 @@ describe('reconciling a real Zitadel', () => {
   it('creates two tenant organisations, and a second run changes nothing', async () => {
     const first = await reconcile(client, desiredState(config), {}, readBrandingAssets());
     expect(first.drift).toBe(false);
-    // The first run of the proof applies the branding: the instance starts with
-    // Zitadel's own values, so the write is an update.
-    expect(first.actions.find((a) => a.kind === 'branding')?.status).toBe('updated');
+    // Another proof in this directory may have applied the branding first, so
+    // this run either updates it or finds it unchanged. The served policy is
+    // checked by the branding proof below.
+    expect(['updated', 'unchanged']).toContain(
+      first.actions.find((a) => a.kind === 'branding')?.status
+    );
     // The owner's and prospects' organisations may already exist: another proof
     // in this directory reconciles the same instance first.
     expect(
