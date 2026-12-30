@@ -20,17 +20,6 @@ export interface Page {
   readonly body: string;
 }
 
-// The header wraps onto as many lines as its width needs, so the page never
-// scrolls sideways at any width (360px to 1920px, and at 200% text).
-export const STYLESHEET =
-  'body{font-family:system-ui,sans-serif;margin:0}' +
-  'header{display:flex;flex-wrap:wrap;align-items:center;gap:1rem;padding:1rem;border-bottom:1px solid #ccc;overflow-wrap:anywhere}' +
-  'main{padding:1rem;overflow-wrap:anywhere}nav{display:flex;flex-wrap:wrap;gap:1rem;flex:1 1 auto;min-width:0}form{margin:0}' +
-  '.required{color:#c4122f}' +
-  '.socials{display:flex;flex-wrap:wrap;gap:1rem;list-style:none;padding:0}.socials a{display:block;color:inherit;padding:.25rem}' +
-  // A box for somebody's own words waits for the choice that asks for them.
-  'form:not(:has([data-own-words]:checked)) .own-words{display:none}\n';
-
 /** The shell both applications render: navigation, a landing area and sign-out. */
 export function renderPage(page: Page): string {
   const nav = page.nav
