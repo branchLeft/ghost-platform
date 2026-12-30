@@ -337,6 +337,13 @@
       "when": 1798303000000,
       "tag": "0047_safety_report",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798305000000,
+      "tag": "0049_customer_demo_read",
+      "breakpoints": true
     }
   ]
 }
