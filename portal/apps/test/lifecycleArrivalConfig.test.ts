@@ -105,6 +105,21 @@ describe('LIFECYCLE_ARRIVAL_ACCOUNTS = listed', () => {
     expect(source.reads.filter((path) => path === LIST_FILE)).toHaveLength(1);
   });
 
+  it('accepts the derived sign-up address of a listed one, and of no other', () => {
+    const config = loadLifecycleConfig(
+      {
+        ...VALID,
+        [V.arrivalAccounts]: 'listed',
+        [V.arrivalAccountListFile]: LIST_FILE,
+        [V.trialPageUrl]: TRIAL,
+      },
+      files('listed@example.com\n').read
+    );
+    expect(config.arrivalAccepts?.('listed+signup@example.com')).toBe(true);
+    expect(config.arrivalAccepts?.('unlisted+signup@example.com')).toBe(false);
+    expect(config.arrivalAccepts?.('listed+other@example.com')).toBe(false);
+  });
+
   it.each([
     ['an empty list file', ''],
     ['a list file of only blank lines', '\n   \n\n'],
