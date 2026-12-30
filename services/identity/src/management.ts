@@ -579,6 +579,7 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         isHuman: human !== null,
         state: typeof entry['state'] === 'string' ? entry['state'] : '',
         email: typeof email?.['email'] === 'string' ? email['email'] : null,
+        emailVerified: email?.['isVerified'] === true,
         givenName: typeof profile?.['firstName'] === 'string' ? profile['firstName'] : '',
         familyName: typeof profile?.['lastName'] === 'string' ? profile['lastName'] : '',
       };
@@ -721,8 +722,16 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
     async createUserGrant(orgId, userId, projectId, projectGrantId, roleKeys) {
       await call(
         `/management/v1/users/${encodeURIComponent(userId)}/grants`,
-        { projectId, projectGrantId, roleKeys },
+        projectGrantId === '' ? { projectId, roleKeys } : { projectId, projectGrantId, roleKeys },
         orgId
+      );
+    },
+    async updateUserGrant(orgId, userId, grantId, roleKeys) {
+      await call(
+        `/management/v1/users/${encodeURIComponent(userId)}/grants/${encodeURIComponent(grantId)}`,
+        { roleKeys },
+        orgId,
+        'PUT'
       );
     },
     async getLoginPolicy() {

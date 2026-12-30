@@ -4,6 +4,7 @@ import type {
   ExistingLabelPolicy,
   ExistingSmtp,
   ExistingUser,
+  ExistingUserGrant,
   InviteText,
   LoginPolicyFields,
   Restrictions,
@@ -66,6 +67,8 @@ export class FakeZitadel implements ZitadelClient {
   draftAssets: { logo?: string; font?: string } = {};
   /** Served assets, by URL. */
   served = new Map<string, Uint8Array>();
+  /** User grants on the project, keyed by user id. */
+  userGrants = new Map<string, ExistingUserGrant>();
   writes = 0;
   /** The names of the writes made, in order. */
   events: string[] = [];
@@ -154,6 +157,31 @@ export class FakeZitadel implements ZitadelClient {
 
   async findUser(_owner: string, userName: string) {
     return this.users.get(userName) ?? null;
+  }
+  async findUserGrant(_owner: string, userId: string) {
+    return this.userGrants.get(userId) ?? null;
+  }
+  async createUserGrant(
+    _owner: string,
+    userId: string,
+    _project: string,
+    projectGrantId: string,
+    roleKeys: readonly string[]
+  ) {
+    this.writes += 1;
+    const id = this.next('user-grant');
+    this.userGrants.set(userId, { id, projectGrantId, roleKeys });
+  }
+  async updateUserGrant(
+    _owner: string,
+    userId: string,
+    grantId: string,
+    roleKeys: readonly string[]
+  ) {
+    this.writes += 1;
+    const existing = this.userGrants.get(userId);
+    if (existing?.id !== grantId) throw new Error('no such user grant');
+    this.userGrants.set(userId, { ...existing, roleKeys });
   }
 
   /** Behaves as Zitadel v4.19.4 does: a provider's password is fixed when it is
