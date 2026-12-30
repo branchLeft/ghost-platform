@@ -13,6 +13,7 @@ const BASE: BrokerEnv = {
   BROKER_PLATFORM_ZONE: 'platform-domain.example.test',
   BROKER_OWNED_DOMAINS: 'demo-domain.example.test,platform-domain.example.test',
   BROKER_DEMO_MAIL_DOMAIN: 'demo-mail.example.test',
+  BROKER_VERDICT_HOP_GID: '31200',
 };
 
 describe('loadConfig: the image-only key', () => {

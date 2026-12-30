@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { loadConfig, type BrokerEnv } from '../../src/config.js';
+import { loadConfig, verdictHopGidFromEnv, type BrokerEnv } from '../../src/config.js';
 
 const GOLDEN_PORTS_PATH = fileURLToPath(
   new URL('../../../../demo-host/provision/slot-ports.golden.json', import.meta.url)
@@ -20,6 +20,7 @@ function validEnv(overrides: Partial<BrokerEnv> = {}): BrokerEnv {
     BROKER_PLATFORM_ZONE: 'platform-domain.example.test',
     BROKER_OWNED_DOMAINS: 'demo-domain.example.test,platform-domain.example.test',
     BROKER_DEMO_MAIL_DOMAIN: 'demo-mail.example.test',
+    BROKER_VERDICT_HOP_GID: '31200',
     ...overrides,
   };
 }
@@ -83,11 +84,21 @@ describe('loadConfig', () => {
     'BROKER_PLATFORM_ZONE',
     'BROKER_OWNED_DOMAINS',
     'BROKER_DEMO_MAIL_DOMAIN',
+    'BROKER_VERDICT_HOP_GID',
   ])('refuses to start with %s unset', (name) => {
     const env = validEnv({ [name]: undefined });
     expect(() => loadConfig(env, readKey32)).toThrow(
       new RegExp(`Missing required environment variable ${name}`)
     );
+  });
+
+  it('refuses to start without BROKER_VERDICT_HOP_GID, and never defaults it', () => {
+    const env = validEnv({ BROKER_VERDICT_HOP_GID: undefined });
+    expect(() => loadConfig(env, readKey32)).toThrow(/BROKER_VERDICT_HOP_GID/);
+  });
+
+  it('carries the hop group it read onto the config', () => {
+    expect(loadConfig(validEnv(), readKey32).verdictHopGid).toBe(31200);
   });
 
   it('respects explicit overrides for every optional field', () => {
@@ -153,4 +164,26 @@ describe('loadConfig', () => {
     });
     expect(calls).toEqual(['/custom/path']);
   });
+});
+
+describe('verdictHopGidFromEnv', () => {
+  it('reads a whole number of 1 or more', () => {
+    expect(verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: '31200' })).toBe(31200);
+  });
+
+  it('refuses a missing or empty value, naming it, and never defaults', () => {
+    expect(() => verdictHopGidFromEnv({})).toThrow(/BROKER_VERDICT_HOP_GID/);
+    expect(() => verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: '' })).toThrow(
+      /BROKER_VERDICT_HOP_GID/
+    );
+  });
+
+  it.each(['0', '-1', '1.5', 'abc', ' 31200', '031200', '2147483648'])(
+    'refuses the malformed value %j',
+    (raw) => {
+      expect(() => verdictHopGidFromEnv({ BROKER_VERDICT_HOP_GID: raw })).toThrow(
+        /BROKER_VERDICT_HOP_GID/
+      );
+    }
+  );
 });

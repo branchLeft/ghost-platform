@@ -7,14 +7,17 @@
  */
 
 import { render } from '@branchleft/ghost-platform-render-core';
-import { zonesFromEnv } from '../config.js';
+import { verdictHopGidFromEnv, zonesFromEnv } from '../config.js';
 import type { Renderer } from '../render.js';
 import type { SeamMarker } from '../seamReadiness.js';
 
 const renderer: Renderer & SeamMarker = {
   real: true,
   async render(descriptor) {
-    return render(descriptor, zonesFromEnv(process.env));
+    // The hop group is read on every render and refuses when missing: no default.
+    return render(descriptor, zonesFromEnv(process.env), undefined, {
+      verdictHopGid: verdictHopGidFromEnv(process.env),
+    });
   },
 };
 
