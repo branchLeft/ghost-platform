@@ -25,6 +25,7 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Protocol, Sequence, Union, cast
@@ -1969,8 +1970,26 @@ _BREAK_GLASS_ACTIVE = "BreakGlassSSO"
 # base64 SPKI DER of an Ed25519 public key: a 12-byte fixed prefix, then 32 bytes.
 _ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 _ED25519_SPKI_LENGTH = len(_ED25519_SPKI_PREFIX) + 32
-_EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}")
 _MAX_EMAIL_LENGTH = 254
+# Characters refused anywhere in a support identity: shell- or env-unsafe ones
+# (compose would interpolate `$`) and YAML or quoting specials. Apostrophe is
+# not here: render-core accepts it in an owner address, so it is accepted.
+_EMAIL_UNSAFE_CHARS = frozenset("$`\"\\;&|<>(){}[]*?!#~")
+
+
+def _is_support_email(value: str) -> bool:
+    """Matches what render-core's `validateEmailAddress` accepts: exactly one
+    `@`, a dot in the domain, at most 254 characters, no whitespace or control
+    characters, and none of `_EMAIL_UNSAFE_CHARS`."""
+    if len(value) > _MAX_EMAIL_LENGTH or value.count("@") != 1:
+        return False
+    local, domain = value.split("@")
+    if not local or "." not in domain or any(not label for label in domain.split(".")):
+        return False
+    return not any(
+        ch.isspace() or unicodedata.category(ch).startswith("C") or ch in _EMAIL_UNSAFE_CHARS
+        for ch in value
+    )
 
 
 def _expected_compose(
@@ -2220,11 +2239,7 @@ def _break_glass_from_doc(env: object, slug: str) -> tuple[str, str, str] | None
         raise RefusedSlotFile("refused: the slot's break-glass public key is not an Ed25519 public key")
     if tenant != slug:
         raise RefusedSlotFile("refused: the slot's break-glass tenant is not the demo's own slug")
-    if (
-        not isinstance(support, str)
-        or len(support) > _MAX_EMAIL_LENGTH
-        or _EMAIL_ADDRESS.fullmatch(support) is None
-    ):
+    if not isinstance(support, str) or not _is_support_email(support):
         raise RefusedSlotFile("refused: the slot's break-glass support identity is not an email address")
     return public_key, tenant, support
 

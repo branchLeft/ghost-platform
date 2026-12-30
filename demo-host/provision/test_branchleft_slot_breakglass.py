@@ -93,6 +93,22 @@ class BreakGlassAcceptedTests(unittest.TestCase):
         self.assertEqual(env["adapters__sso__BreakGlassSSO__publicKey"], VALID_PUBLIC_KEY)
         self.assertEqual(env["adapters__sso__BreakGlassSSO__supportIdentity"], SUPPORT)
 
+    def test_accepts_an_apostrophe_in_the_support_identity(self) -> None:
+        text = bs.check_slot_compose(
+            _with_break_glass(_render_core_0_13(GOLDEN_COMPOSE, "demo-0"), support="o'brien@example.co.uk"),
+            "0",
+        )
+        env = yaml.safe_load(text)["services"]["ghost-a"]["environment"]
+        self.assertEqual(env["adapters__sso__BreakGlassSSO__supportIdentity"], "o'brien@example.co.uk")
+
+    def test_accepts_a_support_identity_of_exactly_254_characters(self) -> None:
+        address = "a" * 242 + "@example.com"
+        self.assertEqual(len(address), 254)
+        text = bs.check_slot_compose(
+            _with_break_glass(_render_core_0_13(GOLDEN_COMPOSE, "demo-0"), support=address), "0"
+        )
+        self.assertIn(address, text)
+
     def test_disabled_break_glass_still_accepts_the_0_13_shape(self) -> None:
         text = bs.check_slot_compose(_render_core_0_13(GOLDEN_COMPOSE, "demo-0"), "0")
         self.assertNotIn("adapters__sso__", text)
@@ -131,6 +147,14 @@ class BreakGlassRefusedTests(unittest.TestCase):
         for bad in ("not-an-address", "a b@example.com", "x@", "x" * 250 + "@example.com"):
             with self.subTest(bad=bad[:20]):
                 self.assertRefused(_with_break_glass(self._base(), support=bad))
+
+    def test_refuses_a_support_identity_with_a_dollar_sign(self) -> None:
+        self.assertRefused(_with_break_glass(self._base(), support="o$x@example.com"))
+
+    def test_refuses_a_support_identity_of_255_characters(self) -> None:
+        address = "a" * 243 + "@example.com"
+        self.assertEqual(len(address), 255)
+        self.assertRefused(_with_break_glass(self._base(), support=address))
 
     def test_refuses_break_glass_active_with_another_name(self) -> None:
         text = _with_break_glass(self._base()).replace(
