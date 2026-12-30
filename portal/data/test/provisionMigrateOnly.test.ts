@@ -235,6 +235,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0049_customer_demo_read',
       'applied migration 0050_identity_org_on_account',
       'applied migration 0051_demo_open_term',
+      'applied migration 0052_signup_address',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',
