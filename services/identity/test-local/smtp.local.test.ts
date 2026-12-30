@@ -47,9 +47,14 @@ function passwordFile(value: string): string {
   return path;
 }
 const apply = () =>
-  reconcile(client, desiredState(config), {
-    smtpPassword: readSmtpPassword(join(secretsDir, 'smtp-password')),
-  }, readBrandingAssets());
+  reconcile(
+    client,
+    desiredState(config),
+    {
+      smtpPassword: readSmtpPassword(join(secretsDir, 'smtp-password')),
+    },
+    readBrandingAssets()
+  );
 
 interface SinkEntry {
   at: number;

@@ -1799,9 +1799,7 @@
           "sha256": "7726a5cd6f3c0e876c028ea2a643d45f7aad4b0f164b70966c669f4a4668f4b9"
         }
       ],
-      "licenceCopies": [
-        "services/identity/assets/licences/jost/OFL.txt"
-      ]
+      "licenceCopies": ["services/identity/assets/licences/jost/OFL.txt"]
     }
   ]
 }

@@ -255,7 +255,12 @@ describe('reconciling the mail provider', () => {
   it('replaces the provider when a setting changed', async () => {
     const fake = new FakeZitadel();
     await reconcile(fake, withSmtp(), { smtpPassword: 'p' }, ASSETS);
-    await reconcile(fake, withSmtp({ ...SMTP, senderName: 'RENAMED' }), { smtpPassword: 'p' }, ASSETS);
+    await reconcile(
+      fake,
+      withSmtp({ ...SMTP, senderName: 'RENAMED' }),
+      { smtpPassword: 'p' },
+      ASSETS
+    );
     expect(fake.smtp.size).toBe(1);
     expect([...fake.smtp.values()][0]?.senderName).toBe('RENAMED');
   });
@@ -315,7 +320,9 @@ describe('reconciling the mail provider', () => {
   });
 
   it('refuses a missing password, and a password with nothing to use it', async () => {
-    await expect(reconcile(new FakeZitadel(), withSmtp(), {}, ASSETS)).rejects.toThrow(/no password/);
+    await expect(reconcile(new FakeZitadel(), withSmtp(), {}, ASSETS)).rejects.toThrow(
+      /no password/
+    );
     await expect(
       reconcile(
         new FakeZitadel(),
@@ -330,8 +337,10 @@ describe('reconciling the mail provider', () => {
     const fake = new FakeZitadel();
     await reconcile(
       fake,
-      desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }))
-    , {}, ASSETS);
+      desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS })),
+      {},
+      ASSETS
+    );
     expect(fake.smtp.size).toBe(0);
   });
 

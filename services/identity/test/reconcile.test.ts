@@ -54,7 +54,12 @@ describe('reconcile', () => {
     const fake = new FakeZitadel();
     await reconcile(fake, desired(), {}, ASSETS);
     const before = fake.writes;
-    await reconcile(fake, desired([...TWO_TENANTS, { slug: 'gamma', displayName: 'GAMMA' }]), {}, ASSETS);
+    await reconcile(
+      fake,
+      desired([...TWO_TENANTS, { slug: 'gamma', displayName: 'GAMMA' }]),
+      {},
+      ASSETS
+    );
     expect(fake.writes - before).toBe(2);
     expect(fake.orgs.has('tenant-gamma')).toBe(true);
   });

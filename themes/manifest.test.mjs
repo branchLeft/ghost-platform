@@ -144,7 +144,11 @@ describe('the committed manifest', () => {
       assert.equal(sha256File(path.join(HERE, '..', rel)), sf.licence.sha256, `${rel} differs`);
     }
     for (const file of sf.shipped) {
-      assert.equal(sha256File(path.join(HERE, '..', file.path)), file.sha256, `${file.path} differs`);
+      assert.equal(
+        sha256File(path.join(HERE, '..', file.path)),
+        file.sha256,
+        `${file.path} differs`
+      );
     }
   });
 
