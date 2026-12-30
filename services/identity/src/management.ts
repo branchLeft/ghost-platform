@@ -607,7 +607,7 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         isHuman: human !== null,
         state: typeof entry['state'] === 'string' ? entry['state'] : '',
         email: typeof email?.['email'] === 'string' ? email['email'] : null,
-        emailVerified: email?.['isVerified'] === true,
+        emailVerified: email?.['isEmailVerified'] === true,
         givenName: typeof profile?.['firstName'] === 'string' ? profile['firstName'] : '',
         familyName: typeof profile?.['lastName'] === 'string' ? profile['lastName'] : '',
       };
