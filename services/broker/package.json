@@ -55,7 +55,7 @@
     "start": "node dist/server.js"
   },
   "dependencies": {
-    "@branchleft/ghost-platform-render-core": "0.4.0",
+    "@branchleft/ghost-platform-render-core": "0.11.0",
     "zod": "^4.6.6"
   },
   "devDependencies": {

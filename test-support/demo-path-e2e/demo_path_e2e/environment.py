@@ -57,7 +57,6 @@ TENANT = "demo-slug"
 LINK_LIFETIME_SECONDS = 300
 # Where the edge writes its access log, inside the run's own directory.
 EDGE_LOG_NAME = "access.log"
-GATE_INVITE_KEY = "/etc/demo-gate/invite.pub"
 GATE_INVITE_STATE = "/run/demo-invite-state"
 GATE_MAIL_PROOFS = "/run/demo-mail"
 SCANNER = Path(__file__).resolve().parents[3] / "demo-host" / "provision" / "scan_edge_access_log.py"
@@ -279,7 +278,10 @@ class Environment:
         os.replace(staged, target)
 
     def _write_slot(self, phc: str, lease: str, hash_id: str) -> None:
-        slots = {"slots": [{"host": HOST, "slot": SLOT, "gate": {"kind": "passphrase", "argon2idHash": phc}}]}
+        entry = {"host": HOST, "slot": SLOT, "gate": {"kind": "passphrase", "argon2idHash": phc}}
+        # The demo's own arrival key, as the broker writes it for a break-glass-enabled demo.
+        entry["arrivalPublicKey"] = self._arrival_public_key
+        slots = {"slots": [entry]}
         self._write("config/slots.json", json.dumps(slots))
         self._write(f"leases/{SLOT}.json", json.dumps({"slot": SLOT, "lease": lease, "hashId": hash_id}))
 
@@ -382,7 +384,7 @@ class Environment:
 
         # The arrival link's key pair: the public half is the gate's, the private half signs the links.
         public, self._private_key = self._keypair()
-        self._write("config/invite.pub", public)
+        self._arrival_public_key = public  # carried in each slot's entry, see _write_slot
         for directory in ("invite-state", "mail", "edge-log"):
             (self._work / directory).mkdir(mode=0o777)
             os.chmod(self._work / directory, 0o777)
@@ -417,7 +419,6 @@ class Environment:
             "-e", "GATE_SIGNING_KEY_FILE=/etc/demo-gate/key",
             "-e", "GATE_SLOTS_FILE=/etc/demo-gate/slots.json",
             "-e", "GATE_LEASE_DIR=/run/demo-leases",
-            "-e", f"GATE_INVITE_PUBLIC_KEY_FILE={GATE_INVITE_KEY}",
             "-e", f"GATE_INVITE_STATE_DIR={GATE_INVITE_STATE}",
             "-e", f"GATE_MAIL_PROOF_DIR={GATE_MAIL_PROOFS}",
             "-v", f"{self._work / 'invite-state'}:{GATE_INVITE_STATE}",

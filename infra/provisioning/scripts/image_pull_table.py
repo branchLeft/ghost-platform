@@ -328,6 +328,16 @@ ROWS: tuple[Row, ...] = (
         "the pull runs with the process environment, which is not in the trees",
         pull_site=_BROKER_PULL,
     ),
+    Row(
+        REPO_GHOST,
+        "services/broker/src/controlPlaneDemoEdgePush.ts",
+        "demo-edge",
+        ROUTE_CONTROL_PULL,
+        CRED_NOT_ESTABLISHED,
+        "the control plane pulls this digest before it pushes it to the demo host; "
+        "the pull runs with the process environment, which is not in the trees",
+        pull_site=_BROKER_PULL,
+    ),
     # shared-infra: pins, checks and lists that name the images.
     Row(
         REPO_SHARED,
