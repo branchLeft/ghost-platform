@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { validate } from '@branchleft/ghost-platform-render-core';
 import { buildDemoDescriptor } from '../../src/controlPlaneDemoDescriptor.js';
@@ -77,5 +78,39 @@ describe('buildDemoDescriptor', () => {
     expect(() => build('3', { label: 'Not A Label' })).toThrow();
     expect(() => build('3', { expiresAt: new Date(Number.NaN) })).toThrow();
     expect(() => build('3', { argon2idHash: '   ' })).toThrow();
+  });
+});
+
+describe('buildDemoDescriptor — break-glass from the worker settings', () => {
+  // A fresh key each run: the test never holds a fixed key, only the public half's shape.
+  const { publicKey } = generateKeyPairSync('ed25519');
+  const PUBLIC = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const ZONES_WITH_ADAPTER = {
+    ...ESTATE.zones,
+    imagesWithBreakGlassAdapter: [ESTATE.image],
+  };
+
+  it('stays disabled when the worker names no key, as before', () => {
+    expect(build().breakGlass).toEqual({ kind: 'disabled' });
+  });
+
+  it("is enabled with the key, this demo's slug as tenant and its owner as the one identity", () => {
+    const descriptor = buildDemoDescriptor(
+      {
+        slot: '3' as SlotName,
+        label: LABEL,
+        ownerEmail: OWNER,
+        expiresAt: END,
+        argon2idHash: HASH,
+      },
+      { ...ESTATE, zones: ZONES_WITH_ADAPTER, breakGlassPublicKey: PUBLIC }
+    );
+    expect(descriptor.breakGlass).toEqual({
+      kind: 'enabled',
+      publicKey: PUBLIC,
+      tenant: 'demo-3',
+      supportIdentity: OWNER,
+    });
+    expect(validate(descriptor, ZONES_WITH_ADAPTER)).toBe(descriptor);
   });
 });

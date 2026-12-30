@@ -26,6 +26,7 @@ export const LIFECYCLE_VARIABLES = {
   arrivalAccountListFile: 'LIFECYCLE_ARRIVAL_ACCOUNT_LIST_FILE',
   trialPageUrl: 'LIFECYCLE_TRIAL_PAGE_URL',
   demoBindingsFile: 'LIFECYCLE_DEMO_BINDINGS_FILE',
+  breakGlassPublicKeyFile: 'LIFECYCLE_BREAK_GLASS_PUBLIC_KEY_FILE',
 } as const;
 
 /** The owner copy's mail login, in the shape `createOwnerMailer` takes. The password is a secret: never log it. */
@@ -45,6 +46,11 @@ export interface LifecycleConfig {
   readonly databaseUrl: string;
   /** Where the held demos are written for the promotion controller. Absent: nothing is written. */
   readonly demoBindingsFile?: string;
+  /**
+   * The public half of the break-glass key, read by the caller. Absent: every
+   * demo's description says `disabled`. Named but unusable: the start is refused.
+   */
+  readonly breakGlassPublicKeyFile?: string;
   readonly brokerUrl: string;
   /** Path of the 32 raw bytes of the broker signing key. The caller reads it. */
   readonly brokerKeyFile: string;
@@ -271,6 +277,12 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     bad.push(names.smtpSender, names.smtpUser);
   }
   const arrival = arrivalRulesOf(env, read, bad);
+  const breakGlassPublicKeyFile = present(env[names.breakGlassPublicKeyFile])
+    ? pathOf(env[names.breakGlassPublicKeyFile])
+    : undefined;
+  if (present(env[names.breakGlassPublicKeyFile]) && breakGlassPublicKeyFile === undefined) {
+    bad.push(names.breakGlassPublicKeyFile);
+  }
   const demoBindingsFile = present(env[names.demoBindingsFile])
     ? pathOf(env[names.demoBindingsFile])
     : undefined;
@@ -299,6 +311,7 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
   return {
     databaseUrl,
     ...(demoBindingsFile !== undefined && { demoBindingsFile }),
+    ...(breakGlassPublicKeyFile !== undefined && { breakGlassPublicKeyFile }),
     brokerUrl,
     brokerKeyFile,
     estateFile,
