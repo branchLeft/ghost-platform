@@ -87,9 +87,11 @@ export class ZitadelApiError extends Error {
  * or another way to sign in already. */
 const ALREADY_INITIALISED = 'COMMAND-EF34g';
 
-/** Zitadel's refusal of a label-policy write that changes nothing on the draft.
- * The write is not a failure: the draft already holds the values. */
-const LABEL_NOT_CHANGED = 'Errors.Instance.LabelPolicy.NotChanged';
+/** Zitadel's id for refusing a label-policy write that changes nothing on the
+ * draft. The write is not a failure: the draft already holds the values. Zitadel
+ * translates the i18n key before the answer leaves, so the key never reaches the
+ * body; the id is the text that does. */
+const LABEL_NOT_CHANGED_ID = 'INSTANCE-28fHe';
 
 export class LabelPolicyUnchangedError extends ZitadelApiError {
   constructor(status: number, path: string) {
@@ -473,7 +475,7 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
     },
     async updateLabelPolicy(values: LabelPolicyValues) {
       await call(LABEL_PATH, values, undefined, 'PUT', (answer, status) =>
-        status === 400 && JSON.stringify(answer).includes(LABEL_NOT_CHANGED)
+        status === 400 && JSON.stringify(answer).includes(LABEL_NOT_CHANGED_ID)
           ? new LabelPolicyUnchangedError(status, LABEL_PATH)
           : undefined
       );
