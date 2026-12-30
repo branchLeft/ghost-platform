@@ -1,6 +1,6 @@
 {
   "id": "3ba3b903-9e63-4285-8b9c-9d3c65b61024",
-  "prevId": "6d6fb3f8-bce6-4158-9c2f-cef81268c036",
+  "prevId": "309b4d72-1aac-478e-b3cc-f0c5c3ea154d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2925,6 +2925,111 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "portal.safety_report": {
+      "name": "safety_report",
+      "schema": "portal",
+      "columns": {
+        "safety_report_id": {
+          "name": "safety_report_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "site_label": {
+          "name": "site_label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_number": {
+          "name": "item_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "report_made_at": {
+          "name": "report_made_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        },
+        "recorded_by_login": {
+          "name": "recorded_by_login",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "session_user"
+        }
+      },
+      "indexes": {
+        "safety_report_site_item": {
+          "name": "safety_report_site_item",
+          "columns": [
+            {
+              "expression": "site_label",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "item_number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "owner_insert": {
+          "name": "owner_insert",
+          "as": "PERMISSIVE",
+          "for": "INSERT",
+          "to": ["portal_owner"],
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "safety_report_site_label_known": {
+          "name": "safety_report_site_label_known",
+          "value": "length(\"portal\".\"safety_report\".\"site_label\") > 0"
+        },
+        "safety_report_item_number_positive": {
+          "name": "safety_report_item_number_positive",
+          "value": "\"portal\".\"safety_report\".\"item_number\" > 0"
+        },
+        "safety_report_outcome_known": {
+          "name": "safety_report_outcome_known",
+          "value": "\"portal\".\"safety_report\".\"outcome\" IN ('reported', 'test')"
+        },
+        "safety_report_made_not_future": {
+          "name": "safety_report_made_not_future",
+          "value": "\"portal\".\"safety_report\".\"report_made_at\" <= \"portal\".\"safety_report\".\"recorded_at\""
+        }
+      },
+      "isRLSEnabled": true
     }
   },
   "enums": {},
