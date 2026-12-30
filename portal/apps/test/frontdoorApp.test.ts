@@ -188,6 +188,15 @@ describe('the origin check on every post', () => {
     const reply = await send('GET', '/');
     expect(reply.status).toBe(200);
   });
+
+  it('links a signed-in visitor on the first step to the paid sign-up, and not on later steps', async () => {
+    session = () => Promise.resolve(SIGNED_IN);
+    const first = await send('GET', '/');
+    expect(first.body).toContain('href="/signup"');
+    const second = await postForm({ origin }, `go=2&${FORM.replace('go=send&', '')}`);
+    expect(second.status).toBe(200);
+    expect(second.body).not.toContain('href="/signup"');
+  });
 });
 
 describe('the end route through the server', () => {
