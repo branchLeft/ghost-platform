@@ -41,6 +41,9 @@ class SpySink extends TestMailSink {
   }
 }
 
+const ACCEPTANCE_REFUSAL =
+  "if (kind === 'real' && deps.acceptsProspect?.(arrival.address.trim().toLowerCase()) !== true) {";
+
 function rig(withRealMailer = true) {
   const realMail: Arrival[] = [];
   const ownerMail: string[] = [];
@@ -61,6 +64,7 @@ function rig(withRealMailer = true) {
           sendToProspect: async (arrival: Arrival) => {
             realMail.push(arrival);
           },
+          acceptsProspect: () => true,
         }
       : {}),
     log: () => undefined,
@@ -151,14 +155,34 @@ describe('an address that is not one plain address is refused', () => {
   });
 });
 
+describe('a prospect nobody listed is refused', () => {
+  it('RED: with the acceptance refusal removed, the unlisted prospect is mailed', async () => {
+    const sabotaged = await importSabotaged<typeof real>('controlPlaneDemoArrival.ts', (src) =>
+      src.replace(ACCEPTANCE_REFUSAL, 'if (false as boolean) {')
+    );
+    const { deps, realMail } = rig();
+    await sabotaged.createSendArrival({ ...deps, acceptsProspect: () => false })(PROSPECT_ARRIVAL);
+    expect(realMail).toEqual([PROSPECT_ARRIVAL]);
+  });
+
+  it('GREEN: with the real module, nothing is sent and the owner is not copied', async () => {
+    const { deps, realMail, ownerMail } = rig();
+    const send = real.createSendArrival({ ...deps, acceptsProspect: () => false });
+    await expect(send(PROSPECT_ARRIVAL)).rejects.toBeInstanceOf(real.ArrivalRefusedError);
+    expect(realMail).toEqual([]);
+    expect(ownerMail).toEqual([]);
+  });
+});
+
 describe('with no real mail path, a prospect address is refused', () => {
-  it('RED: with both refusals removed, the arrival resolves and nothing was mailed', async () => {
+  it('RED: with every refusal of it removed, the arrival resolves and nothing was mailed', async () => {
     const sabotaged = await importSabotaged<typeof real>('controlPlaneDemoArrival.ts', (src) =>
       src
         .replace(
           "if (kind === 'real' && deps.sendToProspect === undefined) {",
           'if (false as boolean) {'
         )
+        .replace(ACCEPTANCE_REFUSAL, 'if (false as boolean) {')
         .replace(
           'deps.sendToProspect ?? refuseReal',
           'deps.sendToProspect ?? (async () => undefined)'

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NewAccountRequest } from 'ghost-platform-portal-data/prospect';
 import * as route from '../src/frontdoor/accountRoute.js';
 import { ANSWER_MS, handleAccount, type AccountDeps } from '../src/frontdoor/accountRoute.js';
-import * as config from '../src/frontdoor/config.js';
+import type * as acceptance from '../src/shell/acceptance.js';
 import { loadFrontDoorConfig, parseAccepted } from '../src/frontdoor/config.js';
 import { ConfigError } from '../src/shell/config.js';
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
@@ -197,12 +197,13 @@ describe('sabotage: each control taken out', () => {
   });
 
   it('with an open default, a front door that was told nothing accepts anybody', async () => {
-    const mutant = await importSabotaged<typeof config>(
+    const mutant = await importSabotaged<typeof acceptance>(
       'account-open-default',
       "if (who === '') return () => false;",
       "if (who === '') return () => true;",
-      'frontdoor/config.ts'
+      'shell/acceptance.ts'
     );
-    expect(mutant.parseAccepted({}, nothingRead)(STRANGER)).toBe(true);
+    const names = { who: 'FRONTDOOR_ACCOUNTS', listFile: 'FRONTDOOR_ACCOUNT_LIST_FILE' };
+    expect(mutant.parseAcceptance({}, nothingRead, names)(STRANGER)).toBe(true);
   });
 });

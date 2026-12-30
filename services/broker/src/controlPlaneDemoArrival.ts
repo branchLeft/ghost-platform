@@ -49,17 +49,25 @@ export interface SendArrivalDeps {
    * it is absent, an arrival for a real address is refused and nothing is sent.
    */
   readonly sendToProspect?: (arrival: Arrival) => Promise<void>;
+  /**
+   * Whether a real prospect address may be sent to at all. Missing means nobody:
+   * a real address is refused unless this returns true. It is given the address
+   * trimmed and in lower case.
+   */
+  readonly acceptsProspect?: (address: string) => boolean;
   /** Reason codes only: never an address or a passphrase. */
   readonly log: (line: string) => void;
 }
 
 /** Thrown, with a fixed message, when an arrival is refused before anything is sent. */
 export class ArrivalRefusedError extends Error {
-  constructor(readonly reason: 'address' | 'no-real-mailer') {
+  constructor(readonly reason: 'address' | 'no-real-mailer' | 'not-accepted') {
     super(
       reason === 'address'
         ? 'arrival refused: the address is not one plain address'
-        : 'arrival refused: no real mail path is configured for a prospect address'
+        : reason === 'no-real-mailer'
+          ? 'arrival refused: no real mail path is configured for a prospect address'
+          : 'arrival refused: the prospect address is not accepted for a real arrival'
     );
     this.name = 'ArrivalRefusedError';
   }
@@ -121,6 +129,10 @@ export function createSendArrival(deps: SendArrivalDeps): (arrival: Arrival) => 
     if (kind === 'real' && deps.sendToProspect === undefined) {
       deps.log('arrival: no real mail path configured, nothing sent');
       throw new ArrivalRefusedError('no-real-mailer');
+    }
+    if (kind === 'real' && deps.acceptsProspect?.(arrival.address.trim().toLowerCase()) !== true) {
+      deps.log('arrival: prospect address not accepted, nothing sent');
+      throw new ArrivalRefusedError('not-accepted');
     }
     await copyPassphraseToOwner(ownerCopyFor(deps, arrival, kind), {
       hostname: arrival.hostname,
