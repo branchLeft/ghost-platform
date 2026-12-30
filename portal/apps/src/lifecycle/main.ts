@@ -8,7 +8,13 @@ import { assertOwnerDueDiligenceEmail } from 'ghost-platform-broker/owner-due-di
 import { FileMailSink } from 'ghost-platform-broker/mail-sink-files';
 import { ControllerFactStore, ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createPortalPool } from '../shell/pool.js';
-import { LifecycleConfigError, loadLifecycleConfig, type LifecycleConfig } from './config.js';
+import {
+  LIFECYCLE_VARIABLES,
+  LifecycleConfigError,
+  loadLifecycleConfig,
+  type LifecycleConfig,
+} from './config.js';
+import { BreakGlassKeyError, readBreakGlassPublicKey } from './breakGlassKey.js';
 import { EstateFileError, parseEstate } from './estate.js';
 import { createTrialArrivalSender } from './arrivalMail.js';
 import { writeDemoBindings } from './demoBindingsFile.js';
@@ -44,7 +50,16 @@ function loadInputs(): {
   const config = loadLifecycleConfig(process.env);
   const key = readFileSync(config.brokerKeyFile);
   if (key.length !== SIGNING_KEY_BYTES) throw new Error('the broker signing key is not 32 bytes');
-  return { config, key, estate: parseEstate(readFileSync(config.estateFile, 'utf8')) };
+  // Named but unreadable or not an Ed25519 public key: the start stops here, before any demo is touched.
+  const breakGlassPublicKey =
+    config.breakGlassPublicKeyFile === undefined
+      ? undefined
+      : readBreakGlassPublicKey(config.breakGlassPublicKeyFile);
+  const estate = {
+    ...parseEstate(readFileSync(config.estateFile, 'utf8')),
+    ...(breakGlassPublicKey !== undefined && { breakGlassPublicKey }),
+  };
+  return { config, key, estate };
 }
 
 async function main(): Promise<number> {
@@ -57,7 +72,9 @@ async function main(): Promise<number> {
         ? error.variables
         : error instanceof EstateFileError
           ? error.keys
-          : [];
+          : error instanceof BreakGlassKeyError
+            ? [LIFECYCLE_VARIABLES.breakGlassPublicKeyFile]
+            : [];
     writeLine(JSON.stringify({ event: 'lifecycle_inputs_unusable', error: nameOf(error), names }));
     return 2;
   }

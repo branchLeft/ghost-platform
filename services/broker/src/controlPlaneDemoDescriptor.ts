@@ -44,6 +44,13 @@ export interface DemoEstate {
   readonly mail: { readonly ceiling: number; readonly estateCeiling: number };
   readonly limits: { readonly membersCap: number | null; readonly staffCap: number | null };
   readonly caps: ResourceCaps;
+  /**
+   * The Ed25519 public half of the break-glass key, base64 SPKI DER, from the
+   * worker's own settings. Absent: every demo's description says `disabled`.
+   * Only the public half ever reaches here; the private half is never on ops1's
+   * worker at all.
+   */
+  readonly breakGlassPublicKey?: string;
 }
 
 /** What one demo adds to the estate: its slot, its name, its owner, its end and its gate. */
@@ -79,13 +86,15 @@ export function buildDemoDescriptor(
   );
   const root = estate.dataRoot.replace(/\/+$/, '');
   const spool = estate.spoolRoot.replace(/\/+$/, '');
+  const slug = validateSlug(slotDirName);
+  const ownerEmail = validateEmailAddress(input.ownerEmail, 'ownerEmail');
   const descriptor: TenantDescriptor = {
     version: CURRENT_SCHEMA_VERSION,
     kind: 'demo',
-    slug: validateSlug(slotDirName),
+    slug,
     siteUrl: validateAbsoluteUrl(`https://${input.label}.${estate.zones.demoZone}`),
     image: validateDigestPinnedRef(estate.image),
-    ownerEmail: validateEmailAddress(input.ownerEmail, 'ownerEmail'),
+    ownerEmail,
     uid: validateTenantUid(allocation.uid),
     ports: {
       a: validatePort(allocation.ports.a, 'ports.a'),
@@ -111,7 +120,16 @@ export function buildDemoDescriptor(
     gate: { kind: 'passphrase', argon2idHash: input.argon2idHash },
     backup: { kind: 'none' },
     codeInjection: { kind: 'blocked' },
-    breakGlass: { kind: 'disabled' },
+    breakGlass:
+      estate.breakGlassPublicKey === undefined
+        ? { kind: 'disabled' }
+        : {
+            kind: 'enabled',
+            publicKey: estate.breakGlassPublicKey,
+            // Both are this demo's own: the adapter may sign in its owner and nobody else.
+            tenant: slug,
+            supportIdentity: ownerEmail,
+          },
     limits: { ...estate.limits },
     caps: { ...estate.caps },
     safety: { near: true, exact: true },
