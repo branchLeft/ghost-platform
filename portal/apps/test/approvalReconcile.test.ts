@@ -201,6 +201,8 @@ describe('an approval the table can never take is refused for good, not retried'
     };
     rig = await startRig({ registered: [TENANT_A], recordApproval: conflicting });
     rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
+    // The API approves; the table refuses the write, as a conflicting id would.
+    await rig.post(await rig.ownerBrowser(), '/requests/approve', { request_id: requestId(1) });
     const faults: string[] = [];
     const reconciler = createApprovalReconciler(
       { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
@@ -218,8 +220,9 @@ describe('an approval the table can never take is refused for good, not retried'
     expect(faults).toHaveLength(1);
     expect(faults[0]).toContain('cannot be written again');
     // The second pass does not ask the table again, and says nothing new.
+    const callsAfterFirst = calls;
     await reconciler.run();
-    expect(calls).toBe(1);
+    expect(calls).toBe(callsAfterFirst);
     expect(faults).toHaveLength(1);
     const queue = await (await rig.ownerBrowser()).request('/requests');
     expect(queue.body).not.toContain('APPROVALS_NOT_RECORDED');
