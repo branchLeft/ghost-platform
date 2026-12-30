@@ -26,10 +26,11 @@ const KIND_PROBE_STEP = 4096;
 export const SPOOL_BUDGET_BYTES = 4 * 1024 * MIB;
 
 /**
- * The most spool bytes one tenant may hold at once: half the budget, 2 GiB. A
- * tenant at its share waits even while the budget has room, so one tenant
- * cannot keep every other tenant's upload waiting. A reservation larger than
- * this share is refused at once, as it could never be granted.
+ * The most spool bytes one tenant may hold at once across several uploads: half
+ * the budget, 2 GiB. A tenant that already holds a reservation and would pass
+ * this share waits even while the budget has room, so one tenant cannot keep
+ * every other tenant's upload waiting. A tenant that holds nothing may reserve
+ * up to the whole budget, so a single upload up to the 4 GiB cap is not refused.
  */
 export const SPOOL_TENANT_SHARE_BYTES = SPOOL_BUDGET_BYTES / 2;
 
@@ -84,12 +85,13 @@ export class SpoolBudget {
   }
 
   /**
-   * Waits until `bytes` are free in the budget and the tenant is within its
-   * share, then takes them. Budget room is first come first served; a tenant
-   * at its share is passed over, so it does not hold up the others. Resolves to
-   * a release function, which is safe to call more than once. Rejects if
-   * `signal` aborts while waiting, or the wait runs out. The caller must have
-   * checked that `bytes` is at most the tenant share.
+   * Waits until `bytes` are free in the budget and, when the tenant already
+   * holds a reservation, the tenant stays within its share, then takes them.
+   * Budget room is first come first served; a tenant over its share is passed
+   * over, so it does not hold up the others. Resolves to a release function,
+   * which is safe to call more than once. Rejects if `signal` aborts while
+   * waiting, or the wait runs out. The caller must have checked that `bytes` is
+   * at most the budget.
    */
   reserve(
     bytes: number,
@@ -152,7 +154,8 @@ export class SpoolBudget {
     while (i < this.#waiters.length) {
       const waiter = this.#waiters[i];
       if (waiter === undefined) return;
-      if (this.reservedBy(waiter.tenant) + waiter.bytes > this.tenantShareBytes) {
+      const held = this.reservedBy(waiter.tenant);
+      if (held > 0 && held + waiter.bytes > this.tenantShareBytes) {
         i += 1;
         continue;
       }
@@ -394,7 +397,7 @@ export async function receiveBody(
   // A reservation larger than the whole budget could never be granted, so it is
   // refused now rather than left waiting for room that will not come.
   const reserveBytes = declared ?? opts.ceilingBytes;
-  if (opts.spoolBudget !== undefined && reserveBytes > opts.spoolBudget.tenantShareBytes) {
+  if (opts.spoolBudget !== undefined && reserveBytes > opts.spoolBudget.capacityBytes) {
     source.destroy();
     return fail('body-too-large');
   }

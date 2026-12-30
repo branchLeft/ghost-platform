@@ -747,11 +747,32 @@ describe('SpoolBudget: each tenant holds at most its share', () => {
     expect(budget.reservedBytes).toBe(0);
   });
 
-  it('refuses at once an upload whose reservation exceeds the tenant share', async () => {
+  it('lets a tenant holding nothing reserve more than its share, up to the whole budget', async () => {
     const budget = new SpoolBudget(1000, 500);
     const result = await receiveBody(
       sourceOf(bytesOf(600), 300),
       options({ spoolBudget: budget, ceilingBytes: 600, spoolTenant: 'a' })
+    );
+    expect(result.ok).toBe(true);
+    expect(budget.reservedBy('a')).toBe(600);
+    if (result.ok) await result.body.dispose();
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('makes a tenant that holds a reservation wait for a second one that passes its share', async () => {
+    const budget = new SpoolBudget(4000, 2000);
+    const big = await budget.reserve(3000, undefined, 5000, 'a');
+    await expect(budget.reserve(1000, undefined, 30, 'a')).rejects.toBeInstanceOf(SpoolWaitExpired);
+    expect(budget.reservedBy('a')).toBe(3000);
+    big();
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('refuses at once an upload that is larger than the whole budget, whatever the share', async () => {
+    const budget = new SpoolBudget(1000, 500);
+    const result = await receiveBody(
+      sourceOf(bytesOf(1200), 300),
+      options({ spoolBudget: budget, ceilingBytes: 1200, spoolTenant: 'a' })
     );
     expect(result).toMatchObject({ ok: false, refusal: { code: 'body-too-large' } });
     expect(budget.reservedBytes).toBe(0);

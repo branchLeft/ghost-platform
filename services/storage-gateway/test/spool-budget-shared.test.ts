@@ -80,4 +80,65 @@ describe('the spool budget is shared, and each tenant holds at most its share', 
       await rig.stop();
     }
   }, 30_000);
+
+  it('makes a third tenant wait while two stalled tenants fill the 4 GiB budget, then lets it through', async () => {
+    const rig = await startRig();
+    try {
+      const a = await rig.mint(nextFolder(), 4096);
+      const b = await rig.mint(nextFolder(), 4096);
+      const c = await rig.mint(nextFolder(), 4096);
+
+      // A and B each declare their share and stall, so the process-wide budget is full.
+      const stall = async (tenant: typeof a, name: string) => {
+        const signed = await rig.sign(tenant, {
+          method: 'PUT',
+          path: `/${BUCKET}/${tenant.folder}/${name}`,
+          body: 'a'.repeat(FIVE_MIB),
+          headers: { 'content-length': String(TWO_GIB) },
+        });
+        const req = httpRequest({
+          host: '127.0.0.1',
+          port: rig.port,
+          method: signed.method,
+          path: signed.target,
+          headers: signed.headers,
+          agent: false,
+        });
+        req.on('error', () => undefined);
+        req.write(signed.body);
+        return req;
+      };
+      const stalledA = await stall(a, 'stalled-a.bin');
+      const stalledB = await stall(b, 'stalled-b.bin');
+      await pause(300);
+
+      // C's upload has no room in the budget, so it waits.
+      const cSigned = await rig.sign(c, {
+        method: 'PUT',
+        path: `/${BUCKET}/${c.folder}/mine.bin`,
+        body: 'c'.repeat(FIVE_MIB),
+      });
+      let cDone = false;
+      const cAnswer = call(
+        rig.port,
+        cSigned.method,
+        cSigned.target,
+        cSigned.headers,
+        cSigned.body
+      ).then((r) => {
+        cDone = true;
+        return r;
+      });
+      await pause(300);
+      expect(cDone).toBe(false);
+
+      // A goes away: its share is given back, and C's upload goes through.
+      stalledA.destroy();
+      const answer = await cAnswer;
+      expect(answer.status).toBe(200);
+      stalledB.destroy();
+    } finally {
+      await rig.stop();
+    }
+  }, 30_000);
 });
