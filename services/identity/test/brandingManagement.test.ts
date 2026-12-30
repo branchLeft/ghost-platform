@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ASSET_BYTES, managementClient, ZitadelApiError, ZitadelShapeError, ZitadelTimeoutError } from '../src/management.js';
+import {
+  MAX_ASSET_BYTES,
+  managementClient,
+  ZitadelApiError,
+  ZitadelShapeError,
+  ZitadelTimeoutError,
+} from '../src/management.js';
 import type { FetchLike } from '../src/management.js';
 
 const TOKEN = 'T0KEN-VALUE';
@@ -14,7 +20,9 @@ interface Seen {
 
 /** A fetch that records each call and answers with `answer`. */
 function harness(
-  answer: (seen: Seen) => { status?: number; json?: unknown; bytes?: Uint8Array } = () => ({ json: {} })
+  answer: (seen: Seen) => { status?: number; json?: unknown; bytes?: Uint8Array } = () => ({
+    json: {},
+  })
 ) {
   const seen: Seen[] = [];
   const fetch: FetchLike = async (url, init) => {
@@ -60,7 +68,10 @@ describe('branding upload', () => {
   });
 
   it('reports a refusal with the status and path only: no body, no token', async () => {
-    const { client } = harness(() => ({ status: 400, json: { message: BODY_SECRET, token: TOKEN } }));
+    const { client } = harness(() => ({
+      status: 400,
+      json: { message: BODY_SECRET, token: TOKEN },
+    }));
     const error = await client
       .uploadLabelAsset('logo', new Uint8Array([1]), 'image/svg+xml')
       .catch((e: unknown) => e);
@@ -76,10 +87,15 @@ describe('branding upload', () => {
       new Promise((_resolve, reject) => {
         init.signal.addEventListener('abort', () => reject(new Error('aborted')));
       });
-    const client = managementClient({ baseUrl: 'http://zitadel.test', token: () => TOKEN, fetch, timeoutMs: 20 });
-    await expect(client.uploadLabelAsset('font', new Uint8Array([1]), 'font/woff2')).rejects.toBeInstanceOf(
-      ZitadelTimeoutError
-    );
+    const client = managementClient({
+      baseUrl: 'http://zitadel.test',
+      token: () => TOKEN,
+      fetch,
+      timeoutMs: 20,
+    });
+    await expect(
+      client.uploadLabelAsset('font', new Uint8Array([1]), 'font/woff2')
+    ).rejects.toBeInstanceOf(ZitadelTimeoutError);
   });
 });
 
@@ -102,9 +118,9 @@ describe('branding read', () => {
 
   it('refuses a URL outside the assets prefix without asking anything', async () => {
     const { client, seen } = harness();
-    await expect(client.readLabelAsset('https://x.example.test/admin/v1/smtp')).rejects.toBeInstanceOf(
-      ZitadelShapeError
-    );
+    await expect(
+      client.readLabelAsset('https://x.example.test/admin/v1/smtp')
+    ).rejects.toBeInstanceOf(ZitadelShapeError);
     expect(seen).toHaveLength(0);
   });
 
@@ -119,7 +135,14 @@ describe('branding read', () => {
 describe('branding policy calls', () => {
   it('reads the active policy, not the draft', async () => {
     const { client, seen } = harness(() => ({
-      json: { policy: { primaryColor: '#3255a4', disableWatermark: true, themeMode: 'THEME_MODE_LIGHT', logoUrl: 'https://x/assets/v1/1/policy/label/logo-2' } },
+      json: {
+        policy: {
+          primaryColor: '#3255a4',
+          disableWatermark: true,
+          themeMode: 'THEME_MODE_LIGHT',
+          logoUrl: 'https://x/assets/v1/1/policy/label/logo-2',
+        },
+      },
     }));
     const policy = await client.getActiveLabelPolicy();
     expect(seen[0]?.url).toBe('http://zitadel.test/admin/v1/policies/label');
@@ -132,12 +155,26 @@ describe('branding policy calls', () => {
   it('writes the draft with PUT and activates with POST', async () => {
     const { client, seen } = harness();
     await client.updateLabelPolicy({
-      primaryColor: '#3255a4', warnColor: 'w', backgroundColor: '#fafaf7', fontColor: '#000000',
-      primaryColorDark: 'a', backgroundColorDark: 'b', warnColorDark: 'c', fontColorDark: 'd',
-      hideLoginNameSuffix: false, disableWatermark: true, themeMode: 'THEME_MODE_LIGHT',
+      primaryColor: '#3255a4',
+      warnColor: 'w',
+      backgroundColor: '#fafaf7',
+      fontColor: '#000000',
+      primaryColorDark: 'a',
+      backgroundColorDark: 'b',
+      warnColorDark: 'c',
+      fontColorDark: 'd',
+      hideLoginNameSuffix: false,
+      disableWatermark: true,
+      themeMode: 'THEME_MODE_LIGHT',
     });
     await client.activateLabelPolicy();
-    expect(seen[0]).toMatchObject({ method: 'PUT', url: 'http://zitadel.test/admin/v1/policies/label' });
-    expect(seen[1]).toMatchObject({ method: 'POST', url: 'http://zitadel.test/admin/v1/policies/label/_activate' });
+    expect(seen[0]).toMatchObject({
+      method: 'PUT',
+      url: 'http://zitadel.test/admin/v1/policies/label',
+    });
+    expect(seen[1]).toMatchObject({
+      method: 'POST',
+      url: 'http://zitadel.test/admin/v1/policies/label/_activate',
+    });
   });
 });
