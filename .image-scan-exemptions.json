@@ -1,14 +1,6 @@
 {
   "exemptions": [
     {
-      "vulnerability": "GHSA-mgcc-cww5-fp2q",
-      "package": "github.com/go-jose/go-jose/v3",
-      "image": "ghcr.io/branchleft/demo-edge",
-      "reason": "Denial of service when parsing JWKs that contain RSA keys. No patched go-jose/v3 exists (the fix is go-jose/v4, a different module path); Grype reports not-fixed for v3.0.5 in /usr/bin/caddy (2026-12-12). The edge faces the internet, but the Caddyfile it renders has no acme_server, JWK or JWT handler, so no request-supplied JWK is parsed. Revisit when Caddy drops go-jose/v3.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-05"
-    },
-    {
       "vulnerability": "CVE-2026-76641",
       "package": "expat",
       "image": "ghcr.io/branchleft/percona-server",
@@ -575,14 +567,6 @@
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libstdc++6 14.2.0-19 (CVE-2026-95619) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
       "granted": "2026-12-12",
       "expires": "2027-01-08"
-    },
-    {
-      "vulnerability": "CVE-2026-148636",
-      "package": "perl-base",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports no fixed version for perl-base 5.40.1-6+deb13u1 (CVE-2026-148636) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-05"
     },
     {
       "vulnerability": "CVE-2026-146837",
