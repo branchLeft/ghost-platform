@@ -721,3 +721,175 @@ dt::first-letter {
 .socials{display:flex;flex-wrap:wrap;gap:1rem;list-style:none;padding:0}.socials a{display:block;color:inherit;padding:.25rem}
 /* A box for somebody's own words waits for the choice that asks for them. */
 form:not(:has([data-own-words]:checked)) .own-words{display:none}
+
+/* ---------- The welcome: once a request is sent, over the whole page, then gone ---------- */
+
+#welcome {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  animation: welcome-away 0.01s linear 5s forwards;
+}
+
+#welcome > i {
+  position: absolute;
+  inset: 0;
+  transform: translateX(-101%);
+  animation: ink-over 0.7s cubic-bezier(0.7, 0, 0.2, 1) forwards;
+}
+
+#welcome > #roll-yellow {
+  background: var(--yellow);
+}
+
+#welcome > #roll-pink {
+  background: var(--pink);
+  animation-delay: 0.28s;
+}
+
+#welcome > #roll-blue {
+  background: var(--blue);
+  animation-delay: 0.56s;
+}
+
+#welcome-say {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 1.2rem;
+  padding: 1.5rem;
+  text-align: center;
+  color: var(--paper);
+}
+
+#welcome-logo {
+  position: relative;
+  width: min(15rem, 44vw);
+  aspect-ratio: 1;
+}
+
+#welcome-logo > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#logo-paper {
+  animation: from-top 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) 1.15s both;
+}
+
+#logo-pink {
+  transform: translate(5%, 5%);
+  animation: from-right 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) 1.15s both;
+}
+
+#logo-yellow {
+  transform: translate(-5%, 5%);
+  animation: from-left 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) 1.15s both;
+}
+
+#welcome-say > #welcome-title {
+  margin: 0;
+  color: var(--paper);
+  font-size: clamp(2.4rem, 8vw, 5rem);
+  line-height: 1.1;
+  animation: rise 0.6s ease-out 1.8s both;
+}
+
+#welcome-say > #welcome-line {
+  margin: 0;
+  max-width: 34rem;
+  color: var(--paper);
+  font-size: 1.25rem;
+  line-height: 1.5;
+  animation: rise 0.6s ease-out 2.1s both;
+}
+
+#welcome-say > #welcome-go {
+  display: inline-block;
+  padding: 0.75rem 1.6rem;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 999px;
+  box-shadow: 0.25rem 0.25rem 0 var(--pink);
+  font: 500 1.0625rem/1.3 var(--sans);
+  text-decoration: none;
+  animation: rise 0.6s ease-out 2.4s both;
+}
+
+#welcome-say > #welcome-go:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+@keyframes ink-over {
+  to {
+    transform: none;
+  }
+}
+
+@keyframes from-right {
+  from {
+    opacity: 0;
+    transform: translate(60%, 14%) rotate(14deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate(5%, 5%);
+  }
+}
+
+@keyframes from-left {
+  from {
+    opacity: 0;
+    transform: translate(-60%, 14%) rotate(-14deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-5%, 5%);
+  }
+}
+
+@keyframes from-top {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scale(1.4);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(1.2rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes welcome-away {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* Still for anyone who asked for less motion: the words stand where they are, with no bands and no moves. The page below repeats them. */
+@media (prefers-reduced-motion: reduce) {
+  #welcome > i {
+    display: none;
+  }
+
+  #welcome * {
+    animation: none !important;
+  }
+}
