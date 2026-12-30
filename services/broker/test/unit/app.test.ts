@@ -126,7 +126,6 @@ describe('the broker HTTP endpoints (LLD-2 §03)', () => {
     const second = descriptorForSlot('0' as SlotName, { breakGlass: breakGlass('ARRIVAL-KEY-SECOND') });
 
     const fresh = await broker.signedFetch('POST', '/reconcile', { slot: '0', descriptor: first });
-    if (fresh.status !== 200) console.log('DEBUG-RECONCILE-BODY', await fresh.clone().text());
     expect(fresh.status).toBe(200);
     const afterFresh = JSON.parse(await readFile(broker.slotsPath, 'utf8'));
     expect(afterFresh.slots).toHaveLength(1);
