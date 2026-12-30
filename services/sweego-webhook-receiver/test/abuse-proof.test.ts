@@ -121,7 +121,15 @@ function signedPost(
   body: string,
   options: { id: string; secret?: Buffer; signatureHeader?: string | null }
 ) {
-  return send(r.webhookPort, 'POST', '/webhook', body, signedHeaders(body, options));
+  // The receiver process checks the timestamp against the wall clock, so sign with now.
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  return send(
+    r.webhookPort,
+    'POST',
+    '/webhook',
+    body,
+    signedHeaders(body, { timestamp, ...options })
+  );
 }
 
 function closeTimeOf(port: number, request: string): Promise<number> {
@@ -216,8 +224,12 @@ describe('abuse proof: receiver process', () => {
       WEBHOOK_SECRET_FILE_PREVIOUS: join(dir, 'secret-a'),
     });
     expect(
-      (await signedPost(during, complaintBody(), { id: 'WEBHOOK_ID_PLACEHOLDER_K1', secret: SECRET_A }))
-        .status
+      (
+        await signedPost(during, complaintBody(), {
+          id: 'WEBHOOK_ID_PLACEHOLDER_K1',
+          secret: SECRET_A,
+        })
+      ).status
     ).toBe(200);
     expect(
       (
@@ -232,8 +244,12 @@ describe('abuse proof: receiver process', () => {
 
     const after = await startReceiver({ WEBHOOK_SECRET_FILE: join(dir, 'secret-b') });
     expect(
-      (await signedPost(after, complaintBody(), { id: 'WEBHOOK_ID_PLACEHOLDER_K3', secret: SECRET_A }))
-        .status
+      (
+        await signedPost(after, complaintBody(), {
+          id: 'WEBHOOK_ID_PLACEHOLDER_K3',
+          secret: SECRET_A,
+        })
+      ).status
     ).toBe(401);
     expect(
       (
@@ -259,7 +275,13 @@ describe('abuse proof: flood past the queue cap (in-process)', () => {
           event_id: `EVENT_ID_PLACEHOLDER_${i}`,
           swg_uid: `${OUTCOME_PREFIX}${i}`,
         });
-        const reply = await send(h.port, 'POST', '/webhook', body, signedHeaders(body, { id: `WEBHOOK_ID_PLACEHOLDER_${i}` }));
+        const reply = await send(
+          h.port,
+          'POST',
+          '/webhook',
+          body,
+          signedHeaders(body, { id: `WEBHOOK_ID_PLACEHOLDER_${i}` })
+        );
         if (reply.status === 200) {
           accepted += 1;
         } else {
