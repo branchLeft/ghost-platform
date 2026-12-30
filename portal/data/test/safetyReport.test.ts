@@ -28,6 +28,16 @@ const asPortalOwner = <T>(work: (tx: Tx) => Promise<T>): Promise<T> =>
     return work(tx);
   });
 
+// Drizzle wraps the driver error; the Postgres message sits on error.cause.
+const refusedWith = async (work: Promise<unknown>, pattern: RegExp): Promise<void> => {
+  const err: unknown = await work.then(
+    () => undefined,
+    (e: unknown) => e
+  );
+  expect(err).toBeInstanceOf(Error);
+  expect((err as { cause?: { message?: string } }).cause?.message).toMatch(pattern);
+};
+
 const rows = async (): Promise<
   { site_label: string; item_number: number; outcome: string; recorded_by_login: string }[]
 > =>
@@ -116,21 +126,25 @@ describe('recording a safety report', () => {
   });
 
   it('refuses the portal admin account any edit of a recorded row', async () => {
-    await expect(
-      asPortalOwner((tx) => tx.execute(sql`UPDATE portal.safety_report SET outcome = 'test'`))
-    ).rejects.toThrow(/permission denied for table safety_report/);
-    await expect(
-      asPortalOwner((tx) => tx.execute(sql`DELETE FROM portal.safety_report`))
-    ).rejects.toThrow(/permission denied for table safety_report/);
+    await refusedWith(
+      asPortalOwner((tx) => tx.execute(sql`UPDATE portal.safety_report SET outcome = 'test'`)),
+      /permission denied for table safety_report/
+    );
+    await refusedWith(
+      asPortalOwner((tx) => tx.execute(sql`DELETE FROM portal.safety_report`)),
+      /permission denied for table safety_report/
+    );
   });
 
   it('does not let the portal admin account read the login or the id', async () => {
-    await expect(
-      asPortalOwner((tx) => tx.execute(sql`SELECT recorded_by_login FROM portal.safety_report`))
-    ).rejects.toThrow(/permission denied for table safety_report/);
-    await expect(
-      asPortalOwner((tx) => tx.execute(sql`SELECT safety_report_id FROM portal.safety_report`))
-    ).rejects.toThrow(/permission denied for table safety_report/);
+    await refusedWith(
+      asPortalOwner((tx) => tx.execute(sql`SELECT recorded_by_login FROM portal.safety_report`)),
+      /permission denied for table safety_report/
+    );
+    await refusedWith(
+      asPortalOwner((tx) => tx.execute(sql`SELECT safety_report_id FROM portal.safety_report`)),
+      /permission denied for table safety_report/
+    );
   });
 
   it('refuses an update or delete of a recorded row, from any login', async () => {
