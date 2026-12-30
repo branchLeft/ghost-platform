@@ -1,4 +1,6 @@
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { connect, enterRole, type Tx } from '../src/db.js';
 import { InvalidSafetyReportError } from '../src/owner/safetyReport.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { createFixture, OWNER_LOGIN, type Fixture } from './helpers.js';
@@ -17,6 +19,24 @@ beforeAll(async () => {
 afterAll(async () => {
   await fx.close();
 });
+
+// Runs work as the portal admin account (portal_owner), as the collector does. The login alone
+// has no schema privilege until it enters the role.
+const asPortalOwner = <T>(work: (tx: Tx) => Promise<T>): Promise<T> =>
+  connect(fx.owner).transaction(async (tx) => {
+    await enterRole(tx, 'portal_owner');
+    return work(tx);
+  });
+
+// Drizzle wraps the driver error; the Postgres message sits on error.cause.
+const refusedWith = async (work: Promise<unknown>, pattern: RegExp): Promise<void> => {
+  const err: unknown = await work.then(
+    () => undefined,
+    (e: unknown) => e
+  );
+  expect(err).toBeInstanceOf(Error);
+  expect((err as { cause?: { message?: string } }).cause?.message).toMatch(pattern);
+};
 
 const rows = async (): Promise<
   { site_label: string; item_number: number; outcome: string; recorded_by_login: string }[]
@@ -85,6 +105,46 @@ describe('recording a safety report', () => {
       'recorded_at',
       'recorded_by_login',
     ]);
+  });
+
+  it('lets the portal admin account read the five collector columns', async () => {
+    await owner.recordSafetyReport({
+      siteLabel: 'site-read',
+      itemNumber: 3,
+      outcome: 'reported',
+      reportMadeAt: new Date('2026-12-22T09:00:00.000Z'),
+    });
+    const read = (
+      await asPortalOwner((tx) =>
+        tx.execute(
+          sql`SELECT site_label, item_number, outcome, report_made_at, recorded_at FROM portal.safety_report WHERE site_label = ${'site-read'}`
+        )
+      )
+    ).rows;
+    expect(read).toHaveLength(1);
+    expect(read[0]).toMatchObject({ site_label: 'site-read', item_number: 3, outcome: 'reported' });
+  });
+
+  it('refuses the portal admin account any edit of a recorded row', async () => {
+    await refusedWith(
+      asPortalOwner((tx) => tx.execute(sql`UPDATE portal.safety_report SET outcome = 'test'`)),
+      /permission denied for table safety_report/
+    );
+    await refusedWith(
+      asPortalOwner((tx) => tx.execute(sql`DELETE FROM portal.safety_report`)),
+      /permission denied for table safety_report/
+    );
+  });
+
+  it('does not let the portal admin account read the login or the id', async () => {
+    await refusedWith(
+      asPortalOwner((tx) => tx.execute(sql`SELECT recorded_by_login FROM portal.safety_report`)),
+      /permission denied for table safety_report/
+    );
+    await refusedWith(
+      asPortalOwner((tx) => tx.execute(sql`SELECT safety_report_id FROM portal.safety_report`)),
+      /permission denied for table safety_report/
+    );
   });
 
   it('refuses an update or delete of a recorded row, from any login', async () => {
