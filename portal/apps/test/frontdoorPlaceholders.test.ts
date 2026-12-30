@@ -414,6 +414,8 @@ describe('handleSignup answers each state with its own copy', () => {
   ];
 
   it.each(cases)('%s', async (_name, cls, extra, status, marker) => {
+    // Each marker is an approved word, so the answer's copy is checked against the fixture.
+    expect(Object.values(words).some((approved) => approved.includes(marker))).toBe(true);
     const result = await handleSignup(request, {
       ports: { signUp: () => failWith(cls, extra) },
       limit: LIMIT,
