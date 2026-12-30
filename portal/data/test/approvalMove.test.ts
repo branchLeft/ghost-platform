@@ -210,7 +210,7 @@ describe('sabotage: the trial rule', () => {
   it('RED: without it a paid, named tenant with no trial passes every check; GREEN: it is refused', async () => {
     const broken = await importSabotaged<typeof ApprovalChecks>(
       'approvalChecks.ts',
-      "  if (tenant.demoId === null) failed.push('no-trial');\n",
+      "  if (tenant.demoId === null && tenant.tier !== 'ESSENTIAL') failed.push('no-trial');\n",
       ''
     );
     const real = await import('../src/approvalChecks.js');
