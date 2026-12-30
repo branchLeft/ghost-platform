@@ -22,17 +22,25 @@ describe('the trial note on the sign-up form', () => {
   it('shows the note and the problem line, with the address, before the first input', async () => {
     const page = (await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, deps(SUPPORT)))
       .body;
-    expect(page).toContain('Your trial site is not backed up. Keep a copy of anything you write on it.');
+    expect(page).toContain(
+      'Your trial site is not backed up. Keep a copy of anything you write on it.'
+    );
     expect(page).toContain(`href="mailto:${SUPPORT}"`);
     const form = page.indexOf('<form');
-    expect(page.indexOf('Your trial site is not backed up. Keep a copy of anything you write on it.')).toBeGreaterThan(-1);
-    expect(page.indexOf('Your trial site is not backed up. Keep a copy of anything you write on it.')).toBeLessThan(form);
+    expect(
+      page.indexOf('Your trial site is not backed up. Keep a copy of anything you write on it.')
+    ).toBeGreaterThan(-1);
+    expect(
+      page.indexOf('Your trial site is not backed up. Keep a copy of anything you write on it.')
+    ).toBeLessThan(form);
     expect(page.indexOf(`mailto:${SUPPORT}`)).toBeLessThan(form);
   });
 
   it('leaves the problem line out when the address is unset, and keeps the note', async () => {
     const page = (await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, deps())).body;
-    expect(page).toContain('Your trial site is not backed up. Keep a copy of anything you write on it.');
+    expect(page).toContain(
+      'Your trial site is not backed up. Keep a copy of anything you write on it.'
+    );
     expect(page).not.toContain('mailto:');
     expect(page).not.toContain('PROBLEM_REPORT_LEAD');
   });
@@ -40,7 +48,9 @@ describe('the trial note on the sign-up form', () => {
   it('shows the note again when a try is refused, so it is never missing from the form', async () => {
     const refused = await handleSignup({ method: 'POST', ...SIGNED_IN, fields: {} }, deps(SUPPORT));
     expect(refused.status).toBe(422);
-    expect(refused.body).toContain('Your trial site is not backed up. Keep a copy of anything you write on it.');
+    expect(refused.body).toContain(
+      'Your trial site is not backed up. Keep a copy of anything you write on it.'
+    );
     expect(refused.body).toContain(`mailto:${SUPPORT}`);
   });
 });
