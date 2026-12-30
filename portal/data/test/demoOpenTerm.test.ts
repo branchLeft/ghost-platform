@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TrialNotRunningError } from '../src/demoLifecycle.js';
+import { bind, connect, enterRole } from '../src/db.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { ProspectDb } from '../src/prospect/index.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
@@ -160,24 +161,13 @@ describe('a trial with no end date', () => {
 
 /** The demo ids a front-door session bound to `address` can read from the mark table. */
 async function markRowsSeenBy(address: string | undefined): Promise<string[]> {
-  const client = await fx.prospect.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query('SET LOCAL ROLE portal_prospect');
-    if (address !== undefined) {
-      await client.query("SELECT set_config('portal.prospect_address', $1, true)", [address]);
-    }
-    const { rows } = await client.query<{ demo_id: string }>(
-      'SELECT demo_id FROM portal.demo_open_term ORDER BY demo_id'
-    );
-    await client.query('COMMIT');
-    return rows.map((row) => row.demo_id).sort();
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
+  const db = connect(fx.prospect);
+  return db.transaction(async (tx) => {
+    await enterRole(tx, 'portal_prospect');
+    if (address !== undefined) await bind(tx, 'portal.prospect_address', address);
+    const rows = await tx.select({ demoId: demoOpenTerm.demoId }).from(demoOpenTerm);
+    return rows.map((row) => row.demoId).sort();
+  });
 }
 
 describe('the front door reads its own no-end-date mark', () => {
@@ -222,4 +212,3 @@ describe('the front door reads its own no-end-date mark', () => {
     expect(view?.endsAt).toEqual(current.leaseEndsAt);
   });
 });
-

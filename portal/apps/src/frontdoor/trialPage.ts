@@ -35,7 +35,10 @@ export function formatTrialDate(date: Date): string {
  * The share of the trial that has gone by `now`, from 0 to 1. A trial with no length
  * shows as finished rather than dividing by zero.
  */
-export function elapsedShare(trial: { readonly startsAt: Date; readonly endsAt: Date }, now: Date): number {
+export function elapsedShare(
+  trial: { readonly startsAt: Date; readonly endsAt: Date },
+  now: Date
+): number {
   const total = trial.endsAt.getTime() - trial.startsAt.getTime();
   if (total <= 0) return 1;
   const share = (now.getTime() - trial.startsAt.getTime()) / total;
