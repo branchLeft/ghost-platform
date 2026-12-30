@@ -699,12 +699,6 @@ main form ul > li::before {
   }
 }
 
-/* A heading over a list with nothing in it says nothing: neither shows. */
-main ul:empty,
-main h2:has(+ ul:empty) {
-  display: none;
-}
-
 /* A label made from a word that also sits mid-sentence elsewhere. */
 dt::first-letter {
   text-transform: uppercase;
@@ -717,7 +711,25 @@ dt::first-letter {
 }
 
 /* Rules the front door's forms and social links need; kept from the stylesheet the portal shipped before. */
-.required{color:#c4122f}
-.socials{display:flex;flex-wrap:wrap;gap:1rem;list-style:none;padding:0}.socials a{display:block;color:inherit;padding:.25rem}
+.required {
+  color: #c4122f;
+}
+
+.socials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  list-style: none;
+  padding: 0;
+}
+
+.socials a {
+  display: block;
+  color: inherit;
+  padding: 0.25rem;
+}
+
 /* A box for somebody's own words waits for the choice that asks for them. */
-form:not(:has([data-own-words]:checked)) .own-words{display:none}
+form:not(:has([data-own-words]:checked)) .own-words {
+  display: none;
+}
