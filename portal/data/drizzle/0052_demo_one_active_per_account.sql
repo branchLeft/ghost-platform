@@ -17,7 +17,6 @@ BEGIN
        WHERE t.account_id = NEW.account_id
          AND t.kind = 'DEMO'
          AND t.tenant_id <> NEW.tenant_id
-         AND t.demo_id IS NOT NULL
          AND COALESCE(
                (SELECT e.to_state FROM portal.demo_state_event AS e
                  WHERE e.demo_id = t.demo_id
