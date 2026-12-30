@@ -452,5 +452,10 @@ describe('two waiting requests show their own names and cannot swap', () => {
     expect(one).not.toContain('SWAP_SITE_TWO');
     expect(two).toContain('SWAP_SITE_TWO');
     expect(two).not.toContain('SWAP_SITE_ONE');
+    // The tenant id sits beside the names, so each row names its own customer.
+    expect(one).toContain(TENANT_ONE);
+    expect(one).not.toContain(TENANT_TWO);
+    expect(two).toContain(TENANT_TWO);
+    expect(two).not.toContain(TENANT_ONE);
   });
 });
