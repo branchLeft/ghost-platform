@@ -2,7 +2,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { checkReconcile, unusable } from './check.js';
 import { validateConfig } from './config.js';
+import { readBrandingAssets } from './brandingAssets.js';
 import { desiredState } from './desired.js';
+import type { BrandingAssets } from './desired.js';
+import { ConfigError } from './errors.js';
 import { managementClient } from './management.js';
 import { ensureProspectLogins, invitableAddresses } from './prospectInvites.js';
 import { reconcile } from './reconcile.js';
@@ -84,6 +87,14 @@ async function main(argv: readonly string[]): Promise<number> {
     );
     return 2;
   }
+  let assets: BrandingAssets;
+  try {
+    assets = readBrandingAssets();
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    process.stderr.write(`${error.message}\n`);
+    return 2;
+  }
   const client = managementClient({
     baseUrl: url,
     token: () => readFileSync(tokenFile, 'utf8').trim(),
@@ -99,12 +110,12 @@ async function main(argv: readonly string[]): Promise<number> {
     ...(smtpPasswordFile ? { smtpPassword: readSmtpPassword(smtpPasswordFile) } : {}),
   };
   if (check) {
-    const report = await checkReconcile(client, desired, secrets);
+    const report = await checkReconcile(client, desired, secrets, assets);
     process.stdout.write(report.text);
     if (report.problem !== undefined) process.stderr.write(`${report.problem}\n`);
     return report.code;
   }
-  const result = await reconcile(client, desired, secrets);
+  const result = await reconcile(client, desired, secrets, assets);
   // Invitations go only to the owner's listed addresses, and only when the front door
   // is set to `listed`; the list is read here, never printed.
   const invites = await ensureProspectLogins(

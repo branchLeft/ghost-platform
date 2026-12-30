@@ -18,11 +18,12 @@ interface Call {
 function harness(answer: (call: Call) => { status?: number; body: unknown }) {
   const calls: Call[] = [];
   const fetch: FetchLike = async (url, init) => {
+    const text = typeof init.body === 'string' ? init.body : 'null';
     const call = {
       url,
       method: init.method,
       headers: init.headers,
-      body: JSON.parse(init.body ?? 'null') as Record<string, unknown>,
+      body: JSON.parse(text) as Record<string, unknown>,
     };
     calls.push(call);
     const { status = 200, body } = answer(call);
