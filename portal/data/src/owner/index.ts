@@ -63,6 +63,7 @@ import {
   demoUpgradeHold,
   moveApproval,
   trialErasureDay,
+  signupAddress,
 } from '../schema.js';
 import { RUNNING_STATES } from '../demoStates.js';
 import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
@@ -925,6 +926,21 @@ export class OwnerDb {
         return counted?.occupied ?? 0;
       })
     );
+  }
+
+  /**
+   * The verified address a tenant signed up with, or undefined when none is held. It is what an
+   * approval of a sign-up with no trial names as the new site's owner. It writes nothing.
+   */
+  async signupAddressOf(tenantId: string): Promise<string | undefined> {
+    const id = parseTenantId(tenantId);
+    return this.run(async (tx) => {
+      const [row] = await tx
+        .select({ address: signupAddress.address })
+        .from(signupAddress)
+        .where(eq(signupAddress.tenantId, id));
+      return row?.address;
+    });
   }
 
   /**

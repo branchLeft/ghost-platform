@@ -125,8 +125,10 @@ one open sign-up (`SignupAlreadyOpenError`), so that holds whatever the row's
 organisation says. `signupKeyFor`,
 `pendingOrganisationFor` and `isPendingOrganisation` (exported from `prospect` and
 `owner`) build and recognise the mark; a test
-pins its exact format. The record keeps no address and no plain subject, only that
-one-way key. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`) nulls
+pins its exact format. The record keeps no plain subject, only that one-way key. The
+verified address is kept beside it (`portal.signup_address`), read by the owner role alone, so
+that the approval of a sign-up with no trial can name the new site's owner; it goes when the
+sign-up lapses or the tenant is erased. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`) nulls
 the key and overwrites a `pending:` mark, which ends the login's way in, unless another tenant of the account has
 not yet been erased.
 
