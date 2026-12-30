@@ -43,6 +43,12 @@ export interface DrainTarget {
    * recipient is refused. Never set for a tenant.
    */
   readonly ownerEmail?: string;
+  /**
+   * The slot's invited addresses (the descriptor's `approvedRecipients`), each
+   * lower-cased and well-formed; malformed entries are dropped. Only this slot's
+   * own list admits a recipient beside `ownerEmail`. Absent or empty: none.
+   */
+  readonly approvedRecipients?: readonly string[];
   /** A demo's own per-slot ceiling, the descriptor's `mail.ceiling`: a whole number, zero allowed. Absent, the collector's default applies. */
   readonly mailCeiling?: number;
 }
@@ -304,11 +310,20 @@ export function normalizeRecipient(raw: unknown): string | null {
 function readDemoSlot(
   kind: 'demo' | 'tenant',
   raw: object
-): Pick<DrainTarget, 'senderLocalPart' | 'ownerEmail' | 'mailCeiling'> {
+): Pick<DrainTarget, 'senderLocalPart' | 'ownerEmail' | 'approvedRecipients' | 'mailCeiling'> {
   if (kind !== 'demo') {
     return {};
   }
-  const { ownerEmail, mail } = raw as { ownerEmail?: unknown; mail?: unknown };
+  const { ownerEmail, mail, approvedRecipients } = raw as {
+    ownerEmail?: unknown;
+    mail?: unknown;
+    approvedRecipients?: unknown;
+  };
+  const invited = Array.isArray(approvedRecipients)
+    ? approvedRecipients
+        .map((entry) => normalizeRecipient(entry))
+        .filter((entry): entry is string => entry !== null)
+    : [];
   const mailObject =
     typeof mail === 'object' && mail !== null ? (mail as Record<string, unknown>) : {};
   const identity = mailObject.identity;
@@ -327,6 +342,7 @@ function readDemoSlot(
   return {
     ...(senderLocalPart === undefined ? {} : { senderLocalPart }),
     ...(owner === null ? {} : { ownerEmail: owner }),
+    ...(invited.length === 0 ? {} : { approvedRecipients: invited }),
     ...(typeof ceiling === 'number' && Number.isSafeInteger(ceiling) && ceiling >= 0
       ? { mailCeiling: ceiling }
       : {}),

@@ -52,6 +52,25 @@ describe('the verified-recipient record a demo reads today: the descriptor owner
   });
 });
 
+describe("the slot's own approved list (#6241)", () => {
+  const invited = target({ approvedRecipients: ['invitee@example.org'] });
+
+  it('admits an invitee on this slot list, in any case', () => {
+    expect(descriptorOwnerRecipients.isVerified(invited, 'invitee@example.org')).toBe(true);
+    expect(descriptorOwnerRecipients.isVerified(invited, 'Invitee@Example.ORG')).toBe(true);
+  });
+
+  it('still refuses an uninvited address and another slot list', () => {
+    expect(descriptorOwnerRecipients.isVerified(invited, 'someone@example.com')).toBe(false);
+    const other = target({ id: 'slot-b', approvedRecipients: ['other@example.org'] });
+    expect(descriptorOwnerRecipients.isVerified(other, 'invitee@example.org')).toBe(false);
+  });
+
+  it('keeps the owner address admitted beside the list', () => {
+    expect(descriptorOwnerRecipients.isVerified(invited, 'prospect@example.com')).toBe(true);
+  });
+});
+
 describe('the demo containment verdict', () => {
   const gate = (recipients: VerifiedRecipients = descriptorOwnerRecipients, c = ceilings()) =>
     createDemoContainment({ recipients, ceilings: c });

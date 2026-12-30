@@ -27,7 +27,10 @@ export interface VerifiedRecipients {
 export const descriptorOwnerRecipients: VerifiedRecipients = {
   isVerified(target, address) {
     const wanted = normalizeRecipient(address);
-    return wanted !== null && target.ownerEmail !== undefined && wanted === target.ownerEmail;
+    if (wanted === null) return false;
+    if (target.ownerEmail !== undefined && wanted === target.ownerEmail) return true;
+    // An invitee on this slot's own approved list; any other address is still refused.
+    return target.approvedRecipients?.includes(wanted) === true;
   },
 };
 
