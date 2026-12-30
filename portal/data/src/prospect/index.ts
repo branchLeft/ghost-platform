@@ -217,16 +217,19 @@ export class ProspectDb {
         .where(eq(hostnameRegister.demoId, request.demoId))
         .limit(1);
       if (label === undefined) return undefined;
-      // The owner's "no end date" (0051): the front door reads only this demo's own row (0056).
+      // The owner's "no end date" (0051) applies only while the trial runs. A customer's own end
+      // (EXPIRING) or the owner's stop (KILLED) ends it whatever the mark says. The front door
+      // reads only this demo's own row (0056).
       const [openTerm] = await tx
         .select({ demoId: demoOpenTerm.demoId })
         .from(demoOpenTerm)
         .where(eq(demoOpenTerm.demoId, request.demoId))
         .limit(1);
+      const running = event.toState === 'LIVE' || event.toState === 'EXTENDED';
       return {
         label: label.label,
         startsAt: request.submittedAt,
-        endsAt: openTerm === undefined ? event.leaseEndsAt : null,
+        endsAt: openTerm !== undefined && running ? null : event.leaseEndsAt,
         state: event.toState,
       };
     });
