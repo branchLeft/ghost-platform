@@ -285,6 +285,8 @@ const CONTROLLER_FACT_FIRST = '0031_controller_fact';
 const CONTROLLER_FACT = '0032_controller_fact';
 /** The customer's read of their own demo's state and label (0049): row security and the front door's grants. */
 const CUSTOMER_READ = '0049_customer_demo_read';
+/** The portal admin account's read of five safety-report columns (0052): the collector's series. */
+const SAFETY_REPORT_OWNER_READ = '0052_safety_report_owner_read';
 /** The customer policies' condition as the server deparses it (a subquery over the request table). */
 const OWN_DEMO_REQUEST_SUBQUERY =
   '(demo_id IN ( SELECT r.demo_id\n   FROM portal.demo_request r\n  WHERE (r.verified_address = public.bound_address())))';
@@ -752,7 +754,8 @@ export function manifest(major: number, database: string): readonly ManifestObje
     },
     // The owner's safety reports, append-only. OwnerDb.recordSafetyReport inserts the
     // four data columns; the database sets the id, the time written and the login. No
-    // role holds SELECT, UPDATE or DELETE, and the triggers refuse both to the table's owner too.
+    // role holds UPDATE or DELETE, and the triggers refuse both to the table's owner too.
+    // The owner role reads five columns (0052), not the login or the id.
     {
       kind: 'table',
       identity: 'portal.safety_report',
@@ -762,6 +765,18 @@ export function manifest(major: number, database: string): readonly ManifestObje
           grantee: 'ownerRole',
           privileges: ['INSERT'],
           columns: ['site_label', 'item_number', 'outcome', 'report_made_at'],
+        },
+      ],
+      added: [
+        {
+          since: SAFETY_REPORT_OWNER_READ,
+          grants: [
+            {
+              grantee: 'ownerRole',
+              privileges: ['SELECT'],
+              columns: ['site_label', 'item_number', 'outcome', 'report_made_at', 'recorded_at'],
+            },
+          ],
         },
       ],
     },

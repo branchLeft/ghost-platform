@@ -87,6 +87,38 @@ describe('recording a safety report', () => {
     ]);
   });
 
+  it('lets the portal admin account read the five collector columns', async () => {
+    await owner.recordSafetyReport({
+      siteLabel: 'site-read',
+      itemNumber: 3,
+      outcome: 'reported',
+      reportMadeAt: new Date('2026-12-22T09:00:00.000Z'),
+    });
+    const read = (
+      await fx.owner.query(
+        'SELECT site_label, item_number, outcome, report_made_at, recorded_at FROM portal.safety_report WHERE site_label = $1',
+        ['site-read']
+      )
+    ).rows;
+    expect(read).toHaveLength(1);
+    expect(read[0]).toMatchObject({ site_label: 'site-read', item_number: 3, outcome: 'reported' });
+  });
+
+  it('refuses the portal admin account any edit of a recorded row', async () => {
+    await expect(
+      fx.owner.query("UPDATE portal.safety_report SET outcome = 'test'")
+    ).rejects.toThrow(/permission denied|append-only/);
+    await expect(fx.owner.query('DELETE FROM portal.safety_report')).rejects.toThrow(
+      /permission denied|append-only/
+    );
+  });
+
+  it('does not let the portal admin account read the login or the id', async () => {
+    await expect(
+      fx.owner.query('SELECT recorded_by_login FROM portal.safety_report')
+    ).rejects.toThrow(/permission denied/);
+  });
+
   it('refuses an update or delete of a recorded row, from any login', async () => {
     await expect(
       fx.admin.query("UPDATE portal.safety_report SET outcome = 'test'")
