@@ -3,7 +3,7 @@ import type { BrandingAssets, DesiredState } from './desired.js';
 import { ConfigError } from './errors.js';
 import { ZitadelApiError, ZitadelShapeError, ZitadelTimeoutError } from './management.js';
 import { reconcile } from './reconcile.js';
-import type { Action, ReconcileSecrets } from './reconcile.js';
+import type { Action, ReconcileInputs, ReconcileSecrets } from './reconcile.js';
 
 /** A check-only run of the reconciler: what a run would do, said per object,
  * with nothing changed in Zitadel, no identifiers file and no password file.
@@ -37,6 +37,7 @@ export const READS: ReadonlySet<string> = new Set([
   'getMessageText',
   'getLoginText',
   'findUser',
+  'findUserGrant',
   'getLoginPolicy',
   'getRestrictions',
   'getActiveLabelPolicy',
@@ -118,11 +119,12 @@ export async function checkReconcile(
   client: ZitadelClient,
   desired: DesiredState,
   secrets: ReconcileSecrets,
-  assets?: BrandingAssets
+  assets?: BrandingAssets,
+  inputs: ReconcileInputs = {}
 ): Promise<CheckReport> {
   const guarded = readOnlyClient(client, () => undefined);
   try {
-    const result = await reconcile(guarded, desired, secrets, assets);
+    const result = await reconcile(guarded, desired, secrets, assets, inputs);
     const lines = result.actions.map(
       (action) => `${WORDS[action.status] ?? 'differs'} ${action.kind} ${nameOf(action)}`
     );
