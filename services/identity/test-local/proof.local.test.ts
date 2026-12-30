@@ -169,10 +169,15 @@ describe('the log-in branding', () => {
     const changedLogo = new TextEncoder().encode(
       new TextDecoder().decode(assets.logo) + '\n<!-- asset-only repair proof -->\n'
     );
-    const repaired = await reconcile(client, desiredState(config), {}, {
-      ...assets,
-      logo: changedLogo,
-    });
+    const repaired = await reconcile(
+      client,
+      desiredState(config),
+      {},
+      {
+        ...assets,
+        logo: changedLogo,
+      }
+    );
     expect(repaired.actions.find((a) => a.kind === 'branding')?.status).toBe('updated');
     const afterRepair = await client.getActiveLabelPolicy();
     expect(afterRepair.primaryColor).toBe('#3255a4');
