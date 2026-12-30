@@ -21,7 +21,9 @@ describe('a whole onboarding run: the log scan', () => {
     const consoleLines: string[] = [];
     for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
       vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
-        consoleLines.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+        consoleLines.push(
+          args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')
+        );
       });
     }
 
