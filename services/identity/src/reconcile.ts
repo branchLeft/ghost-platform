@@ -1,5 +1,5 @@
 import type { ExistingSmtp, ZitadelClient } from './client.js';
-import { assertInvariants, ROLE_PROSPECT } from './desired.js';
+import { assertInvariants, ROLE_OWNER, ROLE_PROSPECT } from './desired.js';
 import { ConfigError } from './errors.js';
 import { ensureOrg } from './organisation.js';
 import { isManaged, smtpDescription } from './smtp.js';
@@ -54,12 +54,20 @@ export interface ReconcileSecrets {
   readonly smtpPassword?: string;
 }
 
+/** Values an operator configures for one run. None is a secret. */
+export interface ReconcileInputs {
+  /** The user name of an existing person in the owner organisation who is to
+   * hold the owner role. Empty or absent: nothing is granted. */
+  readonly ownerLogin?: string;
+}
+
 /** Creates what is missing and leaves what exists alone. A second run against
  * an unchanged list performs no write. */
 export async function reconcile(
   client: ZitadelClient,
   desired: DesiredState,
-  secrets: ReconcileSecrets = {}
+  secrets: ReconcileSecrets = {},
+  inputs: ReconcileInputs = {}
 ): Promise<ReconcileResult> {
   assertInvariants(desired);
   if (desired.smtp && secrets.smtpPassword === undefined) {
@@ -167,6 +175,10 @@ export async function reconcile(
       status: 'drift',
       detail: `grant holds [${existingProspectGrant.roleKeys.join(', ')}], expected [${prospectRoles.join(', ')}]`,
     });
+  }
+
+  if (inputs.ownerLogin) {
+    record(await ensureOwnerGrant(client, ownerOrgId, projectId, inputs.ownerLogin));
   }
 
   if (desired.smtp && secrets.smtpPassword !== undefined) {
@@ -295,4 +307,35 @@ async function ensureSmtp(
     name,
     status: managed.length === 0 ? 'created' : 'updated',
   };
+}
+
+/** Grants the owner role to one existing, verified, active person of the owner
+ * organisation. Never creates a user, and never removes a role: when the person
+ * already holds other roles on the project, the owner role is added to them. */
+async function ensureOwnerGrant(
+  client: ZitadelClient,
+  ownerOrgId: string,
+  projectId: string,
+  login: string
+): Promise<Action> {
+  const name = 'owner login';
+  const user = await client.findUser(ownerOrgId, login);
+  if (!user || !user.isHuman || user.state !== 'USER_STATE_ACTIVE' || !user.emailVerified) {
+    return {
+      kind: 'grant',
+      name,
+      status: 'drift',
+      detail: 'no verified, active person of that login in the owner organisation; nothing granted',
+    };
+  }
+  const existing = await client.findUserGrant(ownerOrgId, user.id, projectId);
+  if (!existing) {
+    await client.createUserGrant(ownerOrgId, user.id, projectId, '', [ROLE_OWNER]);
+    return { kind: 'grant', name, status: 'created' };
+  }
+  if (existing.roleKeys.includes(ROLE_OWNER)) {
+    return { kind: 'grant', name, status: 'unchanged' };
+  }
+  await client.updateUserGrant(ownerOrgId, user.id, existing.id, [...existing.roleKeys, ROLE_OWNER]);
+  return { kind: 'grant', name, status: 'updated' };
 }
