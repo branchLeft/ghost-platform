@@ -242,3 +242,21 @@ describe('the move given with an approval', () => {
     await nothingRecorded(tenantId);
   });
 });
+
+describe('an Essentials customer with no trial', () => {
+  it('is refused a move, and records nothing, because there is no trial to move from', async () => {
+    const tenantId = randomUUID();
+    await owner.registerTenant({
+      tenantId,
+      zitadelOrgId: `org-${tenantId}`,
+      kind: 'REAL',
+      tenantName: `essentials-${tenantId.slice(0, 8)}`,
+    });
+    await owner.setTier(tenantId, 'ESSENTIAL', 'test');
+    await owner.markPaid(tenantId, 'INV-NO-TRIAL-MOVE');
+    const { approval, move } = approvalWithMove(tenantId, randomUUID());
+    const refused = await rejection(owner.approveAndPlace(approval, ESTATE, move));
+    expect((refused as TenantTrialError).reason).toBe('other-trial');
+    await nothingRecorded(tenantId);
+  });
+});

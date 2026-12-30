@@ -839,8 +839,12 @@ export class OwnerDb {
         if (inserted || row.host === null) {
           assertApprovable(await checkedOf(tx, row), await paymentOf(tx, row.tenantId));
         }
-        if (move !== undefined && row.demoId !== null) {
-          if (move.demoId !== row.demoId) throw new TenantTrialError('other-trial');
+        // A move names the trial the customer is moved from. A tenant with no linked trial has none to
+        // move from, so a move given with its approval is refused, never dropped.
+        if (move !== undefined) {
+          if (row.demoId === null || move.demoId !== row.demoId) {
+            throw new TenantTrialError('other-trial');
+          }
           await recordMoveApprovalIn(tx, move);
         }
         if (row.host !== null || settings === undefined) return placedView(recorded, row);
