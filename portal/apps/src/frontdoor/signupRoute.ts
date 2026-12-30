@@ -19,9 +19,9 @@ import type { Counted, TooMany } from './requestLimit.js';
 import { escapeHtml } from '../shell/html.js';
 
 /** The note a person reads before they start: their trial is not backed up. Owner's words. */
-export const TRIAL_NOT_BACKED_UP_NOTE = '<p class="note">TRIAL_NOT_BACKED_UP_NOTE</p>';
+export const TRIAL_NOT_BACKED_UP_NOTE = '<p class="note">Your trial site is not backed up. Keep a copy of anything you write on it.</p>';
 /** The words before the problem address. Owner's words. */
-export const PROBLEM_REPORT_LEAD = 'PROBLEM_REPORT_LEAD';
+export const PROBLEM_REPORT_LEAD = 'If something goes wrong, email us at';
 
 /**
  * The front door's sign-up route: `GET /signup` shows the form and `POST /signup`
