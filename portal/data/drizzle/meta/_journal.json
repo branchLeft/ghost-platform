@@ -358,6 +358,13 @@
       "when": 1798307000000,
       "tag": "0051_demo_open_term",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798308000000,
+      "tag": "0052_demo_one_active_per_account",
+      "breakpoints": true
     }
   ]
 }
