@@ -1393,6 +1393,38 @@ export const demoStopRequest = portal
   .enableRLS();
 
 /**
+ * A trial the owner has given no end date: one row per demo, added from the admin
+ * screen by the owner's login alone. While it stands the reaper does not expire
+ * the trial (see `expiredTermRows`); the owner's stop still ends it. A row is
+ * never edited. It goes with the trial's request when the trial's record is erased.
+ */
+export const demoOpenTerm = portal
+  .table(
+    'demo_open_term',
+    {
+      demoId: uuid('demo_id')
+        .primaryKey()
+        .references(() => demoRequest.demoId, { onDelete: 'cascade' }),
+      setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      pgPolicy('open_term_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalOwner,
+        withCheck: sql`EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = ${table.demoId})`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
  * A stranger's request for an account: the address they typed, which nobody has
  * proved is theirs, and their name. The front door may add a row and nothing
  * else. A row is one waiting request, keyed on the address: asking again while it

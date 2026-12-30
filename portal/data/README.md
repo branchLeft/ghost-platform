@@ -788,6 +788,29 @@ table; the term read back from the stored row; the extension's before and
 after record; a rebuild's end; the label's uniqueness, with two simultaneous
 allocations; and the provisioner's `UPDATE` and `DELETE` refused with `42501`.
 
+## A trial with no end date
+
+The owner may give one running trial no end date, from the console's trials
+screen. It is a row in `portal.demo_open_term` (migration
+`0051_demo_open_term`): the demo and the database's time. The term itself is not
+changed, so the stored end stays as it was issued.
+
+**Who writes and reads it.** `portal_owner` can `SELECT` and `INSERT`
+(`OwnerDb.giveNoEndDate`, `noEndDateDemoIds`), and `portal_provisioner` can
+`SELECT`. No role updates or deletes a row. `giveNoEndDate` refuses a demo that
+is not LIVE or EXTENDED (`TrialNotRunningError`).
+
+**What it changes.** The reaper's two reads (`expiredTerms`, `expireIfDue`)
+leave such a LIVE or EXTENDED demo alone. `expireIfDue` and `giveNoEndDate`
+both take the demo's hold lock first, so an expiry under way cannot miss a row
+being written. The owner's stop ends it as it ends any trial. Its customer's own
+end request still ends it too: that makes it EXPIRING, which these reads do not
+skip. The row goes with the request when the trial's record is erased (cascade).
+
+Control cases (`test/demoOpenTerm.test.ts`): a flagged and an unflagged trial
+past their terms; a flagged EXTENDED one; the stop and the customer's end; the
+refused states and logins; an expiry racing the write.
+
 ## The front door's request
 
 A prospect who has signed in through the identity service submits one request

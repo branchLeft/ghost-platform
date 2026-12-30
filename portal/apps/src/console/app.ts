@@ -138,7 +138,9 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ]);
       return new Set([...moved, ...held]);
     },
-    (demoId) => options.db.requestDemoStop(demoId)
+    (demoId) => options.db.requestDemoStop(demoId),
+    () => options.db.noEndDateDemoIds(),
+    (demoId) => options.db.giveNoEndDate(demoId)
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
   const billing = createBillingScreen(options.db, options.ownerOrgId, options.onError);

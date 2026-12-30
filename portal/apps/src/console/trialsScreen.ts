@@ -26,10 +26,10 @@ export class NotOwnerError extends Error {
   }
 }
 
-/** Raised when the stop is posted without the confirmation the confirmation page sends. */
+/** Raised when a press is posted without the confirmation the confirmation page sends. */
 export class NotConfirmedError extends Error {
   constructor() {
-    super('a stop is recorded only after the owner confirms it');
+    super('recorded only after the owner confirms it');
     this.name = 'NotConfirmedError';
   }
 }
@@ -45,6 +45,11 @@ export class NotStoppableError extends Error {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const TRIALS_PATH = '/trials';
+/** The first press of "no end date": records nothing, and leads to the confirmation page. */
+export const TRIAL_KEEP_ASK_PATH = '/trials/keep/ask';
+export const TRIAL_KEEP_CONFIRM_PATH = '/trials/keep/confirm';
+/** The confirmed press: the only one that gives a trial no end date. */
+export const TRIAL_KEEP_PATH = '/trials/keep';
 /** The first press: records nothing, and leads to the confirmation page. */
 export const TRIAL_STOP_ASK_PATH = '/trials/stop/ask';
 export const TRIAL_STOP_CONFIRM_PATH = '/trials/stop/confirm';
@@ -55,14 +60,17 @@ export const TRIAL_STOP_PATH = '/trials/stop';
  * The owner console's list of running trials. A trial with a move approval, live or ended, is
  * shown as not stoppable and offers no button. A stop takes two presses: the first records
  * nothing and shows the trial with a warning; only the confirmed press records the stop, which the
- * stop worker then carries out. Every action runs only for a session whose organisation is the
+ * stop worker then carries out. A stoppable trial may also be given no end date, in the same two
+ * presses: it then does not expire, and only the stop ends it. Every action runs only for a session whose organisation is the
  * owner's, checked again here, and refuses a stop of a trial with a move approval.
  */
 export function createTrialsScreen(
   ownerOrgId: string,
   runningTrials: () => Promise<readonly RunningTrial[]>,
   movedDemoIds: () => Promise<ReadonlySet<string>>,
-  requestStop: (demoId: string) => Promise<void>
+  requestStop: (demoId: string) => Promise<void>,
+  noEndDateDemoIds: () => Promise<ReadonlySet<string>>,
+  giveNoEndDate: (demoId: string) => Promise<void>
 ): TrialsScreen {
   const stoppable = async (demoId: string): Promise<boolean> => !(await movedDemoIds()).has(demoId);
 
@@ -73,11 +81,12 @@ export function createTrialsScreen(
   const page: Page = async () => {
     const trials = await runningTrials();
     const moved = await movedDemoIds();
+    const kept = await noEndDateDemoIds();
     const body =
       trials.length === 0
         ? '<p>TRIALS_NONE_RUNNING</p>'
         : `<table><thead><tr><th>TRIAL_DEMO_ID</th><th>TRIAL_HOSTNAME</th><th>TRIAL_STATE</th><th>TRIAL_LEASE_ENDS</th><th></th></tr></thead><tbody>${trials
-            .map((trial) => trialRow(trial, !moved.has(trial.demoId)))
+            .map((trial) => trialRow(trial, !moved.has(trial.demoId), kept.has(trial.demoId)))
             .join('')}</tbody></table>`;
     return `<h1>TRIALS_HEADING</h1><p>TRIAL_STOP_CONSEQUENCE</p>${body}`;
   };
@@ -112,24 +121,69 @@ export function createTrialsScreen(
     return TRIALS_PATH;
   };
 
+  const keepConfirmPage: Page = async (_bound, identity, query) => {
+    requireOwner(identity);
+    const demoId = query.get('demo_id') ?? '';
+    const back = `<p><a href="${TRIALS_PATH}">TRIAL_BACK</a></p>`;
+    if (!UUID.test(demoId))
+      return `<h1>TRIAL_KEEP_CONFIRM_HEADING</h1><p>TRIAL_NOT_FOUND</p>${back}`;
+    if (!(await stoppable(demoId))) {
+      return `<h1>TRIAL_KEEP_CONFIRM_HEADING</h1><p>TRIAL_NOT_STOPPABLE</p>${back}`;
+    }
+    return `<h1>TRIAL_KEEP_CONFIRM_HEADING</h1><p>TRIAL_KEEP_WHICH <code>${escapeHtml(demoId)}</code></p><p>TRIAL_KEEP_WARNING</p><form method="post" action="${TRIAL_KEEP_PATH}"><input type="hidden" name="demo_id" value="${escapeHtml(demoId)}"><input type="hidden" name="confirm" value="yes"><button type="submit">TRIAL_KEEP_CONFIRM</button></form>${back}`;
+  };
+
+  const keepAskAction: Action = async (_bound, identity, form) => {
+    requireOwner(identity);
+    const demoId = form.get('demo_id') ?? '';
+    if (!UUID.test(demoId)) return TRIALS_PATH;
+    if (!(await stoppable(demoId))) throw new NotStoppableError();
+    return `${TRIAL_KEEP_CONFIRM_PATH}?demo_id=${demoId}`;
+  };
+
+  const keepAction: Action = async (_bound, identity, form) => {
+    requireOwner(identity);
+    const demoId = form.get('demo_id') ?? '';
+    if (!UUID.test(demoId)) return TRIALS_PATH;
+    const confirmed = form.get('confirm') === 'yes';
+    if (!confirmed) throw new NotConfirmedError();
+    // Only a trial the owner can stop, so there is always a way to end it.
+    if (!(await stoppable(demoId))) throw new NotStoppableError();
+    await giveNoEndDate(demoId);
+    return TRIALS_PATH;
+  };
+
   return {
     nav: [{ label: 'NAV_TRIALS', href: TRIALS_PATH }],
-    pages: { [TRIALS_PATH]: page, [TRIAL_STOP_CONFIRM_PATH]: confirmPage },
-    actions: { [TRIAL_STOP_ASK_PATH]: askAction, [TRIAL_STOP_PATH]: stopAction },
+    pages: {
+      [TRIALS_PATH]: page,
+      [TRIAL_STOP_CONFIRM_PATH]: confirmPage,
+      [TRIAL_KEEP_CONFIRM_PATH]: keepConfirmPage,
+    },
+    actions: {
+      [TRIAL_STOP_ASK_PATH]: askAction,
+      [TRIAL_STOP_PATH]: stopAction,
+      [TRIAL_KEEP_ASK_PATH]: keepAskAction,
+      [TRIAL_KEEP_PATH]: keepAction,
+    },
   };
 }
 
-function trialRow(trial: RunningTrial, canStop: boolean): string {
+function trialRow(trial: RunningTrial, canStop: boolean, noEndDate: boolean): string {
   const hostname =
     trial.hostname === null
       ? '<em>TRIAL_NO_HOSTNAME</em>'
       : `<code>${escapeHtml(trial.hostname)}</code>`;
-  const ends =
-    trial.leaseEndsAt === null
+  const ends = noEndDate
+    ? '<em>TRIAL_NO_END_DATE</em>'
+    : trial.leaseEndsAt === null
       ? '<em>TRIAL_NO_LEASE</em>'
       : `<time datetime="${escapeHtml(trial.leaseEndsAt.toISOString())}">${escapeHtml(trial.leaseEndsAt.toISOString())}</time>`;
+  const press = (path: string, label: string): string =>
+    `<form method="post" action="${path}"><input type="hidden" name="demo_id" value="${escapeHtml(trial.demoId)}"><button type="submit">${label}</button></form>`;
   const button = canStop
-    ? `<form method="post" action="${TRIAL_STOP_ASK_PATH}"><input type="hidden" name="demo_id" value="${escapeHtml(trial.demoId)}"><button type="submit">TRIAL_STOP</button></form>`
+    ? press(TRIAL_STOP_ASK_PATH, 'TRIAL_STOP') +
+      (noEndDate ? '' : press(TRIAL_KEEP_ASK_PATH, 'TRIAL_KEEP'))
     : '<em>TRIAL_NOT_STOPPABLE</em>';
   return `<tr><td><code>${escapeHtml(trial.demoId)}</code></td><td>${hostname}</td><td>${escapeHtml(trial.state)}</td><td>${ends}</td><td>${button}</td></tr>`;
 }

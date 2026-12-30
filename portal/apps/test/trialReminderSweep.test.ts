@@ -17,6 +17,7 @@ function trial(overrides: Partial<ReminderTrial> = {}): ReminderTrial {
     customerEmail: 'customer@example.org',
     askedToEnd: false,
     movingToPlan: false,
+    noEndDate: false,
     siteUrl: 'https://site.example.org',
     portalUrl: 'https://portal.example.org',
     totalDays: 14,
@@ -82,6 +83,10 @@ describe('isReminderDue', () => {
 
   it('is not due when the customer asked to end the trial', () => {
     expect(isReminderDue(trial({ askedToEnd: true }), NOW)).toBe(false);
+  });
+
+  it('is not due when the owner gave the trial no end date', () => {
+    expect(isReminderDue(trial({ noEndDate: true }), NOW)).toBe(false);
   });
 
   it('is not due when the trial is moving to a plan', () => {

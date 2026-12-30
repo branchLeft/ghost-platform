@@ -10,6 +10,7 @@ import { ProvisionerDb } from '../src/provisioner/index.js';
 import {
   account,
   demoEndRequest,
+  demoOpenTerm,
   demoExtensionRequest,
   demoRequest,
   demoSlotBinding,
@@ -63,6 +64,7 @@ afterEach(async () => {
       demoExtensionRequest,
       demoEndRequest,
       demoStopRequest,
+      demoOpenTerm,
       demoSlotBinding,
       demoStateEvent,
       demoRequest,
@@ -99,8 +101,15 @@ async function trial(
     retired = true,
     unbound = state === 'PURGED',
     stopped = false,
+    noEndDate = false,
     subject = `subject-${randomUUID()}`,
-  }: { retired?: boolean; unbound?: boolean; stopped?: boolean; subject?: string } = {}
+  }: {
+    retired?: boolean;
+    unbound?: boolean;
+    stopped?: boolean;
+    noEndDate?: boolean;
+    subject?: string;
+  } = {}
 ): Promise<Trial> {
   // Not an address on `.invalid`: that reserved class may ask again as soon as a trial is purged.
   const request = { ...trialRequest(subject), verifiedAddress: `${randomUUID()}@example.test` };
@@ -111,6 +120,7 @@ async function trial(
   await provisioner.transition(demoId, 'PROVISIONING');
   await provisioner.bindSlot(demoId, 0);
   if (state !== 'FAILED') await provisioner.transition(demoId, 'LIVE');
+  if (noEndDate) await owner.giveNoEndDate(demoId);
   if (stopped) await owner.requestDemoStop(demoId);
   if (state === 'PURGED') await provisioner.transition(demoId, 'EXPIRING');
   if (state === 'PROMOTED') await provisioner.transition(demoId, 'PROMOTING');
@@ -132,6 +142,7 @@ async function recordOf(demoId: string): Promise<string[]> {
     ['extension', demoExtensionRequest],
     ['end', demoEndRequest],
     ['stop', demoStopRequest],
+    ['open term', demoOpenTerm],
     ['place', demoSlotBinding],
     ['history', demoStateEvent],
   ] as const) {
@@ -207,6 +218,13 @@ describe('the record of a trial that ended 30 days ago', () => {
   it('a trial the owner stopped goes with its stop request', async () => {
     const { demoId } = await trial('KILLED', LONG_AGO, { stopped: true });
     expect(await recordOf(demoId)).toContain('stop');
+    expect(await owner.eraseEndedTrials()).toEqual(ERASED);
+    expect(await recordOf(demoId)).toEqual([]);
+  });
+
+  it('a trial with no end date that the owner stopped goes with that record', async () => {
+    const { demoId } = await trial('KILLED', LONG_AGO, { stopped: true, noEndDate: true });
+    expect(await recordOf(demoId)).toContain('open term');
     expect(await owner.eraseEndedTrials()).toEqual(ERASED);
     expect(await recordOf(demoId)).toEqual([]);
   });

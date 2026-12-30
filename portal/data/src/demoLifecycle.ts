@@ -115,6 +115,14 @@ export class UnknownDemoError extends Error {
   }
 }
 
+/** No end date is given only to a running trial: this one has ended, is ending or never began. */
+export class TrialNotRunningError extends Error {
+  constructor(readonly demoId: string) {
+    super(`demo ${demoId} is not a running trial`);
+    this.name = 'TrialNotRunningError';
+  }
+}
+
 /** A demo begun twice. */
 export class DemoExistsError extends Error {
   constructor(readonly demoId: string) {

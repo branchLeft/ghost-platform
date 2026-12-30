@@ -40,13 +40,19 @@ import {
   countDemosIn,
   eventsOf,
   hostnameOf,
+  latestEvent,
   listDemos,
   listHostnames,
   listRequests,
   requestOf,
 } from '../demoReads.js';
 import type { DemoRequestView } from '../demoRequest.js';
-import type { DemoEventView, DemoSummary, HostnameView } from '../demoLifecycle.js';
+import {
+  TrialNotRunningError,
+  type DemoEventView,
+  type DemoSummary,
+  type HostnameView,
+} from '../demoLifecycle.js';
 import {
   documentVersion,
   healthReading,
@@ -59,6 +65,7 @@ import {
   tenantHistory,
   tenantRegister,
   approval,
+  demoOpenTerm,
   demoStopRequest,
   demoUpgradeHold,
   moveApproval,
@@ -1630,6 +1637,33 @@ export class OwnerDb {
       await lockDemoHold(tx, demoId);
       if ((await openHoldId(tx, demoId)) !== undefined) throw new UpgradeHoldRefusedError('held');
       await tx.insert(demoStopRequest).values({ demoId }).onConflictDoNothing();
+    });
+  }
+
+  /**
+   * Gives one running trial no end date: the reaper then leaves it until the owner stops it.
+   * One row per demo, so asking twice changes nothing. The check and the write run under the
+   * demo's hold lock, which the reaper takes before it expires a trial, so the two cannot cross.
+   *
+   * @throws TrialNotRunningError when the demo is not LIVE or EXTENDED
+   */
+  async giveNoEndDate(demoId: string): Promise<void> {
+    if (!UUID_PATTERN.test(demoId)) throw new TypeError('giveNoEndDate: the demo id is not a UUID');
+    await this.run(async (tx) => {
+      await lockDemoHold(tx, demoId);
+      const latest = await latestEvent(tx, demoId);
+      if (latest === undefined || !RUNNING_STATES.includes(latest.toState)) {
+        throw new TrialNotRunningError(demoId);
+      }
+      await tx.insert(demoOpenTerm).values({ demoId }).onConflictDoNothing();
+    });
+  }
+
+  /** The demos the owner has given no end date: a read, it writes nothing. */
+  noEndDateDemoIds(): Promise<Set<string>> {
+    return this.run(async (tx) => {
+      const rows = await tx.select({ demoId: demoOpenTerm.demoId }).from(demoOpenTerm);
+      return new Set(rows.map((row) => row.demoId));
     });
   }
 
