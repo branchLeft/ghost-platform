@@ -92,6 +92,36 @@ describe('log-in branding', () => {
     expect(fake.activeLabel.primaryColor).toBe('#5469d4');
   });
 
+  it('finishes a retry after a failed asset upload, when the draft already holds the values', async () => {
+    class UploadFailsOnce extends FakeZitadel {
+      private failed = false;
+      override async uploadLabelAsset(kind: 'logo' | 'font', file: Uint8Array): Promise<void> {
+        if (!this.failed) {
+          this.failed = true;
+          throw new ZitadelApiError(500, '/assets/v1/instance/policy/label/logo');
+        }
+        return super.uploadLabelAsset(kind, file);
+      }
+    }
+    const fake = new UploadFailsOnce();
+    await expect(reconcile(fake, desired(), {}, ASSETS)).rejects.toBeInstanceOf(ZitadelApiError);
+    const retry = await reconcile(fake, desired(), {}, ASSETS);
+    expect(branding(retry.actions)?.status).toBe('updated');
+    expect(fake.served.get(fake.activeLabel.logoUrl)).toEqual(ASSETS.logo);
+    expect(fake.activeLabel.primaryColor).toBe('#3255a4');
+  });
+
+  it('lets a failure other than the unchanged refusal from the values write stop the run', async () => {
+    class ValuesWriteBroken extends FakeZitadel {
+      override async updateLabelPolicy(): Promise<void> {
+        throw new ZitadelApiError(500, '/admin/v1/policies/label');
+      }
+    }
+    await expect(reconcile(new ValuesWriteBroken(), desired(), {}, ASSETS)).rejects.toBeInstanceOf(
+      ZitadelApiError
+    );
+  });
+
   it('refuses branding without its assets, and assets without branding', async () => {
     await expect(reconcile(new FakeZitadel(), desired())).rejects.toThrow(
       /no branding assets were supplied/

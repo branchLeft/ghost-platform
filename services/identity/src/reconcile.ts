@@ -7,6 +7,7 @@ import type {
 import { assertInvariants, ROLE_PROSPECT } from './desired.js';
 import type { BrandingAssets, DesiredBranding } from './desired.js';
 import { ConfigError } from './errors.js';
+import { LabelPolicyUnchangedError } from './management.js';
 import { ensureOrg } from './organisation.js';
 import { isManaged, smtpDescription } from './smtp.js';
 import type { ApplicationKey, DesiredSignUp, DesiredState } from './desired.js';
@@ -324,7 +325,14 @@ async function ensureBranding(
     disableWatermark: branding.disableWatermark,
     themeMode: branding.themeMode,
   };
-  await client.updateLabelPolicy(values);
+  // Zitadel refuses a write that changes nothing on the draft. That is the
+  // asset-only repair, or a retry after a failed upload or activation: the draft
+  // already holds these values, so the write is skipped and the assets follow.
+  try {
+    await client.updateLabelPolicy(values);
+  } catch (error) {
+    if (!(error instanceof LabelPolicyUnchangedError)) throw error;
+  }
   await client.uploadLabelAsset('logo', assets.logo, 'image/svg+xml');
   await client.uploadLabelAsset('font', assets.font, 'font/woff2');
   await client.activateLabelPolicy();

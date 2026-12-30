@@ -87,6 +87,17 @@ export class ZitadelApiError extends Error {
  * or another way to sign in already. */
 const ALREADY_INITIALISED = 'COMMAND-EF34g';
 
+/** Zitadel's refusal of a label-policy write that changes nothing on the draft.
+ * The write is not a failure: the draft already holds the values. */
+const LABEL_NOT_CHANGED = 'Errors.Instance.LabelPolicy.NotChanged';
+
+export class LabelPolicyUnchangedError extends ZitadelApiError {
+  constructor(status: number, path: string) {
+    super(status, path);
+    this.name = 'LabelPolicyUnchangedError';
+  }
+}
+
 export class LoginAlreadyInitialisedError extends ZitadelApiError {
   constructor(status: number, path: string) {
     super(status, path);
@@ -483,7 +494,16 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
       };
     },
     async updateLabelPolicy(values: LabelPolicyValues) {
-      await call(LABEL_PATH, values, undefined, 'PUT');
+      await call(
+        LABEL_PATH,
+        values,
+        undefined,
+        'PUT',
+        (answer, status) =>
+          status === 400 && JSON.stringify(answer).includes(LABEL_NOT_CHANGED)
+            ? new LabelPolicyUnchangedError(status, LABEL_PATH)
+            : undefined
+      );
     },
     async uploadLabelAsset(kind, file, contentType) {
       await upload(LABEL_UPLOAD_PATH[kind], file, contentType);

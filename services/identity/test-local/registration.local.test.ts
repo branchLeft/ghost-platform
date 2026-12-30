@@ -5,6 +5,7 @@ import { validateConfig } from '../src/config.js';
 import { desiredState } from '../src/desired.js';
 import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
+import { readBrandingAssets } from '../src/brandingAssets.js';
 import { instanceUrl } from './signin.js';
 
 const tokenFile = process.env['ZITADEL_TOKEN_FILE'] ?? '';
@@ -48,7 +49,7 @@ describe('the sign-up settings on the real instance', () => {
   });
 
   it('is closed by the reconciler, and every other login policy field is kept', async () => {
-    const result = await reconcile(client, desiredState(config));
+    const result = await reconcile(client, desiredState(config), {}, readBrandingAssets());
     expect(result.actions).toContainEqual(
       expect.objectContaining({ kind: 'restriction', status: 'updated' })
     );
@@ -61,7 +62,7 @@ describe('the sign-up settings on the real instance', () => {
   });
 
   it('changes nothing on a second run', async () => {
-    const second = await reconcile(client, desiredState(config));
+    const second = await reconcile(client, desiredState(config), {}, readBrandingAssets());
     expect(
       second.actions
         .filter((a) => a.kind === 'policy' || a.kind === 'restriction')
