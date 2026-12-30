@@ -17,8 +17,8 @@ export interface RouterOptions {
   readonly onError: (line: string) => void;
   /**
    * The `listed` audience's test. When set, every path is refused with a bare 404 unless it
-   * returns true, except `/healthz`, the sign-in start and return paths, and `/logout`:
-   * those are never refused.
+   * returns true, except `/healthz`, the sign-in start and return paths, `/logout`, and the
+   * shell's stylesheet and fonts: those are never refused.
    * Unset, nothing is refused (the `public` audience).
    */
   readonly admits?: ((request: IncomingMessage) => Promise<boolean>) | undefined;

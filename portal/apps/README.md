@@ -525,9 +525,9 @@ imported by tests only), never a hand-rolled fetch.
 
 `FRONTDOOR_AUDIENCE` sets who may reach the front door at all. Unset or `listed`:
 every route, `/account` included, answers a bare 404 unless the caller is signed in
-with a verified address that `FRONTDOOR_ACCOUNTS` accepts. `/healthz` and the
-sign-in start and return paths always answer. `public` serves the front door to
-anybody, as before. Any other value stops the process at start. The gate is
+with a verified address that `FRONTDOOR_ACCOUNTS` accepts. `/healthz`, the
+sign-in start and return paths, sign-out, and the shell's stylesheet and fonts
+always answer. `public` serves the front door to anybody, as before. Any other value stops the process at start. The gate is
 `createRouter`'s `admits` option, set in `src/frontdoor/main.ts`; its test is
 `test/frontdoorAudienceRoutes.test.ts`, and `test/frontdoorAudienceSabotage.test.ts`
 removes the gate to show that test goes red.
