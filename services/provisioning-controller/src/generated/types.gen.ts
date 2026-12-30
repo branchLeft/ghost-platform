@@ -145,7 +145,7 @@ export type ErrorBody = {
 /**
  * A machine-readable reason. A caller branches on this and never on wording; the service sends no prose.
  */
-export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured' | 'consent-missing' | 'slug-unavailable' | 'demo-id-unavailable';
+export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured' | 'consent-missing' | 'consent-limit' | 'slug-unavailable' | 'demo-id-unavailable';
 
 export type MoveTicket = {
     state: TicketState;
@@ -195,7 +195,7 @@ export type PromotionRequest = {
      */
     failure: PromotionFailure | null;
     /**
-     * Consents the customer gave on asking again while this request was still pending, oldest first. Each is kept on record; none replaces `consent`.
+     * Consents the customer gave on asking again while this request was still pending, oldest first. Each is kept on record; none replaces `consent`. At most 50; a later one is refused (`consent-limit`).
      */
     repeat_consents: Array<ConsentRecord>;
     request_id: Uuid;
@@ -559,7 +559,7 @@ export type CreatePromotionRequestErrors = {
      */
     404: ErrorBody;
     /**
-     * `demo-not-promotable`: the demo is not in a state it can be promoted from. `request-already-open`: the tenant has an open request for the other tier.
+     * `demo-not-promotable`: the demo is not in a state it can be promoted from. `request-already-open`: the tenant has an open request for the other tier. `consent-limit`: the request already holds 50 repeat consents, so the consent given now is refused and not kept.
      */
     409: ErrorBody;
 };

@@ -126,7 +126,8 @@ paths:
         the request and returned with it. Asking again while the request is
         pending, with consent, records it: the first consent stays in
         `consent`, and a later one is kept in `repeat_consents`. An `essentials` request approved
-        without one is refused (409 `consent-missing`).
+        without one is refused (409 `consent-missing`). A request keeps at most 50
+        repeat consents; a repeat past that is refused (409 `consent-limit`) and kept nowhere.
       security:
         - tenantCredential: []
       parameters:
@@ -170,7 +171,8 @@ paths:
           description: >-
             `demo-not-promotable`: the demo is not in a state it can be
             promoted from. `request-already-open`: the tenant has an open
-            request for the other tier.
+            request for the other tier. `consent-limit`: the request already holds 50
+            repeat consents, so the consent given now is refused and not kept.
           content:
             application/json:
               schema:
@@ -605,6 +607,7 @@ components:
         - documents-not-accepted
         - documents-gate-not-configured
         - consent-missing
+        - consent-limit
         - slug-unavailable
         - demo-id-unavailable
       description: >-
@@ -912,10 +915,11 @@ components:
             - type: 'null'
         repeat_consents:
           type: array
+          maxItems: 50
           description: >-
             Consents the customer gave on asking again while this request was
             still pending, oldest first. Each is kept on record; none replaces
-            `consent`.
+            `consent`. At most 50; a later one is refused (`consent-limit`).
           items:
             $ref: '#/components/schemas/ConsentRecord'
         earlier_approvals:

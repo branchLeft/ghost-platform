@@ -77,10 +77,14 @@ fails closed, and it is a limit.
 ## Metrics
 
 A hold decided in this client is counted by the check as an `unavailable`
-verdict (`scanning_storage_verdicts_total`), not as a verdict error
-(`scanning_storage_verdict_errors_total`): only the check's own timeout and
-catch are counted there. Read an outage of this channel from the
-`unavailable` classification and the held-age series.
+verdict (`scanning_storage_verdicts_total`). A budget that fires in this client
+(connect or total) is also counted as a verdict error, `kind=timeout`
+(`scanning_storage_verdict_errors_total`), through the `onTimeout` hook that
+`verdict-source.js` wires to the process metrics. A malformed answer, a
+transport error or a channel `unavailable` answer is not a verdict error. The
+check's own timeout and catch are counted by the check, so one timeout is
+never counted twice. Read an outage of this channel from the `unavailable`
+classification, the error series and the held-age series.
 
 ## Logging
 

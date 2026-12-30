@@ -583,6 +583,22 @@ export class ProvisionerDb {
     });
   }
 
+  /**
+   * A demo's slot binding with the time it was made: the slot it holds and
+   * `boundAt`, which the lifecycle worker's clock check compares a match with.
+   * Undefined when none was recorded. Read only.
+   */
+  boundBinding(demoId: string): Promise<{ slot: number; boundAt: Date } | undefined> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({ slot: demoSlotBinding.slot, boundAt: demoSlotBinding.boundAt })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.demoId, demoId));
+      const row = rows[0];
+      return row === undefined ? undefined : { slot: row.slot, boundAt: row.boundAt };
+    });
+  }
+
   /** Every demo whose binding names this slot. Read only. */
   demosBoundToSlot(slot: number): Promise<string[]> {
     return this.run(async (tx) => {
