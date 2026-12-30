@@ -128,7 +128,7 @@ describe('pushDemoEdge', () => {
     const seen: string[] = [];
     const sidecarOnly: ImageProvenanceDeps = {
       ...deps,
-      verifyAttestation: async (ref, signer) => {
+      verifyAttestation: async (_ref, signer) => {
         seen.push(signer);
         return signer === 'branchLeft/ghost-platform/.github/workflows/drain-sidecar-image.yml';
       },

@@ -44,7 +44,9 @@ function required(env: Readonly<Record<string, string | undefined>>, name: strin
   return value;
 }
 
-export function demoEdgePushEnv(env: Readonly<Record<string, string | undefined>>): DemoEdgePushEnv {
+export function demoEdgePushEnv(
+  env: Readonly<Record<string, string | undefined>>
+): DemoEdgePushEnv {
   return {
     manifestDigest: required(env, 'DEMO_EDGE_MANIFEST_DIGEST'),
     baseUrl: required(env, 'PUSH_BASE_URL'),
