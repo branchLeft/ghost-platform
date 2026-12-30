@@ -783,22 +783,25 @@ export const MORE_EXTRAS: readonly Tamper[] = [
     id: 'M06',
     title: 'SELECT on the whole requests table given to the prospect role',
     apply: [[P, 'GRANT SELECT ON portal.demo_request TO portal_prospect']],
-    // A table-level revoke takes the column grants with it, so they are given back.
+    // A table-level revoke takes the column grants with it, so they are given back, including the
+    // address the customer reads by design (migration 0049).
     undo: [
       [P, 'REVOKE SELECT ON portal.demo_request FROM portal_prospect'],
       [
         P,
-        'GRANT SELECT (demo_id, publication_name, submitted_at) ON portal.demo_request TO portal_prospect',
+        'GRANT SELECT (demo_id, publication_name, submitted_at, verified_address) ON portal.demo_request TO portal_prospect',
       ],
     ],
     expect: /extra M06: SELECT on table portal.demo_request to portal_prospect/,
   },
   {
     id: 'M07',
-    title: "SELECT on the requests' address column given to the prospect role",
-    apply: [[P, 'GRANT SELECT (verified_address) ON portal.demo_request TO portal_prospect']],
-    undo: [[P, 'REVOKE SELECT (verified_address) ON portal.demo_request FROM portal_prospect']],
-    expect: /extra M07: SELECT on column portal.demo_request.verified_address to portal_prospect/,
+    // The address is read by design (migration 0049, the customer's own demo), so the extra is the
+    // subject that verified it, which no customer may read.
+    title: "SELECT on the requests' subject column given to the prospect role",
+    apply: [[P, 'GRANT SELECT (verified_subject) ON portal.demo_request TO portal_prospect']],
+    undo: [[P, 'REVOKE SELECT (verified_subject) ON portal.demo_request FROM portal_prospect']],
+    expect: /extra M07: SELECT on column portal.demo_request.verified_subject to portal_prospect/,
   },
   {
     id: 'M07',
@@ -1159,6 +1162,33 @@ $$`,
     undo: [[P, 'DROP POLICY documents_reader_register ON portal.tenant_register']],
     expect: /extra M20: policy documents_reader_register on portal.tenant_register/,
   },
+  // The customer read (0049): a policy that reads every demo, not the bound address's, is refused.
+  {
+    id: 'M46',
+    title: 'the customer state policy rewritten to read every demo (every address)',
+    apply: [[P, 'ALTER POLICY own_demo_state ON portal.demo_state_event USING (true)']],
+    undo: [
+      [
+        P,
+        'ALTER POLICY own_demo_state ON portal.demo_state_event USING ("portal"."demo_state_event"."demo_id" IN (SELECT r.demo_id FROM portal.demo_request r WHERE r.verified_address = public.bound_address()))',
+      ],
+    ],
+    expect:
+      /extra M20: policy own_demo_state on portal.demo_state_event: cmd=r permissive=true roles=portal_prospect using=true check=null/,
+  },
+  {
+    id: 'M46',
+    title: 'the customer label policy rewritten to read every demo (every address)',
+    apply: [[P, 'ALTER POLICY own_demo_label ON portal.hostname_register USING (true)']],
+    undo: [
+      [
+        P,
+        'ALTER POLICY own_demo_label ON portal.hostname_register USING ("portal"."hostname_register"."demo_id" IN (SELECT r.demo_id FROM portal.demo_request r WHERE r.verified_address = public.bound_address()))',
+      ],
+    ],
+    expect:
+      /extra M20: policy own_demo_label on portal.hostname_register: cmd=r permissive=true roles=portal_prospect using=true check=null/,
+  },
 ];
 
 /** One per ACL family: a manifest grant taken away. */
@@ -1450,5 +1480,31 @@ export const MISSING: readonly Tamper[] = [
     undo: [[P, 'ALTER FUNCTION portal.expire_signups(uuid[]) SECURITY DEFINER']],
     expect:
       /extra M09: definition of portal\.expire_signups\(pg_catalog\.uuid\[\]\): .*secdef=false/,
+  },
+  // The customer read's controller and provisioning API policies on the label (0049): dropped, the
+  // readers see no row, so the clean check refuses the missing policy.
+  {
+    id: 'M46',
+    title: 'the controller read policy on the label dropped (the controller reads zero rows)',
+    apply: [[P, 'DROP POLICY controller_read ON portal.hostname_register']],
+    undo: [
+      [
+        P,
+        'CREATE POLICY controller_read ON portal.hostname_register AS PERMISSIVE FOR SELECT TO portal_controller USING (true)',
+      ],
+    ],
+    expect: /missing M20: policy controller_read on portal.hostname_register: cmd=r/,
+  },
+  {
+    id: 'M46',
+    title: 'the provisioning API read policy on the label dropped (the API reads zero rows)',
+    apply: [[P, 'DROP POLICY provisioning_api_read ON portal.hostname_register']],
+    undo: [
+      [
+        P,
+        'CREATE POLICY provisioning_api_read ON portal.hostname_register AS PERMISSIVE FOR SELECT TO portal_provisioning_api USING (true)',
+      ],
+    ],
+    expect: /missing M20: policy provisioning_api_read on portal.hostname_register: cmd=r/,
   },
 ];

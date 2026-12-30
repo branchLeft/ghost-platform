@@ -232,6 +232,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0045_hold_refuses_stop',
       'applied migration 0046_trial_record_erasure',
       'applied migration 0047_safety_report',
+      'applied migration 0049_customer_demo_read',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',
