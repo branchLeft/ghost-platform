@@ -8,6 +8,7 @@ import { handleEnd, type EndPorts } from './endRoute.js';
 import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import { refusalPage } from './refusalPage.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
+import { handleTrial, type TrialPorts } from './trialRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 import type { RequestLimits } from './requestLimit.js';
 import { unfilledSlots } from './placeholderGuard.js';
@@ -31,7 +32,12 @@ export interface FrontDoorOptions {
   readonly publicOrigin: string;
   /** Reads the signed-in session from a request; undefined is signed out. A throw is a 503. */
   readonly session: (request: IncomingMessage) => Promise<FrontDoorSession | undefined>;
-  readonly demo: DemoRequestPorts & ProvisionPorts & EndPorts & SignupPorts & AccountPorts;
+  readonly demo: DemoRequestPorts &
+    ProvisionPorts &
+    EndPorts &
+    SignupPorts &
+    AccountPorts &
+    TrialPorts;
   /** Whether an address may ask for an account. */
   readonly acceptsAccount: AccountDeps['accepts'];
   /** How often one place, one address and one email domain may ask in a day. */
@@ -152,7 +158,8 @@ export function createFrontDoor(options: FrontDoorOptions) {
     const isEnd = path === '/end';
     const isSignup = path === '/signup';
     const isAccount = path === '/account';
-    if (!isForm && !isProvision && !isEnd && !isSignup && !isAccount) {
+    const isTrial = path === '/trial';
+    if (!isForm && !isProvision && !isEnd && !isSignup && !isAccount && !isTrial) {
       return refuse(response, 404, 'NOT_FOUND');
     }
     if (method === 'POST' && request.headers.origin !== options.publicOrigin) {
@@ -195,38 +202,43 @@ export function createFrontDoor(options: FrontDoorOptions) {
               wait: options.wait,
             }
           )
-        : isSignup
-          ? await handleSignup(
-              {
-                method,
-                verifiedSubject: session?.subject,
-                verifiedAddress: session?.address,
-                fields,
-              },
-              {
-                ports: options.demo,
-                limit: (address) => options.limits.signup(request, address, now()),
-              }
+        : isTrial
+          ? await handleTrial(
+              { method, verifiedAddress: session?.address },
+              { ports: options.demo }
             )
-          : isEnd
-            ? await handleEnd(
-                { method, verifiedAddress: session?.address },
-                { ports: options.demo }
+          : isSignup
+            ? await handleSignup(
+                {
+                  method,
+                  verifiedSubject: session?.subject,
+                  verifiedAddress: session?.address,
+                  fields,
+                },
+                {
+                  ports: options.demo,
+                  limit: (address) => options.limits.signup(request, address, now()),
+                }
               )
-            : isProvision
-              ? await handleProvision(
+            : isEnd
+              ? await handleEnd(
                   { method, verifiedAddress: session?.address },
                   { ports: options.demo }
                 )
-              : await handleDemoRequest(
-                  {
-                    method,
-                    verifiedSubject: session?.subject,
-                    verifiedAddress: session?.address,
-                    fields,
-                  },
-                  { ports: options.demo, choices: options.choices, logo: options.logo }
-                );
+              : isProvision
+                ? await handleProvision(
+                    { method, verifiedAddress: session?.address },
+                    { ports: options.demo }
+                  )
+                : await handleDemoRequest(
+                    {
+                      method,
+                      verifiedSubject: session?.subject,
+                      verifiedAddress: session?.address,
+                      fields,
+                    },
+                    { ports: options.demo, choices: options.choices, logo: options.logo }
+                  );
       if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
       if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
         response.setHeader('retry-after', String(result.retryAfterSeconds));

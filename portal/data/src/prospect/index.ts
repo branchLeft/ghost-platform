@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { desc, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
@@ -28,7 +28,21 @@ import {
 } from '../signup.js';
 import { parseSiteWords, type SiteWordsInput } from '../siteWords.js';
 import type { NewAccountRequest } from '../accountRequest.js';
-import { accountRequest, demoEndRequest, demoExtensionRequest, demoRequest } from '../schema.js';
+import {
+  accountRequest,
+  demoEndRequest,
+  demoExtensionRequest,
+  demoRequest,
+  demoStateEvent,
+  hostnameRegister,
+} from '../schema.js';
+
+export type OwnTrialView = {
+  readonly label: string;
+  readonly startsAt: Date;
+  readonly endsAt: Date;
+  readonly state: string;
+};
 
 export {
   DemoRequestErasureOwedError,
@@ -165,6 +179,48 @@ export class ProspectDb {
         .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
         .limit(1);
       return found === undefined ? undefined : deriveOwnRequestView(found);
+    });
+  }
+
+  /**
+   * The signed-in address's own trial: its label, when it started (the request's submit time),
+   * when it ends (the newest state event's lease end) and its state. Undefined when there is no
+   * request, or no state event with a lease end yet. The column grants of migration 0049 and the
+   * row policies admit only this address's demo, so a statement names the demo and the policy
+   * still chooses the row.
+   *
+   * @throws InvalidDemoRequestError when the address is not one the table could hold
+   */
+  async ownTrial(verifiedAddress: string): Promise<OwnTrialView | undefined> {
+    const address = parseVerifiedAddress(verifiedAddress);
+    return this.run(async (tx) => {
+      await bind(tx, 'portal.prospect_address', address);
+      const [request] = await tx
+        .select({ demoId: demoRequest.demoId, submittedAt: demoRequest.submittedAt })
+        .from(demoRequest)
+        .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
+        .limit(1);
+      if (request === undefined) return undefined;
+      // Only the columns migration 0049 grants to the front door: no `select *`.
+      const [event] = await tx
+        .select({ toState: demoStateEvent.toState, leaseEndsAt: demoStateEvent.leaseEndsAt })
+        .from(demoStateEvent)
+        .where(eq(demoStateEvent.demoId, request.demoId))
+        .orderBy(desc(demoStateEvent.sequence))
+        .limit(1);
+      if (event === undefined || event.leaseEndsAt === null) return undefined;
+      const [label] = await tx
+        .select({ label: hostnameRegister.label })
+        .from(hostnameRegister)
+        .where(eq(hostnameRegister.demoId, request.demoId))
+        .limit(1);
+      if (label === undefined) return undefined;
+      return {
+        label: label.label,
+        startsAt: request.submittedAt,
+        endsAt: event.leaseEndsAt,
+        state: event.toState,
+      };
     });
   }
 
