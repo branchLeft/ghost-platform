@@ -16,7 +16,7 @@ import {
 import { SIGN_IN_REQUIRED } from './accountPage.js';
 import { SOCIAL_LINKS } from './socialLinks.js';
 import type { Counted, TooMany } from './requestLimit.js';
-import { mayUpgradeDuringAlpha } from '../shell/alphaOwner.js';
+import { ALPHA_REFUSAL_SENTENCE, mayUpgradeDuringAlpha } from '../shell/alphaOwner.js';
 
 /**
  * The front door's sign-up route: `GET /signup` shows the form and `POST /signup`
@@ -120,8 +120,7 @@ const BUSY =
   "We're doing our best to scale at pace. Please come back soon, and follow " +
   'the <a href="https://blog.branchleft.co.uk/">branchLeft blog</a> and our socials for updates.</p>' +
   SOCIAL_LINKS;
-const ALPHA_OWNER_ONLY =
-  '<h1>SIGNUP_ALPHA_OWNER_ONLY_TITLE</h1><p>SIGNUP_ALPHA_OWNER_ONLY_BODY</p>';
+const ALPHA_OWNER_ONLY = `<p>${ALPHA_REFUSAL_SENTENCE}</p>`;
 const RECEIVED =
   '<h1>Thank you. Your name is reserved.</h1><p>We will email you an invoice to pay by bank transfer. Once it is paid and we have approved your sign-up, we make your site. We hold the name for 30 days.</p>';
 
