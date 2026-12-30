@@ -252,6 +252,8 @@ const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 const DEMO_HOLD = '0040_demo_upgrade_hold';
 /** A hold is refused while the owner's stop is on record (0045 replaces the guard's body). */
 const DEMO_HOLD_STOP = '0045_hold_refuses_stop';
+/** The identity organisation is unique on the account; the register's own uniqueness is dropped. */
+const ORG_ON_ACCOUNT = '0050_identity_org_on_account';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
@@ -450,6 +452,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'public.bound_organisation()',
       since: FIRST,
+      grants: [{ grantee: 'tenantRole', privileges: ['EXECUTE'] }],
+    },
+    // The register's organisation lookup calls this as the tenant role.
+    {
+      kind: 'function',
+      identity: 'portal.organisation_account_id()',
+      since: ORG_ON_ACCOUNT,
       grants: [{ grantee: 'tenantRole', privileges: ['EXECUTE'] }],
     },
     // The front door's own-row policy calls this as the invoking role.
@@ -1621,6 +1630,13 @@ export const FUNCTIONS: Record<
       },
     ],
   },
+  'portal.organisation_account_id()': {
+    since: ORG_ON_ACCOUNT,
+    definer: true,
+    fingerprint:
+      'src=49ed8d0ab6b4ba8c2aadf78fe247c83092930375802d271265b212253306d49a lang=sql ' +
+      'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.signups_waiting()': {
     since: SIGNUPS_WAITING,
     definer: true,
@@ -1871,6 +1887,14 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null'
   ),
   policy(
+    'portal.tenant_register',
+    'organisation_lookup',
+    ORG_ON_ACCOUNT,
+    'r',
+    '(account_id = portal.organisation_account_id())',
+    'null'
+  ),
+  policy(
     'portal.account',
     'tenant_account',
     ACCOUNT,
@@ -1908,6 +1932,14 @@ export const POLICIES: readonly PolicyEntry[] = [
     REGISTER,
     'r',
     '(zitadel_org_id = public.bound_organisation())',
+    'null'
+  ),
+  policy(
+    'portal.tenant_register',
+    'organisation_lookup',
+    ORG_ON_ACCOUNT,
+    'r',
+    '(account_id = portal.organisation_account_id())',
     'null'
   ),
   policy(
@@ -2500,6 +2532,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'index portal.tenant_register_host_port_unique CREATE UNIQUE INDEX tenant_register_host_port_unique ON portal.tenant_register USING btree (host, app_host_port)',
           'index portal.tenant_register_host_uid_unique CREATE UNIQUE INDEX tenant_register_host_uid_unique ON portal.tenant_register USING btree (host, app_host_uid)',
         ],
+      },
+    ],
+    // The identity organisation is unique on the account, not on each tenant row (0050).
+    revised: [
+      {
+        since: ORG_ON_ACCOUNT,
+        replaces: 'constraint tenant_register_zitadel_org_id_unique',
+        lines: [],
+      },
+      {
+        since: ORG_ON_ACCOUNT,
+        replaces: 'index portal.tenant_register_zitadel_org_id_unique',
+        lines: [],
       },
     ],
   },
