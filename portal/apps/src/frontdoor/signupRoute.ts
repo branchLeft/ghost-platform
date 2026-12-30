@@ -16,6 +16,12 @@ import {
 import { SIGN_IN_REQUIRED } from './accountPage.js';
 import { SOCIAL_LINKS } from './socialLinks.js';
 import type { Counted, TooMany } from './requestLimit.js';
+import { escapeHtml } from '../shell/html.js';
+
+/** The note a person reads before they start: their trial is not backed up. Owner's words. */
+export const TRIAL_NOT_BACKED_UP_NOTE = '<p class="note">TRIAL_NOT_BACKED_UP_NOTE</p>';
+/** The words before the problem address. Owner's words. */
+export const PROBLEM_REPORT_LEAD = 'PROBLEM_REPORT_LEAD';
 
 /**
  * The front door's sign-up route: `GET /signup` shows the form and `POST /signup`
@@ -57,6 +63,8 @@ export interface SignupDeps {
   readonly ports: SignupPorts;
   /** Counts this sign-up, or says it is one too many for its email domain or its sender. */
   readonly limit: (address: string) => Counted | TooMany;
+  /** Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`; undefined leaves the line out. */
+  readonly problemEmail?: string | undefined;
 }
 
 /** The form's fields: the site name, the publication's name, and the optional tagline. */
@@ -68,14 +76,21 @@ type SignupField =
   typeof SIGNUP_NAME_FIELD | typeof SIGNUP_PUBLICATION_NAME_FIELD | typeof SIGNUP_TAGLINE_FIELD;
 
 /** The form, with why the last try was refused beside the box it was refused for. */
-function form(refused?: SignupField, reason = ''): string {
+function form(problemEmail: string | undefined, refused?: SignupField, reason = ''): string {
   const input = (field: SignupField, label: string, attributes: string): string =>
     (field === refused ? `<p class="required" role="alert" id="refused">${reason}</p>` : '') +
     `<label>${label} <input type="text" name="${field}" ${attributes}` +
     `${field === refused ? ' aria-invalid="true" aria-describedby="refused"' : ''}></label>`;
+  // The note and the problem line come before any input, so a person reads them before they start.
+  const problem =
+    problemEmail === undefined
+      ? ''
+      : `<p>${PROBLEM_REPORT_LEAD} <a href="mailto:${escapeHtml(problemEmail)}">${escapeHtml(problemEmail)}</a></p>`;
   return (
     '<h1>Name your site.</h1><p>This becomes your address, name.sites.publicpress.co.uk, until you bring your own domain. ' +
     'Use 3 to 26 letters, numbers and single hyphens, starting with a letter.</p>' +
+    TRIAL_NOT_BACKED_UP_NOTE +
+    problem +
     '<form method="post" action="/signup">' +
     input(SIGNUP_NAME_FIELD, 'Site name', 'maxlength="64" required') +
     input(
@@ -91,21 +106,12 @@ function form(refused?: SignupField, reason = ''): string {
     '<button type="submit">Reserve this name</button></form>'
   );
 }
-const FORM = form();
-const NAME_INVALID = form(
-  SIGNUP_NAME_FIELD,
+const NAME_INVALID_REASON =
   "That name won't work. Use 3 to 26 letters, numbers and single hyphens, starting with a letter " +
-    'and ending with a letter or a number.'
-);
-const PUBLICATION_NAME_INVALID = form(
-  SIGNUP_PUBLICATION_NAME_FIELD,
-  `Your publication needs a name of ${String(PUBLICATION_NAME_MAX)} characters or fewer.`
-);
-const TAGLINE_INVALID = form(
-  SIGNUP_TAGLINE_FIELD,
-  'That line is too long. Shorten it, or leave it out.'
-);
-const NAME_UNAVAILABLE = form(SIGNUP_NAME_FIELD, 'That name is not available. Try another.');
+  'and ending with a letter or a number.';
+const PUBLICATION_NAME_INVALID_REASON = `Your publication needs a name of ${String(PUBLICATION_NAME_MAX)} characters or fewer.`;
+const TAGLINE_INVALID_REASON = 'That line is too long. Shorten it, or leave it out.';
+const NAME_UNAVAILABLE_REASON = 'That name is not available. Try another.';
 const ALREADY_OPEN =
   '<h1>You have already signed up.</h1><p>Your sign-up is with us and your name is held. There is nothing more to do here.</p>';
 const ERASURE_OWED =
@@ -128,11 +134,14 @@ export async function handleSignup(
   if (verifiedSubject === undefined || verifiedAddress === undefined) {
     return { status: 401, body: SIGN_IN_REQUIRED };
   }
-  if (request.method === 'GET') return { status: 200, body: FORM };
+  const problemEmail = deps.problemEmail;
+  if (request.method === 'GET') return { status: 200, body: form(problemEmail) };
   if (request.method !== 'POST') return { status: 405, body: '' };
 
   const name = request.fields[SIGNUP_NAME_FIELD];
-  if (typeof name !== 'string' || name === '') return { status: 422, body: NAME_INVALID };
+  if (typeof name !== 'string' || name === '') {
+    return { status: 422, body: form(problemEmail, SIGNUP_NAME_FIELD, NAME_INVALID_REASON) };
+  }
   // A missing publication name goes on as empty, which the data layer refuses.
   const site: SiteWordsInput = {
     publicationName: request.fields[SIGNUP_PUBLICATION_NAME_FIELD] ?? '',
@@ -145,9 +154,14 @@ export async function handleSignup(
     const outcome = await deps.ports.signUp(verifiedSubject, name, site);
     created = outcome === 'created';
   } catch (error) {
-    if (error instanceof InvalidTenantNameError) return { status: 422, body: NAME_INVALID };
+    if (error instanceof InvalidTenantNameError) {
+      return { status: 422, body: form(problemEmail, SIGNUP_NAME_FIELD, NAME_INVALID_REASON) };
+    }
     if (error instanceof InvalidSiteWordsError) {
-      const body = error.field === 'tagline' ? TAGLINE_INVALID : PUBLICATION_NAME_INVALID;
+      const body =
+        error.field === 'tagline'
+          ? form(problemEmail, SIGNUP_TAGLINE_FIELD, TAGLINE_INVALID_REASON)
+          : form(problemEmail, SIGNUP_PUBLICATION_NAME_FIELD, PUBLICATION_NAME_INVALID_REASON);
       return { status: 422, body };
     }
     if (
@@ -155,7 +169,10 @@ export async function handleSignup(
       error instanceof TenantNameReservedError ||
       error instanceof TenantNameLookalikeError
     ) {
-      return { status: 409, body: NAME_UNAVAILABLE };
+      return {
+        status: 409,
+        body: form(problemEmail, SIGNUP_NAME_FIELD, NAME_UNAVAILABLE_REASON),
+      };
     }
     if (error instanceof SignupAlreadyOpenError) return { status: 409, body: ALREADY_OPEN };
     // They asked for their records to be erased and that is not finished: no new sign-up until then.
