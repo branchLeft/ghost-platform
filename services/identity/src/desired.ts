@@ -1,3 +1,4 @@
+import type { PasswordComplexity } from './client.js';
 import type { IdentityConfig, SmtpConfig } from './config.js';
 import { ConfigError } from './errors.js';
 
@@ -100,6 +101,17 @@ export interface BrandingAssets {
   readonly logo: Uint8Array;
   readonly font: Uint8Array;
 }
+
+/** The floor for the instance's password complexity. The reconciler raises the
+ * live policy to this and never lowers it: a stronger value set by hand stays.
+ * Length over symbols, since symbol rules are the ones older users trip on. */
+export const PASSWORD_FLOOR: PasswordComplexity = {
+  minLength: 12,
+  hasUppercase: true,
+  hasLowercase: true,
+  hasNumber: true,
+  hasSymbol: false,
+};
 
 export interface DesiredState {
   readonly ownerOrgName: string;

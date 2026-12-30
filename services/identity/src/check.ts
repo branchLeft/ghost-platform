@@ -37,6 +37,7 @@ export const READS: ReadonlySet<string> = new Set([
   'getInviteText',
   'findUser',
   'getLoginPolicy',
+  'getPasswordComplexity',
   'getRestrictions',
   'getActiveLabelPolicy',
   'readLabelAsset',
