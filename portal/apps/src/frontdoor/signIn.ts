@@ -47,6 +47,7 @@ export function createFrontDoorSignIn(
     publicOrigin: config.publicOrigin,
     // Without this scope the sign-in service gives no address, and nobody is admitted.
     extraScopes: ['email'],
+    selectAccount: true,
     verifier: confirmed,
     clock: options.clock,
     fetch: options.fetch,
