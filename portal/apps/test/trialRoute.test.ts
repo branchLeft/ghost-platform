@@ -10,9 +10,12 @@ const TRIAL: TrialView = {
   state: 'ACTIVE_STATE',
 };
 
+const SIGNED_IN = 'prospect@example.test';
+
+// No address argument means nobody is signed in: the helper does not supply a default.
 const ask = (
   ownTrial: (address: string) => Promise<TrialView | undefined>,
-  verifiedAddress: string | undefined = 'prospect@example.test',
+  verifiedAddress: string | undefined,
   method = 'GET'
 ) => handleTrial({ method, verifiedAddress }, { ports: { ownTrial }, now: () => NOW });
 
@@ -22,7 +25,7 @@ describe('the signed-in trial route', () => {
     const reply = await ask((address) => {
       seen.push(address);
       return Promise.resolve(TRIAL);
-    });
+    }, SIGNED_IN);
     expect(seen).toEqual(['prospect@example.test']);
     expect(reply.status).toBe(200);
     expect(reply.body).toContain('example-site');
@@ -30,7 +33,7 @@ describe('the signed-in trial route', () => {
   });
 
   it('shows the plain placeholder for a customer with no trial, not an error', async () => {
-    const reply = await ask(() => Promise.resolve(undefined));
+    const reply = await ask(() => Promise.resolve(undefined), SIGNED_IN);
     expect(reply).toEqual({ status: 200, body: NO_TRIAL });
   });
 
@@ -54,7 +57,7 @@ describe('the signed-in trial route', () => {
         called = true;
         return Promise.resolve(TRIAL);
       },
-      'prospect@example.test',
+      SIGNED_IN,
       'POST'
     );
     expect(reply.status).toBe(405);
