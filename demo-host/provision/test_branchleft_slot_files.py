@@ -123,6 +123,15 @@ class RenderCore013ShapeTests(unittest.TestCase):
         text = bs.check_slot_compose(GOLDEN_COMPOSE, "0")
         self.assertIn("name: demo-0\n", text)
 
+    def test_accepts_the_compose_without_the_gravatar_key(self) -> None:
+        text = GOLDEN_COMPOSE.replace("      privacy__useGravatar: false\n", "")
+        self.assertIn("name: demo-0\n", bs.check_slot_compose(text, "0"))
+
+    def test_refuses_the_gravatar_only_shape_with_gravatar_on(self) -> None:
+        text = GOLDEN_COMPOSE.replace("privacy__useGravatar: false", "privacy__useGravatar: true", 1)
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
+
     def test_refuses_the_render_core_0_13_shape_with_a_wrong_slug(self) -> None:
         with self.assertRaises(bs.RefusedSlotFile):
             bs.check_slot_compose(_render_core_0_13(GOLDEN_COMPOSE, "demo-1"), "0")

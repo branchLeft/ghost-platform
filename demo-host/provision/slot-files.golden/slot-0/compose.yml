@@ -63,6 +63,7 @@ services:
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
+      privacy__useGravatar: false
       logging__transports: '["stdout"]'
     volumes:
       - 'ghost-slot-0-content:/var/lib/ghost/content'
@@ -133,6 +134,7 @@ services:
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
+      privacy__useGravatar: false
       logging__transports: '["stdout"]'
     volumes:
       - 'ghost-slot-0-content:/var/lib/ghost/content'

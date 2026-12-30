@@ -17,6 +17,7 @@ import { createBillingScreen } from './billingScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
 import { createSettingsScreen } from './settingsScreen.js';
 import { createHoldsScreen } from './holdsScreen.js';
+import { createSafetyScreen } from './safetyScreen.js';
 import {
   approvalRecorder,
   createRequestsScreen,
@@ -143,6 +144,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   const billing = createBillingScreen(options.db, options.ownerOrgId, options.onError);
   const settings = createSettingsScreen(options.db, options.ownerOrgId, options.onError);
   const holds = createHoldsScreen(options.db);
+  const safety = createSafetyScreen(options.db, options.ownerOrgId, options.onError);
   // An approval the API accepted but the database write lost is written again when the owner
   // opens either list (and on the timer in main.ts): see approvalReconcile.ts.
   const reconciler =
@@ -194,6 +196,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...documents.nav,
       ...billing.nav,
       ...holds.nav,
+      ...safety.nav,
       ...settings.nav,
     ],
     pages: {
@@ -204,6 +207,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...documents.pages,
       ...billing.pages,
       ...holds.pages,
+      ...safety.pages,
       ...settings.pages,
     },
     formLimits: documents.formLimits,
@@ -242,6 +246,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...trials.actions,
       ...documents.actions,
       ...billing.actions,
+      ...safety.actions,
       ...settings.actions,
       // The only thing the queue can do: mark one tenant's open request dealt
       // with. It writes the status and nothing else, and deletes nothing.

@@ -30,9 +30,11 @@ loaded image is tagged by the reference the host pins"), with:
   `no-new-privileges`, a pid and memory limit;
 - four bind mounts and nothing else of the host (see below);
 - `GATE_SIGNING_KEY_FILE`, `GATE_SLOTS_FILE`, `GATE_LEASE_DIR` and
-  `GATE_TRAFFIC_COUNTER_DIR` naming them. The arrival link
-  (`GATE_INVITE_PUBLIC_KEY_FILE`) is not set, so `/__gate/enter` answers 404
-  and the passphrase form is the only way in.
+  `GATE_TRAFFIC_COUNTER_DIR` naming them. The arrival link is on only where
+  `GATE_INVITE_STATE_DIR` and `GATE_MAIL_PROOF_DIR` are set, and each demo's
+  own key comes from its slots entry (`arrivalPublicKey`, written by the broker
+  when the demo's break-glass is enabled). Neither folder is set here, so
+  `/__gate/enter` answers 404 and the passphrase form is the only way in.
 
 ## Reading the broker's files: the broker's group, mounted narrowly
 

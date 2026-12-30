@@ -254,3 +254,10 @@ portal/data/test/trialErasure.test.ts
 # the database holds, and attempts the update and delete the append-only triggers must
 # refuse. The raw statements are the thing being proven, never the ORM.
 portal/data/test/safetyReport.test.ts
+
+# Operator-run erasure of one site's rows from the analytics store: a command-line job with
+# the admin login, dry-run unless --execute is given, with no caller in application code.
+analytics-store/erase_site.py
+
+# Its test: no ClickHouse; it reads the statements the job plans back, never runs them.
+analytics-store/test_erase_site.py

@@ -1,8 +1,6 @@
 import { readFileSync } from 'node:fs';
-import type { KeyObject } from 'node:crypto';
 import type { BlockList } from 'node:net';
 import { MIN_KEY_BYTES } from './cookie.js';
-import { parseInvitationPublicKey } from './invitation.js';
 import { parseTrialPageUrl } from './trialPage.js';
 import { isLoopbackHost, parseTrustedProxies } from 'ghost-platform-request-guard/dist/index.js';
 
@@ -33,14 +31,17 @@ export interface GateConfig {
    * rather than admitting a request it should have refused.
    */
   readonly trafficCounterDir?: string;
-  /** Absent unless `GATE_INVITE_PUBLIC_KEY_FILE` is set; see ../README.md#the-arrival-link. */
+  /** Absent unless `GATE_INVITE_STATE_DIR` or `GATE_MAIL_PROOF_DIR` is set; see ../README.md#the-arrival-link. */
   readonly invitation?: InvitationConfig;
   /** Absent unless `GATE_TRIAL_PAGE_URL` is set; see ../README.md#the-arrival-link. */
   readonly trialPageUrl?: string;
 }
 
+/**
+ * The arrival route's folders. Each demo's public key comes from its own
+ * slots entry (`GatedHost.arrivalKey`), not from here.
+ */
 export interface InvitationConfig {
-  readonly publicKey: KeyObject;
   readonly ledgerDir: string;
   readonly mailProofDir: string;
   readonly mailProofMaxAgeSeconds: number;
@@ -69,21 +70,10 @@ function positiveInteger(env: GateEnv, name: string, fallback: number, max: numb
  * rather than guessing. The key is read from a file so it never appears in
  * the process environment, and must be at least 32 bytes.
  */
-function loadInvitation(
-  env: GateEnv,
-  readFile: (path: string) => Buffer
-): InvitationConfig | undefined {
-  const keyFile = env.GATE_INVITE_PUBLIC_KEY_FILE;
-  const others = ['GATE_INVITE_STATE_DIR', 'GATE_MAIL_PROOF_DIR'];
-  if (!keyFile) {
-    const stray = others.find((name) => env[name]);
-    if (stray !== undefined) {
-      throw new Error(`${stray} is set but GATE_INVITE_PUBLIC_KEY_FILE is not`);
-    }
-    return undefined;
-  }
+function loadInvitation(env: GateEnv): InvitationConfig | undefined {
+  // Either folder turns the arrival route on; both are then required.
+  if (!env.GATE_INVITE_STATE_DIR && !env.GATE_MAIL_PROOF_DIR) return undefined;
   return {
-    publicKey: parseInvitationPublicKey(readFile(keyFile).toString('utf8')),
     ledgerDir: requireEnv(env, 'GATE_INVITE_STATE_DIR'),
     mailProofDir: requireEnv(env, 'GATE_MAIL_PROOF_DIR'),
     mailProofMaxAgeSeconds: positiveInteger(env, 'GATE_MAIL_PROOF_MAX_AGE_SECONDS', 3600, 86400),
@@ -141,7 +131,7 @@ export function loadConfig(
     argon2MaxConcurrent: positiveInteger(env, 'GATE_ARGON2_MAX_CONCURRENT', 3, 64),
     argon2MaxQueued: positiveInteger(env, 'GATE_ARGON2_MAX_QUEUED', 64, 10_000),
     trafficCounterDir: env.GATE_TRAFFIC_COUNTER_DIR || undefined,
-    invitation: loadInvitation(env, readKey),
+    invitation: loadInvitation(env),
     trialPageUrl: parseTrialPageUrl(env.GATE_TRIAL_PAGE_URL),
   };
 }

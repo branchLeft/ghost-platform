@@ -461,7 +461,7 @@ export function createRequestsScreen(
                 checks === undefined ? undefined : (readiness[index] ?? null),
                 namesOf === undefined
                   ? undefined
-                  : `<td>${namesHtml(names.get(request.tenant_id))}</td>`
+                  : `<td>${namesHtml(request.tenant_id, names.get(request.tenant_id))}</td>`
               )
             )
             .join('')}</tbody></table>`;
@@ -610,8 +610,12 @@ function waitingLine(step: WaitingStep): string {
   }
 }
 
-/** The names a waiting or approved row shows, each escaped; a name not given says so. */
+/**
+ * The names a waiting or approved row shows, each escaped; a name not given says so. The tenant id
+ * sits beside them, so a name the customer chose cannot be taken for another customer's.
+ */
 function namesHtml(
+  tenantId: string,
   names: { siteName: string | null; publicationName: string | null } | undefined
 ): string {
   const line = (label: string, value: string | null | undefined) => {
@@ -621,7 +625,7 @@ function namesHtml(
         : escapeHtml(value);
     return `<span>${label} ${shown}</span>`;
   };
-  return `${line('REQUEST_PUBLICATION_NAME', names?.publicationName)} ${line('REQUEST_SITE_NAME', names?.siteName)}`;
+  return `${line('REQUEST_PUBLICATION_NAME', names?.publicationName)} ${line('REQUEST_SITE_NAME', names?.siteName)} <span>REQUEST_TENANT_ID <code>${escapeHtml(tenantId)}</code></span>`;
 }
 
 /**
@@ -686,6 +690,6 @@ function approvedItem(
   names?: { siteName: string | null; publicationName: string | null }
 ): string {
   const at = request.approval === null ? '' : escapeHtml(request.approval.approved_at);
-  const who = names === undefined ? '' : ` ${namesHtml(names)}`;
+  const who = names === undefined ? '' : ` ${namesHtml(request.tenant_id, names)}`;
   return `<li><code>${escapeHtml(request.request_id)}</code>${who} ${TIER_LABEL[request.tier]} REQUEST_APPROVED_AT ${at}</li>`;
 }

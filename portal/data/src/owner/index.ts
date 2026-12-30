@@ -248,6 +248,8 @@ export {
   type BillingView,
   type PaymentState,
 } from '../billing.js';
+export { SAFETY_REPORT_OUTCOMES } from '../schema.js';
+export { InvalidSafetyReportError, type SafetyReportInput } from './safetyReport.js';
 export { TenantNotRegisteredError } from '../tenant/session.js';
 export { UpgradeHoldRefusedError } from '../upgradeHold.js';
 export {

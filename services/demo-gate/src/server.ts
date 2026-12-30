@@ -32,7 +32,6 @@ if (config.invitation) {
 const handler = createGateHandler({
   arrival: config.invitation
     ? {
-        publicKey: config.invitation.publicKey,
         ledger: createFileLedger(config.invitation.ledgerDir),
         mailProofOf: createMailProofReader(config.invitation.mailProofDir),
         mailProofMaxAgeSeconds: config.invitation.mailProofMaxAgeSeconds,

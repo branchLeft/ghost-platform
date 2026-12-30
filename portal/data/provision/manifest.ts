@@ -281,6 +281,11 @@ const TRIAL_ERASURE = '0046_trial_record_erasure';
  */
 const CONTROLLER_FACT_FIRST = '0031_controller_fact';
 const CONTROLLER_FACT = '0032_controller_fact';
+/** The customer's read of their own demo's state and label (0049): row security and the front door's grants. */
+const CUSTOMER_READ = '0049_customer_demo_read';
+/** The customer policies' condition as the server deparses it (a subquery over the request table). */
+const OWN_DEMO_REQUEST_SUBQUERY =
+  '(demo_id IN ( SELECT r.demo_id\n   FROM portal.demo_request r\n  WHERE (r.verified_address = public.bound_address())))';
 /** The customer's own words for their site, from the sign-up: its name and tagline. */
 const SITE_WORDS = '0036_signup_site_words';
 /** The name and the confirmed address the sign-in gave an acceptance: two nullable columns and their checks. */
@@ -1165,6 +1170,18 @@ export function manifest(major: number, database: string): readonly ManifestObje
         },
         { grantee: 'ownerRole', privileges: ['SELECT'] },
       ],
+      added: [
+        {
+          since: CUSTOMER_READ,
+          grants: [
+            {
+              grantee: 'prospectRole',
+              privileges: ['SELECT'],
+              columns: ['demo_id', 'sequence', 'to_state', 'lease_ends_at'],
+            },
+          ],
+        },
+      ],
     },
     // ProvisionerDb.allocateHostname inserts; OwnerDb.listHostnames reads. The
     // register is append-only by grant: no role may update or delete a row.
@@ -1188,6 +1205,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
               privileges: ['SELECT'],
               columns: ['demo_id', 'label'],
             },
+          ],
+        },
+        {
+          since: CUSTOMER_READ,
+          grants: [
+            { grantee: 'prospectRole', privileges: ['SELECT'], columns: ['demo_id', 'label'] },
           ],
         },
       ],
@@ -1258,6 +1281,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       ],
       added: [
         { since: STATUS_READ, grants: [{ grantee: 'prospectRole', ...STATUS_COLUMNS }] },
+        // The customer's own read of the address its demo's request holds (0049), used by the
+        // policies on the state and the label, which read it through a subquery.
+        {
+          since: CUSTOMER_READ,
+          grants: [
+            { grantee: 'prospectRole', privileges: ['SELECT'], columns: ['verified_address'] },
+          ],
+        },
         // The lifecycle worker clears claim_open, and only that: the column grant
         // and the row policy's WITH CHECK (claim_open = false) allow nothing else.
         {
@@ -1375,8 +1406,11 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.moderation_item': { enabled: true, forced: false },
   'portal.custom_domain_request': { enabled: true, forced: false },
   'portal.connected_domain': { enabled: true, forced: false },
-  'portal.demo_state_event': { enabled: false, forced: false },
-  'portal.hostname_register': { enabled: false, forced: false },
+  // Row security is switched on by the customer read's migration (0049), which also gives each
+  // existing reader of these tables a policy that admits what it read before: the provisioner,
+  // the controller and the provisioning API. The owner role bypasses row security by attribute.
+  'portal.demo_state_event': { enabled: true, forced: false, enabledFrom: CUSTOMER_READ },
+  'portal.hostname_register': { enabled: true, forced: false, enabledFrom: CUSTOMER_READ },
   'portal.hostname_retirement': { enabled: false, forced: false },
   // Off until the status migration turns it on: a server held back verifies.
   'portal.demo_request': { enabled: true, forced: false, enabledFrom: STATUS_READ },
@@ -2221,6 +2255,83 @@ export const POLICIES: readonly PolicyEntry[] = [
     'true',
     'null',
     'provisionerRole'
+  ),
+  // The provisioner (no bypass) keeps the reads and inserts it had, admitted by policy (0049).
+  policy(
+    'portal.demo_state_event',
+    'provisioner_read',
+    CUSTOMER_READ,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_state_event',
+    'provisioner_insert',
+    CUSTOMER_READ,
+    'a',
+    'null',
+    'true',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.hostname_register',
+    'provisioner_read',
+    CUSTOMER_READ,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.hostname_register',
+    'provisioner_insert',
+    CUSTOMER_READ,
+    'a',
+    'null',
+    'true',
+    'provisionerRole'
+  ),
+  // The front door reads a state event or a label only for a demo whose request holds the
+  // address its transaction bound: the same condition as own_request, through a subquery.
+  policy(
+    'portal.demo_state_event',
+    'own_demo_state',
+    CUSTOMER_READ,
+    'r',
+    OWN_DEMO_REQUEST_SUBQUERY,
+    'null',
+    'prospectRole'
+  ),
+  policy(
+    'portal.hostname_register',
+    'own_demo_label',
+    CUSTOMER_READ,
+    'r',
+    OWN_DEMO_REQUEST_SUBQUERY,
+    'null',
+    'prospectRole'
+  ),
+  // The controller and the provisioning API keep the label read they had (0032), through a
+  // policy that admits every row once row security is on for the label (0049).
+  policy(
+    'portal.hostname_register',
+    'controller_read',
+    CUSTOMER_READ,
+    'r',
+    'true',
+    'null',
+    'controllerRole'
+  ),
+  policy(
+    'portal.hostname_register',
+    'provisioning_api_read',
+    CUSTOMER_READ,
+    'r',
+    'true',
+    'null',
+    'provisioningApiRole'
   ),
 ];
 

@@ -44,7 +44,12 @@ import {
   receiveImage,
   type ImagePushDeps,
 } from './imagePush.js';
-import { clearLeaseAndHash, writeLeaseAndHash, type LeaseStoreConfig } from './leaseStore.js';
+import {
+  arrivalPublicKeyOf,
+  clearLeaseAndHash,
+  writeLeaseAndHash,
+  type LeaseStoreConfig,
+} from './leaseStore.js';
 import { otherColour, validateSlotLiteral, type Colour } from './literals.js';
 import type { RealTrafficChecker } from './realTraffic.js';
 import type { Renderer } from './render.js';
@@ -391,7 +396,9 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
       // load-bearing: "no port to pick"). See slotPorts.ts.
       const port = slotPort(deps.appPortBase, slot, FRESH_COLOUR);
       await deps.adminApi.configure(`http://127.0.0.1:${port}`, descriptor, slot);
-      await writeLeaseAndHash(deps.leaseStoreConfig, host, slot, argon2idHash);
+      await writeLeaseAndHash(deps.leaseStoreConfig, host, slot, argon2idHash, {
+        arrivalPublicKey: arrivalPublicKeyOf(descriptor),
+      });
       await deps.drainFlags.clear(slot, FRESH_COLOUR);
     }
 
@@ -611,6 +618,7 @@ async function attemptColourSwap(
     // changed, since the lease is tied to the hash it was issued against.
     await writeLeaseAndHash(deps.leaseStoreConfig, host, slot, argon2idHash, {
       keepTiedLease: true,
+      arrivalPublicKey: arrivalPublicKeyOf(descriptor),
     });
     await deps.drainFlags.clear(slot, target);
   } catch (err) {

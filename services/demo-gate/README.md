@@ -85,8 +85,12 @@ and an unset value refuses to start rather than guessing.
 The demo owner's way in. The portal mints a single-use link and emails it; the
 link becomes a gate session, and the same token then signs the owner in to
 Ghost admin through the SSO adapter (`adapters/sso/README.md`, "On a demo").
-No password is shown, and no mail is sent at sign-in. This is off unless
-`GATE_INVITE_PUBLIC_KEY_FILE` is set.
+No password is shown, and no mail is sent at sign-in. The route is on where
+`GATE_INVITE_STATE_DIR` and `GATE_MAIL_PROOF_DIR` are set. Each demo's link is
+checked with that demo's own key: its slots entry's `arrivalPublicKey`, the
+public half of its break-glass key, written by the broker when break-glass is
+enabled. A host whose entry has no key, or an unreadable one, answers `404` for
+the arrival route, as it does when the route is off; its passphrase still works.
 
 - `GET`/`HEAD /__gate/enter?t=<token>` verifies the token (signature, lifetime,
   host, expiry), checks it is unused and that the slot's mail path is proved,
@@ -102,9 +106,8 @@ No password is shown, and no mail is sent at sign-in. This is off unless
 
 | Variable                          | Required         | Default | Notes                                                                                                 |
 | --------------------------------- | ---------------- | ------- | ----------------------------------------------------------------------------------------------------- |
-| `GATE_INVITE_PUBLIC_KEY_FILE`     | no               | —       | The portal's Ed25519 public key, base64 SPKI DER (the adapter's `publicKey` form). Setting it enables the route. |
-| `GATE_INVITE_STATE_DIR`           | with the key     | —       | Where the single-use ledger lives. Must outlive the process; refused without the key.                |
-| `GATE_MAIL_PROOF_DIR`             | with the key     | —       | Where `<slot>.mail.json` proofs are read from; refused without the key.                               |
+| `GATE_INVITE_STATE_DIR`           | no               | —       | Where the single-use ledger lives. Must outlive the process. Setting it, or `GATE_MAIL_PROOF_DIR`, enables the route; both are then required. |
+| `GATE_MAIL_PROOF_DIR`             | no               | —       | Where `<slot>.mail.json` proofs are read from. Setting it, or `GATE_INVITE_STATE_DIR`, enables the route; both are then required.           |
 | `GATE_MAIL_PROOF_MAX_AGE_SECONDS` | no               | `3600`  | Bounded `1`–`86400`. A proof older than this stops counting.                                          |
 | `GATE_TRIAL_PAGE_URL`             | no               | —       | The portal's "Your trial" address. An expired or used link's notice links to it. https only, with no user name, password, query or fragment; a bad value stops the gate at start, naming this variable, not its value. Unset, both notices are as before. |
 
@@ -152,7 +155,8 @@ the file's permissions.
 }
 ```
 
-One entry per gated host. `gate.kind` must be `"passphrase"` — a `"none"` gate
+One entry per gated host. An optional `arrivalPublicKey` (base64 SPKI DER) is that demo's
+arrival key; see [the arrival link](#the-arrival-link). `gate.kind` must be `"passphrase"` — a `"none"` gate
 reaching this service is a rendering mistake upstream, since every host sent
 here is gated by definition, and admitting on it would open the host rather
 than refuse it. Capped at 256 KiB.

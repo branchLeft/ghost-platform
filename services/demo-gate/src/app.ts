@@ -1,4 +1,3 @@
-import type { KeyObject } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import { verifyPassphrase, type Argon2idHash } from './argon2id.js';
@@ -33,7 +32,6 @@ export const ADMIN_ENTRY_PARAM = 'bl_break_glass';
  * arrival route. See ../README.md#the-arrival-link.
  */
 export interface ArrivalDeps {
-  readonly publicKey: KeyObject;
   readonly ledger: InvitationLedger;
   readonly mailProofOf: (slot: SlotName) => Promise<MailProof>;
   readonly mailProofMaxAgeSeconds: number;
@@ -330,6 +328,8 @@ type Refusal = {
   readonly notice: ArrivalNotice;
   /** Whether the attempt counts against the source's malformed ceiling. */
   readonly charge: boolean;
+  /** The host has no arrival key: the route answers as if it were off, a bare 404. */
+  readonly absent?: true;
 };
 type Admission =
   | {
@@ -362,9 +362,12 @@ async function admission(
   const host = hostOf(req);
   const gated = host === null ? undefined : (await deps.slots()).get(host);
   if (host === null || gated === undefined) return refuse(401, 'DEMO_ARRIVAL_LINK_INVALID', true);
+  if (gated.arrivalKey === undefined) {
+    return { ...refuse(404, 'DEMO_ARRIVAL_LINK_INVALID', false), absent: true };
+  }
 
   const nowSeconds = Math.floor(deps.nowMs() / 1000);
-  const verdict = verifyInvitation(arrival.publicKey, token, host, nowSeconds);
+  const verdict = verifyInvitation(gated.arrivalKey, token, host, nowSeconds);
   if (!verdict.ok) {
     deps.log(`arrival refused: ${verdict.reason}`);
     return refuse(
@@ -396,6 +399,7 @@ function refuseArrival(
   source: string,
   refusal: Refusal
 ): void {
+  if (refusal.absent) return send(res, 404);
   if (refusal.charge) {
     const verdict = deps.malformedCeiling.attempt(source, deps.nowMs());
     if (!verdict.allowed) {
