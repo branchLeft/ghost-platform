@@ -5,7 +5,7 @@ import * as committedReconcile from '../src/reconcile.js';
 import { reconcile } from '../src/reconcile.js';
 import { managementClient } from '../src/management.js';
 import type { FetchLike } from '../src/management.js';
-import { FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
+import { ASSETS, FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
 import { removeSabotageCopies, withCuts } from './sabotage.js';
 
 afterAll(removeSabotageCopies);
@@ -16,7 +16,7 @@ describe('the invitation mail has a footer, so Zitadel logs no missing translati
   it('is given a blank footer when it has none, keeping the rest of the text', async () => {
     const fake = new FakeZitadel();
     const before = { ...fake.inviteText };
-    const result = await reconcile(fake, desired());
+    const result = await reconcile(fake, desired(), {}, ASSETS);
     expect(fake.inviteText.footerText.trim()).toBe('');
     expect(fake.inviteText.footerText).not.toBe('');
     expect({ ...fake.inviteText, footerText: '' }).toEqual({ ...before, footerText: '' });
@@ -25,9 +25,9 @@ describe('the invitation mail has a footer, so Zitadel logs no missing translati
 
   it('is left alone on a second run', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, desired());
+    await reconcile(fake, desired(), {}, ASSETS);
     const writes = fake.writes;
-    const second = await reconcile(fake, desired());
+    const second = await reconcile(fake, desired(), {}, ASSETS);
     expect(fake.writes).toBe(writes);
     expect(second.actions).toContainEqual({
       kind: 'text',
@@ -39,7 +39,7 @@ describe('the invitation mail has a footer, so Zitadel logs no missing translati
   it('is never written over when someone has set a footer', async () => {
     const fake = new FakeZitadel();
     fake.inviteText = { ...fake.inviteText, footerText: 'Their words' };
-    await reconcile(fake, desired());
+    await reconcile(fake, desired(), {}, ASSETS);
     expect(fake.inviteText.footerText).toBe('Their words');
   });
 });
@@ -60,7 +60,7 @@ describe('the invitation text over the management interface', () => {
       calls.push({
         url,
         method: init.method,
-        body: init.body === undefined ? undefined : JSON.parse(init.body),
+        body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
       });
       return {
         ok: true,
@@ -105,7 +105,7 @@ describe('sabotage: the footer', () => {
       'reconcile.ts'
     );
     const fake = new FakeZitadel();
-    await module.reconcile(fake, desired());
+    await module.reconcile(fake, desired(), {}, ASSETS);
     expect(fake.inviteText.footerText).toBe('');
   });
 
@@ -122,7 +122,7 @@ describe('sabotage: the footer', () => {
     );
     const fake = new FakeZitadel();
     fake.inviteText = { ...fake.inviteText, footerText: 'Their words' };
-    await module.reconcile(fake, desired());
+    await module.reconcile(fake, desired(), {}, ASSETS);
     expect(fake.inviteText.footerText).not.toBe('Their words');
   });
 });

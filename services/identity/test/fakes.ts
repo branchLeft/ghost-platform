@@ -1,15 +1,18 @@
 import type {
   ExistingApplication,
   ExistingGrant,
+  ExistingLabelPolicy,
   ExistingSmtp,
   ExistingUser,
   InviteText,
   LoginPolicyFields,
   Restrictions,
+  LabelPolicyValues,
   ZitadelClient,
 } from '../src/client.js';
+import { LabelPolicyUnchangedError } from '../src/management.js';
 import type { SmtpConfig } from '../src/config.js';
-import type { DesiredApplication } from '../src/desired.js';
+import type { BrandingAssets, DesiredApplication } from '../src/desired.js';
 
 /** A stand-in for Zitadel's default login policy, with every field present. */
 export const DEFAULT_LOGIN_POLICY: LoginPolicyFields = {
@@ -42,6 +45,27 @@ export class FakeZitadel implements ZitadelClient {
   grants = new Map<string, ExistingGrant>();
   smtp = new Map<string, ExistingSmtp & { password: string }>();
   users = new Map<string, ExistingUser>();
+  /** Zitadel's own defaults before any branding is set. */
+  activeLabel: ExistingLabelPolicy = {
+    primaryColor: '#5469d4',
+    warnColor: '#cd3d56',
+    backgroundColor: '#fafafa',
+    fontColor: '#000000',
+    primaryColorDark: '#2073c4',
+    backgroundColorDark: '#121212',
+    warnColorDark: '#ff3b5b',
+    fontColorDark: '#ffffff',
+    hideLoginNameSuffix: false,
+    disableWatermark: false,
+    themeMode: 'THEME_MODE_AUTO',
+    logoUrl: '',
+    fontUrl: '',
+  };
+  /** The draft, which activation publishes. */
+  draftLabel: LabelPolicyValues | null = null;
+  draftAssets: { logo?: string; font?: string } = {};
+  /** Served assets, by URL. */
+  served = new Map<string, Uint8Array>();
   writes = 0;
   /** The names of the writes made, in order. */
   events: string[] = [];
@@ -197,6 +221,40 @@ export class FakeZitadel implements ZitadelClient {
     if (this.failWrite === 'setRestrictions') throw new Error('refused');
     this.restrictions = { ...restrictions };
   }
+
+  async getActiveLabelPolicy() {
+    return { ...this.activeLabel };
+  }
+  async updateLabelPolicy(values: LabelPolicyValues) {
+    // As Zitadel does: a write that changes nothing on the draft is refused.
+    const current: LabelPolicyValues = this.draftLabel ?? this.activeLabel;
+    const keys = Object.keys(values) as (keyof LabelPolicyValues)[];
+    if (keys.every((key) => current[key] === values[key])) {
+      throw new LabelPolicyUnchangedError(400, '/admin/v1/policies/label');
+    }
+    this.writes += 1;
+    this.draftLabel = { ...values };
+  }
+  async uploadLabelAsset(kind: 'logo' | 'font', file: Uint8Array) {
+    this.writes += 1;
+    const url = `https://id.example.test/assets/v1/instance/policy/label/${kind}-${this.counter}`;
+    this.counter += 1;
+    this.served.set(url, file);
+    this.draftAssets[kind] = url;
+  }
+  async readLabelAsset(url: string) {
+    if (url === '') return null;
+    return this.served.get(url) ?? null;
+  }
+  async activateLabelPolicy() {
+    this.writes += 1;
+    if (this.draftLabel === null) throw new Error('nothing drafted to activate');
+    this.activeLabel = {
+      ...this.draftLabel,
+      logoUrl: this.draftAssets.logo ?? '',
+      fontUrl: this.draftAssets.font ?? '',
+    };
+  }
 }
 
 export const HOSTNAMES = {
@@ -210,3 +268,10 @@ export const TWO_TENANTS = [
   { slug: 'alpha', displayName: 'ALPHA' },
   { slug: 'beta-two', displayName: 'BETA' },
 ];
+
+/** Stand-in branding bytes: the reconciler compares bytes, so any fixed content
+ * serves. The real files are read only by the command and the real proof. */
+export const ASSETS: BrandingAssets = {
+  logo: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+  font: new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0, 1, 2, 3]),
+};
