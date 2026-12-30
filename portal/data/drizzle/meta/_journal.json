@@ -344,6 +344,13 @@
       "when": 1798305000000,
       "tag": "0049_customer_demo_read",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798306000000,
+      "tag": "0053_owner_extend_trial",
+      "breakpoints": true
     }
   ]
 }

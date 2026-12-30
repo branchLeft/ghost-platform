@@ -61,7 +61,9 @@ const EXITS: Record<DemoState, readonly DemoState[]> = {
   CLAIMED: ['PROVISIONING', 'WAITING'],
   PROVISIONING: ['LIVE', 'FAILED'],
   LIVE: ['EXPIRING', 'EXTENDED', 'PROMOTING', 'REBUILDING'],
-  EXTENDED: ['EXPIRING', 'PROMOTING', 'REBUILDING'],
+  // EXTENDED back to EXTENDED is the owner's repeat extension (`extendByOwner`); a prospect's
+  // extension is still one, and only `extend` moves the term.
+  EXTENDED: ['EXPIRING', 'PROMOTING', 'REBUILDING', 'EXTENDED'],
   EXPIRING: ['PURGED', 'EXTENDED', 'PROMOTING'],
   // Back to the state it came from, or FAILED: which of LIVE and EXTENDED is code's rule.
   REBUILDING: ['LIVE', 'EXTENDED', 'FAILED'],

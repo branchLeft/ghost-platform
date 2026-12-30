@@ -40,6 +40,7 @@ import {
   UnknownHostnameError,
   assertEndAllowed,
   assertExtensionAllowed,
+  assertOwnerExtensionAllowed,
   assertTransitionAllowed,
   deriveEventView,
   generateLabel,
@@ -365,6 +366,29 @@ export class ProvisionerDb {
         .from(demoStateEvent)
         .where(and(eq(demoStateEvent.demoId, demoId), gt(demoStateEvent.extensionDays, 0)));
       assertExtensionAllowed(demoId, latest.toState, taken?.total ?? 0);
+      const term = carried(tx, latest);
+      const moved: Term = {
+        issuedAt: term.issuedAt,
+        endsAt: sql`${term.endsAt} + make_interval(hours => ${EXTENSION_DAYS * 24})`,
+      };
+      return this.append(tx, latest, 'EXTENDED', moved, EXTENSION_DAYS);
+    });
+  }
+
+  /**
+   * The owner's extension, with no limit on how many: LIVE, EXPIRING or EXTENDED
+   * to EXTENDED, the end of the term moved on by 7 days and nothing else changed,
+   * as `extend` does. Unlike `extend` it does not count an earlier extension
+   * against the demo.
+   *
+   * @throws UnknownDemoError
+   * @throws ExtensionRefusedError
+   * @throws ConcurrentTransitionError
+   */
+  async extendByOwner(demoId: string): Promise<DemoEventView> {
+    return this.run(async (tx) => {
+      const latest = await this.latestOrThrow(tx, demoId);
+      assertOwnerExtensionAllowed(demoId, latest.toState);
       const term = carried(tx, latest);
       const moved: Term = {
         issuedAt: term.issuedAt,

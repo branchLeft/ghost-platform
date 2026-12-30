@@ -293,6 +293,18 @@ export function assertExtensionAllowed(
 }
 
 /**
+ * Refuses an owner's extension outside LIVE, EXPIRING or EXTENDED. The owner may
+ * extend again and again, so the prospect's one-extension rule does not apply.
+ *
+ * @throws ExtensionRefusedError
+ */
+export function assertOwnerExtensionAllowed(demoId: string, state: DemoState): void {
+  if (state !== 'LIVE' && state !== 'EXPIRING' && state !== 'EXTENDED') {
+    throw new ExtensionRefusedError(demoId, 'state');
+  }
+}
+
+/**
  * Refuses an end on request outside LIVE or EXTENDED. A demo already EXPIRING
  * is on its way out and a PROMOTING one is not the prospect's to end here.
  *
