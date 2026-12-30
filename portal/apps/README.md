@@ -17,6 +17,13 @@ Every visible string is an ALL_CAPS placeholder; real copy needs the owner's
 authorisation. Both applications render the same empty shell (navigation, a
 landing area, sign-out), and nothing else.
 
+The console's sign-in names the owner organisation in its scope
+(`urn:zitadel:iam:org:id:<ownerOrgId>`). A browser holds one session at the sign-in service
+for every application, and the service uses a single open session without asking. Without
+the scope, a browser already signed in on the front door is refused at the console with no
+way to log in as the owner. The scope chooses which log-in is asked for; the verifier still
+decides who gets in.
+
 ## How the tenant is bound
 
 The tenant comes from the signed-in session's verified identity and from nothing

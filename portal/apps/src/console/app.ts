@@ -184,6 +184,10 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'console',
+    // The sign-in service reuses a browser's single open session without asking, whatever
+    // organisation it belongs to. Naming the owner's organisation makes it pass over every other
+    // one and ask for the owner's log-in, so a customer's session cannot shut the owner out.
+    extraScopes: [`urn:zitadel:iam:org:id:${options.ownerOrgId}`],
     verifier,
     secureCookies: options.secureCookies,
     title: 'OWNER_CONSOLE',
