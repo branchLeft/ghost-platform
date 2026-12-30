@@ -4,9 +4,9 @@
       "vulnerability": "GHSA-mgcc-cww5-fp2q",
       "package": "github.com/go-jose/go-jose/v3",
       "image": "ghcr.io/branchleft/demo-edge",
-      "reason": "Denial of service when parsing JWKs that contain RSA keys. No patched go-jose/v3 exists (the fix is go-jose/v4, a different module path); Grype reports not-fixed for v3.0.5 in /usr/bin/caddy (2026-12-12). The edge faces the internet, but the Caddyfile it renders has no acme_server, JWK or JWT handler, so no request-supplied JWK is parsed. Revisit when Caddy drops go-jose/v3.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-05"
+      "reason": "Denial of service when parsing JWKs that contain RSA keys. No patched go-jose/v3 exists (the fix is go-jose/v4, a different module path). The pinned image scan of 2026-12-28 (run 52294975375) still reports it for v3.0.5 in /usr/bin/caddy as no fix, not known exploited, non-blocking. The edge faces the internet, but the Caddyfile it renders has no acme_server, JWK or JWT handler, so no request-supplied JWK is parsed. Revisit when Caddy drops go-jose/v3.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
     },
     {
       "vulnerability": "CVE-2026-76641",
@@ -577,14 +577,6 @@
       "expires": "2027-01-08"
     },
     {
-      "vulnerability": "CVE-2026-148636",
-      "package": "perl-base",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports no fixed version for perl-base 5.40.1-6+deb13u1 (CVE-2026-148636) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-05"
-    },
-    {
       "vulnerability": "CVE-2026-146837",
       "package": "libc-bin",
       "image": "ghcr.io/branchleft/db-recovery",
@@ -846,6 +838,86 @@
       "granted": "2026-12-27",
       "expires": "2027-01-26",
       "approved-by": "https://github.com/branchLeft/workspace/issues/1167#issuecomment-8110467092"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libcrypto3",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "reason": "Version 3.5.10-r0, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. The image runs node dist/tenant/main.js as UID 1000 (portal/Dockerfile). Unchecked: whether Node or any TLS path in this image calls this library. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libssl3",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "reason": "Version 3.5.10-r0, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. The image runs node dist/tenant/main.js as UID 1000 (portal/Dockerfile). Unchecked: whether Node or any TLS path in this image calls this library. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "reason": "Version 1.37.0-r35, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. The image healthcheck uses node fetch, not busybox. Unchecked: whether the flaw is reachable through the shell or utilities present, which run as UID 1000. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox-binsh",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "reason": "Version 1.37.0-r35, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. This is the /bin/sh link. The image healthcheck uses node fetch, not sh. Unchecked: whether the flaw is reachable through this shell, which runs as UID 1000. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "ssl_client",
+      "image": "ghcr.io/branchleft/portal-apps",
+      "reason": "Version 1.37.0-r35, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. This is the busybox TLS helper. The image healthcheck uses node fetch, not busybox wget. Unchecked: whether any busybox https fetch runs in this image. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libcrypto3",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "Version 3.5.10-r0, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. The image runs node current/index.js as UID 1000 (Dockerfile). Unchecked: whether Ghost or any TLS path in this image calls this library. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libssl3",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "Version 3.5.10-r0, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. The image runs node current/index.js as UID 1000 (Dockerfile). Unchecked: whether Ghost or any TLS path in this image calls this library. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "Version 1.37.0-r35, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. The healthcheck is busybox wget over plain http (Dockerfile). Unchecked: whether the flaw is reachable through the shell or utilities present, which run as UID 1000. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox-binsh",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "Version 1.37.0-r35, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. This is the /bin/sh link, used by the entrypoint. Unchecked: whether the flaw is reachable through this shell, which runs as UID 1000. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "ssl_client",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "Version 1.37.0-r35, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. This is the busybox TLS helper. The healthcheck is plain http, so it does not run ssl_client. Unchecked: whether any https fetch runs in this image. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-30",
+      "expires": "2027-01-06"
     }
   ]
 }
