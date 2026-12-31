@@ -17,6 +17,7 @@ const STATIC_DIRECTORY = new URL('../../static/', import.meta.url);
 
 const TABLE: Readonly<Record<string, { readonly file: string; readonly type: string }>> = {
   '/shell.css': { file: 'shell.css', type: 'text/css; charset=utf-8' },
+  '/wordmark.svg': { file: 'wordmark.svg', type: 'image/svg+xml' },
   '/fonts/jost.woff2': { file: 'fonts/jost.woff2', type: 'font/woff2' },
   '/fonts/courier-prime.woff2': { file: 'fonts/courier-prime.woff2', type: 'font/woff2' },
 };

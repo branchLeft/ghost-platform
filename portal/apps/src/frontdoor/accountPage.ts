@@ -34,7 +34,7 @@ export function renderAccountForm(typed: AccountRequestInput = {}, refused?: Fie
     (field === refused
       ? `<p class="required" role="alert" id="refused">${TEXTS[field][1]}</p>`
       : '') +
-    `<p><label>${TEXTS[field][0]}${STAR} <input name="${ACCOUNT_FIELDS[field]}" ${attributes} required ` +
+    `<p><label><span>${TEXTS[field][0]}${STAR}</span> <input name="${ACCOUNT_FIELDS[field]}" ${attributes} required ` +
     `value="${escapeHtml(typed[field] ?? '')}"` +
     `${field === refused ? ' aria-invalid="true" aria-describedby="refused"' : ''}></label></p>`;
   return (

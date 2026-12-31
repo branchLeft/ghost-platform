@@ -595,7 +595,7 @@ describe("an answer in the prospect's own words", () => {
       });
       expect(html).toMatch(
         new RegExp(
-          `<div class="own-words"><p><label>[^<]+ <input name="${own}" value="" maxlength="100">`
+          `<div class="own-words"><p><label><span>[^<]+</span> <input name="${own}" value="" maxlength="100">`
         )
       );
       expect(html.match(/ value="other" data-own-words/g)).toHaveLength(1);

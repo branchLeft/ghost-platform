@@ -50,7 +50,7 @@ export function renderPage(page: Page): string {
     '<head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(page.title)}</title><link rel="stylesheet" href="/shell.css"></head><body>` +
-    `<header>${brand}<nav>${nav}</nav>` +
+    `<header>${page.brand === undefined ? '<img src="/wordmark.svg" alt="' + escapeHtml(page.title) + '" width="218" height="44">' : brand}<nav>${nav}</nav>` +
     `<form method="post" action="/logout"><button type="submit">${escapeHtml(page.signOutLabel)}</button></form></header>` +
     `<main>${page.body}</main></body></html>`
   );
