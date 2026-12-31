@@ -423,7 +423,8 @@ describe('handleSignup answers each state with its own copy', () => {
     expect(Object.values(words).some((approved) => approved.includes(marker))).toBe(true);
     const result = await handleSignup(request, {
       ports: { signUp: () => failWith(cls, extra) },
-      limit: LIMIT, alphaOwnerSubject: SIGNED_IN.subject,
+      limit: LIMIT,
+      alphaOwnerSubject: SIGNED_IN.subject,
     });
     expect(result.status).toBe(status);
     expect(result.body).toContain(marker);

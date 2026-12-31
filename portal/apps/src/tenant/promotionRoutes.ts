@@ -28,12 +28,7 @@ export function createPromotionRoutes(
   recorder?: TicketRecorder,
   alphaOwnerSubject?: string
 ): RouteSet {
-  const essentials = createEssentialsRoutes(
-    provisioning,
-    reader,
-    thirdPartyOff,
-    alphaOwnerSubject
-  );
+  const essentials = createEssentialsRoutes(provisioning, reader, thirdPartyOff, alphaOwnerSubject);
   const professional = createProfessionalRoutes(
     support,
     reader,
