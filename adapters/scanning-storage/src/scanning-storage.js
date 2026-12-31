@@ -37,6 +37,7 @@ const {
 } = require('./refusal-error');
 const { detectVideoAudioFamily, namesPictureBrand } = require('./media-kind');
 const { isRecognisedImage, isUnreadPicture, storedPictureBytes } = require('./image-kind');
+const { pictureExceedsLimits } = require('./pdq');
 const { stampImageContentType } = require('./content-type');
 const { HOLD_OR_FLAG_NOT_IMPLEMENTED } = require('./policy');
 const {
@@ -1279,7 +1280,12 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       // A picture on a trusted-pictures instance is stored unchecked, as
       // video and audio are on a tier that takes them. A theme tree is not an
       // upload and keeps the verdict path.
+      // The size and pixel limits still apply: an over-limit picture is
+      // declined like one the check cannot judge (workspace#6248).
       if (this.trustedPictures && isMediaUpload) {
+        if (await pictureExceedsLimits(buffer)) {
+          return this.#refuseCannotJudge(sizeRequest);
+        }
         return this.#proceedWithWriteTimeout(proceed, false);
       }
 
