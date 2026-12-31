@@ -38,6 +38,14 @@ import {
   hostnameRegister,
 } from '../schema.js';
 
+/** The request's place in line (from 1, null when not waiting) and the five places' taken flags, 1 to 5. */
+export type OwnQueueView = {
+  readonly position: number | null;
+  readonly places: readonly boolean[];
+};
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export type OwnTrialView = {
   readonly label: string;
   readonly startsAt: Date;
@@ -181,6 +189,28 @@ export class ProspectDb {
         .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
         .limit(1);
       return found === undefined ? undefined : deriveOwnRequestView(found);
+    });
+  }
+
+  /**
+   * The queue position of the signed-in address's own request, and whether each of the five admitted
+   * places is taken (`true`), in place order 1 to 5. The position is null when the request is not
+   * waiting. Undefined when the demo id is not this address's request, or is not a demo id at all:
+   * the function of migration 0055 returns no row then, so another visitor's id reads as nothing.
+   *
+   * @throws InvalidDemoRequestError when the address is not one the table could hold
+   */
+  async ownQueue(verifiedAddress: string, demoId: string): Promise<OwnQueueView | undefined> {
+    const address = parseVerifiedAddress(verifiedAddress);
+    if (!UUID_SHAPE.test(demoId)) return undefined;
+    return this.run(async (tx) => {
+      await bind(tx, 'portal.prospect_address', address);
+      const rows = await tx.execute<{ queue_position: number | null; places: boolean[] }>(
+        sql`SELECT queue_position, places FROM portal.own_request_queue(${demoId}::uuid)`
+      );
+      const [found] = rows.rows;
+      if (found === undefined) return undefined;
+      return { position: found.queue_position, places: found.places };
     });
   }
 
