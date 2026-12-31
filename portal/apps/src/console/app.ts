@@ -200,18 +200,13 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     pageTheme: 'dark',
     headerBrand: { mark: '\u204B', text: 'ADMIN CONSOLE' },
     // Approvals, Trials, Upgrade requests, Home, then the way out (the sign-out is always last).
-    // The other screens have no approved words yet, so they follow Home as before.
+    // The other screens have no approved menu words yet, so they are not in the menu; their pages
+    // stay served by address until their words are approved.
     nav: [
       ...requests.nav,
       ...trials.nav,
       ...holds.nav,
       { label: 'Home', href: '/' },
-      ...tickets.nav,
-      ...departures.nav,
-      ...documents.nav,
-      ...billing.nav,
-      ...safety.nav,
-      ...settings.nav,
     ],
     pages: {
       ...reconciling(requests.pages, [QUEUE_PATH]),
