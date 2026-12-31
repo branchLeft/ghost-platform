@@ -40,6 +40,7 @@ const noVerdicts: LogoVerdictSource = { getVerdict: () => Promise.resolve(undefi
 
 const frontDoor = createFrontDoor({
   publicOrigin: config.publicOrigin,
+  demoZone: config.demoZone,
   session,
   demo: prospect,
   acceptsAccount: config.acceptsAccount,
@@ -64,6 +65,7 @@ const route = createFrontDoorRoute(config, {
   frontDoor,
   callbackPath: CALLBACK_PATH,
   onError: writeLine,
+  staleSession: signIn.staleSession,
 });
 
 createServer((request, response) => void route(request, response)).listen(config.port);

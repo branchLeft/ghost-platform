@@ -31,10 +31,13 @@ interface Served {
 async function serve(options: {
   readonly session: (request: IncomingMessage) => Promise<FrontDoorSession | undefined>;
   readonly listed: boolean;
+  /** The router's stale-session test: true for a cookie no live session answers. */
+  readonly stale?: (request: IncomingMessage) => boolean;
 }): Promise<Served> {
   const errors: string[] = [];
   const frontDoor = createFrontDoor({
     publicOrigin: PUBLIC_ORIGIN,
+    demoZone: 'demo.example.test',
     session: options.session,
     // This file asserts routing by audience, not copy: the copy gate is open here, so `/request`
     // (closed while its result page is unfilled) is reached the way every other route is.
@@ -74,6 +77,7 @@ async function serve(options: {
     },
     frontDoor,
     onError: (line) => errors.push(line),
+    staleSession: options.stale,
     admits: options.listed
       ? listedAdmission({
           session: options.session,
@@ -108,8 +112,11 @@ function dechunk(raw: string): string {
   }
 }
 
-/** Sends raw bytes over a plain socket and returns the status code and the body text. */
-function exchange(port: number, payload: string): Promise<{ status: number; body: string }> {
+/** Sends raw bytes over a plain socket and returns the status code, the head and the body text. */
+function exchangeRaw(
+  port: number,
+  payload: string
+): Promise<{ status: number; head: string; body: string }> {
   return new Promise((resolve, reject) => {
     const socket = connect(port, '127.0.0.1');
     let data = '';
@@ -124,14 +131,29 @@ function exchange(port: number, payload: string): Promise<{ status: number; body
       const head = data.slice(0, split);
       const raw = data.slice(split + 4);
       const body = /transfer-encoding: chunked/i.test(head) ? dechunk(raw) : raw;
-      resolve({ status: Number(head.split(' ')[1]), body });
+      resolve({ status: Number(head.split(' ')[1]), head, body });
     });
     socket.write(payload);
   });
 }
 
+const exchange = async (port: number, payload: string) => {
+  const { status, body } = await exchangeRaw(port, payload);
+  return { status, body };
+};
+
 const get = (port: number, path: string) =>
   exchange(port, `GET ${path} HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n`);
+
+const getWithCookie = (port: number, path: string, cookie: string) =>
+  exchangeRaw(
+    port,
+    `GET ${path} HTTP/1.1\r\nHost: front\r\nCookie: ${cookie}\r\nConnection: close\r\n\r\n`
+  );
+
+/** The Location header of a raw answer, or undefined when it names none. */
+const locationOf = (head: string): string | undefined =>
+  /^location: (.*)$/im.exec(head)?.[1]?.trim();
 
 const postCrossOrigin = (port: number, path: string) =>
   exchange(
@@ -226,5 +248,41 @@ describe('the public audience keeps the front door as it was', () => {
       status: 403,
       body: refusalPage('FORBIDDEN'),
     });
+  });
+});
+
+describe('a visitor whose session cookie is expired or unknown is sent to log in again', () => {
+  const STALE_COOKIE = 'frontdoor_session=expired-or-unknown';
+
+  it('sends every gated route, and an unknown page, to /login rather than the bare 404', async () => {
+    open = await serve({ session: signedOut, listed: true, stale: () => true });
+    for (const path of [...GATED_ROUTES, '/no-such-page']) {
+      const answer = await getWithCookie(open.port, path, STALE_COOKIE);
+      expect(answer.status, path).toBe(302);
+      expect(locationOf(answer.head), path).toBe('/login');
+      expect(answer.body, path).not.toContain('NOT_FOUND');
+    }
+  });
+
+  it('keeps the bare 404 for a visitor with no session cookie at all', async () => {
+    open = await serve({ session: signedOut, listed: true, stale: () => false });
+    for (const path of GATED_ROUTES) {
+      expect(await get(open.port, path), path).toEqual({ status: 404, body: 'NOT_FOUND' });
+    }
+  });
+
+  it('keeps the bare 404 for a signed-in address the list does not accept, cookie and all', async () => {
+    open = await serve({ session: signedInUnlisted, listed: true, stale: () => false });
+    for (const path of GATED_ROUTES) {
+      const answer = await getWithCookie(open.port, path, 'frontdoor_session=live');
+      expect(answer.status, path).toBe(404);
+      expect(locationOf(answer.head), path).toBeUndefined();
+    }
+  });
+
+  it('leaves the public audience alone: it never sends anybody to /login', async () => {
+    open = await serve({ session: signedOut, listed: false, stale: () => true });
+    const answer = await getWithCookie(open.port, '/', STALE_COOKIE);
+    expect(answer.status).not.toBe(302);
   });
 });

@@ -643,6 +643,40 @@ function demoSignUpTermsEnvironment(kind: TenantKind): Record<string, string | b
   };
 }
 
+/** What an untrusted trial's site says about its mail. The words are the owner's. */
+export const DEMO_UNTRUSTED_MAIL_NOTICE =
+  'This trial site only emails its owner, so you will not get a sign-up email. This is on purpose, not a fault.';
+
+/** The owner's sign-up pop-up words for a trusted trial, in place of the whole trial line. */
+export const DEMO_TRUSTED_SIGN_UP_TERMS_HTML =
+  "This is a trial site. It sends sign-up and sign-in emails; newsletters go only to the site's owner.";
+
+/**
+ * A trusted trial sends mail to other addresses, so open sign-up is pinned off:
+ * only an invited member can join. An untrusted trial says why its mail is not
+ * sent. Both are host overrides, read-only in Admin. See
+ * environment.md#trial-mail-trust.
+ */
+function demoMailTrustEnvironment(
+  descriptor: Pick<TenantDescriptor, 'kind' | 'mail'>
+): Record<string, string> {
+  if (descriptor.kind !== 'demo') {
+    return {};
+  }
+  if (descriptor.mail.trust === 'trusted') {
+    return {
+      hostSettings__settingsOverrides__members_signup_access: 'invite',
+      hostSettings__settingsOverrides__portal_signup_terms_html: DEMO_TRUSTED_SIGN_UP_TERMS_HTML,
+    };
+  }
+  if (descriptor.mail.trust === 'untrusted') {
+    return {
+      hostSettings__settingsOverrides__portal_signup_terms_html: DEMO_UNTRUSTED_MAIL_NOTICE,
+    };
+  }
+  return {};
+}
+
 /**
  * A demo's own slug, for the export that runs inside its container. The demo's UUID is not in the
  * environment: the broker's slot record is the only source of a demo's identity and live colour,
@@ -752,6 +786,7 @@ export function tenantEnvironment(
     ...federationEnvironment(descriptor),
     ...hostStripeEnvironment(descriptor.kind),
     ...demoSignUpTermsEnvironment(descriptor.kind),
+    ...demoMailTrustEnvironment(descriptor),
     ...demoIdentityEnvironment(descriptor),
 
     theme__uploadLimits__compressedBytes: limits.themeCompressedBytes,

@@ -17,11 +17,11 @@ export const approvalQueue: JourneyStep = {
   go: async ({ pages, consoleOrigin }) => {
     await pages.owner.getByRole('button', { name: 'SIGN_IN_AS_OWNER' }).click();
     await pages.owner.waitForURL(`${consoleOrigin}/`);
-    await pages.owner.getByRole('link', { name: 'NAV_REQUESTS', exact: true }).click();
+    await pages.owner.getByRole('link', { name: 'Approvals', exact: true }).click();
     await pages.owner.waitForURL(/\/requests$/);
   },
-  expect: ['REQUESTS_HEADING', 'REQUEST_ID', 'TIER_ESSENTIALS', 'APPROVE'],
-  forbid: ['REQUESTS_EMPTY'],
+  expect: ['Waiting for your approval.', 'Reference', 'Essentials', 'Approve'],
+  forbid: ['Nothing is waiting.'],
 };
 
 /** The one owner click: Approve. The queue is then empty and the request is listed as approved. */
@@ -29,14 +29,9 @@ export const approved: JourneyStep = {
   id: 'approved',
   actor: 'owner',
   go: async ({ pages }) => {
-    await pages.owner.getByRole('button', { name: 'APPROVE', exact: true }).click();
+    await pages.owner.getByRole('button', { name: 'Approve', exact: true }).click();
     await pages.owner.waitForURL(/\/requests$/);
   },
-  expect: [
-    'REQUESTS_HEADING',
-    'REQUESTS_EMPTY',
-    'REQUESTS_APPROVED_HEADING',
-    'REQUEST_APPROVED_AT',
-  ],
+  expect: ['Waiting for your approval.', 'Nothing is waiting.', 'Approved.', 'approved'],
   forbid: ['REQUEST_NOT_FOUND', 'REQUEST_NOT_APPROVABLE'],
 };

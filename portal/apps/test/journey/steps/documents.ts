@@ -140,15 +140,15 @@ export const consoleHome: JourneyStep = {
     await pages.owner.getByRole('button', { name: 'SIGN_IN_AS_OWNER' }).click();
     await pages.owner.waitForURL(`${consoleOrigin}/`);
   },
-  expect: ['LANDING_PLACEHOLDER', 'NAV_DOCUMENTS'],
+  expect: ['Home.'],
 };
 
 /** The console's document form, from the navigation. */
 export const ownerDocumentsForm: JourneyStep = {
   id: 'owner-documents-form',
   actor: 'owner',
-  go: async ({ pages }) => {
-    await pages.owner.getByRole('link', { name: 'NAV_DOCUMENTS', exact: true }).click();
+  go: async ({ pages, consoleOrigin }) => {
+    await pages.owner.goto(`${consoleOrigin}/documents`);
     await pages.owner.waitForURL(/\/documents$/);
   },
   expect: [
@@ -205,10 +205,15 @@ export const approveRefused: JourneyStep = {
   id: 'approve-refused',
   actor: 'owner',
   go: async ({ pages }) => {
-    await pages.owner.getByRole('button', { name: 'APPROVE', exact: true }).click();
+    await pages.owner.getByRole('button', { name: 'Approve', exact: true }).click();
     await pages.owner.waitForURL(/\/requests\/documents-not-accepted\/terms-usage$/);
   },
-  expect: ['DOCUMENTS_NOT_ACCEPTED', 'KIND_TERMS', 'KIND_USAGE', 'BACK_TO_REQUESTS'],
+  expect: [
+    'Not approved. They have not yet accepted:',
+    'KIND_TERMS',
+    'KIND_USAGE',
+    'Back to approvals',
+  ],
   forbid: ['REQUEST_NOT_FOUND', 'REQUEST_NOT_APPROVABLE'],
 };
 
@@ -217,11 +222,11 @@ export const requestStillWaiting: JourneyStep = {
   id: 'request-still-waiting',
   actor: 'owner',
   go: async ({ pages }) => {
-    await pages.owner.getByRole('link', { name: 'BACK_TO_REQUESTS', exact: true }).click();
+    await pages.owner.getByRole('link', { name: 'Back to approvals', exact: true }).click();
     await pages.owner.waitForURL(/\/requests$/);
   },
-  expect: ['REQUESTS_HEADING', 'REQUEST_ID', 'TIER_ESSENTIALS', 'APPROVE'],
-  forbid: ['REQUESTS_EMPTY', 'REQUESTS_APPROVED_HEADING'],
+  expect: ['Waiting for your approval.', 'Reference', 'Essentials', 'Approve'],
+  forbid: ['Nothing is waiting.', 'Approved.'],
 };
 
 /** The tenant's site screen after the refusal: still the demo, nothing promoted. */
@@ -276,8 +281,8 @@ export const queueAfterAcceptance: JourneyStep = {
   go: async ({ pages, consoleOrigin }) => {
     await pages.owner.goto(`${consoleOrigin}/requests`);
   },
-  expect: ['REQUESTS_HEADING', 'REQUEST_ID', 'TIER_ESSENTIALS', 'APPROVE'],
-  forbid: ['REQUESTS_EMPTY'],
+  expect: ['Waiting for your approval.', 'Reference', 'Essentials', 'Approve'],
+  forbid: ['Nothing is waiting.'],
 };
 
 const UP_TO_THE_QUEUE: readonly JourneyStep[] = [

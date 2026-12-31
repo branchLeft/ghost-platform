@@ -35,6 +35,7 @@ function exchange(payload: string): Promise<{ status: number; head: string; body
 beforeAll(async () => {
   const frontDoor = createFrontDoor({
     publicOrigin: PUBLIC_ORIGIN,
+    demoZone: 'demo.example.test',
     allowPlaceholderCopy: true,
     session: () => Promise.resolve(undefined),
     demo: {
@@ -133,6 +134,7 @@ describe('the signed-out gate still lets the shell stylesheet and fonts through'
   beforeAll(async () => {
     const frontDoor = createFrontDoor({
       publicOrigin: PUBLIC_ORIGIN,
+      demoZone: 'demo.example.test',
       allowPlaceholderCopy: true,
       session: () => Promise.resolve(undefined),
       demo: {

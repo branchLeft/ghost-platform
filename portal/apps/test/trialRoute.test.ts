@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { handleTrial, type TrialPorts } from '../src/frontdoor/trialRoute.js';
-import { NO_TRIAL, type TrialView } from '../src/frontdoor/trialPage.js';
+import {
+  NO_TRIAL,
+  NOT_STARTED,
+  NOT_STARTED_PAGE,
+  type TrialView,
+} from '../src/frontdoor/trialPage.js';
 
 const NOW = new Date('2027-01-05T00:00:00Z');
 const TRIAL: TrialView = {
@@ -16,14 +21,18 @@ const SIGNED_IN = 'prospect@example.test';
 const NO_REQUEST = () => Promise.resolve(undefined);
 const NO_QUEUE = () => Promise.resolve(undefined);
 const ask = (
-  ownTrial: (address: string) => Promise<TrialView | undefined>,
+  ownTrial: (address: string) => Promise<TrialView | typeof NOT_STARTED | undefined>,
   verifiedAddress: string | undefined,
   method = 'GET',
   waiting: Pick<TrialPorts, 'ownRequest' | 'ownQueue'> = {
     ownRequest: NO_REQUEST,
     ownQueue: NO_QUEUE,
   }
-) => handleTrial({ method, verifiedAddress }, { ports: { ownTrial, ...waiting }, now: () => NOW });
+) =>
+  handleTrial(
+    { method, verifiedAddress },
+    { ports: { ownTrial, ...waiting }, now: () => NOW, demoZone: 'demo.example.test' }
+  );
 const WAITING_REQUEST = {
   demoId: '6f1f6c1e-5a7a-4a3e-9d2e-2b6f1d0c9a11',
   publicationName: 'P',
@@ -42,6 +51,11 @@ describe('the signed-in trial route', () => {
     expect(reply.status).toBe(200);
     expect(reply.body).toContain('example-site');
     expect(reply.body).toContain('8 January 2027');
+  });
+
+  it('shows the not-started message, not the no-trial one, when the request has no lease yet', async () => {
+    const reply = await ask(() => Promise.resolve(NOT_STARTED), SIGNED_IN);
+    expect(reply).toEqual({ status: 200, body: NOT_STARTED_PAGE });
   });
 
   it('shows the plain placeholder for a customer with no trial, not an error', async () => {

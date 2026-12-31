@@ -111,7 +111,8 @@ describe('the owner console', () => {
     expect(page.status).toBe(200);
     expect(page.body).toContain(TENANT_A);
     expect(page.body).toContain(TENANT_B);
-    expect(page.body).toContain('OWNER_CONSOLE');
+    expect(page.body).toContain('<h1>Home.</h1>');
+    expect(page.body).toContain('ADMIN CONSOLE');
   });
 
   it("shows the owner every tenant's health and version, with the reverted tenant's mismatch dated", async () => {
@@ -202,21 +203,23 @@ describe('the owner console', () => {
   it('shows how many demo requests are on the waiting list, and the count rises by one', async () => {
     const browser = new Browser(app.origin);
     await browser.finish(issuer.issue(ownerToken()));
-    expect((await browser.request('/')).body).toContain('DEMOS_WAITING 0');
+    expect((await browser.request('/')).body).toContain('Trials waiting for a place: 0');
     const provisioner = new ProvisionerDb(fixture.provisioner);
     try {
       for (const expected of [1, 2]) {
         const demoId = randomUUID();
         await provisioner.beginDemo(demoId);
         await provisioner.transition(demoId, 'WAITING');
-        expect((await browser.request('/')).body).toContain(`DEMOS_WAITING ${expected}`);
+        expect((await browser.request('/')).body).toContain(
+          `Trials waiting for a place: ${expected}`
+        );
       }
       // A demo that is served leaves the count.
       const [first] = await provisioner.run((tx) =>
         tx.select({ demoId: demoStateEvent.demoId }).from(demoStateEvent)
       );
       await provisioner.transition(first!.demoId, 'CLAIMED');
-      expect((await browser.request('/')).body).toContain('DEMOS_WAITING 1');
+      expect((await browser.request('/')).body).toContain('Trials waiting for a place: 1');
     } finally {
       await fixture.adminDb.delete(demoStateEvent);
     }
@@ -225,12 +228,12 @@ describe('the owner console', () => {
   it('shows how many Professional enquiries have been sent, and the count rises by one', async () => {
     const browser = new Browser(app.origin);
     await browser.finish(issuer.issue(ownerToken()));
-    expect((await browser.request('/')).body).toContain('PROFESSIONAL_ENQUIRIES 0');
+    expect((await browser.request('/')).body).toContain('Professional enquiries: 0');
     try {
       await fixture.adminDb.insert(professionalEnquiry).values({ tenantId: TENANT_A });
-      expect((await browser.request('/')).body).toContain('PROFESSIONAL_ENQUIRIES 1');
+      expect((await browser.request('/')).body).toContain('Professional enquiries: 1');
       await fixture.adminDb.insert(professionalEnquiry).values({ tenantId: TENANT_A });
-      expect((await browser.request('/')).body).toContain('PROFESSIONAL_ENQUIRIES 2');
+      expect((await browser.request('/')).body).toContain('Professional enquiries: 2');
     } finally {
       await fixture.adminDb.delete(professionalEnquiry);
     }
