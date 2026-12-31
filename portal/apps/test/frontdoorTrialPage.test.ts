@@ -29,7 +29,11 @@ describe('the signed-in customer trial page', () => {
   });
 
   it('does not render the extension link while /extension is unmounted', () => {
-    const html = renderTrialPage({ ...trial, state: 'LIVE' }, new Date('2027-01-05T00:00:00Z'), ZONE);
+    const html = renderTrialPage(
+      { ...trial, state: 'LIVE' },
+      new Date('2027-01-05T00:00:00Z'),
+      ZONE,
+    );
     expect(html).not.toContain('href="/extension"');
     expect(html).not.toContain('EXTENSION_LINK_LABEL');
   });
