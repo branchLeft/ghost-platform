@@ -1,6 +1,10 @@
 /** What `mail.trust` renders and refuses. See environment.md#trial-mail-trust. */
 import { describe, expect, it } from 'vitest';
-import { DEMO_UNTRUSTED_MAIL_NOTICE, tenantEnvironment } from '../src/environment.js';
+import {
+  DEMO_TRUSTED_SIGN_UP_TERMS_HTML,
+  DEMO_UNTRUSTED_MAIL_NOTICE,
+  tenantEnvironment,
+} from '../src/environment.js';
 import type { MailTrust, TenantDescriptor } from '../src/descriptor.js';
 import { secretsEnvPath } from '../src/naming.js';
 import { uploadLimits } from '../src/runtime.js';
@@ -29,7 +33,9 @@ function environmentFor(base: TenantDescriptor): Record<string, string | number 
 
 describe('trial mail trust', () => {
   it('a trusted trial cannot coexist with open sign-up', () => {
-    expect(environmentFor(withTrust(demoDescriptor(), 'trusted'))[SIGNUP]).toBe('invite');
+    const env = environmentFor(withTrust(demoDescriptor(), 'trusted'));
+    expect(env[SIGNUP]).toBe('invite');
+    expect(env[TERMS]).toBe(DEMO_TRUSTED_SIGN_UP_TERMS_HTML);
   });
 
   it('an untrusted trial says why its mail is not sent', () => {

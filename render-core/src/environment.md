@@ -344,6 +344,7 @@ from the file (`app/provision/provision_tenant_volume.md#the-metrics-volume`).
 ## Trial mail trust
 
 A demo with `mail.trust: trusted` pins `members_signup_access` to `invite`, so it
-never combines mail to any address with a public sign-up form. A demo with
-`mail.trust: untrusted` replaces the sign-up terms with the reason its mail is
-not sent. An absent `trust` renders neither.
+never combines mail to any address with a public sign-up form, and replaces the
+sign-up terms with `DEMO_TRUSTED_SIGN_UP_TERMS_HTML`. A demo with
+`mail.trust: untrusted` replaces them with `DEMO_UNTRUSTED_MAIL_NOTICE`. An
+absent `trust` changes neither. Both strings are the owner's words.

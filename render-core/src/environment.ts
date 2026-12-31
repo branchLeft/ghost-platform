@@ -644,7 +644,12 @@ function demoSignUpTermsEnvironment(kind: TenantKind): Record<string, string | b
 }
 
 /** What an untrusted trial's site says about its mail. The words are the owner's. */
-export const DEMO_UNTRUSTED_MAIL_NOTICE = 'DEMO_UNTRUSTED_MAIL_NOTICE';
+export const DEMO_UNTRUSTED_MAIL_NOTICE =
+  'This trial site only emails its owner, so you will not get a sign-up email. This is on purpose, not a fault.';
+
+/** The owner's sign-up pop-up words for a trusted trial, in place of the whole trial line. */
+export const DEMO_TRUSTED_SIGN_UP_TERMS_HTML =
+  "This is a trial site. It sends sign-up and sign-in emails; newsletters go only to the site's owner.";
 
 /**
  * A trusted trial sends mail to other addresses, so open sign-up is pinned off:
@@ -659,7 +664,10 @@ function demoMailTrustEnvironment(
     return {};
   }
   if (descriptor.mail.trust === 'trusted') {
-    return { hostSettings__settingsOverrides__members_signup_access: 'invite' };
+    return {
+      hostSettings__settingsOverrides__members_signup_access: 'invite',
+      hostSettings__settingsOverrides__portal_signup_terms_html: DEMO_TRUSTED_SIGN_UP_TERMS_HTML,
+    };
   }
   if (descriptor.mail.trust === 'untrusted') {
     return {

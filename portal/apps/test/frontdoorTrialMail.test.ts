@@ -18,10 +18,14 @@ const page = async (mailUntrusted?: true): Promise<string> =>
 
 describe("the trial page says why an untrusted trial's mail is not sent", () => {
   it('says so for an untrusted trial', async () => {
-    expect(await page(true)).toContain('DEMO_UNTRUSTED_MAIL_NOTICE');
+    expect(await page(true)).toContain(
+      'This trial site only emails its owner, so you will not get a sign-up email. This is on purpose, not a fault.'
+    );
   });
 
   it('says nothing for a trusted trial', async () => {
-    expect(await page()).not.toContain('DEMO_UNTRUSTED_MAIL_NOTICE');
+    expect(await page()).not.toContain(
+      'This trial site only emails its owner, so you will not get a sign-up email. This is on purpose, not a fault.'
+    );
   });
 });

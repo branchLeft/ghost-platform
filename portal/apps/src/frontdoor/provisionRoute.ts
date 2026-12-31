@@ -50,6 +50,8 @@ export async function handleProvision(
       `<p>${escapeHtml(found.publicationName)}</p>` +
       `<p><time datetime="${escapeHtml(found.submittedAt.toISOString())}">` +
       `${escapeHtml(found.submittedAt.toISOString())}</time></p>` +
-      (found.mailUntrusted === true ? '<p>DEMO_UNTRUSTED_MAIL_NOTICE</p>' : ''),
+      (found.mailUntrusted === true
+        ? '<p>This trial site only emails its owner, so you will not get a sign-up email. This is on purpose, not a fault.</p>'
+        : ''),
   };
 }

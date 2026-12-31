@@ -84,7 +84,7 @@ export interface DemoContainmentOptions {
 // Temporary, so no address is suppressed for a refusal that is the trial's own.
 const UNTRUSTED_REFUSED: DropDetail = {
   severity: 'temporary',
-  message: 'DEMO_UNTRUSTED_MAIL_REFUSED',
+  message: 'Not sent: this is an untrusted trial, so it emails only its owner.',
 };
 const RECIPIENT_REFUSED: DropDetail = {
   severity: 'permanent',
