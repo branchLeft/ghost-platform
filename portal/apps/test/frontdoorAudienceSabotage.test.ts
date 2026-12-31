@@ -8,6 +8,8 @@ type RouterModule = typeof import('../src/frontdoor/router.js');
 const ROUTER_SOURCE = 'frontdoor/router.ts';
 /** The audience gate's condition, removed: the gate then never refuses anybody. */
 const GATE = 'options.admits !== undefined &&';
+/** The stale-session redirect's condition, removed: a stale visitor then gets the bare 404 again. */
+const STALE = 'options.staleSession?.(request) === true';
 
 interface Captured {
   status: number;
@@ -74,5 +76,21 @@ describe('the audience gate is tested: with it removed, the refusal test goes re
     const captured = await answer(mutant.createRouter(options()), '/account');
     expect(captured.status).not.toBe(404);
     expect(captured.body).toBe('FORM');
+  });
+
+  it('the stale-session redirect is tested: with its condition removed, the 302 test goes red', async () => {
+    const stale: RouterOptions = {
+      ...options(),
+      admits: () => Promise.resolve(false),
+      staleSession: () => true,
+    };
+    expect((await answer(createRouter(stale), '/account')).status).toBe(302);
+    const mutant = await importSabotaged<RouterModule>(
+      'stale-no-redirect',
+      STALE,
+      'false',
+      ROUTER_SOURCE
+    );
+    expect((await answer(mutant.createRouter(stale), '/account')).status).toBe(404);
   });
 });

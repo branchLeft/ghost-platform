@@ -22,6 +22,13 @@ export interface RouterOptions {
    * Unset, nothing is refused (the `public` audience).
    */
   readonly admits?: ((request: IncomingMessage) => Promise<boolean>) | undefined;
+  /**
+   * True when the request carries the session cookie and no live session answers it: expired or
+   * unknown. A caller `admits` refuses and this test marks stale is sent to `/login` to sign in
+   * again, not given the bare 404. A signed-in address that is not listed, and a request with no
+   * cookie, are still refused with the bare 404. Unset, nobody is sent to sign in.
+   */
+  readonly staleSession?: ((request: IncomingMessage) => boolean) | undefined;
 }
 
 // The audience gate says nothing about what is behind it: no page and no words.
@@ -58,6 +65,11 @@ export function createRouter(options: RouterOptions) {
         !isOpenPath(path, options.callbackPath) &&
         !(await options.admits(request).catch(() => false))
       ) {
+        if (options.staleSession?.(request) === true) {
+          response.writeHead(302, { 'cache-control': 'no-store', location: '/login' });
+          response.end();
+          return;
+        }
         response.writeHead(404, BARE);
         response.end('NOT_FOUND');
         return;

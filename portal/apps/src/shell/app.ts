@@ -139,6 +139,11 @@ type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<v
 export interface Shell extends Handler {
   /** The signed-in identity of this request's session cookie; undefined when signed out. */
   readonly signedIn: (request: IncomingMessage) => Signed | undefined;
+  /**
+   * True when the request carries this application's session cookie and no live session answers it:
+   * the cookie is expired or unknown. False for a live session, and for a request with no cookie.
+   */
+  readonly staleSession: (request: IncomingMessage) => boolean;
 }
 
 /** The identity a session carries, the same for a page, an action and `signedIn`. */
@@ -495,6 +500,10 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       const session = sessions.get(parseCookies(request.headers.cookie).get(sessionName));
       if (!session) return undefined;
       return identityOf(session);
+    },
+    staleSession: (request: IncomingMessage): boolean => {
+      const id = parseCookies(request.headers.cookie).get(sessionName);
+      return id !== undefined && sessions.get(id) === null;
     },
   });
 }

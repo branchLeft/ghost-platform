@@ -47,6 +47,10 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
       { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }
     );
     return async (request, response) => {
+      if (request.url === '/stale') {
+        response.end(JSON.stringify(shell.staleSession(request)));
+        return;
+      }
       if (request.url !== '/address') return shell(request, response);
       response.end(JSON.stringify(shell.signedIn(request) ?? null));
     };
@@ -118,6 +122,23 @@ describe('signing in at the front door', () => {
     expect(endUrl.searchParams.get('post_logout_redirect_uri')).toMatch(/\/login$/);
     const again = await browser.request('/login');
     expect(new URL(again.location ?? '').searchParams.get('prompt')).toBe('select_account');
+  });
+
+  it('tells a stale session cookie from a live session and from no cookie', async () => {
+    const fresh = await frontDoor();
+    expect((await fresh.request('/stale')).body).toBe('false');
+    expect(
+      (await fresh.request('/stale', { headers: { cookie: 'frontdoor_session=unknown' } })).body
+    ).toBe('true');
+    expect(
+      (await fresh.request('/stale', { headers: { cookie: 'frontdoor_session=' } })).body
+    ).toBe('true');
+    const live = await frontDoor();
+    await live.finish(issuer.issue(visitor(true)));
+    expect((await live.request('/stale')).body).toBe('false');
+    expect(JSON.parse((await live.request('/address')).body)).toMatchObject({
+      address: 'visitor@example.invalid',
+    });
   });
 
   it('red: without the question, an address that is not confirmed is admitted', async () => {
