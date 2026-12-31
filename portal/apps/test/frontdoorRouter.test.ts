@@ -41,6 +41,7 @@ beforeAll(async () => {
     demo: {
       submit: () => Promise.resolve({ demoId: 'unused' }),
       ownRequest: () => Promise.resolve(undefined),
+      ownQueue: () => Promise.resolve(undefined),
       ownTrial: () => Promise.resolve(undefined),
       requestEnd: () => Promise.resolve({ demoId: 'unused' }),
       signUp: () => Promise.resolve('created'),
@@ -139,6 +140,7 @@ describe('the signed-out gate still lets the shell stylesheet and fonts through'
       demo: {
         submit: () => Promise.resolve({ demoId: 'unused' }),
         ownRequest: () => Promise.resolve(undefined),
+        ownQueue: () => Promise.resolve(undefined),
         ownTrial: () => Promise.resolve(undefined),
         requestEnd: () => Promise.resolve({ demoId: 'unused' }),
         signUp: () => Promise.resolve('created'),
