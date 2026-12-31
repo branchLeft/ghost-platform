@@ -31,6 +31,8 @@ export interface TrialDeps {
   readonly ports: TrialPorts;
   /** The clock, so a test can fix the progress. */
   readonly now?: () => Date;
+  /** Whether `/extension` is mounted; the trial page links to it only then. */
+  readonly extensionMounted?: boolean;
 }
 
 const SIGN_IN_REQUIRED =
@@ -42,5 +44,5 @@ export async function handleTrial(request: TrialRequest, deps: TrialDeps): Promi
   if (request.method !== 'GET') return { status: 405, body: '' };
   const trial = await deps.ports.ownTrial(request.verifiedAddress);
   const now = deps.now ?? (() => new Date());
-  return { status: 200, body: renderTrialPage(trial, now()) };
+  return { status: 200, body: renderTrialPage(trial, now(), deps.extensionMounted === true) };
 }
