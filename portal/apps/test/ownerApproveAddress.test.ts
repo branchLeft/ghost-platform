@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { OWNER_ORG } from './idp.js';
 import {
   OWNER_CREDENTIAL,
+  READY,
   requestId,
   signupAddressFor,
   startRig,
@@ -87,6 +88,34 @@ describe('Approve sends the verified sign-up address with the call', () => {
     expect(rig.mock.store.listRequests('approved')).toEqual([]);
     expect(rig.errors.join('\n')).toContain('ProvisioningError');
     expect(rig.errors.join('\n')).not.toContain('@');
+  });
+
+  it('an unpaid sign-up with no address on record is refused before any payment is marked', async () => {
+    rig = undefined;
+    const probe = await startRig();
+    probe.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
+    const demo = demoOf(probe);
+    await probe.close();
+
+    rig = await startRig({
+      demosWithoutRequest: [demo],
+      readiness: () =>
+        Promise.resolve({
+          ...READY,
+          payment: 'unpaid' as const,
+          blockers: ['not-paid' as const],
+        }),
+    });
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
+    const browser = await rig.ownerBrowser();
+    const reply = await rig.post(browser, '/requests/approve', {
+      request_id: requestId(1),
+      reference: 'INV-2026-0099',
+    });
+    expect(reply.status).toBe(400);
+    expect(rig.paid).toEqual([]);
+    expect(rig.approveCalls).toEqual([]);
+    expect(rig.mock.store.listRequests('approved')).toEqual([]);
   });
 
   it('a professional enquiry is still refused by the API, with no address read', async () => {
