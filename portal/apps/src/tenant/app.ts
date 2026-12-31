@@ -83,6 +83,8 @@ export interface TenantPortalOptions {
    * Absent, the page says the edge record is not set up and makes up no address.
    */
   readonly customDomainEdge?: EdgeTarget;
+  /** The build the portal runs from, shown in each signed-in page's footer. */
+  readonly version?: string;
 }
 
 /**
@@ -200,6 +202,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
       }
     },
     signOutLabel: 'Log out',
+    version: options.version,
     clock: options.clock,
     fetch: options.fetch,
     sessionSeconds: options.sessionSeconds,

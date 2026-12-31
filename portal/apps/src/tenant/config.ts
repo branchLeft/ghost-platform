@@ -29,6 +29,8 @@ export interface TenantPortalConfig {
   readonly allowPlaceholderCopy: boolean;
   /** Set by `PORTAL_MODERATION_ON=1`; otherwise /moderation is the coming-soon page and the settings, queue and held items are not served. */
   readonly moderationOn: boolean;
+  /** Set by `PORTAL_VERSION` (the first 12 characters); absent, no page shows a version. */
+  readonly version?: string;
 }
 
 /** Off unless the variable is exactly `1`; `0` and unset are off, anything else stops the process. */
@@ -56,6 +58,7 @@ export function loadTenantConfig(
   const origin = parseOrigin(env['PORTAL_PUBLIC_ORIGIN']);
   const trustedProxies = parseTrustedProxyList(env, 'PORTAL_TRUSTED_PROXIES');
   const provisioning = loadProvisioningSettings(env, read);
+  const version = env['PORTAL_VERSION']?.slice(0, 12) || undefined;
   return {
     issuer: requireEnv(env, 'PORTAL_ISSUER_URL'),
     clientId: outputs.clientIds.portal,
@@ -67,6 +70,7 @@ export function loadTenantConfig(
     port: parsePort(env['PORT'], 8080),
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
     moderationOn: parseSwitch('PORTAL_MODERATION_ON', env['PORTAL_MODERATION_ON']),
+    ...(version === undefined ? {} : { version }),
     ...(trustedProxies === undefined ? {} : { trustedProxies }),
     ...(provisioning === undefined ? {} : { provisioning }),
   };
