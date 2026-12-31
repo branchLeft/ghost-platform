@@ -37,6 +37,7 @@ export const PROMOTION_STEP_IDS: readonly StepId[] = [
   'export-demo',
   'import-promotion',
   'confirm-import-status',
+  'release-mail',
   'record-promoted',
 ];
 
@@ -513,6 +514,7 @@ async function requirePassedImport(
 const BEFORE_PROMOTED: readonly StepId[] = [
   'confirm-import-status',
   'enrol-backups',
+  'release-mail',
   'publish-hostnames',
 ];
 
@@ -723,6 +725,12 @@ async function serve(
       return;
     }
     case 'enrol-backups': {
+      await closeDemo(deps, request, id);
+      await requirePassedImport(deps, request, id);
+      await delegate.run(request);
+      return;
+    }
+    case 'release-mail': {
       await closeDemo(deps, request, id);
       await requirePassedImport(deps, request, id);
       await delegate.run(request);

@@ -36,12 +36,12 @@ describe('the owner sees every open hold, read-only', () => {
     expect(body.indexOf('held-alpha')).toBeLessThan(body.indexOf('held-beta'));
     expect(body).toContain('>3<');
     expect(body).toContain('2027-01-01T00:00:00.000Z');
-    expect(body).toContain('HOLDS_OPEN_FOR_DAYS 9');
-    expect(body).toContain('HOLDS_OPEN_FOR_DAYS 1');
+    expect(body).toContain('Days: 9');
+    expect(body).toContain('Days: 1');
   });
 
   it('says there are none when no hold is open', async () => {
-    expect(await pageWith([])).toContain('HOLDS_NONE');
+    expect(await pageWith([])).toContain('No upgrade requests are open.');
   });
 
   it('shows a missing customer name or slot as a placeholder, and escapes a name', async () => {
@@ -49,8 +49,8 @@ describe('the owner sees every open hold, read-only', () => {
       { ...alpha, customer: null, slot: null },
       { ...beta, customer: '<b>x</b>' },
     ]);
-    expect(body).toContain('HOLDS_NO_NAME');
-    expect(body).toContain('HOLDS_NO_SLOT');
+    expect(body).toContain('No name');
+    expect(body).toContain('None');
     expect(body).toContain('&lt;b&gt;x&lt;/b&gt;');
     expect(body).not.toContain('<b>x</b>');
   });

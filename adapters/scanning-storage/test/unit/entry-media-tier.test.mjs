@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeStorageBase } from '../helpers/fake-storage-base.mjs';
 import { FakeWrappedAdapter } from '../helpers/fake-wrapped-adapter.mjs';
 import * as bytes from '../helpers/media-bytes.mjs';
+import { pngBytes as realPngBytes } from '../helpers/real-images.mjs';
 
 const require = createRequire(import.meta.url);
 const SRC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src');
@@ -140,7 +141,7 @@ describe.each(GOLDENS)('%s, as render-core renders it', (_label, golden) => {
       for (const extra of [{}, { tier: PROFESSIONAL }]) {
         const adapter = buildFromRendered({ ...rendered, ...extra });
         const verdictsBefore = totalVerdicts();
-        await expect(adapter.saveRaw(bytes.pngBytes(), '2026/10/x.png')).resolves.toEqual(
+        await expect(adapter.saveRaw(realPngBytes(), '2026/10/x.png')).resolves.toEqual(
           expect.any(String)
         );
         expect(adapter.wrapped.savedRaw).toHaveLength(1);

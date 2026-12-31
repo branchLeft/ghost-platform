@@ -7,13 +7,14 @@
  */
 
 /**
- * How long a waiting upload may hold on for a place. The client has sent its
- * headers but not its body, so the client's own timeouts run while it waits:
- * this stays well inside the listener's whole-request timeout (300 s by
- * default) and below the usual client-side limits, and a refusal after it is
- * the same answer a tenant got before waiting existed.
+ * How long a waiting upload may hold on for a place, and how long a body may
+ * wait for spool room (see `SPOOL_WAIT_MS` in body.ts). One minute: long
+ * enough that an upload behind eight busy places gets one when a place frees
+ * in the normal course, and well inside the listener's whole-request timeout
+ * (300 s by default). A wait that runs out is the same retryable 503 SlowDown
+ * a tenant got before waiting existed, never a dropped connection.
  */
-export const MAX_WAIT_MS = 10_000;
+export const MAX_WAIT_MS = 60_000;
 
 /**
  * Most uploads of one tenant that may wait at once. Each waiter holds a

@@ -24,10 +24,10 @@ export const noTrialPage: JourneyStep = {
 export const noTrialQueue: JourneyStep = {
   ...approvalQueue,
   id: 'no-trial-queue',
-  expect: [...approvalQueue.expect, 'APPROVE_BLOCKED_NO_TRIAL'],
-  forbid: [...(approvalQueue.forbid ?? []), 'MARK_PAID_AND_APPROVE'],
+  expect: [...approvalQueue.expect, 'There is no trial to move.'],
+  forbid: [...(approvalQueue.forbid ?? []), 'Mark paid and approve'],
   verify: async ({ pages }) =>
-    (await pages.owner.getByRole('button', { name: 'APPROVE', exact: true }).isDisabled())
+    (await pages.owner.getByRole('button', { name: 'Approve', exact: true }).isDisabled())
       ? []
       : ['Approve is not off'],
 };
@@ -54,7 +54,7 @@ export const noTrialRefused: JourneyStep = {
     );
     await pages.owner.waitForURL(/\/requests\/blocked\/no-trial$/);
   },
-  expect: ['APPROVE_BLOCKED_NO_TRIAL', 'BACK_TO_REQUESTS'],
+  expect: ['There is no trial to move.', 'Back to approvals'],
   verify: nothingRecorded,
 };
 
@@ -63,10 +63,10 @@ export const noTrialBlocked: JourneyStep = {
   id: 'no-trial-still-waiting',
   actor: 'owner',
   go: async ({ pages }) => {
-    await pages.owner.getByRole('link', { name: 'BACK_TO_REQUESTS', exact: true }).click();
+    await pages.owner.getByRole('link', { name: 'Back to approvals', exact: true }).click();
     await pages.owner.waitForURL(/\/requests$/);
   },
-  expect: ['REQUESTS_HEADING', 'APPROVE_BLOCKED_NO_TRIAL'],
-  forbid: ['REQUESTS_EMPTY', 'REQUESTS_APPROVED_HEADING', 'APPROVALS_NOT_RECORDED'],
+  expect: ['Waiting for your approval.', 'There is no trial to move.'],
+  forbid: ['Nothing is waiting.', 'Approved.', 'Approvals not yet recorded, being tried again:'],
   verify: nothingRecorded,
 };

@@ -8,6 +8,16 @@ All notable changes to `@branchleft/ghost-platform-render-core` are recorded her
 
 - **Rendered output changed:** the default footer credit reads "Published on PublicPress. Powered by Ghost." (the owner's wording) instead of "Powered by PublicPress. Published with Ghost.". The same two links (PublicPress and Ghost) and the same segment shape; only the `text` values of segments 0, 2 and 4 change. `ghost-settings.json` goldens and the bundled-theme partial follow.
 
+## 0.16.0
+
+### Minor Changes
+
+- f06b0bb: One image check switch: trial logos and the owner's blog gate read one picture check setting.
+
+### Patch Changes
+
+- 395f827: Trusted pictures: the `trusted-pictures` verdict source is accepted in the descriptor, and renders the images-feature switch only.
+
 ## 0.15.0
 
 ### Minor Changes

@@ -36,7 +36,8 @@ const SAME_AS: Readonly<Record<string, string>> = { REFUSED: 'FORBIDDEN' };
 /** The front door's whole page for a refusal; a code with no words of its own shows as it is. */
 export function refusalPage(code: string): string {
   const [heading, next] = REFUSALS[SAME_AS[code] ?? code] ?? [code];
-  const again = code === 'SIGN_IN_REFUSED' ? '<p><a href="/login">Log in</a></p>' : '';
+  // Through the log-out route: it ends the sign-in service's session, so the next log-in asks for an account.
+  const again = code === 'SIGN_IN_REFUSED' ? '<p><a href="/logout">Log in</a></p>' : '';
   return renderPage({
     title: 'PublicPress',
     nav: [],

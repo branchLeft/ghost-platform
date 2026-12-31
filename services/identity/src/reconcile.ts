@@ -5,10 +5,11 @@ import type {
   LabelPolicyValues,
   LoginTexts,
   MailType,
+  PasswordComplexity,
   ZitadelClient,
 } from './client.js';
 import { LOGIN_TEXTS, MAIL_TEXTS } from './loginWording.js';
-import { assertInvariants, ROLE_PROSPECT } from './desired.js';
+import { assertInvariants, PASSWORD_FLOOR, ROLE_OWNER, ROLE_PROSPECT } from './desired.js';
 import type { BrandingAssets, DesiredBranding } from './desired.js';
 import { ConfigError } from './errors.js';
 import { LabelPolicyUnchangedError } from './management.js';
@@ -66,6 +67,13 @@ export interface ReconcileSecrets {
   readonly smtpPassword?: string;
 }
 
+/** Values an operator configures for one run. None is a secret. */
+export interface ReconcileInputs {
+  /** The user name of an existing person in the owner organisation who is to
+   * hold the owner role. Empty or absent: nothing is granted. */
+  readonly ownerLogin?: string;
+}
+
 /** Creates what is missing and leaves what exists alone. A second run against
  * an unchanged list performs no write. `assets` carries the bytes of the
  * branding files; it is required exactly when the state declares branding. */
@@ -73,7 +81,8 @@ export async function reconcile(
   client: ZitadelClient,
   desired: DesiredState,
   secrets: ReconcileSecrets = {},
-  assets?: BrandingAssets
+  assets?: BrandingAssets,
+  inputs: ReconcileInputs = {}
 ): Promise<ReconcileResult> {
   assertInvariants(desired);
   if (desired.smtp && secrets.smtpPassword === undefined) {
@@ -96,6 +105,7 @@ export async function reconcile(
   // The sign-up settings come first: once the sign-in forms are off, no
   // organisation or user below can be made through them.
   record(await ensureLoginPolicy(client, desired.signUp));
+  record(await ensurePasswordComplexity(client));
   record(await ensureRestrictions(client, desired.signUp));
 
   const ownerOrg = await ensureOrg(client, desired.ownerOrgName, record);
@@ -202,6 +212,10 @@ export async function reconcile(
     });
   }
 
+  if (inputs.ownerLogin) {
+    record(await ensureOwnerGrant(client, ownerOrgId, projectId, inputs.ownerLogin));
+  }
+
   if (desired.smtp && secrets.smtpPassword !== undefined) {
     record(await ensureSmtp(client, desired.smtp, secrets.smtpPassword));
   }
@@ -240,6 +254,39 @@ function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
     existing.user === smtp.senderAddress &&
     existing.tls === smtp.tls
   );
+}
+
+/** Raises the instance's password complexity to PASSWORD_FLOOR. Each field takes
+ * the stronger of the floor and the live value, so a stronger policy set by hand
+ * is never weakened and is not counted as drift. */
+export function strongerComplexity(
+  live: PasswordComplexity,
+  floor: PasswordComplexity
+): PasswordComplexity {
+  return {
+    minLength: Math.max(live.minLength, floor.minLength),
+    hasUppercase: live.hasUppercase || floor.hasUppercase,
+    hasLowercase: live.hasLowercase || floor.hasLowercase,
+    hasNumber: live.hasNumber || floor.hasNumber,
+    hasSymbol: live.hasSymbol || floor.hasSymbol,
+  };
+}
+
+async function ensurePasswordComplexity(client: ZitadelClient): Promise<Action> {
+  const name = 'password-complexity';
+  const current = await client.getPasswordComplexity();
+  const wanted = strongerComplexity(current, PASSWORD_FLOOR);
+  if (
+    wanted.minLength === current.minLength &&
+    wanted.hasUppercase === current.hasUppercase &&
+    wanted.hasLowercase === current.hasLowercase &&
+    wanted.hasNumber === current.hasNumber &&
+    wanted.hasSymbol === current.hasSymbol
+  ) {
+    return { kind: 'policy', name, status: 'unchanged' };
+  }
+  await client.setPasswordComplexity(wanted);
+  return { kind: 'policy', name, status: 'updated' };
 }
 
 /** Closes self-registration on the default login policy. The write replaces the
@@ -435,4 +482,38 @@ async function ensureSmtp(
     name,
     status: managed.length === 0 ? 'created' : 'updated',
   };
+}
+
+/** Grants the owner role to one existing, verified, active person of the owner
+ * organisation. Never creates a user, and never removes a role: when the person
+ * already holds other roles on the project, the owner role is added to them. */
+async function ensureOwnerGrant(
+  client: ZitadelClient,
+  ownerOrgId: string,
+  projectId: string,
+  login: string
+): Promise<Action> {
+  const name = 'owner login';
+  const user = await client.findUser(ownerOrgId, login);
+  if (!user || !user.isHuman || user.state !== 'USER_STATE_ACTIVE' || !user.emailVerified) {
+    return {
+      kind: 'grant',
+      name,
+      status: 'drift',
+      detail: 'no verified, active person of that login in the owner organisation; nothing granted',
+    };
+  }
+  const existing = await client.findUserGrant(ownerOrgId, user.id, projectId);
+  if (!existing) {
+    await client.createUserGrant(ownerOrgId, user.id, projectId, '', [ROLE_OWNER]);
+    return { kind: 'grant', name, status: 'created' };
+  }
+  if (existing.roleKeys.includes(ROLE_OWNER)) {
+    return { kind: 'grant', name, status: 'unchanged' };
+  }
+  await client.updateUserGrant(ownerOrgId, user.id, existing.id, [
+    ...existing.roleKeys,
+    ROLE_OWNER,
+  ]);
+  return { kind: 'grant', name, status: 'updated' };
 }

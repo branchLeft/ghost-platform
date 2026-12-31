@@ -34,6 +34,9 @@ export interface ExistingUser {
   readonly isHuman: boolean;
   readonly state: string;
   readonly email: string | null;
+  /** Whether Zitadel holds the address as verified. A grant of the owner role
+   * is made only to a user whose address is verified. */
+  readonly emailVerified: boolean;
   readonly givenName: string;
   readonly familyName: string;
 }
@@ -81,6 +84,16 @@ export interface LoginPolicyFields {
   readonly disableLoginWithEmail: boolean;
   readonly disableLoginWithPhone: boolean;
   readonly forceMfaLocalOnly: boolean;
+}
+
+/** The instance's default password complexity policy: the minimum length and
+ * the character classes a password must include. Sent whole on each write. */
+export interface PasswordComplexity {
+  readonly minLength: number;
+  readonly hasUppercase: boolean;
+  readonly hasLowercase: boolean;
+  readonly hasNumber: boolean;
+  readonly hasSymbol: boolean;
 }
 
 /** The instance restriction on public organisation registration. The allowed
@@ -185,11 +198,37 @@ export interface ZitadelClient {
   deleteSmtp(id: string): Promise<void>;
   findUser(ownerOrgId: string, userName: string): Promise<ExistingUser | null>;
   /** The instance's default login policy, with the request fields only. */
+  getPasswordComplexity(): Promise<PasswordComplexity>;
+  setPasswordComplexity(policy: PasswordComplexity): Promise<void>;
   getLoginPolicy(): Promise<LoginPolicyFields>;
   /** Replaces the default login policy: the caller sends every field, as read. */
   setLoginPolicy(policy: LoginPolicyFields): Promise<void>;
   getRestrictions(): Promise<Restrictions>;
   setRestrictions(restrictions: Restrictions): Promise<void>;
+
+  /** The user's grant on the project, if there is one. */
+  findUserGrant(
+    orgId: string,
+    userId: string,
+    projectId: string
+  ): Promise<ExistingUserGrant | null>;
+  /** Makes a grant of the project to a user. An empty `projectGrantId` means the
+   * project is in the user's own organisation. */
+  createUserGrant(
+    orgId: string,
+    userId: string,
+    projectId: string,
+    projectGrantId: string,
+    roleKeys: readonly string[]
+  ): Promise<void>;
+  /** Replaces the role keys of an existing user grant. Callers pass the old keys
+   * with the new one added: this never removes a role. */
+  updateUserGrant(
+    orgId: string,
+    userId: string,
+    grantId: string,
+    roleKeys: readonly string[]
+  ): Promise<void>;
 }
 
 /** A person as the identity service holds them. The address is here so the one

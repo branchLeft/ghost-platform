@@ -10,6 +10,7 @@ import type {
   LoginPolicyFields,
   LabelPolicyValues,
   MailType,
+  PasswordComplexity,
   PersonContact,
   Restrictions,
   ZitadelClient,
@@ -163,6 +164,7 @@ function readMessageText(path: string, body: Record<string, unknown>): InviteTex
   };
 }
 const LOGIN_POLICY_PATH = '/admin/v1/policies/login';
+const PASSWORD_COMPLEXITY_PATH = '/admin/v1/policies/password/complexity';
 const RESTRICTIONS_PATH = '/admin/v1/restrictions';
 
 type LoginPolicyKind = 'boolean' | 'text' | 'duration' | 'passwordless';
@@ -607,6 +609,8 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         isHuman: human !== null,
         state: typeof entry['state'] === 'string' ? entry['state'] : '',
         email: typeof email?.['email'] === 'string' ? email['email'] : null,
+        // Zitadel names the verified flag isEmailVerified, as getPerson reads it.
+        emailVerified: email?.['isEmailVerified'] === true,
         givenName: typeof profile?.['firstName'] === 'string' ? profile['firstName'] : '',
         familyName: typeof profile?.['lastName'] === 'string' ? profile['lastName'] : '',
       };
@@ -749,9 +753,46 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
     async createUserGrant(orgId, userId, projectId, projectGrantId, roleKeys) {
       await call(
         `/management/v1/users/${encodeURIComponent(userId)}/grants`,
-        { projectId, projectGrantId, roleKeys },
+        // An empty projectGrantId means the project is in the user's own organisation.
+        projectGrantId === '' ? { projectId, roleKeys } : { projectId, projectGrantId, roleKeys },
         orgId
       );
+    },
+    async updateUserGrant(orgId, userId, grantId, roleKeys) {
+      await call(
+        `/management/v1/users/${encodeURIComponent(userId)}/grants/${encodeURIComponent(grantId)}`,
+        { roleKeys },
+        orgId,
+        'PUT'
+      );
+    },
+    async getPasswordComplexity(): Promise<PasswordComplexity> {
+      const path = PASSWORD_COMPLEXITY_PATH;
+      const policy = asRecord((await call(path, undefined, undefined, 'GET'))['policy']);
+      if (!policy) throw new ZitadelShapeError(path, 'a policy');
+      // The proto3 JSON writes a uint64 as a string; an absent value is the default, zero.
+      const length = policy['minLength'];
+      const minLength =
+        typeof length === 'number' ? length : typeof length === 'string' ? Number(length) : 0;
+      if (!Number.isInteger(minLength) || minLength < 0) {
+        throw new ZitadelShapeError(path, 'a whole minLength');
+      }
+      const flag = (key: string): boolean => {
+        const value = policy[key];
+        if (value === undefined) return false;
+        if (typeof value !== 'boolean') throw new ZitadelShapeError(path, key);
+        return value;
+      };
+      return {
+        minLength,
+        hasUppercase: flag('hasUppercase'),
+        hasLowercase: flag('hasLowercase'),
+        hasNumber: flag('hasNumber'),
+        hasSymbol: flag('hasSymbol'),
+      };
+    },
+    async setPasswordComplexity(policy) {
+      await call(PASSWORD_COMPLEXITY_PATH, { ...policy }, undefined, 'PUT');
     },
     async getLoginPolicy() {
       const path = LOGIN_POLICY_PATH;

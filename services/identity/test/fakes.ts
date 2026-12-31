@@ -4,10 +4,12 @@ import type {
   ExistingLabelPolicy,
   ExistingSmtp,
   ExistingUser,
+  ExistingUserGrant,
   InviteText,
   LoginPolicyFields,
   LoginTexts,
   MailType,
+  PasswordComplexity,
   Restrictions,
   LabelPolicyValues,
   ZitadelClient,
@@ -59,6 +61,8 @@ export class FakeZitadel implements ZitadelClient {
   grants = new Map<string, ExistingGrant>();
   smtp = new Map<string, ExistingSmtp & { password: string }>();
   users = new Map<string, ExistingUser>();
+  /** User grants on the project, keyed by user id. */
+  userGrants = new Map<string, ExistingUserGrant>();
   /** Zitadel's own defaults before any branding is set. */
   activeLabel: ExistingLabelPolicy = {
     primaryColor: '#5469d4',
@@ -86,6 +90,13 @@ export class FakeZitadel implements ZitadelClient {
   /** A write with this name is refused, as an instance that rejects it would. */
   failWrite: string | null = null;
   loginPolicy: LoginPolicyFields = { ...DEFAULT_LOGIN_POLICY };
+  passwordComplexity: PasswordComplexity = {
+    minLength: 8,
+    hasUppercase: false,
+    hasLowercase: false,
+    hasNumber: false,
+    hasSymbol: false,
+  };
   restrictions: Restrictions = { disallowPublicOrgRegistration: false };
   private counter = 0;
 
@@ -169,6 +180,31 @@ export class FakeZitadel implements ZitadelClient {
   async findUser(_owner: string, userName: string) {
     return this.users.get(userName) ?? null;
   }
+  async findUserGrant(_owner: string, userId: string) {
+    return this.userGrants.get(userId) ?? null;
+  }
+  async createUserGrant(
+    _owner: string,
+    userId: string,
+    _project: string,
+    projectGrantId: string,
+    roleKeys: readonly string[]
+  ) {
+    this.writes += 1;
+    const id = this.next('user-grant');
+    this.userGrants.set(userId, { id, projectGrantId, roleKeys });
+  }
+  async updateUserGrant(
+    _owner: string,
+    userId: string,
+    grantId: string,
+    roleKeys: readonly string[]
+  ) {
+    this.writes += 1;
+    const existing = this.userGrants.get(userId);
+    if (existing?.id !== grantId) throw new Error('no such user grant');
+    this.userGrants.set(userId, { ...existing, roleKeys });
+  }
 
   /** Behaves as Zitadel v4.19.4 does: a provider's password is fixed when it is
    * created, one provider is active at a time, and the password is never read
@@ -233,6 +269,17 @@ export class FakeZitadel implements ZitadelClient {
     this.writes += 1;
     this.smtp.delete(id);
   }
+  async getPasswordComplexity() {
+    return { ...this.passwordComplexity };
+  }
+
+  async setPasswordComplexity(policy: PasswordComplexity) {
+    this.writes += 1;
+    this.events.push('setPasswordComplexity');
+    if (this.failWrite === 'setPasswordComplexity') throw new Error('refused');
+    this.passwordComplexity = { ...policy };
+  }
+
   async getLoginPolicy() {
     return { ...this.loginPolicy };
   }

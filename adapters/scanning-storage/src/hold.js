@@ -21,6 +21,19 @@ const {
 // Incidental, like the verdict budget in checks.js: how often a held digest
 // is re-asked, not whether it is re-asked at all.
 const DEFAULT_RETRY_INTERVAL_MS = 2000;
+// Per site: the bytes and the files that may wait for a verdict at once. A
+// site at its limit refuses new holds (HoldCapacityError); it never drops a
+// hold or a sealed record to make room, and another site has its own limit.
+const DEFAULT_MAX_HELD_BYTES = 256 * 1024 * 1024;
+const DEFAULT_MAX_HELD_FILES = 1000;
+
+class HoldCapacityError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'HoldCapacityError';
+    this.code = 'HOLD_CAPACITY';
+  }
+}
 // Incidental, like the retry interval: how long a write to the wrapped
 // adapter may stay unsettled before it counts as failed. It only turns
 // "waits forever" into "failed", never changes what is written or allowed.
@@ -56,6 +69,10 @@ const writeTimeoutErrors = new WeakSet();
 
 // A budget that is not a finite number in (0, 2147483647] would make
 // setTimeout fire at once or never, so it falls back to the default.
+function resolveLimit(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
 function resolveTimerMs(value, fallback) {
   const usable =
     typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= MAX_TIMER_DELAY_MS;
@@ -390,6 +407,8 @@ class HoldRegistry {
     retryIntervalMs = DEFAULT_RETRY_INTERVAL_MS,
     maxRetryIntervalMs = DEFAULT_MAX_RETRY_INTERVAL_MS,
     maxConsecutiveFailures = DEFAULT_MAX_CONSECUTIVE_FAILURES,
+    maxHeldBytes = DEFAULT_MAX_HELD_BYTES,
+    maxHeldFiles = DEFAULT_MAX_HELD_FILES,
     writeTimeoutMs,
     orphanMinAgeMs,
     orphanSweepIntervalMs,
@@ -419,6 +438,8 @@ class HoldRegistry {
     this.retryIntervalMs = retryIntervalMs;
     this.maxRetryIntervalMs = maxRetryIntervalMs;
     this.maxConsecutiveFailures = maxConsecutiveFailures;
+    this.maxHeldBytes = resolveLimit(maxHeldBytes, DEFAULT_MAX_HELD_BYTES);
+    this.maxHeldFiles = resolveLimit(maxHeldFiles, DEFAULT_MAX_HELD_FILES);
     this.writeTimeoutMs = resolveWriteTimeoutMs(writeTimeoutMs);
     // A non-positive or non-numeric age would make the sweep treat a live
     // writer's bytes as abandoned, so it falls back to the default.
@@ -447,6 +468,9 @@ class HoldRegistry {
     // targetPath and its own promote/refuse callback, so every place that
     // content was ever promised to a caller is written on promotion.
     this.entries = new Map();
+    // Room promised to holds still writing their bytes: not yet in `entries`,
+    // but counted against the limit so concurrent holds cannot overshoot it.
+    this.reserved = new Set();
     // digest -> reason. Terminal for this process; persisted in the sidecar
     // so a restart does not quietly start the loop again.
     this.stuck = new Map();
@@ -471,7 +495,20 @@ class HoldRegistry {
   // storage-adapter specifics.
   async hold(digest, buffer, { targetPath, onAllow, onRefuse }) {
     if (this.#joinExisting(digest, { targetPath, onAllow, onRefuse })) return;
+    // Checked before any byte is written: a refused hold leaves nothing behind.
+    // The room is reserved here, synchronously, so a concurrent hold() that
+    // awaits below sees it taken and cannot pass the same check.
+    this.#assertRoom(buffer.length);
+    const reservation = { bytes: buffer.length };
+    this.reserved.add(reservation);
+    try {
+      await this.#writeAndRegister(digest, buffer, { targetPath, onAllow, onRefuse });
+    } finally {
+      this.reserved.delete(reservation);
+    }
+  }
 
+  async #writeAndRegister(digest, buffer, { targetPath, onAllow, onRefuse }) {
     // Bytes already on disk that match their digest are left alone (another
     // feature may be reading them); anything else -- nothing yet, or a copy
     // that does not hash to its name -- is replaced by the bytes in hand.
@@ -508,8 +545,26 @@ class HoldRegistry {
       failures: 0,
     };
     entry.sinceMs = Date.now();
+    entry.bytes = buffer.length;
     this.entries.set(digest, entry);
     this.#scheduleRetry(digest);
+  }
+
+  // Refuses a new hold once this registry's files or bytes would pass its
+  // limit. Bytes of holds resumed from quarantine count at their size on disk.
+  #assertRoom(incomingBytes) {
+    let bytes = 0;
+    for (const entry of this.entries.values()) bytes += entry.bytes || 0;
+    let files = this.entries.size;
+    for (const reservation of this.reserved) {
+      files += 1;
+      bytes += reservation.bytes;
+    }
+    if (files + 1 > this.maxHeldFiles || bytes + incomingBytes > this.maxHeldBytes) {
+      throw new HoldCapacityError(
+        `hold limit reached for owner ${this.owner}: ${files} files, ${bytes} bytes held`
+      );
+    }
   }
 
   // The orphan sweep may have removed bytes this hold found already on disk
@@ -602,6 +657,7 @@ class HoldRegistry {
         intervalMs: this.retryIntervalMs,
         failures: 0,
         sinceMs: this.#heldSinceMs(digest),
+        bytes: this.#sizeOnDisk(digest),
       });
       this.#scheduleRetry(digest);
     }
@@ -867,6 +923,14 @@ class HoldRegistry {
     }
   }
 
+  #sizeOnDisk(digest) {
+    try {
+      return fsSync.statSync(path.join(this.quarantinePath, digest)).size;
+    } catch {
+      return 0;
+    }
+  }
+
   #forget(digest) {
     const entry = this.entries.get(digest);
     this.entries.delete(digest);
@@ -886,6 +950,7 @@ class HoldRegistry {
 
 module.exports = {
   HoldRegistry,
+  HoldCapacityError,
   evaluate,
   withWriteTimeout,
   isWriteTimeoutError,

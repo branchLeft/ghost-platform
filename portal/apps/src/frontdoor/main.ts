@@ -40,10 +40,12 @@ const noVerdicts: LogoVerdictSource = { getVerdict: () => Promise.resolve(undefi
 
 const frontDoor = createFrontDoor({
   publicOrigin: config.publicOrigin,
+  demoZone: config.demoZone,
   session,
   demo: prospect,
   acceptsAccount: config.acceptsAccount,
   allowPlaceholderCopy: config.allowPlaceholderCopy,
+  problemEmail: config.problemEmail,
   choices: {
     themes: CURATED_THEMES,
     fonts: CURATED_FONTS,

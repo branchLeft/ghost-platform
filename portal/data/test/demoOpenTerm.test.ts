@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TrialNotRunningError } from '../src/demoLifecycle.js';
+import { bind, connect, enterRole } from '../src/db.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { ProspectDb } from '../src/prospect/index.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
@@ -33,12 +34,16 @@ afterAll(async () => {
 });
 
 /** A LIVE trial whose term began `daysAgo` days ago; the table keeps a term seven days long. */
-async function liveStartedDaysAgo(daysAgo: number): Promise<{ demoId: string; address: string }> {
+async function liveStartedDaysAgo(
+  daysAgo: number,
+  withLabel = false
+): Promise<{ demoId: string; address: string }> {
   const address = `${randomUUID()}@example.test`;
   const request = { ...trialRequest(`subject-${address}`), verifiedAddress: address };
   const { demoId } = await prospect.submit(request);
   await provisioner.beginDemo(demoId);
   await provisioner.transition(demoId, 'CLAIMED');
+  if (withLabel) await provisioner.allocateHostname(demoId);
   const issued = new Date(Date.now() - daysAgo * DAY);
   await fx.adminDb.insert(demoStateEvent).values({
     demoId,
@@ -151,5 +156,72 @@ describe('a trial with no end date', () => {
       owner.run((tx) => tx.delete(demoOpenTerm).where(eq(demoOpenTerm.demoId, demoId)))
     );
     expect(removed?.code).toBe('42501');
+  });
+});
+
+/** The demo ids a front-door session bound to `address` can read from the mark table. */
+async function markRowsSeenBy(address: string | undefined): Promise<string[]> {
+  const db = connect(fx.prospect);
+  return db.transaction(async (tx) => {
+    await enterRole(tx, 'portal_prospect');
+    if (address !== undefined) await bind(tx, 'portal.prospect_address', address);
+    const rows = await tx.select({ demoId: demoOpenTerm.demoId }).from(demoOpenTerm);
+    return rows.map((row) => row.demoId).sort();
+  });
+}
+
+describe('the front door reads its own no-end-date mark', () => {
+  it('sees only the mark of its own trial, and nothing when nothing is bound', async () => {
+    const mine = await liveStartedDaysAgo(1);
+    const theirs = await liveStartedDaysAgo(1);
+    await owner.giveNoEndDate(mine.demoId);
+    await owner.giveNoEndDate(theirs.demoId);
+
+    expect(await markRowsSeenBy(mine.address)).toEqual([mine.demoId]);
+    expect(await markRowsSeenBy(theirs.address)).toEqual([theirs.demoId]);
+    expect(await markRowsSeenBy(undefined)).toEqual([]);
+  });
+
+  it('shows a running trial with no end date a null end, and the stored end otherwise', async () => {
+    const flagged = await liveStartedDaysAgo(1, true);
+    const plain = await liveStartedDaysAgo(1, true);
+    await owner.giveNoEndDate(flagged.demoId);
+
+    const flaggedView = await prospect.ownTrial(flagged.address);
+    const plainView = await prospect.ownTrial(plain.address);
+    if (typeof flaggedView === 'string' || typeof plainView === 'string') {
+      throw new Error('a started trial reads as not started');
+    }
+    expect(flaggedView?.endsAt).toBeNull();
+    expect(plainView?.endsAt).toBeInstanceOf(Date);
+  });
+
+  it('shows the stored end once the customer has ended a flagged trial (EXPIRING)', async () => {
+    const flagged = await liveStartedDaysAgo(1, true);
+    await owner.giveNoEndDate(flagged.demoId);
+    const current = await provisioner.currentState(flagged.demoId);
+    if (current === undefined) throw new Error('the trial has no state');
+    await fx.adminDb.insert(demoStateEvent).values({
+      demoId: flagged.demoId,
+      sequence: current.sequence + 1,
+      previousSequence: current.sequence,
+      fromState: 'LIVE',
+      toState: 'EXPIRING',
+      leaseIssuedAt: current.leaseIssuedAt,
+      leaseEndsAt: current.leaseEndsAt,
+      recordedAt: new Date(),
+    });
+
+    const view = await prospect.ownTrial(flagged.address);
+    if (typeof view === 'string' || view === undefined) throw new Error('no trial view');
+    expect(view.state).toBe('EXPIRING');
+    expect(view.endsAt).toEqual(current.leaseEndsAt);
+  });
+
+  it('reads a request whose site has no lease yet as NOT_STARTED, and an address with no request as undefined', async () => {
+    const address = `${randomUUID()}@example.test`;
+    await prospect.submit({ ...trialRequest(`subject-${address}`), verifiedAddress: address });
+    expect(await prospect.ownTrial(address)).toBe('NOT_STARTED');
+    expect(await prospect.ownTrial(`${randomUUID()}@example.test`)).toBeUndefined();
   });
 });

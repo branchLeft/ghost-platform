@@ -35,6 +35,7 @@ function exchange(payload: string): Promise<{ status: number; head: string; body
 beforeAll(async () => {
   const frontDoor = createFrontDoor({
     publicOrigin: PUBLIC_ORIGIN,
+    demoZone: 'demo.example.test',
     allowPlaceholderCopy: true,
     session: () => Promise.resolve(undefined),
     demo: {
@@ -99,5 +100,87 @@ describe('front door routing survives a malformed request address', () => {
     expect(failed.status).toBe(500);
     expect(failed.body).toContain(refusalPage('FAILED'));
     expect(errors).toEqual(['frontdoor.route TypeError']);
+  });
+});
+
+describe('the signed-out gate still lets the shell stylesheet and fonts through', () => {
+  let gated: Server;
+  let gatedPort: number;
+
+  /** Sends one GET and returns the status and the Content-Type header. */
+  function fetchFrom(
+    listenPort: number,
+    target: string
+  ): Promise<{ status: number; contentType: string }> {
+    return new Promise((resolve, reject) => {
+      const socket = connect(listenPort, '127.0.0.1');
+      let data = '';
+      socket.setEncoding('utf8');
+      socket.setTimeout(5000, () => socket.destroy(new Error('no answer within 5 seconds')));
+      socket.on('data', (chunk: string) => {
+        data += chunk;
+      });
+      socket.on('error', reject);
+      socket.on('close', () => {
+        const head = data.slice(0, data.indexOf('\r\n\r\n'));
+        const type = /^content-type: (.*)$/im.exec(head);
+        resolve({ status: Number(head.split(' ')[1]), contentType: type?.[1]?.trim() ?? '' });
+      });
+      socket.write(`GET ${target} HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n`);
+    });
+  }
+
+  beforeAll(async () => {
+    const frontDoor = createFrontDoor({
+      publicOrigin: PUBLIC_ORIGIN,
+      demoZone: 'demo.example.test',
+      allowPlaceholderCopy: true,
+      session: () => Promise.resolve(undefined),
+      demo: {
+        submit: () => Promise.resolve({ demoId: 'unused' }),
+        ownRequest: () => Promise.resolve(undefined),
+        ownTrial: () => Promise.resolve(undefined),
+        requestEnd: () => Promise.resolve({ demoId: 'unused' }),
+        signUp: () => Promise.resolve('created'),
+        ...{ requestAccount: () => Promise.resolve() },
+      },
+      ...{ acceptsAccount: () => false },
+      choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
+      logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+      limits: { account: () => 'skip', signup: () => ({ giveBack: () => undefined }) },
+    });
+    // A `listed` audience gate that refuses every signed-out caller, as the live front door does.
+    const route = createRouter({
+      publicOrigin: PUBLIC_ORIGIN,
+      callbackPath: CALLBACK_PATH,
+      signIn: (_request: IncomingMessage, response: ServerResponse) => {
+        response.writeHead(200, { 'content-type': 'text/plain' });
+        response.end('SIGN_IN');
+        return Promise.resolve();
+      },
+      frontDoor,
+      onError: (line) => errors.push(line),
+      admits: () => Promise.resolve(false),
+    });
+    gated = createServer((request, response) => void route(request, response));
+    await new Promise<void>((resolve) => gated.listen(0, '127.0.0.1', resolve));
+    gatedPort = (gated.address() as AddressInfo).port;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => gated.close(() => resolve()));
+  });
+
+  it('answers the stylesheet and both fonts to a signed-out caller', async () => {
+    const css = await fetchFrom(gatedPort, '/shell.css');
+    expect(css).toEqual({ status: 200, contentType: 'text/css; charset=utf-8' });
+    for (const font of ['/fonts/jost.woff2', '/fonts/courier-prime.woff2']) {
+      expect(await fetchFrom(gatedPort, font)).toEqual({ status: 200, contentType: 'font/woff2' });
+    }
+  });
+
+  it('still refuses a signed-out caller on a page with a bare 404', async () => {
+    expect((await fetchFrom(gatedPort, '/')).status).toBe(404);
+    expect((await fetchFrom(gatedPort, '/account')).status).toBe(404);
   });
 });

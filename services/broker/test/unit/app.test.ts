@@ -745,7 +745,7 @@ describe('the broker HTTP endpoints (LLD-2 §03)', () => {
       descriptor: demoDescriptor({ slug: 'blog' as never }),
     });
     expect(res.status).toBe(400);
-    expect(JSON.stringify(await res.json())).toContain('registered to');
+    expect(JSON.stringify(await res.json())).toContain('is a registered tenant name');
     expect(broker.renderer.calls).toHaveLength(0);
     expect(broker.adminApi.calls).toHaveLength(0);
   });

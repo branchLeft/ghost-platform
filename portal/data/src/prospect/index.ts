@@ -32,6 +32,7 @@ import {
   accountRequest,
   demoEndRequest,
   demoExtensionRequest,
+  demoOpenTerm,
   demoRequest,
   demoStateEvent,
   hostnameRegister,
@@ -40,7 +41,8 @@ import {
 export type OwnTrialView = {
   readonly label: string;
   readonly startsAt: Date;
-  readonly endsAt: Date;
+  /** Null when the owner has given the trial no end date (migration 0051). */
+  readonly endsAt: Date | null;
   readonly state: string;
 };
 
@@ -185,13 +187,14 @@ export class ProspectDb {
   /**
    * The signed-in address's own trial: its label, when it started (the request's submit time),
    * when it ends (the newest state event's lease end) and its state. Undefined when there is no
-   * request, or no state event with a lease end yet. The column grants of migration 0049 and the
+   * request at all. NOT_STARTED when the request is in but has no state event with a lease end,
+   * or no label, yet. The column grants of migration 0049 and the
    * row policies admit only this address's demo, so a statement names the demo and the policy
    * still chooses the row.
    *
    * @throws InvalidDemoRequestError when the address is not one the table could hold
    */
-  async ownTrial(verifiedAddress: string): Promise<OwnTrialView | undefined> {
+  async ownTrial(verifiedAddress: string): Promise<OwnTrialView | 'NOT_STARTED' | undefined> {
     const address = parseVerifiedAddress(verifiedAddress);
     return this.run(async (tx) => {
       await bind(tx, 'portal.prospect_address', address);
@@ -208,17 +211,26 @@ export class ProspectDb {
         .where(eq(demoStateEvent.demoId, request.demoId))
         .orderBy(desc(demoStateEvent.sequence))
         .limit(1);
-      if (event === undefined || event.leaseEndsAt === null) return undefined;
+      if (event === undefined || event.leaseEndsAt === null) return 'NOT_STARTED';
       const [label] = await tx
         .select({ label: hostnameRegister.label })
         .from(hostnameRegister)
         .where(eq(hostnameRegister.demoId, request.demoId))
         .limit(1);
-      if (label === undefined) return undefined;
+      if (label === undefined) return 'NOT_STARTED';
+      // The owner's "no end date" (0051) applies only while the trial runs. A customer's own end
+      // (EXPIRING) or the owner's stop (KILLED) ends it whatever the mark says. The front door
+      // reads only this demo's own row (0054).
+      const [openTerm] = await tx
+        .select({ demoId: demoOpenTerm.demoId })
+        .from(demoOpenTerm)
+        .where(eq(demoOpenTerm.demoId, request.demoId))
+        .limit(1);
+      const running = event.toState === 'LIVE' || event.toState === 'EXTENDED';
       return {
         label: label.label,
         startsAt: request.submittedAt,
-        endsAt: event.leaseEndsAt,
+        endsAt: openTerm !== undefined && running ? null : event.leaseEndsAt,
         state: event.toState,
       };
     });

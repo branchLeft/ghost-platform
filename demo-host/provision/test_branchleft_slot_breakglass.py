@@ -11,18 +11,16 @@ from __future__ import annotations
 
 import base64
 import unittest
-from pathlib import Path
 
 import yaml
 
 import branchleft_slot as bs
-
-GOLDEN_DIR = Path(__file__).resolve().parent / "slot-files.golden"
-GOLDEN_COMPOSE = (GOLDEN_DIR / "demo-0" / "compose.yml").read_text()
-SLOT_ZERO_COMPOSE = (GOLDEN_DIR / "slot-0" / "compose.yml").read_text()
-UNCAPPED_COMPOSE = (
-    Path(__file__).resolve().parent / "slot-files.uncapped" / "demo-1" / "compose.yml"
-).read_text()
+from test_branchleft_slot_files import (
+    CURRENT_COMPOSE,
+    GOLDEN_COMPOSE,
+    SLOT_ZERO_COMPOSE,
+    UNCAPPED_COMPOSE,
+)
 
 _ED25519_PREFIX = bytes.fromhex("302a300506032b6570032100")
 VALID_PUBLIC_KEY = base64.b64encode(_ED25519_PREFIX + bytes(range(32))).decode("ascii")
@@ -108,6 +106,10 @@ class BreakGlassAcceptedTests(unittest.TestCase):
             _with_break_glass(_render_core_0_13(GOLDEN_COMPOSE, "demo-0"), support=address), "0"
         )
         self.assertIn(address, text)
+
+    def test_accepts_break_glass_on_the_current_demo_0_shape(self) -> None:
+        text = bs.check_slot_compose(_with_break_glass(CURRENT_COMPOSE), "0")
+        self.assertIn("adapters__sso__active: BreakGlassSSO\n", text)
 
     def test_disabled_break_glass_still_accepts_the_0_13_shape(self) -> None:
         text = bs.check_slot_compose(_render_core_0_13(GOLDEN_COMPOSE, "demo-0"), "0")

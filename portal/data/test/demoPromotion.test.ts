@@ -23,6 +23,7 @@ const TARGETS: PromotionTargets = Object.fromEntries(
   PROMOTION_TARGET_FIELDS.map((field) => [field, `VALUE_${field}`])
 );
 const SLUG = 'SLUG_VALUE';
+const PUBLICATION = 'The Example Gazette';
 const COMPLETE_CONTENT: ContentVerification = {
   postPresent: true,
   memberPresent: true,
@@ -98,6 +99,7 @@ function request(overrides: Partial<PromotionRequest> = {}): PromotionRequest {
   return {
     demoId: DEMO,
     tenantSlug: SLUG,
+    publicationName: PUBLICATION,
     position: { state: 'LIVE', origin: null },
     approval: { reference: 'APPROVAL_REF', recordedAt: NOW },
     consent: { reference: 'CONSENT_REF', recordedAt: NOW },
@@ -459,7 +461,13 @@ describe('promoteDemo, the media folder is minted, never derived', () => {
   it('keeps the caller targets beside the folder and passes no other tenant field into it', async () => {
     const { effects, swaps } = fake();
     await promoteDemo(request(), effects, fixedBytes(0));
-    expect(swaps).toEqual([{ ...TARGETS, mediaFolder: Buffer.alloc(16).toString('base64url') }]);
+    expect(swaps).toEqual([
+      {
+        ...TARGETS,
+        mediaFolder: Buffer.alloc(16).toString('base64url'),
+        publicationName: PUBLICATION,
+      },
+    ]);
   });
 
   it('gives a different tenant the same folder only if the random source does', async () => {
@@ -524,6 +532,23 @@ describe('promoteDemo, the media folder is minted, never derived', () => {
   it('refuses before any write when the register cannot be read', async () => {
     const { effects, calls } = fake({ failing: ['takenMediaFolders'] });
     await expect(promoteDemo(request(), effects)).rejects.toThrow('INJECTED_FAILURE');
+    expect(mutations(calls)).toEqual([]);
+  });
+});
+
+describe('promoteDemo, the trial publication name', () => {
+  it('hands the publication name to the swap exactly as the trial form gave it', async () => {
+    const { effects, swaps } = fake();
+    const publicationName = '  Ünïcode & "quotes" Gazette  ';
+    await promoteDemo(request({ publicationName }), effects);
+    expect(swaps).toHaveLength(1);
+    expect(swaps[0]?.publicationName).toBe(publicationName);
+  });
+
+  it.each(['', '   '])('refuses a blank publication name (%j) before any write', async (name) => {
+    const { effects, calls } = fake();
+    const refused = promoteDemo(request({ publicationName: name }), effects);
+    await expect(refused).rejects.toMatchObject({ precondition: 'targets' });
     expect(mutations(calls)).toEqual([]);
   });
 });

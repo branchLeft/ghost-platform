@@ -4,7 +4,7 @@ import type { TokenVerifier } from 'ghost-platform-identity/dist/index.js';
 import { createClientLimit, type ClientLimitOptions } from './clientLimit.js';
 import { assertCookiePrefix, cookieName, parseCookies, setCookie } from './cookies.js';
 import { portalErrorLine, signInRefusedLine, type PortalErrorStep } from './errorLine.js';
-import { escapeHtml, renderPage, type NavItem } from './html.js';
+import { escapeHtml, renderPage, type NavItem, type PageBrand, type PageTheme } from './html.js';
 import { STATIC_FILES } from './staticFiles.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
 import {
@@ -68,6 +68,10 @@ export interface ShellOptions<S> extends OidcClient {
    */
   readonly navFor?: (bound: S) => Promise<readonly NavItem[]>;
   readonly signOutLabel: string;
+  /** Given, every signed-in page is drawn in this theme. Absent, every page is light. */
+  readonly pageTheme?: PageTheme;
+  /** Given, the header shows this mark and these words instead of the title. */
+  readonly headerBrand?: PageBrand;
   /**
    * Runs once, at sign-in, with the organisation the verified token carries.
    * What it returns is kept in the session and handed to `landing`; null
@@ -358,6 +362,8 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
         nav: options.navFor === undefined ? options.nav : await options.navFor(session.bound),
         signOutLabel: options.signOutLabel,
         body,
+        theme: options.pageTheme,
+        brand: options.headerBrand,
       })
     );
   }

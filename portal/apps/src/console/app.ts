@@ -33,10 +33,10 @@ import { createTrialsScreen } from './trialsScreen.js';
 
 /** The line under a list for approvals the API has and the database is holding back, by reason. */
 const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
-  'not-paid': 'APPROVALS_WAITING_NOT_PAID',
-  'name-missing': 'APPROVALS_WAITING_NO_NAME',
-  'sign-in-not-ready': 'APPROVALS_WAITING_SIGN_IN',
-  'no-free-place': 'APPROVALS_WAITING_NO_FREE_PLACE',
+  'not-paid': 'Approved, waiting for payment:',
+  'name-missing': 'Approved, waiting for a name:',
+  'sign-in-not-ready': 'Approved, waiting for a log-in:',
+  'no-free-place': 'Approved, waiting for a server place:',
 };
 
 export interface OwnerConsoleOptions {
@@ -174,7 +174,9 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
               // database refused: the notice counts both, and clears when it is written.
               const waiting = outcome === undefined ? 0 : outcome.failed + outcome.missing;
               const unrecorded =
-                waiting > 0 ? `<p>APPROVALS_NOT_RECORDED ${String(waiting)}</p>` : '';
+                waiting > 0
+                  ? `<p>Approvals not yet recorded, being tried again: ${String(waiting)}</p>`
+                  : '';
               const held = WAITING_STEPS.flatMap((step) => {
                 const count = outcome?.waiting?.[step] ?? 0;
                 return count > 0 ? [`<p>${WAITING_NOTICE[step]} ${String(count)}</p>`] : [];
@@ -196,19 +198,15 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     extraScopes: [`urn:zitadel:iam:org:id:${options.ownerOrgId}`],
     verifier,
     secureCookies: options.secureCookies,
-    title: 'OWNER_CONSOLE',
-    nav: [
-      { label: 'NAV_HOME', href: '/' },
-      ...requests.nav,
-      ...tickets.nav,
-      ...departures.nav,
-      ...trials.nav,
-      ...documents.nav,
-      ...billing.nav,
-      ...holds.nav,
-      ...safety.nav,
-      ...settings.nav,
-    ],
+    title: 'Owner console',
+    // The owner's own look, approved with the wording: black, with a neon-green reverse pilcrow and
+    // ADMIN CONSOLE in monospace at the head of the header. It is the only dark page, and it has no switch.
+    pageTheme: 'dark',
+    headerBrand: { mark: '\u204B', text: 'ADMIN CONSOLE' },
+    // Approvals, Trials, Upgrade requests, Home, then the way out (the sign-out is always last).
+    // The other screens have no approved menu words yet, so they are not in the menu; their pages
+    // stay served by address until their words are approved.
+    nav: [...requests.nav, ...trials.nav, ...holds.nav, { label: 'Home', href: '/' }],
     pages: {
       ...reconciling(requests.pages, [QUEUE_PATH]),
       ...tickets.pages,
@@ -221,7 +219,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...settings.pages,
     },
     formLimits: documents.formLimits,
-    signOutLabel: 'SIGN_OUT',
+    signOutLabel: 'Log out',
     clock: options.clock,
     fetch: options.fetch,
     sessionSeconds: options.sessionSeconds,
@@ -247,7 +245,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
         trials.ranAt === null
           ? '<p>TRIAL_ERASURE_NOT_RUN_YET</p>'
           : `<p>TRIAL_RECORDS_ERASED ${trials.erased}</p><p>TRIAL_RECORDS_HELD_BACK ${trials.heldBack}</p><p>TRIAL_ERASURE_LAST_RUN ${trials.ranAt.toISOString()}</p>`;
-      return `<h1>LANDING_PLACEHOLDER</h1><p>TENANTS_REGISTERED ${tenants.length}</p><p>DEMOS_WAITING ${waiting}</p>${erased}<p>PROFESSIONAL_ENQUIRIES ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasuresWaiting(owed)}${renderErasureQueue(erasures)}`;
+      return `<h1>Home.</h1><p>Tenants registered: ${tenants.length}</p><p>Trials waiting for a place: ${waiting}</p>${erased}<p>Professional enquiries: ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasuresWaiting(owed)}${renderErasureQueue(erasures)}`;
     },
     actions: {
       ...requests.actions,

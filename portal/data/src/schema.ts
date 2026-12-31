@@ -1420,6 +1420,12 @@ export const demoOpenTerm = portal
         to: portalProvisioner,
         using: sql`true`,
       }),
+      pgPolicy('own_open_term', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProspect,
+        using: sql`${table.demoId} IN (SELECT r.demo_id FROM portal.demo_request r WHERE r.verified_address = public.bound_address())`,
+      }),
     ]
   )
   .enableRLS();

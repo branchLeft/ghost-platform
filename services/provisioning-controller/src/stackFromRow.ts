@@ -162,6 +162,17 @@ function mailEnvironmentOf(domain: string): Record<string, EnvironmentValue> {
   };
 }
 
+/**
+ * Mail for a site made for a move: held until it is released. Every mail setting is the same as a
+ * released site's, so the release is a restack that changes `mail__transport` and nothing else (the
+ * host freezes the rest). Ghost's stub transport accepts and discards every transactional message.
+ * Bulk mail is not held: its settings are frozen on the host, so a held bulk URL could never be
+ * released. Released by `release-mail` (workspace#5366), never by a fresh stack. Not a secret.
+ */
+function heldMailEnvironment(domain: string): Record<string, EnvironmentValue> {
+  return { ...mailEnvironmentOf(domain), mail__transport: 'stub' };
+}
+
 /** Builds the environment block for one tenant, or names every field it cannot build. */
 export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRow {
   const refusals: Refusal[] = [];
@@ -245,7 +256,10 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     database__connection__database: facts.databaseName as string,
     database__connection__user: facts.databaseUser as string,
     mail__from: facts.mailFrom as string,
-    ...(mail && mailEnvironmentOf(siteDomain as string)),
+    ...(mail &&
+      (row.promotionId !== undefined
+        ? heldMailEnvironment(siteDomain as string)
+        : mailEnvironmentOf(siteDomain as string))),
     ...FIXED_ENVIRONMENT,
     ...secretReferencesOf(keys, mail),
   };

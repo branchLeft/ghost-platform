@@ -13,6 +13,8 @@ import { parseAudience, type Audience } from './audience.js';
 
 export interface FrontDoorConfig {
   readonly publicOrigin: string;
+  /** The demo zone the site addresses sit under, from `FRONTDOOR_DEMO_ZONE`. */
+  readonly demoZone: string;
   readonly secureCookies: boolean;
   /** The sign-in service, as the reconciler's issuer. */
   readonly issuer: string;
@@ -34,6 +36,8 @@ export interface FrontDoorConfig {
   readonly port: number;
   /** Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`; otherwise a page with an unfilled placeholder is refused. */
   readonly allowPlaceholderCopy: boolean;
+  /** Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`; undefined leaves the line out. */
+  readonly problemEmail: string | undefined;
   /**
    * The image check switch, `STORAGE_GATEWAY_PICTURE_CHECK`, the same variable the
    * storage gateway reads. Off: a logo is let through unchecked. On: it is checked.
@@ -56,6 +60,19 @@ export function parseAllowPlaceholderCopy(value: string | undefined): boolean {
   if (value === undefined || value === '' || value === '0') return false;
   if (value === '1') return true;
   throw new ConfigError('PORTAL_ALLOW_PLACEHOLDER_COPY must be 1 or 0');
+}
+
+/**
+ * Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`: none when it is unset or
+ * empty, so the sign-up form leaves the line out. Otherwise it must be one plain address, or
+ * the process stops at start.
+ */
+export function parseProblemEmail(value: string | undefined): string | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+    throw new ConfigError('FRONTDOOR_PROBLEM_EMAIL must be one e-mail address');
+  }
+  return value;
 }
 
 /**
@@ -102,6 +119,7 @@ export function loadFrontDoorConfig(
   }
   return {
     publicOrigin: origin.origin,
+    demoZone: requireEnv(env, 'FRONTDOOR_DEMO_ZONE'),
     secureCookies: origin.secureCookies,
     issuer: requireEnv(env, 'FRONTDOOR_ISSUER_URL'),
     clientId: outputs.prospectClientId,
@@ -115,5 +133,6 @@ export function loadFrontDoorConfig(
     port: parsePort(env['PORT'], 8082),
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
     pictureCheck,
+    problemEmail: parseProblemEmail(env['FRONTDOOR_PROBLEM_EMAIL']),
   };
 }
