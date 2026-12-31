@@ -1202,6 +1202,12 @@ components:
           $ref: '#/components/schemas/SendingIdentitySpec'
         route:
           $ref: '#/components/schemas/MailRouteSpec'
+        trust:
+          type: string
+          enum: [trusted, untrusted]
+          description: >-
+            Demos only. Whether the trial's mail may go to addresses other than
+            its owner's. Absent means the owner's address alone.
       additionalProperties: false
     MailRouteSpec:
       type: object
