@@ -100,7 +100,7 @@ describe('sweepTrialReminders', () => {
     const d = deps([trial()]);
     const summary = await d.sweep();
     expect(d.sent).toEqual([
-      { to: 'customer@example.org', subject: 'Two days left on your trial site' },
+      { to: 'customer@example.org', subject: 'Your trial is ending soon' },
     ]);
     expect(summary).toEqual({ sent: 1, skipped: 0, failed: 0 });
   });
@@ -140,22 +140,20 @@ describe('sweepTrialReminders', () => {
 });
 
 describe('reminderMail', () => {
-  it('uses the approved reminder words, with the site address and the end date', () => {
+  it('uses the approved reminder words', () => {
     const mail = reminderMail(trial());
-    expect(mail.subject).toBe('Two days left on your trial site');
-    expect(mail.text).toContain('Your trial site is yours for two more days. After that it is deleted.');
-    expect(mail.text).toContain('Address: https://site.example.org');
-    expect(mail.text).toContain('Yours until: Tuesday 12 January 2027');
-    expect(mail.text).toContain('Your portal: https://portal.example.org');
-    expect(mail.text).not.toContain('PLACEHOLDER');
+    expect(mail.subject).toBe('Your trial is ending soon');
+    expect(mail.text).toBe(
+      'Your PublicPress trial site is about to end. You can extend it once yourself from your trial page. To keep it after that, email us at contact@branchleft.co.uk.'
+    );
   });
 
-  it('uses the ALL_CAPS placeholder words for a trial already extended once', () => {
+  it('uses the approved extended wording for a trial already extended once', () => {
     const mail = reminderMail(trial({ extended: true }));
-    expect(mail.subject).toBe('EXTENDED_REMINDER_SUBJECT_PLACEHOLDER');
-    expect(mail.text).toContain('EXTENDED_REMINDER_BODY_PLACEHOLDER');
-    expect(mail.text).toContain('https://site.example.org');
-    expect(mail.text).toContain('2027-01-12');
-    expect(mail.text).not.toContain('Two days left');
+    expect(mail.subject).toBe('Your extended trial is ending soon');
+    expect(mail.text).toBe(
+      'Your PublicPress trial site is about to end, and you have used your one extension. To keep it, email us at contact@branchleft.co.uk.'
+    );
+    expect(mail.text).not.toContain('PLACEHOLDER');
   });
 });
