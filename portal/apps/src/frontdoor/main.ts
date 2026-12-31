@@ -65,6 +65,7 @@ const route = createFrontDoorRoute(config, {
   frontDoor,
   callbackPath: CALLBACK_PATH,
   onError: writeLine,
+  staleSession: signIn.staleSession,
 });
 
 createServer((request, response) => void route(request, response)).listen(config.port);
