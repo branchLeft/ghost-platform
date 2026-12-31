@@ -16,6 +16,7 @@ import { CONFIRM_PATH, renderErasure, renderErasureConfirm } from '../shell/eras
 import { escapeHtml, type NavItem } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
 import { createShell, type Signed } from '../shell/app.js';
+import { portalRefusalPage } from '../shell/refusalWords.js';
 import { createAdmission } from './admission.js';
 import { explainerLinks, guideBody, payingOnlyBody, renderFaqPage } from './explainerPages.js';
 import { createDemoRoutes } from './demoScreen.js';
@@ -184,6 +185,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     projectId: options.projectId,
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
+    refusalPage: (code) => portalRefusalPage(code, 'portal'),
     cookiePrefix: 'portal',
     verifier,
     secureCookies: options.secureCookies,

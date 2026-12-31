@@ -11,6 +11,7 @@ import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
 import { renderSupportQueue } from '../shell/supportAccessHtml.js';
 import { createShell, type Signed } from '../shell/app.js';
+import { portalRefusalPage } from '../shell/refusalWords.js';
 import { createApprovalReconciler } from './approvalReconcile.js';
 import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createBillingScreen } from './billingScreen.js';
@@ -185,6 +186,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     projectId: options.projectId,
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
+    refusalPage: (code) => portalRefusalPage(code, 'console'),
     cookiePrefix: 'console',
     // The sign-in service reuses a browser's single open session without asking, whatever
     // organisation it belongs to. Naming the owner's organisation makes it pass over every other
