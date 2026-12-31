@@ -8,7 +8,13 @@ const css = readFileSync(fileURLToPath(new URL('../static/shell.css', import.met
 
 describe('the signup form spacing', () => {
   it('keeps the required star on the same line as its label text', () => {
-    const demo = renderDemoRequestForm({});
+    const demo = renderDemoRequestForm({
+      themes: [],
+      fonts: [],
+      outletTypes: [],
+      platforms: [],
+      logos: false,
+    });
     expect(demo).not.toMatch(/<label>[^<]*<span class="required"/);
     expect(demo).toMatch(/<label><span>[^<]*<span class="required"/);
     const account = renderAccountForm();
