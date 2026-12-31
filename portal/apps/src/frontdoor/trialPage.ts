@@ -96,13 +96,20 @@ export const NOT_STARTED_PAGE =
  * started, `NOT_STARTED_PAGE`. With a trial it shows the web address of the site under
  * `demoZone`, the end date, the state and a bar of the time gone by at `now`.
  */
-export function renderTrialPage(reading: TrialReading, now: Date, demoZone: string): string {
+export function renderTrialPage(
+  reading: TrialReading,
+  now: Date,
+  demoZone: string,
+  extensionMounted = false
+): string {
   if (reading === undefined) return NO_TRIAL;
   if (reading === NOT_STARTED) return NOT_STARTED_PAGE;
   const trial = reading;
   const address = escapeHtml(siteAddress(trial.label, demoZone));
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
-  const extendLink = EXTENDABLE_STATES.includes(trial.state) ? EXTENSION_LINK : '';
+  // The link is shown only where the route is mounted: unmounted, /extension answers 404.
+  const extendLink =
+    extensionMounted && EXTENDABLE_STATES.includes(trial.state) ? EXTENSION_LINK : '';
   if (trial.endsAt === null) {
     return (
       '<h1>Your trial</h1>' +

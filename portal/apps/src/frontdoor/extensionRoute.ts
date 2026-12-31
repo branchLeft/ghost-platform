@@ -1,5 +1,6 @@
 import {
   DemoExtensionExistsError,
+  ExtensionRefusedError,
   InvalidDemoExtensionError,
   NoDemoToExtendError,
   type DemoExtensionInput,
@@ -11,6 +12,7 @@ import {
   parseExtensionForm,
   renderExtensionAlreadyAsked,
   renderExtensionForm,
+  renderExtensionNotGiven,
   renderExtensionRequested,
   renderNoDemo,
   type ExtensionChoices,
@@ -89,6 +91,10 @@ export async function handleExtension(
     if (error instanceof NoDemoToExtendError) return { status: 404, body: renderNoDemo(contact) };
     if (error instanceof DemoExtensionExistsError) {
       return { status: 409, body: renderExtensionAlreadyAsked(contact) };
+    }
+    // Not recorded: the demo is not running, so the holder is told no extension is given.
+    if (error instanceof ExtensionRefusedError) {
+      return { status: 200, body: renderExtensionNotGiven(contact) };
     }
     throw error;
   }
