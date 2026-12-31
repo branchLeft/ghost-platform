@@ -1,7 +1,9 @@
+import { isSiteSlug } from './validate.js';
+
 /**
  * The site rollout's settings in the run configuration (`rollout`). Absent or `enabled: false` it
  * is off: nothing here is read, no host is asked, and the controller runs exactly as it did. With
- * `enabled: true` the sites are required, in the order they move; each unusable setting is named
+ * `enabled: true` the sites are optional (see `sites`); each unusable setting is named
  * by its key (never by what it held) and the controller does not start.
  */
 export interface RolloutConfig {
@@ -63,7 +65,7 @@ export function parseRolloutConfig(raw: unknown, problems: string[]): RolloutCon
   const holds = raw['holdSites'];
   let held: string[] = [];
   if (holds !== undefined) {
-    if (!Array.isArray(holds) || !holds.every((s) => typeof s === 'string' && SLUG.test(s))) {
+    if (!Array.isArray(holds) || !holds.every((s) => typeof s === 'string' && isSiteSlug(s))) {
       problems.push('rollout.holdSites is not a list of site slugs');
     } else {
       held = holds as string[];

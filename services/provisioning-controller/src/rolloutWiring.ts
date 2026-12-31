@@ -36,16 +36,31 @@ const DIGEST = /^sha256:[0-9a-f]{64}$/;
  * The sites in their configured order, less the held ones. With no list written (`slugs` undefined)
  * the order is the register's, over the paid tenants. A slug the register does not list is an erased
  * site: it is skipped by the rule, and never stops the controller. Only a site the register lists can move.
+ *
+ * A held slug that no register entry has is refused, so a mistyped hold moves nothing. A paid tenant
+ * with no image digest has no site to move yet: it is left out, and `leftOut` is told. A written
+ * list is not filtered this way: a digest missing there stops the pass.
  */
 export async function resolveRolloutSites(
   register: ListableRegister,
   slugs: readonly string[] | undefined,
-  holdSlugs: readonly string[] = []
+  holdSlugs: readonly string[] = [],
+  leftOut: (slug: string) => void = () => {}
 ): Promise<RolloutSite[]> {
   const entries = await register.list();
+  if (holdSlugs.some((held) => !entries.some((e) => e.slug === held))) {
+    throw new RolloutSettingsProblem('rollout-settings', 'a held site matches no site');
+  }
   const chosen = slugs ?? (await register.paidSlugs());
   return chosen
     .filter((slug) => !holdSlugs.includes(slug))
+    .filter((slug) => {
+      const entry = entries.find((e) => e.slug === slug);
+      if (slugs !== undefined || entry === undefined || entry.imageDigest !== undefined)
+        return true;
+      leftOut(slug);
+      return false;
+    })
     .map((slug): RolloutSite => {
       const entry = entries.find((e) => e.slug === slug);
       if (entry === undefined) return { slug, tenantId: '', status: 'erased' };
@@ -72,8 +87,11 @@ export interface RolloutTransport {
  */
 /** Trouble with the rollout's own settings or files, named by one word: the pass stops with it. */
 export class RolloutSettingsProblem extends Error {
-  constructor(readonly reason: string) {
-    super(reason);
+  constructor(
+    readonly reason: string,
+    message: string = reason
+  ) {
+    super(message);
   }
 }
 
@@ -178,17 +196,28 @@ export function stateLine(result: RolloutResult): string {
   return `rollout state=${result.state} reason=${result.reason ?? '-'} moved=${String(result.moved)} skipped=${String(result.skipped.length)} release=${release}`;
 }
 
+/** A pass's input, plus the paid tenants left out of its sites for having no image digest. */
+export interface LoggedPassInput {
+  readonly now: number;
+  readonly sites: readonly RolloutSite[];
+  readonly settings: RolloutSettings;
+  readonly leftOut?: readonly string[];
+}
+
+/** Counts each left-out tenant as skipped, so the state line and the counts report it. */
+function withLeftOut(result: RolloutResult, input: LoggedPassInput): RolloutResult {
+  if (!input.settings.enabled || input.leftOut === undefined) return result;
+  const left = input.leftOut.map((slug) => ({ slug, reason: 'no-first-digest' }));
+  return { ...result, skipped: [...result.skipped, ...left] };
+}
+
 /**
  * One pass, logged: the host line, then the pass's counts as one JSON line. A pass that throws is a
  * stop for reason `pass-error`, never an unhandled error in the run. With the rollout off nothing is
  * printed and nothing is read.
  */
 export async function runLoggedRolloutPass(
-  input: {
-    readonly now: number;
-    readonly sites: readonly RolloutSite[];
-    readonly settings: RolloutSettings;
-  },
+  input: LoggedPassInput,
   ports: RolloutPorts,
   write: (line: string) => void,
   writeMetrics?: (result: RolloutResult, nowSeconds: number) => void
@@ -201,6 +230,7 @@ export async function runLoggedRolloutPass(
     const reason = e instanceof RolloutSettingsProblem ? e.reason : 'pass-error';
     result = { state: 'stopped', reason, site: null, moved: 0, skipped: [], release: null };
   }
+  result = withLeftOut(result, input);
   countResult(counts, result);
   if (input.settings.enabled) {
     write(stateLine(result));
@@ -216,11 +246,7 @@ export async function runLoggedRolloutPass(
  * unhandled error.
  */
 export async function runRolloutOnly(
-  input: {
-    readonly now: number;
-    readonly sites: readonly RolloutSite[];
-    readonly settings: RolloutSettings;
-  },
+  input: LoggedPassInput,
   ports: RolloutPorts,
   write: (line: string) => void,
   writeMetrics?: (result: RolloutResult, nowSeconds: number) => void
@@ -232,6 +258,7 @@ export async function runRolloutOnly(
     const reason = e instanceof RolloutSettingsProblem ? e.reason : 'pass-error';
     result = { state: 'stopped', reason, site: null, moved: 0, skipped: [], release: null };
   }
+  result = withLeftOut(result, input);
   write(stateLine(result));
   writeMetrics?.(result, input.now / 1000);
   return result;
