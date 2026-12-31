@@ -32,10 +32,10 @@ import { createTrialsScreen } from './trialsScreen.js';
 
 /** The line under a list for approvals the API has and the database is holding back, by reason. */
 const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
-  'not-paid': 'APPROVALS_WAITING_NOT_PAID',
-  'name-missing': 'APPROVALS_WAITING_NO_NAME',
-  'sign-in-not-ready': 'APPROVALS_WAITING_SIGN_IN',
-  'no-free-place': 'APPROVALS_WAITING_NO_FREE_PLACE',
+  'not-paid': 'Approved, waiting for payment:',
+  'name-missing': 'Approved, waiting for a name:',
+  'sign-in-not-ready': 'Approved, waiting for a log-in:',
+  'no-free-place': 'Approved, waiting for a server place:',
 };
 
 export interface OwnerConsoleOptions {
@@ -170,7 +170,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
               // database refused: the notice counts both, and clears when it is written.
               const waiting = outcome === undefined ? 0 : outcome.failed + outcome.missing;
               const unrecorded =
-                waiting > 0 ? `<p>APPROVALS_NOT_RECORDED ${String(waiting)}</p>` : '';
+                waiting > 0 ? `<p>Approvals not yet recorded, being tried again: ${String(waiting)}</p>` : '';
               const held = WAITING_STEPS.flatMap((step) => {
                 const count = outcome?.waiting?.[step] ?? 0;
                 return count > 0 ? [`<p>${WAITING_NOTICE[step]} ${String(count)}</p>`] : [];
