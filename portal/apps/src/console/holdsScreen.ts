@@ -1,6 +1,7 @@
 import type { OpenHold, OwnerDb } from 'ghost-platform-portal-data/owner';
 import type { Signed } from '../shell/app.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
+import { dayText, machineTime } from './dayText.js';
 
 type Page = (bound: true, identity: Signed, query: URLSearchParams) => Promise<string>;
 

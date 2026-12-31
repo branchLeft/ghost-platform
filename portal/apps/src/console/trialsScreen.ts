@@ -1,5 +1,6 @@
 import type { Signed } from '../shell/app.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
+import { dayText, machineTime } from './dayText.js';
 
 type Page = (bound: true, identity: Signed, query: URLSearchParams) => Promise<string>;
 type Action = (bound: true, identity: Signed, form: URLSearchParams) => Promise<string>;
@@ -166,6 +167,29 @@ export function createTrialsScreen(
       [TRIAL_KEEP_PATH]: keepAction,
     },
   };
+}
+
+/** The owner-approved words for each trial state; any other code shows the unknown-state placeholder. */
+export const TRIAL_STATE_CODES: readonly string[] = [
+  'VERIFIED',
+  'WAITING',
+  'CLAIMED',
+  'PROVISIONING',
+  'LIVE',
+  'EXTENDED',
+  'EXPIRING',
+  'REBUILDING',
+  'PROMOTING',
+  'PROMOTED',
+  'FAILED',
+  'KILLED',
+  'FROZEN',
+  'PURGED',
+];
+
+/** The words for a trial's state, as the placeholder that carries them; never the raw code. */
+export function stateWords(state: string): string {
+  return TRIAL_STATE_CODES.includes(state) ? `DEMO_STATE_${state}` : 'TRIAL_STATE_UNKNOWN';
 }
 
 function trialRow(trial: RunningTrial, canStop: boolean, noEndDate: boolean): string {
