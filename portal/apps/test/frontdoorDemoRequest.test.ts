@@ -276,7 +276,9 @@ describe('the demo request route', () => {
     const exists = setup({ submit: () => Promise.reject(new DemoRequestExistsError()) });
     const open = await handleDemoRequest(exists.signedIn(FORM), exists.deps);
     expect(open.status).toBe(409);
-    expect(open.body).toContain('<a href="/trial">TRIAL_LINK_TEXT</a>');
+    expect(open.body).toContain('You already have a trial.');
+    // No link until the owner's words exist: a placeholder link would make the front door answer 404.
+    expect(open.body).not.toContain('TRIAL_LINK_TEXT');
   });
 
   it('answers someone who asked to be erased with 409 and a page of its own', async () => {
