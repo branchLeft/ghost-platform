@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { FileMailSink } from 'ghost-platform-broker/mail-sink-files';
 import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createPortalPool } from '../shell/pool.js';
 import { LifecycleConfigError, loadLifecycleConfig } from './config.js';
@@ -36,20 +37,25 @@ async function main(): Promise<number> {
   const pool = createPortalPool({ connectionString: config.databaseUrl, onError: writeLine });
   try {
     const db = new ProvisionerDb(pool);
-    const send = createTrialEndedSender({ mailer });
+    const send = createTrialEndedSender({
+      sink: new FileMailSink(config.sinkDir, Date.now),
+      mailer,
+      accepts: config.arrivalAccepts,
+      log: writeLine,
+    });
     await sweepTrialEnded({
       trials: async () => {
         const candidates = await db.endedCandidates();
         const trials: EndedTrial[] = candidates.map((c) => ({
           trialId: c.demoId,
           endsAt: c.endsAt,
+          termPassed: c.termPassed,
           customerEmail: c.customerEmail,
           movingToPlan: c.movingToPlan,
           noEndDate: c.noEndDate,
         }));
         return trials;
       },
-      now: () => new Date(),
       claim: (trialId, endsAt) => db.claimEndedMail(trialId, endsAt),
       release: (trialId, endsAt) => db.releaseEndedMail(trialId, endsAt),
       send: (to) => send(to),

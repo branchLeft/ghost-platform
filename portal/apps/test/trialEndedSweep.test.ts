@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createTrialEndedSender } from '../src/lifecycle/endedMail.js';
+import { EndedNotAcceptedError, createTrialEndedSender } from '../src/lifecycle/endedMail.js';
 import { sweepTrialEnded, type EndedTrial } from '../src/lifecycle/trialEndedSweep.js';
 import { trialEndedEmail } from '../src/lifecycle/trialEmails.js';
 
-const NOW = new Date('2026-12-20T12:00:00.000Z');
 const PAST = new Date('2026-12-19T12:00:00.000Z');
 const FUTURE = new Date('2026-12-25T12:00:00.000Z');
 
@@ -11,6 +10,7 @@ function trial(overrides: Partial<EndedTrial> = {}): EndedTrial {
   return {
     trialId: 'demo-1',
     endsAt: PAST,
+    termPassed: true,
     customerEmail: 'customer@example.com',
     movingToPlan: false,
     noEndDate: false,
@@ -32,7 +32,6 @@ function harness(trials: readonly EndedTrial[], claimResult = true) {
     },
     deps: {
       trials: async () => trials,
-      now: () => NOW,
       claim: async (trialId: string, endsAt: Date) => {
         claims.push(`${trialId}@${endsAt.toISOString()}`);
         return claimResult;
@@ -63,8 +62,15 @@ describe('trial ended sweep', () => {
     expect(summary).toEqual({ sent: 1, skipped: 0, failed: 0 });
   });
 
-  it('does not send for a trial whose end is still ahead', async () => {
-    const h = harness([trial({ endsAt: FUTURE })]);
+  it('does not send for a trial whose term has not passed by the database clock', async () => {
+    const h = harness([trial({ endsAt: FUTURE, termPassed: false })]);
+    await sweepTrialEnded(h.deps);
+    expect(h.sent).toEqual([]);
+    expect(h.claims).toEqual([]);
+  });
+
+  it('does not send for a LIVE trial whose lease ended earlier today: its term runs to the London day end', async () => {
+    const h = harness([trial({ endsAt: PAST, termPassed: false })]);
     await sweepTrialEnded(h.deps);
     expect(h.sent).toEqual([]);
     expect(h.claims).toEqual([]);
@@ -98,18 +104,55 @@ describe('trial ended sweep', () => {
 });
 
 describe('trial ended sender', () => {
-  it('mails the ended email through the owner mailer to the customer only', async () => {
+  const MAIL_TO = 'customer@example.com';
+
+  function senderHarness(accepts: ((address: string) => boolean) | undefined) {
+    const held: string[] = [];
     const mailed: Array<{ to: string; subject: string }> = [];
     const send = createTrialEndedSender({
+      // Like the test mail sink: it holds reserved .invalid addresses and refuses the rest.
+      sink: {
+        put: (address) => {
+          if (!address.endsWith('.invalid')) return 'not-reserved';
+          held.push(address);
+          return 'stored';
+        },
+      },
       mailer: {
         send: async (mail) => {
           mailed.push({ to: mail.to, subject: mail.subject });
         },
       },
+      accepts,
+      log: () => undefined,
     });
-    await send('customer@example.com');
-    expect(mailed).toEqual([
-      { to: 'customer@example.com', subject: trialEndedEmail().subject },
-    ]);
+    return { send, held, mailed };
+  }
+
+  it('mails the ended email through the owner mailer to the customer only, when listed', async () => {
+    const h = senderHarness((address) => address === MAIL_TO);
+    await h.send(MAIL_TO);
+    expect(h.mailed).toEqual([{ to: MAIL_TO, subject: trialEndedEmail().subject }]);
+    expect(h.held).toEqual([]);
+  });
+
+  it('sends nothing to a real address when the arrival setting means nobody', async () => {
+    const h = senderHarness(undefined);
+    await expect(h.send(MAIL_TO)).rejects.toBeInstanceOf(EndedNotAcceptedError);
+    expect(h.mailed).toEqual([]);
+    expect(h.held).toEqual([]);
+  });
+
+  it('sends nothing to a real address the arrival setting does not list', async () => {
+    const h = senderHarness((address) => address === 'someone@example.org');
+    await expect(h.send(MAIL_TO)).rejects.toBeInstanceOf(EndedNotAcceptedError);
+    expect(h.mailed).toEqual([]);
+  });
+
+  it('holds a reserved .invalid address in the sink and never mails it, even when listed', async () => {
+    const h = senderHarness(() => true);
+    await h.send('tester@example.invalid');
+    expect(h.held).toEqual(['tester@example.invalid']);
+    expect(h.mailed).toEqual([]);
   });
 });

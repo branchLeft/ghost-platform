@@ -4,6 +4,8 @@ import { trialEndedEmail } from './trialEmails.js';
 export interface EndedTrial {
   readonly trialId: string;
   readonly endsAt: Date;
+  /** The term has passed by the database's clock (`termPassed` in the candidate read), London end of day for LIVE and EXTENDED. */
+  readonly termPassed: boolean;
   readonly customerEmail: string | null;
   /** The customer is moving to a plan: the trial is not ended for mail purposes. */
   readonly movingToPlan: boolean;
@@ -13,7 +15,6 @@ export interface EndedTrial {
 
 export interface EndedSweepDeps {
   readonly trials: () => Promise<readonly EndedTrial[]>;
-  readonly now: () => Date;
   /** Records the ended mail for this trial and end date. False when one is already recorded: at most once. */
   readonly claim: (trialId: string, endsAt: Date) => Promise<boolean>;
   /** Undoes a claim after a failed send, so the next pass retries it. */
@@ -29,10 +30,10 @@ export interface EndedSweepSummary {
   readonly failed: number;
 }
 
-function isEnded(trial: EndedTrial, now: Date): boolean {
+function isEnded(trial: EndedTrial): boolean {
   if (trial.noEndDate || Number.isNaN(trial.endsAt.getTime())) return false;
   if (trial.customerEmail === null || trial.movingToPlan) return false;
-  return trial.endsAt.getTime() <= now.getTime();
+  return trial.termPassed;
 }
 
 /**
@@ -40,12 +41,11 @@ function isEnded(trial: EndedTrial, now: Date): boolean {
  * A failed send is released and retried on the next pass.
  */
 export async function sweepTrialEnded(deps: EndedSweepDeps): Promise<EndedSweepSummary> {
-  const now = deps.now();
   let sent = 0;
   let skipped = 0;
   let failed = 0;
   for (const trial of await deps.trials()) {
-    if (!isEnded(trial, now) || trial.customerEmail === null) {
+    if (!isEnded(trial) || trial.customerEmail === null) {
       skipped += 1;
       continue;
     }

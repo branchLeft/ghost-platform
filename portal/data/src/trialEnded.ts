@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { Tx } from './db.js';
+import { termPassedSql } from './demoReads.js';
 import {
   demoEndRequest,
   demoEndedMail,
@@ -12,6 +13,8 @@ import {
 export interface EndedCandidate {
   readonly demoId: string;
   readonly endsAt: Date;
+  /** The term has passed by the database's clock, decided by `termPassedSql`: the same rule the reaper and the reads use. */
+  readonly termPassed: boolean;
   readonly customerEmail: string;
   readonly noEndDate: boolean;
   readonly movingToPlan: boolean;
@@ -20,8 +23,9 @@ export interface EndedCandidate {
 
 /**
  * The LIVE, EXTENDED and EXPIRING demos with a term end, customer address and the flags the sweep
- * reads. Whether the term has passed is the sweep's decision, against its own clock. A read in the
- * caller's transaction; it writes nothing.
+ * reads. `termPassed` is decided here, by the database's clock, with the same expression the reaper
+ * uses: a LIVE or EXTENDED term runs to the end of its London day. A read in the caller's
+ * transaction; it writes nothing.
  */
 export async function endedCandidates(tx: Tx): Promise<EndedCandidate[]> {
   const latest = tx
@@ -37,6 +41,7 @@ export async function endedCandidates(tx: Tx): Promise<EndedCandidate[]> {
     .select({
       demoId: latest.demoId,
       leaseEndsAt: latest.leaseEndsAt,
+      termPassed: sql<boolean>`${termPassedSql(latest.leaseEndsAt, latest.toState)}`,
       customerEmail: demoRequest.verifiedAddress,
       noEndDate: sql<boolean>`${demoOpenTerm.demoId} IS NOT NULL`,
       askedToEnd: sql<boolean>`${demoEndRequest.demoId} IS NOT NULL`,
@@ -55,6 +60,7 @@ export async function endedCandidates(tx: Tx): Promise<EndedCandidate[]> {
     out.push({
       demoId: row.demoId,
       endsAt: row.leaseEndsAt,
+      termPassed: row.termPassed === true,
       customerEmail: row.customerEmail,
       noEndDate: row.noEndDate,
       movingToPlan: row.movingToPlan,
