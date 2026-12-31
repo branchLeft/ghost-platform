@@ -125,6 +125,7 @@ export async function startBillingRig(
       publicOrigin: origin,
       ownerOrgId: OWNER_ORG,
       db: {
+        adminThemeOf: () => Promise.resolve('light'),
         listHealth: () => Promise.resolve([]),
         listSupportRequests: () => Promise.resolve([]),
         countProfessionalEnquiries: () => Promise.resolve(0),

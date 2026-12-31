@@ -65,13 +65,6 @@ export function renderPage(page: Page): string {
     page.brand === undefined
       ? `<strong>${escapeHtml(page.title)}</strong>`
       : `<strong class="admin-brand"><span class="mark">${escapeHtml(page.brand.mark)}</span> ${escapeHtml(page.brand.text)}</strong>`;
-  const toggle =
-    page.themeToggle === undefined
-      ? ''
-      : `<form method="post" action="${escapeHtml(page.themeToggle.action)}">` +
-        `<input type="hidden" name="theme" value="${page.themeToggle.next}">` +
-        `<input type="hidden" name="next" value="${escapeHtml(page.themeToggle.returnTo)}">` +
-        `<button type="submit">${escapeHtml(page.themeToggle.label)}</button></form>`;
   return (
     '<!doctype html>' +
     htmlOpen +

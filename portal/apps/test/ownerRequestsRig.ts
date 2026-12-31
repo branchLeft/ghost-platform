@@ -192,6 +192,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
       publicOrigin: origin,
       ownerOrgId: OWNER_ORG,
       db: {
+        adminThemeOf: () => Promise.resolve('light'),
         listHealth: () =>
           Promise.resolve(
             (options.registered ?? []).map((tenantId) => ({ tenantId, health: null }))
