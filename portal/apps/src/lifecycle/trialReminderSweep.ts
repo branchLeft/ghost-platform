@@ -1,4 +1,4 @@
-import { trialReminderEmail } from './trialEmails.js';
+import { trialReminderEmail, type TrialEmail } from './trialEmails.js';
 
 /** The reminder goes two days before a trial site is deleted. */
 export const REMINDER_LEAD_MS = 2 * 24 * 60 * 60 * 1000;
@@ -23,6 +23,9 @@ export interface ReminderTrial {
 export interface ReminderMail {
   readonly subject: string;
   readonly text: string;
+  /** The HTML part and its pictures, for the first wording. The extended wording is plain text only. */
+  readonly html?: string;
+  readonly attachments?: TrialEmail['attachments'];
 }
 
 /** Due when the trial has an end date, is not ended or stopped by its customer, is not moving to a plan, has an address, and ends within the lead. */
@@ -51,7 +54,7 @@ export function reminderMail(trial: ReminderTrial): ReminderMail {
     portalUrl: trial.portalUrl,
     totalDays: trial.totalDays,
   });
-  return { subject: mail.subject, text: mail.text };
+  return { subject: mail.subject, text: mail.text, html: mail.html, attachments: mail.attachments };
 }
 
 export interface ReminderSweepDeps {
