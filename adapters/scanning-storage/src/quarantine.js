@@ -685,6 +685,24 @@ function readLedger(file) {
   return parsed;
 }
 
+// Adds a digest to `kept`: the other pictures of this path that a freeze may
+// have sealed. A lift undoes their records with the copy's own.
+function keepWith(copy, digest) {
+  copy.kept = [...new Set([...(copy.kept ?? []), digest])];
+}
+
+// Every digest a copy's entry names: what its path holds, and what is kept.
+function digestsOfCopy(copy) {
+  return [copy.digest, ...(copy.kept ?? [])];
+}
+
+// Opens a copy's entry: its path has been written. The mark is new each time,
+// so a takedown that began before this write cannot close the entry after it.
+function openEntry(copy) {
+  delete copy.withheld;
+  copy.opened = crypto.randomBytes(6).toString('hex');
+}
+
 // Remembers that `storedPath` now holds the bytes named `digest`. Synchronous
 // from read to write, so two writers in one process cannot lose each other's
 // entry; the rename inside writeFileAtomicSync covers a reader in another.
@@ -702,14 +720,19 @@ function recordCopy(
   const file = ledgerPath(quarantinePath, owner, family);
   fsSync.mkdirSync(quarantinePath, { recursive: true });
   const ledger = readLedger(file) ?? { owner, family, copies: [] };
-  const known = ledger.copies.find((c) => c.path === storedPath);
-  if (known) {
-    known.digest = digest;
-    known.askedAt = nowIso;
-    // The path has just been written, so it serves what was written: a
-    // frozen family's copy is owed a takedown again.
-    delete known.withheld;
-  } else ledger.copies.push({ path: storedPath, digest, askedAt: nowIso });
+  let copy = ledger.copies.find((c) => c.path === storedPath);
+  if (copy === undefined) {
+    copy = { path: storedPath };
+    ledger.copies.push(copy);
+  } else if (ledger.frozen && copy.digest !== digest) {
+    // The picture this one replaces may be sealed: a lift must find it.
+    keepWith(copy, copy.digest);
+  }
+  copy.digest = digest;
+  copy.askedAt = nowIso;
+  // The path has just been written, so it serves what was written: a
+  // frozen family's copy is owed a takedown again.
+  openEntry(copy);
   writeFileAtomicSync(file, JSON.stringify(ledger));
   return family;
 }
@@ -761,7 +784,7 @@ function markCopyAsked(quarantinePath, owner, storageRoot, storedPath, nowIso) {
   return true;
 }
 
-// Every ledger of this owner that holds a copy named `digest`, or that is
+// Every ledger of this owner that holds or keeps a copy named `digest`, or is
 // `family`'s own. A directory that cannot be listed is empty, so a freeze on a
 // host that never stored anything finds nothing and does not throw.
 function familiesToFreeze(quarantinePath, owner, { digest, family }) {
@@ -777,7 +800,7 @@ function familiesToFreeze(quarantinePath, owner, { digest, family }) {
       continue;
     }
     if (ledger === null || ledger.owner !== owner) continue;
-    if (ledger.family === family || ledger.copies.some((c) => c.digest === digest)) {
+    if (ledger.family === family || ledger.copies.some((c) => digestsOfCopy(c).includes(digest))) {
       found.push({ file, ledger });
     }
   }
@@ -822,23 +845,51 @@ function freezeFamily(file, match) {
   const liftEnded = Boolean(ledger.lifting);
   if (liftEnded) {
     delete ledger.lifting;
-    for (const copy of ledger.copies) delete copy.withheld;
+    for (const copy of ledger.copies) openEntry(copy);
   }
   return { ...markFamilyFrozen(file, ledger, match), liftEnded };
 }
 
 // Marks withheld the entries that still are what the takedown dealt with: same
-// path, digest and `askedAt`. An entry written since then is left open. The
-// ledger is read again first and nothing else in it changes.
+// path and digest, and not opened since. The ledger is read again first and
+// nothing else in it changes. Returns the copies whose entry was opened
+// meanwhile, which stay open and are owed another takedown.
 function markCopiesWithheld(file, copies) {
   const ledger = readLedger(file);
-  if (ledger === null) return;
-  for (const copy of ledger.copies) {
-    const dealtWith = copies.some(
-      (c) => c.path === copy.path && c.digest === copy.digest && c.askedAt === copy.askedAt
-    );
-    if (dealtWith) copy.withheld = true;
+  if (ledger === null) return [];
+  const reopened = [];
+  for (const dealtWith of copies) {
+    const copy = ledger.copies.find((c) => c.path === dealtWith.path);
+    if (
+      copy !== undefined &&
+      copy.digest === dealtWith.digest &&
+      copy.askedAt === dealtWith.askedAt &&
+      copy.opened === dealtWith.opened
+    ) {
+      copy.withheld = true;
+    } else reopened.push(dealtWith);
   }
+  writeLedger(file, ledger);
+  return reopened;
+}
+
+// The ledger entry of a stored path as it is on disk now, or null.
+function entryOf(quarantinePath, owner, storageRoot, storedPath) {
+  const ledger = readLedger(
+    ledgerPath(quarantinePath, owner, familyKeyOf(storedPath, storageRoot))
+  );
+  return ledger?.copies.find((c) => c.path === storedPath) ?? null;
+}
+
+// Says in the entry of `storedPath` that a picture named `digest` is kept with
+// it. Written before the picture is sealed, so a lift always finds the record.
+function keepWithCopy(quarantinePath, owner, storageRoot, storedPath, digest) {
+  const file = ledgerPath(quarantinePath, owner, familyKeyOf(storedPath, storageRoot));
+  const ledger = readLedger(file);
+  const copy = ledger?.copies.find((c) => c.path === storedPath);
+  if (copy === undefined) throw new Error('the copy has no ledger entry');
+  if (digestsOfCopy(copy).includes(digest)) return;
+  keepWith(copy, digest);
   writeLedger(file, ledger);
 }
 
@@ -855,7 +906,7 @@ function unfreezeFamily(file, paths) {
     ...rest,
     copies: ledger.copies.map((copy) => {
       if (!paths.includes(copy.path)) return copy;
-      const { withheld: _withheld, ...back } = copy;
+      const { withheld: _withheld, kept: _kept, ...back } = copy;
       return back;
     }),
   });
@@ -874,13 +925,13 @@ function markFamilyLifting(file, lifting) {
   return next;
 }
 
-// Clears the withheld mark on the copies at `paths`: their bytes are back on
-// the served path, so the next pass takes them down again.
+// Opens the entries of the copies at `paths`: their bytes are back on the
+// served path, so the next pass takes them down again.
 function markCopiesServed(file, paths) {
   const ledger = readLedger(file);
   if (ledger === null) return;
   for (const copy of ledger.copies) {
-    if (paths.includes(copy.path)) delete copy.withheld;
+    if (paths.includes(copy.path)) openEntry(copy);
   }
   writeLedger(file, ledger);
 }
@@ -957,7 +1008,7 @@ function digestsBeingLifted(quarantinePath, owner) {
       continue;
     }
     if (ledger === null || ledger.owner !== owner || !ledger.lifting) continue;
-    for (const copy of ledger.copies) digests.add(copy.digest);
+    for (const copy of ledger.copies) digestsOfCopy(copy).forEach((d) => digests.add(d));
   }
   return digests;
 }
@@ -993,6 +1044,9 @@ module.exports = {
   markFamilyFrozen,
   freezeFamily,
   markCopiesWithheld,
+  entryOf,
+  keepWithCopy,
+  digestsOfCopy,
   writeLedger,
   unfreezeFamily,
   frozenOf,
