@@ -53,7 +53,7 @@ export const TRIAL_STATE_UNKNOWN = 'TRIAL_STATE_UNKNOWN';
 
 /** The answer to a customer with no trial: a plain message, not an error. */
 export const NO_TRIAL =
-  '<h1>NO_TRIAL_HEADING</h1><p>NO_TRIAL_BODY</p>' + '<p><a href="/account">ACCOUNT_LINK</a></p>';
+  '<h1>NO_TRIAL_HEADING</h1><p>NO_TRIAL_BODY</p>' + '<p><a href="/">ACCOUNT_LINK</a></p>';
 
 /**
  * The page for a signed-in customer. With no trial it shows `NO_TRIAL`. With a trial it
