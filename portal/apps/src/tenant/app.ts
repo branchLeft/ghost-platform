@@ -6,6 +6,7 @@ import {
   parseFederationForm,
   type ContentSource,
   type DocumentKind,
+  type EdgeTarget,
   type TenantScope,
 } from 'ghost-platform-portal-data/tenant';
 import { renderDocuments } from '../shell/documentsHtml.js';
@@ -26,6 +27,7 @@ import type { ProvisioningSettings } from './provisioningSettings.js';
 import type { SupportSettings } from './supportMailer.js';
 import { createThirdPartyOff, type ThirdPartyOffCopy } from './thirdPartyOff.js';
 import { createSiteRoutes } from './site.js';
+import { DOMAIN_PATH, renderDomainPage } from './customDomainScreen.js';
 import { createSupportRoutes } from './supportRoutes.js';
 import { createTicketRecorder } from './ticketRecorder.js';
 
@@ -76,6 +78,11 @@ export interface TenantPortalOptions {
    * default, where /moderation is the coming-soon page and the others are not found.
    */
   readonly moderationOn?: boolean;
+  /**
+   * Where the edge answers, shown on the custom-domain page as the second record to add.
+   * Absent, the page says the edge record is not set up and makes up no address.
+   */
+  readonly customDomainEdge?: EdgeTarget;
 }
 
 /**
@@ -119,6 +126,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
   const site = createSiteRoutes(options.provisioning, {
     onError: options.onError,
     thirdPartyOff,
+    customDomainPath: DOMAIN_PATH,
   });
   const demo = createDemoRoutes(options.provisioning);
   const promotion = createPromotionRoutes(
@@ -261,6 +269,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
       },
       '/billing': async (scope) => renderBilling(await options.db.ownBilling(scope)),
       '/erasure': async (scope) => renderErasure(await options.db.ownErasure(scope)),
+      [DOMAIN_PATH]: async (scope) =>
+        renderDomainPage(await options.db.customDomains(scope), options.customDomainEdge),
       // What the first press opens. Only the button on it records a request.
       [CONFIRM_PATH]: async (scope) => renderErasureConfirm(await options.db.ownErasure(scope)),
       '/documents': async (scope) => {

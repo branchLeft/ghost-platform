@@ -551,6 +551,10 @@ header > nav > a[href='/site-access'] {
 header > nav > a[href='/documents'] {
   order: 9;
 }
+/* The trial guide sits with the paperwork, after Documents. Unordered links default to 0 and rise above Home. */
+header > nav > a[href='/explainer'] {
+  order: 9;
+}
 header > nav > a[href='/erasure'] {
   order: 10;
 }

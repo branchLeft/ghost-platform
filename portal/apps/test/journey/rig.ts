@@ -483,6 +483,7 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
       ...(sabotaged === undefined ? {} : { distRoot: sabotaged.root }),
       env: {
         FRONTDOOR_PUBLIC_ORIGIN: frontdoorOrigin,
+        FRONTDOOR_DEMO_ZONE: 'demo.example.test',
         FRONTDOOR_ISSUER_URL: idp.issuer,
         FRONTDOOR_OUTPUTS_FILE: outputs,
         FRONTDOOR_DATABASE_URL_FILE: prospectDatabase,
