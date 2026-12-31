@@ -14,9 +14,7 @@ import {
 import type { Signed } from '../src/shell/app.js';
 
 const STYLESHEET = fileURLToPath(new URL('../static/shell.css', import.meta.url));
-const DEMO_STATES_SOURCE = fileURLToPath(
-  new URL('../../data/src/demoStates.ts', import.meta.url)
-);
+const DEMO_STATES_SOURCE = fileURLToPath(new URL('../../data/src/demoStates.ts', import.meta.url));
 const OWNER: Signed = { subject: 'owner', orgId: 'owner-org' };
 const DEMO = '11111111-2222-4333-8444-555555555555';
 
@@ -132,6 +130,8 @@ describe('wide lists in the console', () => {
 
   it('keep each heading and cell on one line', () => {
     expect(css).toMatch(/th\s*\{[^}]*white-space:\s*nowrap;/);
-    expect(css).toMatch(/table > thead > tr > th,\s*table > tbody > tr > td\s*\{\s*white-space:\s*nowrap;/);
+    expect(css).toMatch(
+      /table > thead > tr > th,\s*table > tbody > tr > td\s*\{\s*white-space:\s*nowrap;/
+    );
   });
 });

@@ -42,16 +42,12 @@
         "account_identity_org_id_unique": {
           "name": "account_identity_org_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "identity_org_id"
-          ]
+          "columns": ["identity_org_id"]
         },
         "account_signup_key_unique": {
           "name": "account_signup_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "signup_key"
-          ]
+          "columns": ["signup_key"]
         }
       },
       "policies": {
@@ -59,9 +55,7 @@
           "name": "tenant_account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"account\".\"account_id\" = (SELECT \"portal\".\"tenant_register\".\"account_id\" FROM \"portal\".\"tenant_register\" WHERE \"portal\".\"tenant_register\".\"tenant_id\" = public.bound_tenant())"
         }
       },
@@ -196,12 +190,8 @@
           "tableFrom": "approval",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -213,9 +203,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"approval\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"approval\".\"tenant_id\" = public.bound_tenant()"
         },
@@ -223,9 +211,7 @@
           "name": "controller_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_controller"
-          ],
+          "to": ["portal_controller"],
           "using": "true"
         }
       },
@@ -267,12 +253,8 @@
           "tableFrom": "connected_domain",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -284,9 +266,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"connected_domain\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"connected_domain\".\"tenant_id\" = public.bound_tenant()"
         },
@@ -294,9 +274,7 @@
           "name": "controller_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_controller"
-          ],
+          "to": ["portal_controller"],
           "using": "true"
         }
       },
@@ -478,12 +456,8 @@
           "tableFrom": "custom_domain_request",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -491,10 +465,7 @@
       "compositePrimaryKeys": {
         "custom_domain_request_tenant_id_fqdn_pk": {
           "name": "custom_domain_request_tenant_id_fqdn_pk",
-          "columns": [
-            "tenant_id",
-            "fqdn"
-          ]
+          "columns": ["tenant_id", "fqdn"]
         }
       },
       "uniqueConstraints": {},
@@ -503,9 +474,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"custom_domain_request\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"custom_domain_request\".\"tenant_id\" = public.bound_tenant()"
         }
@@ -547,12 +516,8 @@
           "tableFrom": "demo_end_request",
           "tableTo": "demo_request",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "demo_id"
-          ],
-          "columnsTo": [
-            "demo_id"
-          ],
+          "columnsFrom": ["demo_id"],
+          "columnsTo": ["demo_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -564,18 +529,14 @@
           "name": "end_insert",
           "as": "PERMISSIVE",
           "for": "INSERT",
-          "to": [
-            "portal_prospect"
-          ],
+          "to": ["portal_prospect"],
           "withCheck": "EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = \"portal\".\"demo_end_request\".\"demo_id\")"
         },
         "provisioner_read": {
           "name": "provisioner_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_provisioner"
-          ],
+          "to": ["portal_provisioner"],
           "using": "true"
         }
       },
@@ -643,12 +604,8 @@
           "tableFrom": "demo_extension_request",
           "tableTo": "demo_request",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "demo_id"
-          ],
-          "columnsTo": [
-            "demo_id"
-          ],
+          "columnsFrom": ["demo_id"],
+          "columnsTo": ["demo_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -660,18 +617,14 @@
           "name": "extension_insert",
           "as": "PERMISSIVE",
           "for": "INSERT",
-          "to": [
-            "portal_prospect"
-          ],
+          "to": ["portal_prospect"],
           "withCheck": "EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = \"portal\".\"demo_extension_request\".\"demo_id\")"
         },
         "provisioner_read": {
           "name": "provisioner_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_provisioner"
-          ],
+          "to": ["portal_provisioner"],
           "using": "true"
         }
       },
@@ -720,12 +673,8 @@
           "tableFrom": "demo_open_term",
           "tableTo": "demo_request",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "demo_id"
-          ],
-          "columnsTo": [
-            "demo_id"
-          ],
+          "columnsFrom": ["demo_id"],
+          "columnsTo": ["demo_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -737,27 +686,21 @@
           "name": "open_term_insert",
           "as": "PERMISSIVE",
           "for": "INSERT",
-          "to": [
-            "portal_owner"
-          ],
+          "to": ["portal_owner"],
           "withCheck": "EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = \"portal\".\"demo_open_term\".\"demo_id\")"
         },
         "provisioner_read": {
           "name": "provisioner_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_provisioner"
-          ],
+          "to": ["portal_provisioner"],
           "using": "true"
         },
         "own_open_term": {
           "name": "own_open_term",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_prospect"
-          ],
+          "to": ["portal_prospect"],
           "using": "\"portal\".\"demo_open_term\".\"demo_id\" IN (SELECT r.demo_id FROM portal.demo_request r WHERE r.verified_address = public.bound_address())"
         }
       },
@@ -899,27 +842,21 @@
           "name": "request_insert",
           "as": "PERMISSIVE",
           "for": "INSERT",
-          "to": [
-            "portal_prospect"
-          ],
+          "to": ["portal_prospect"],
           "withCheck": "true"
         },
         "own_request": {
           "name": "own_request",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_prospect"
-          ],
+          "to": ["portal_prospect"],
           "using": "\"portal\".\"demo_request\".\"verified_address\" = public.bound_address()"
         },
         "provisioner_read": {
           "name": "provisioner_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_provisioner"
-          ],
+          "to": ["portal_provisioner"],
           "using": "true"
         }
       },
@@ -998,12 +935,8 @@
           "tableFrom": "demo_slot_binding",
           "tableTo": "demo_request",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "demo_id"
-          ],
-          "columnsTo": [
-            "demo_id"
-          ],
+          "columnsFrom": ["demo_id"],
+          "columnsTo": ["demo_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1087,16 +1020,8 @@
           "tableFrom": "demo_state_event",
           "tableTo": "demo_state_event",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "demo_id",
-            "previous_sequence",
-            "from_state"
-          ],
-          "columnsTo": [
-            "demo_id",
-            "sequence",
-            "to_state"
-          ],
+          "columnsFrom": ["demo_id", "previous_sequence", "from_state"],
+          "columnsTo": ["demo_id", "sequence", "to_state"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1104,21 +1029,14 @@
       "compositePrimaryKeys": {
         "demo_state_event_demo_id_sequence_pk": {
           "name": "demo_state_event_demo_id_sequence_pk",
-          "columns": [
-            "demo_id",
-            "sequence"
-          ]
+          "columns": ["demo_id", "sequence"]
         }
       },
       "uniqueConstraints": {
         "demo_state_event_demo_sequence_state_unique": {
           "name": "demo_state_event_demo_sequence_state_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "demo_id",
-            "sequence",
-            "to_state"
-          ]
+          "columns": ["demo_id", "sequence", "to_state"]
         }
       },
       "policies": {},
@@ -1179,12 +1097,8 @@
           "tableFrom": "demo_stop_request",
           "tableTo": "demo_request",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "demo_id"
-          ],
-          "columnsTo": [
-            "demo_id"
-          ],
+          "columnsFrom": ["demo_id"],
+          "columnsTo": ["demo_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1196,18 +1110,14 @@
           "name": "stop_insert",
           "as": "PERMISSIVE",
           "for": "INSERT",
-          "to": [
-            "portal_owner"
-          ],
+          "to": ["portal_owner"],
           "withCheck": "EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = \"portal\".\"demo_stop_request\".\"demo_id\")"
         },
         "provisioner_read": {
           "name": "provisioner_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_provisioner"
-          ],
+          "to": ["portal_provisioner"],
           "using": "true"
         }
       },
@@ -1318,12 +1228,8 @@
           "tableFrom": "demo_upgrade_hold",
           "tableTo": "demo_request",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "demo_id"
-          ],
-          "columnsTo": [
-            "demo_id"
-          ],
+          "columnsFrom": ["demo_id"],
+          "columnsTo": ["demo_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1332,12 +1238,8 @@
           "tableFrom": "demo_upgrade_hold",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1349,9 +1251,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"demo_upgrade_hold\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"demo_upgrade_hold\".\"tenant_id\" = public.bound_tenant()"
         },
@@ -1359,18 +1259,14 @@
           "name": "provisioner_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_provisioner"
-          ],
+          "to": ["portal_provisioner"],
           "using": "true"
         },
         "owner_read": {
           "name": "owner_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_owner"
-          ],
+          "to": ["portal_owner"],
           "using": "true"
         }
       },
@@ -1440,12 +1336,8 @@
           "tableFrom": "document_acceptance",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1454,14 +1346,8 @@
           "tableFrom": "document_acceptance",
           "tableTo": "document_version",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "kind",
-            "version"
-          ],
-          "columnsTo": [
-            "kind",
-            "version"
-          ],
+          "columnsFrom": ["kind", "version"],
+          "columnsTo": ["kind", "version"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1469,11 +1355,7 @@
       "compositePrimaryKeys": {
         "document_acceptance_tenant_id_kind_version_pk": {
           "name": "document_acceptance_tenant_id_kind_version_pk",
-          "columns": [
-            "tenant_id",
-            "kind",
-            "version"
-          ]
+          "columns": ["tenant_id", "kind", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -1482,9 +1364,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"document_acceptance\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"document_acceptance\".\"tenant_id\" = public.bound_tenant()"
         },
@@ -1492,9 +1372,7 @@
           "name": "documents_reader_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_documents_reader"
-          ],
+          "to": ["portal_documents_reader"],
           "using": "true"
         }
       },
@@ -1575,10 +1453,7 @@
       "compositePrimaryKeys": {
         "document_version_kind_version_pk": {
           "name": "document_version_kind_version_pk",
-          "columns": [
-            "kind",
-            "version"
-          ]
+          "columns": ["kind", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -1697,12 +1572,8 @@
           "tableFrom": "health_reading",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1714,9 +1585,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"health_reading\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"health_reading\".\"tenant_id\" = public.bound_tenant()"
         }
@@ -1760,9 +1629,7 @@
         "hostname_register_demo_id_unique": {
           "name": "hostname_register_demo_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "demo_id"
-          ]
+          "columns": ["demo_id"]
         }
       },
       "policies": {},
@@ -1799,12 +1666,8 @@
           "tableFrom": "hostname_retirement",
           "tableTo": "hostname_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "label"
-          ],
-          "columnsTo": [
-            "label"
-          ],
+          "columnsFrom": ["label"],
+          "columnsTo": ["label"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1882,12 +1745,8 @@
           "tableFrom": "moderation_item",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1897,11 +1756,7 @@
         "moderation_item_subject_unique": {
           "name": "moderation_item_subject_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "subject_kind",
-            "subject_id"
-          ]
+          "columns": ["tenant_id", "subject_kind", "subject_id"]
         }
       },
       "policies": {
@@ -1909,9 +1764,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"moderation_item\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"moderation_item\".\"tenant_id\" = public.bound_tenant()"
         }
@@ -1984,12 +1837,8 @@
           "tableFrom": "moderation_setting",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1997,10 +1846,7 @@
       "compositePrimaryKeys": {
         "moderation_setting_tenant_id_check_id_pk": {
           "name": "moderation_setting_tenant_id_check_id_pk",
-          "columns": [
-            "tenant_id",
-            "check_id"
-          ]
+          "columns": ["tenant_id", "check_id"]
         }
       },
       "uniqueConstraints": {},
@@ -2009,9 +1855,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"moderation_setting\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"moderation_setting\".\"tenant_id\" = public.bound_tenant()"
         }
@@ -2123,12 +1967,8 @@
           "tableFrom": "move_approval",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2140,9 +1980,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"move_approval\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"move_approval\".\"tenant_id\" = public.bound_tenant()"
         },
@@ -2150,18 +1988,14 @@
           "name": "controller_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_controller"
-          ],
+          "to": ["portal_controller"],
           "using": "true"
         },
         "provisioner_read": {
           "name": "provisioner_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_provisioner"
-          ],
+          "to": ["portal_provisioner"],
           "using": "true"
         }
       },
@@ -2221,12 +2055,8 @@
           "tableFrom": "professional_enquiry",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2238,9 +2068,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"professional_enquiry\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"professional_enquiry\".\"tenant_id\" = public.bound_tenant()"
         }
@@ -2329,9 +2157,7 @@
           "name": "owner_insert",
           "as": "PERMISSIVE",
           "for": "INSERT",
-          "to": [
-            "portal_owner"
-          ],
+          "to": ["portal_owner"],
           "withCheck": "true"
         }
       },
@@ -2403,12 +2229,8 @@
           "tableFrom": "support_access_reading",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2420,9 +2242,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"support_access_reading\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"support_access_reading\".\"tenant_id\" = public.bound_tenant()"
         }
@@ -2495,12 +2315,8 @@
           "tableFrom": "support_access_request",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2512,9 +2328,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"support_access_request\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"support_access_request\".\"tenant_id\" = public.bound_tenant()"
         },
@@ -2522,9 +2336,7 @@
           "name": "tenant_insert_open",
           "as": "RESTRICTIVE",
           "for": "INSERT",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "withCheck": "\"portal\".\"support_access_request\".\"status\" = 'open'"
         }
       },
@@ -2573,12 +2385,8 @@
           "tableFrom": "tenant_billing",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2590,9 +2398,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"tenant_billing\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"tenant_billing\".\"tenant_id\" = public.bound_tenant()"
         }
@@ -2651,12 +2457,8 @@
           "tableFrom": "tenant_erasure_request",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2668,9 +2470,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"tenant_erasure_request\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"tenant_erasure_request\".\"tenant_id\" = public.bound_tenant()"
         },
@@ -2678,9 +2478,7 @@
           "name": "tenant_insert_requested",
           "as": "RESTRICTIVE",
           "for": "INSERT",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "withCheck": "\"portal\".\"tenant_erasure_request\".\"status\" = 'requested' AND \"portal\".\"tenant_erasure_request\".\"key_destroyed_at\" IS NULL"
         }
       },
@@ -2787,12 +2585,8 @@
           "tableFrom": "tenant_history",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2804,9 +2598,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"tenant_history\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"tenant_history\".\"tenant_id\" = public.bound_tenant()"
         }
@@ -3030,12 +2822,8 @@
           "tableFrom": "tenant_register",
           "tableTo": "account",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "account_id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["account_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3044,12 +2832,8 @@
           "tableFrom": "tenant_register",
           "tableTo": "demo_request",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "demo_id"
-          ],
-          "columnsTo": [
-            "demo_id"
-          ],
+          "columnsFrom": ["demo_id"],
+          "columnsTo": ["demo_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3059,47 +2843,32 @@
         "tenant_register_host_slot_unique": {
           "name": "tenant_register_host_slot_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "host",
-            "slot"
-          ]
+          "columns": ["host", "slot"]
         },
         "tenant_register_state_folder_unique": {
           "name": "tenant_register_state_folder_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "state_folder"
-          ]
+          "columns": ["state_folder"]
         },
         "tenant_register_media_folder_unique": {
           "name": "tenant_register_media_folder_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "media_folder"
-          ]
+          "columns": ["media_folder"]
         },
         "tenant_register_host_port_unique": {
           "name": "tenant_register_host_port_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "host",
-            "app_host_port"
-          ]
+          "columns": ["host", "app_host_port"]
         },
         "tenant_register_host_uid_unique": {
           "name": "tenant_register_host_uid_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "host",
-            "app_host_uid"
-          ]
+          "columns": ["host", "app_host_uid"]
         },
         "tenant_register_tenant_name_unique": {
           "name": "tenant_register_tenant_name_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "tenant_name"
-          ]
+          "columns": ["tenant_name"]
         }
       },
       "policies": {
@@ -3107,9 +2876,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"tenant_register\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"tenant_register\".\"tenant_id\" = public.bound_tenant()"
         },
@@ -3117,18 +2884,14 @@
           "name": "organisation_lookup",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"tenant_register\".\"account_id\" = portal.organisation_account_id()"
         },
         "controller_read": {
           "name": "controller_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_controller"
-          ],
+          "to": ["portal_controller"],
           "using": "true"
         }
       },
@@ -3351,12 +3114,8 @@
           "tableFrom": "signup_address",
           "tableTo": "tenant_register",
           "schemaTo": "portal",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3368,9 +3127,7 @@
           "name": "tenant_isolation",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "portal_tenant"
-          ],
+          "to": ["portal_tenant"],
           "using": "\"portal\".\"signup_address\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"signup_address\".\"tenant_id\" = public.bound_tenant()"
         },
@@ -3378,9 +3135,7 @@
           "name": "owner_read",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "portal_owner"
-          ],
+          "to": ["portal_owner"],
           "using": "true"
         }
       },
