@@ -91,7 +91,7 @@ async function main(): Promise<number> {
       createTrialArrivalSender({
         mailer: ownerMailer,
         demoZone: estate.zones.demoZone,
-      }),
+      })
     );
     const sendArrival = createSendArrival({
       sink: new FileMailSink(config.sinkDir, Date.now),
