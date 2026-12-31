@@ -68,10 +68,11 @@ Media and files never receive the value, so they keep refusing every upload.
 
 What it does not check. A picture is recognised by its leading bytes only. A
 truncated or corrupt file that starts like a PNG, JPEG or other picture is
-stored. In this mode the picture check's own refusals no longer apply: the
-size limit (64 MiB), the pixel limit (100 million), the animated or
-multi-page refusal, and the refusal of an unreadable file. Upload limits
-outside that check are not changed.
+stored. The size limit (64 MiB) and the pixel limit (100 million, per frame as
+the checked path measures it) still apply: a picture over either limit, or one
+whose header cannot be read, is declined with 415 and nothing is stored. The
+animated or multi-page refusal no longer applies. Upload limits outside that
+check are not changed.
 
 Nothing in this repository sets it yet. Who may have it is decided where the
 descriptor is written, not here; until that is wired no host renders it.

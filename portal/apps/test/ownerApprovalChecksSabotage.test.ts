@@ -279,13 +279,13 @@ describe('sabotage: Approve is off when a rule stands in the way', () => {
       ''
     );
     expect(await queue(copy.createRequestsScreen)).toContain(
-      '<button type="submit">APPROVE</button>'
+      '<button type="submit">Approve</button>'
     );
     await rig?.close();
     rig = undefined;
     const green = await queue(createRequestsScreen);
-    expect(green).toContain('<button type="submit" disabled>APPROVE</button>');
-    expect(green).not.toContain('<button type="submit">APPROVE</button>');
+    expect(green).toContain('<button type="submit" disabled>Approve</button>');
+    expect(green).not.toContain('<button type="submit">Approve</button>');
   });
 });
 

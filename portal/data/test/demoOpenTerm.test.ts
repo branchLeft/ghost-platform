@@ -187,8 +187,13 @@ describe('the front door reads its own no-end-date mark', () => {
     const plain = await liveStartedDaysAgo(1, true);
     await owner.giveNoEndDate(flagged.demoId);
 
-    expect((await prospect.ownTrial(flagged.address))?.endsAt).toBeNull();
-    expect((await prospect.ownTrial(plain.address))?.endsAt).toBeInstanceOf(Date);
+    const flaggedView = await prospect.ownTrial(flagged.address);
+    const plainView = await prospect.ownTrial(plain.address);
+    if (typeof flaggedView === 'string' || typeof plainView === 'string') {
+      throw new Error('a started trial reads as not started');
+    }
+    expect(flaggedView?.endsAt).toBeNull();
+    expect(plainView?.endsAt).toBeInstanceOf(Date);
   });
 
   it('shows the stored end once the customer has ended a flagged trial (EXPIRING)', async () => {
@@ -208,7 +213,15 @@ describe('the front door reads its own no-end-date mark', () => {
     });
 
     const view = await prospect.ownTrial(flagged.address);
-    expect(view?.state).toBe('EXPIRING');
-    expect(view?.endsAt).toEqual(current.leaseEndsAt);
+    if (typeof view === 'string' || view === undefined) throw new Error('no trial view');
+    expect(view.state).toBe('EXPIRING');
+    expect(view.endsAt).toEqual(current.leaseEndsAt);
+  });
+
+  it('reads a request whose site has no lease yet as NOT_STARTED, and an address with no request as undefined', async () => {
+    const address = `${randomUUID()}@example.test`;
+    await prospect.submit({ ...trialRequest(`subject-${address}`), verifiedAddress: address });
+    expect(await prospect.ownTrial(address)).toBe('NOT_STARTED');
+    expect(await prospect.ownTrial(`${randomUUID()}@example.test`)).toBeUndefined();
   });
 });

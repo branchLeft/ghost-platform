@@ -138,3 +138,20 @@ describe('the owner’s role and a customer’s are never taken for each other',
     expect(await verdict(mutant, PROSPECT_ORG, 'prospect')).toBe(false);
   });
 });
+
+describe('a refused customer is told why: the confirmed-address reason is kept', () => {
+  it('green: an unconfirmed customer is refused with the address reason, not the organisation one', async () => {
+    const result = await admissionOf(real).verifier.verify(
+      mint({
+        org: PROSPECT_ORG,
+        role: 'prospect',
+        client: CLIENT_PORTAL,
+        subject: 'stranger',
+        email: 'stranger@example.invalid',
+        emailVerified: false,
+      })
+    );
+    expect(result.ok).toBe(false);
+    expect(result.ok ? '' : result.reason).toBe('address is not confirmed');
+  });
+});

@@ -4,6 +4,7 @@ import {
   type DemoState,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
 import type { TenantScope } from 'ghost-platform-portal-data/tenant';
+import { formatTrialDate } from '../frontdoor/trialPage.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 
@@ -90,27 +91,27 @@ export async function readOwnDemo(
   return result.data;
 }
 
-/** The screen's markup, already escaped. Every visible string is an ALL_CAPS placeholder. */
+/** The screen's markup, already escaped. Strings still awaiting the owner's copy are ALL_CAPS placeholders. */
 export function renderDemo(reading: DemoReading): string {
-  if (reading === null) return '<h1>SEE_MY_DEMO_HEADING</h1><p>NO_DEMO_FOUND</p>';
+  if (reading === null) return '<h1>Your trial.</h1><p>NO_DEMO_FOUND</p>';
   const state = Object.hasOwn(STATE_PLACEHOLDER, reading.state)
     ? STATE_PLACEHOLDER[reading.state]
     : undefined;
   if (state === undefined) {
-    return '<h1>SEE_MY_DEMO_HEADING</h1><p>DEMO_STATE_UNKNOWN</p>';
+    return '<h1>Your trial.</h1><p>DEMO_STATE_UNKNOWN</p>';
   }
   const expiry = reading.expires_at === null ? null : new Date(reading.expires_at);
   const address =
-    reading.address === null ? 'NO_ADDRESS_YET' : `<code>${escapeHtml(reading.address)}</code>`;
+    reading.address === null ? 'None yet' : `<code>${escapeHtml(reading.address)}</code>`;
   const expires =
     expiry === null
-      ? 'NO_EXPIRY_YET'
-      : `<time datetime="${expiry.toISOString()}">${expiry.toISOString()}</time>`;
+      ? 'No end date'
+      : `<time datetime="${expiry.toISOString()}">${escapeHtml(formatTrialDate(expiry))}</time>`;
   return (
-    '<h1>SEE_MY_DEMO_HEADING</h1>' +
-    `<dl><dt>DEMO_ADDRESS</dt><dd>${address}</dd>` +
-    `<dt>DEMO_STATE</dt><dd>${state}</dd>` +
-    `<dt>DEMO_EXPIRES</dt><dd>${expires}</dd></dl>`
+    '<h1>Your trial.</h1>' +
+    `<dl><dt>Address</dt><dd>${address}</dd>` +
+    `<dt>State</dt><dd>${state}</dd>` +
+    `<dt>Ends</dt><dd>${expires}</dd></dl>`
   );
 }
 
