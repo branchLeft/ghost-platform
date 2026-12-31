@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { OwnerDb } from '../src/owner/index.js';
 import {
+  BYLINE_MAX,
   InvalidSiteWordsError,
   PUBLICATION_NAME_MAX,
   ProspectDb,
@@ -23,11 +24,12 @@ interface Stored {
   tenant_id: string;
   publication_name: string | null;
   tagline: string | null;
+  byline: string | null;
 }
 
 async function storedFor(name: string): Promise<Stored | undefined> {
   const result = await fx.admin.query(
-    'SELECT tenant_id, publication_name, tagline FROM portal.tenant_register WHERE tenant_name = $1',
+    'SELECT tenant_id, publication_name, tagline, byline FROM portal.tenant_register WHERE tenant_name = $1',
     [name]
   );
   return result.rows[0] as Stored | undefined;
@@ -82,6 +84,22 @@ describe('the words are kept as typed', () => {
     });
   });
 
+  it('keeps a byline in any script, trimmed, and none when blank or not given', async () => {
+    const byline = 'Renée Ångström 李明 Ἀθηνᾶ';
+    await prospect.signUp(subjectOf(), 'words-byline', {
+      publicationName: 'PLACEHOLDER_NAME',
+      byline: `  ${byline} `,
+    });
+    expect(await storedFor('words-byline')).toMatchObject({ byline });
+    await prospect.signUp(subjectOf(), 'words-byline-blank', {
+      publicationName: 'PLACEHOLDER_NAME',
+      byline: '  ',
+    });
+    await prospect.signUp(subjectOf(), 'words-byline-none', { publicationName: 'PLACEHOLDER_NAME' });
+    expect(await storedFor('words-byline-blank')).toMatchObject({ byline: null });
+    expect(await storedFor('words-byline-none')).toMatchObject({ byline: null });
+  });
+
   it('changes no other row', async () => {
     const before = await storedFor('words-both');
     await prospect.signUp(subjectOf(), 'words-neighbour', { publicationName: 'NEIGHBOUR' });
@@ -132,6 +150,26 @@ describe('a word the site could not carry is refused, and leaves no sign-up', ()
     }
   });
 
+  it('a byline that is malformed or too long, and leaves no sign-up', async () => {
+    const { empty: _blankIsNone, ...malformed } = REFUSED;
+    for (const byline of [...Object.values(malformed), 'b'.repeat(BYLINE_MAX + 1)]) {
+      const refused = await prospect
+        .signUp(subjectOf(), 'words-byline-refused', { publicationName: 'PLACEHOLDER_NAME', byline })
+        .catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(InvalidSiteWordsError);
+      expect((refused as InvalidSiteWordsError).field).toBe('byline');
+    }
+    expect(await storedFor('words-byline-refused')).toBeUndefined();
+  });
+
+  it('takes a byline at the limit, counted in characters', async () => {
+    await prospect.signUp(subjectOf(), 'words-byline-limit', {
+      publicationName: 'PLACEHOLDER_NAME',
+      byline: '📰'.repeat(BYLINE_MAX),
+    });
+    expect((await storedFor('words-byline-limit'))?.byline).toBe('📰'.repeat(BYLINE_MAX));
+  });
+
   it('takes a name and a tagline at the limit, counted in characters', async () => {
     await prospect.signUp(subjectOf(), 'words-limit', {
       publicationName: '📰'.repeat(PUBLICATION_NAME_MAX),
@@ -161,6 +199,17 @@ describe('a word the site could not carry is refused, and leaves no sign-up', ()
 });
 
 describe('who can reach the words', () => {
+  it('the front door may call the byline form and read no column of it', async () => {
+    const result = await fx.admin.query(
+      `SELECT has_function_privilege('portal_prospect', p.oid, 'EXECUTE') AS front_door,
+              has_function_privilege('portal_tenant', p.oid, 'EXECUTE') AS tenant,
+              has_any_column_privilege('portal_prospect', 'portal.tenant_register', 'SELECT, UPDATE') AS reads,
+              p.prosecdef AS definer
+         FROM pg_proc p WHERE p.oid = 'portal.accept_signup(text, text, text, text, text)'::regprocedure`
+    );
+    expect(result.rows).toEqual([{ front_door: true, tenant: false, reads: false, definer: true }]);
+  });
+
   it('the front door may call the function and read neither column', async () => {
     const result = await fx.admin.query(
       `SELECT has_function_privilege('portal_prospect', p.oid, 'EXECUTE') AS front_door,
@@ -207,7 +256,11 @@ describe('who can reach the words', () => {
 
 describe('erasure empties the words', () => {
   async function wordsAfterErasure(name: string): Promise<Stored | undefined> {
-    await prospect.signUp(subjectOf(), name, { publicationName: 'ERASED_NAME', tagline: 'GONE' });
+    await prospect.signUp(subjectOf(), name, {
+      publicationName: 'ERASED_NAME',
+      tagline: 'GONE',
+      byline: 'GONE',
+    });
     const tenantId = (await storedFor(name))?.tenant_id;
     if (tenantId === undefined) throw new Error('the sign-up left no row');
     await fx.admin.query('INSERT INTO portal.tenant_erasure_request (tenant_id) VALUES ($1)', [
@@ -222,6 +275,7 @@ describe('erasure empties the words', () => {
     expect(await wordsAfterErasure('words-erased')).toMatchObject({
       publication_name: null,
       tagline: null,
+      byline: null,
     });
     expect(await storedFor('words-both')).toEqual(other);
   });
