@@ -82,10 +82,15 @@ describe('Approve sends the verified sign-up address with the call', () => {
     rig.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
-    expect(reply.status).toBe(400);
+    // The owner is sent to a page that says why, with a link back: not a bare FAILED.
+    expect(reply.status).toBe(303);
+    expect(reply.location).toBe('/requests/signup-address-missing');
+    const page = await browser.request(reply.location ?? '');
+    expect(page.status).toBe(200);
+    expect(page.body).toContain('REQUEST_SIGNUP_ADDRESS_MISSING');
+    expect(page.body).toContain('href="/requests"');
     expect(rig.approveCalls).toEqual([]);
     expect(rig.mock.store.listRequests('approved')).toEqual([]);
-    expect(rig.errors.join('\n')).toContain('ProvisioningError');
     expect(rig.errors.join('\n')).not.toContain('@');
   });
 
