@@ -4,7 +4,12 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
-import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from '../src/siteWords.js';
+import {
+  BYLINE_MAX,
+  PUBLICATION_NAME_MAX,
+  SITE_WORDS_PATTERN,
+  TAGLINE_MAX,
+} from '../src/siteWords.js';
 
 /** The fifteen principals, by the part each plays. */
 export type Principal =
@@ -300,6 +305,10 @@ const SITE_WORDS = '0036_signup_site_words';
 const DOCUMENT_ACCEPTANCE_IDENTITY = '0042_document_acceptance_identity';
 const ACCEPT_SIGNUP_WITH_WORDS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
+/** The customer's byline: a nullable column and its check, and the sign-up that takes it (0055). */
+const SIGNUP_BYLINE = '0055_signup_byline';
+const ACCEPT_SIGNUP_WITH_BYLINE =
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -540,6 +549,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: ACCEPT_SIGNUP_WITH_WORDS,
       since: SITE_WORDS,
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
+    },
+    // The same sign-up with the customer's byline as well; it calls the one above.
+    {
+      kind: 'function',
+      identity: ACCEPT_SIGNUP_WITH_BYLINE,
+      since: SIGNUP_BYLINE,
       grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
     // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
@@ -1649,6 +1665,12 @@ export const FUNCTIONS: Record<
           'src=1461f1f2886a1d6f51ac75a5e495559558a6e37c51eb4219204d7bcf94d37be6 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: SIGNUP_BYLINE,
+        fingerprint:
+          'src=8ecc32a74c0373c5dde2ff9383f48c2d7ea979557852535154ec2b5a2c847e60 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   'portal.name_skeleton(pg_catalog.text)': {
@@ -1703,6 +1725,13 @@ export const FUNCTIONS: Record<
     definer: true,
     fingerprint:
       'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  [ACCEPT_SIGNUP_WITH_BYLINE]: {
+    since: SIGNUP_BYLINE,
+    definer: true,
+    fingerprint:
+      'src=879a4cdd85086cc5ee6f7af92bebf73504832a91e5786e3c28c9fe0a6a7f7b80 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.held_demo_slots(pg_catalog.uuid[])': {
@@ -2523,6 +2552,15 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
             `<= ${String(PUBLICATION_NAME_MAX)}) AND (publication_name ~ '${SITE_WORDS_PATTERN}'::text)))`,
           'constraint tenant_register_tagline_shape CHECK (((char_length(tagline) ' +
             `<= ${String(TAGLINE_MAX)}) AND (tagline ~ '${SITE_WORDS_PATTERN}'::text)))`,
+        ],
+      },
+      // The customer's byline: null for a tenant made without one; the words' one-line rule.
+      {
+        since: SIGNUP_BYLINE,
+        lines: [
+          `column byline text notnull=false ${PLAIN}`,
+          'constraint tenant_register_byline_shape CHECK (((char_length(byline) ' +
+            `<= ${String(BYLINE_MAX)}) AND (byline ~ '${SITE_WORDS_PATTERN}'::text)))`,
         ],
       },
       // The federation switch: off by default, and never on for a demo slot.
