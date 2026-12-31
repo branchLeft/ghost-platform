@@ -73,7 +73,8 @@ describe('a date in the console is read as a day, never a machine timestamp', ()
     );
     const html = await screen.pages[HOLDS_PATH]!(true, OWNER, new URLSearchParams());
     expect(html).toContain('>20 Dec 2026</time>');
-    expect(html).not.toMatch(/2026-12-20T/);
+    // The machine time lives only in the datetime attribute, never in the visible text.
+    expect(html.replace(/datetime="[^"]*"/g, '')).not.toMatch(/2026-12-20T/);
   });
 });
 

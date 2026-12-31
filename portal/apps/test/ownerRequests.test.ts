@@ -192,7 +192,8 @@ describe('the owner console request queue', () => {
     for (const path of pages) {
       const text = (await browser.request(path)).body
         .replace(/<[^>]*>/g, ' ')
-        .replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, ' ');
+        .replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, ' ')
+        .replace(/\d{1,2} [A-Z][a-z]{2} \d{4}/g, ' ');
       const words = text.split(/\s+/).filter((word) => word !== '' && word !== 'OWNER_CONSOLE');
       expect(words.filter((word) => !/^[A-Z][A-Z0-9_]*$/.test(word))).toEqual([]);
     }

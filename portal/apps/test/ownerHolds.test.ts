@@ -36,8 +36,8 @@ describe('the owner sees every open hold, read-only', () => {
     expect(body.indexOf('held-alpha')).toBeLessThan(body.indexOf('held-beta'));
     expect(body).toContain('>3<');
     expect(body).toContain('2027-01-01T00:00:00.000Z');
-    expect(body).toContain('HOLDS_OPEN_FOR_DAYS 9');
-    expect(body).toContain('HOLDS_OPEN_FOR_DAYS 1');
+    expect(body).toContain('9 HOLDS_OPEN_FOR_DAYS');
+    expect(body).toContain('1 HOLDS_OPEN_FOR_DAYS');
   });
 
   it('says there are none when no hold is open', async () => {
