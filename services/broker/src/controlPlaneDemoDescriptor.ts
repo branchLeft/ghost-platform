@@ -63,6 +63,11 @@ export interface DemoDescriptorInput {
   /** The end of the term the database issued on entering PROVISIONING. Never computed here. */
   readonly expiresAt: Date;
   readonly argon2idHash: string;
+  /**
+   * The owner is on the sealed approved list (workspace#6248): the site stores
+   * pictures without the verdict check. Only ever true for such an owner.
+   */
+  readonly trustedPictures?: boolean;
 }
 
 /**
@@ -132,7 +137,10 @@ export function buildDemoDescriptor(
           },
     limits: { ...estate.limits },
     caps: { ...estate.caps },
-    safety: { near: true, exact: true, verdictSource: 'trusted-pictures' },
+    safety:
+      input.trustedPictures === true
+        ? { near: true, exact: true, verdictSource: 'trusted-pictures' }
+        : { near: true, exact: true },
     expiresAt: validateInstant(input.expiresAt.toISOString(), 'expiresAt'),
   };
   return validate(descriptor, estate.zones);
