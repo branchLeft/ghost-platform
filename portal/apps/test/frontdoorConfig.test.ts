@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadFrontDoorConfig } from '../src/frontdoor/config.js';
+import { loadFrontDoorConfig, parseTrialMailTrust } from '../src/frontdoor/config.js';
 import { ConfigError } from '../src/shell/config.js';
 
 const outputs = (extra: Record<string, unknown>, clients: Record<string, string> = {}): string =>
@@ -49,6 +49,7 @@ describe('the front door configuration', () => {
       allowPlaceholderCopy: false,
       port: 8082,
       pictureCheck: false,
+      trialMailTrust: 'trusted',
     });
   });
 
@@ -131,5 +132,18 @@ describe('the front door configuration', () => {
       CONSOLE_DATABASE_URL_FILE: '/db-url',
     };
     expect(() => loadFrontDoorConfig(others, read)).toThrow(ConfigError);
+  });
+});
+
+describe('the mail trust a new trial gets', () => {
+  it('is trusted by default, and untrusted while sign-up is open', () => {
+    expect(parseTrialMailTrust(undefined, false)).toBe('trusted');
+    expect(parseTrialMailTrust('', true)).toBe('untrusted');
+    expect(parseTrialMailTrust('untrusted', false)).toBe('untrusted');
+  });
+
+  it('refuses trusted with open sign-up, and any other value', () => {
+    expect(() => parseTrialMailTrust('trusted', true)).toThrow(/open to anyone/);
+    expect(() => parseTrialMailTrust('yes', false)).toThrow(/trusted or untrusted/);
   });
 });

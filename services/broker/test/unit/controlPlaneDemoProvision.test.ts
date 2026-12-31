@@ -105,6 +105,8 @@ describe('provisionDemo against the real broker', () => {
     const rendered = b.renderer.calls[0]!;
     expect(rendered.ownerEmail).toBe(OWNER);
     expect(rendered.hostname).toEqual({ kind: 'ours', sub: outcome.hostname, gated: true });
+    // The request's trust reaches the host, past the broker's own schema.
+    expect(rendered.mail.trust).toBe('trusted');
     expect(Date.parse(rendered.expiresAt as string)).toBe(outcome.expiresAt.getTime());
     expect(outcome.expiresAt.getTime()).toBe(1_700_000_100_000 + LEASE_MS);
   });

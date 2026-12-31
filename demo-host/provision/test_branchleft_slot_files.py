@@ -228,6 +228,40 @@ class RenderCore015ShapeTests(unittest.TestCase):
         self.assertRefused(yaml.safe_dump(doc))
 
 
+class MailTrustShapeTests(unittest.TestCase):
+    """The two `mail.trust` variants of what render-core writes today."""
+
+    ACCESS = "hostSettings__settingsOverrides__members_signup_access"
+    TERMS = "hostSettings__settingsOverrides__portal_signup_terms_html"
+    UNTRUSTED = (
+        "This trial site only emails its owner, so you will not get a sign-up email. "
+        "This is on purpose, not a fault."
+    )
+
+    def _with(self, extra: dict[str, object]) -> str:
+        doc = bs._parse_slot_compose(CURRENT_COMPOSE)
+        for service in doc["services"].values():
+            service["environment"].update(extra)
+        return yaml.safe_dump(doc, default_flow_style=False, sort_keys=True)
+
+    def test_accepts_the_trusted_and_the_untrusted_shape(self) -> None:
+        trusted = {
+            self.ACCESS: "invite",
+            self.TERMS: (
+                "This is a trial site. It sends sign-up and sign-in emails; "
+                "newsletters go only to the site's owner."
+            ),
+        }
+        for extra in (trusted, {self.TERMS: self.UNTRUSTED}):
+            with self.subTest(extra=extra):
+                bs.check_slot_compose(self._with(extra), "0")
+
+    def test_refuses_open_sign_up_and_any_other_words(self) -> None:
+        for extra in ({self.ACCESS: "all"}, {self.ACCESS: "invite"}, {self.TERMS: "anything else"}):
+            with self.subTest(extra=extra), self.assertRaises(bs.RefusedSlotFile):
+                bs.check_slot_compose(self._with(extra), "0")
+
+
 class RefusedComposeTests(unittest.TestCase):
     def assertRefusedCompose(self, text: str, slot: str = "0") -> None:
         with self.assertRaises(bs.RefusedSlotFile):

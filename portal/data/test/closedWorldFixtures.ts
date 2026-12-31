@@ -789,7 +789,7 @@ export const MORE_EXTRAS: readonly Tamper[] = [
       [P, 'REVOKE SELECT ON portal.demo_request FROM portal_prospect'],
       [
         P,
-        'GRANT SELECT (demo_id, publication_name, submitted_at, verified_address) ON portal.demo_request TO portal_prospect',
+        'GRANT SELECT (demo_id, publication_name, submitted_at, verified_address, mail_trust) ON portal.demo_request TO portal_prospect',
       ],
     ],
     expect: /extra M06: SELECT on table portal.demo_request to portal_prospect/,

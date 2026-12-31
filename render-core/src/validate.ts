@@ -237,7 +237,16 @@ const MEDIA_GATEWAY_KEYS = [
 ] as const;
 const TRANSPORT_QUEUE_KEYS = ['kind', 'path'] as const;
 const TRANSPORT_SMTP_KEYS = ['kind', 'host', 'port', 'user'] as const;
-const MAIL_KEYS = ['enabled', 'ceiling', 'estateCeiling', 'identity', 'route', 'bulk'] as const;
+const MAIL_KEYS = [
+  'enabled',
+  'ceiling',
+  'estateCeiling',
+  'identity',
+  'route',
+  'bulk',
+  'trust',
+] as const;
+const MAIL_TRUSTS: readonly string[] = ['trusted', 'untrusted'];
 const MAIL_BULK_KEYS = ['endpoint', 'domain', 'credentialRef'] as const;
 const MAIL_ROUTE_KEYS = ['primary', 'sweegoAllowance'] as const;
 const SENDING_IDENTITY_DEMO_KEYS = ['kind', 'localPart'] as const;
@@ -456,6 +465,14 @@ function assertShape(descriptor: TenantStackDescriptor, owner: OwnerEmailPlaceme
   assertBoolean(descriptor.mail.enabled, 'mail.enabled');
   assertNumber(descriptor.mail.ceiling, 'mail.ceiling');
   assertNumber(descriptor.mail.estateCeiling, 'mail.estateCeiling');
+  if (descriptor.mail.trust !== undefined) {
+    if (descriptor.kind !== 'demo') {
+      throw new FieldValidationError('mail.trust', 'mail.trust is for demos only.');
+    }
+    if (!MAIL_TRUSTS.includes(descriptor.mail.trust)) {
+      throw new FieldValidationError('mail.trust', 'mail.trust must be trusted or untrusted.');
+    }
+  }
   assertObject(descriptor.mail.identity, 'mail.identity');
   if (descriptor.mail.identity.kind === 'demo') {
     assertNoUnknownKeys(descriptor.mail.identity, SENDING_IDENTITY_DEMO_KEYS, 'mail.identity');
