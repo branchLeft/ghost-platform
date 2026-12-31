@@ -75,6 +75,8 @@ export interface TenantPortalOptions {
    * default, where /moderation is the coming-soon page and the others are not found.
    */
   readonly moderationOn?: boolean;
+  /** The one subject who may upgrade a trial to Essentials during the alpha; absent, nobody may. */
+  readonly alphaOwnerSubject?: string;
 }
 
 /**
@@ -128,7 +130,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
     options.db,
     thirdPartyOff,
     options.onError,
-    recorder
+    recorder,
+    options.alphaOwnerSubject
   );
   const content = options.moderationContent;
   const moderationOn = options.moderationOn !== false;
