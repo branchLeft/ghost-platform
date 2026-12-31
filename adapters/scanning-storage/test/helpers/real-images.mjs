@@ -50,9 +50,11 @@ export function pngBytes(label = 'image', side = 8) {
 
 // Minimal real files for the other kinds the image check decodes.
 export const JPEG_BYTES = Buffer.from(
-  '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
+  '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA//9k=',
   'base64'
 );
+// The base64 above ends with the end-of-image marker (FF D9): a JPEG whose
+// structure does not reach its end is refused, so the fixture must reach it.
 export const GIF_BYTES = Buffer.from(
   'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
   'base64'

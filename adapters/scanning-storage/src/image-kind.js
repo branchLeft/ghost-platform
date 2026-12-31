@@ -335,9 +335,21 @@ function jpegShape(buf) {
       }
       continue;
     }
+    // APP0 and APP14 are kept only in their fixed shapes: a JFIF header (its
+    // 14 bytes, with any thumbnail after them dropped) and an Adobe block of
+    // exactly 12 bytes. Any other content under these markers is a payload the
+    // walker does not shape, so the picture is refused.
+    if (m === 0xe0) {
+      if (data.length < 14 || data.toString('latin1', 0, 5) !== 'JFIF\0') return null;
+      parts.push(Buffer.from([0xff, 0xe0, 0x00, 0x10]), data.subarray(0, 14));
+      continue;
+    }
+    if (m === 0xee) {
+      if (data.length !== 12 || data.toString('latin1', 0, 5) !== 'Adobe') return null;
+      parts.push(buf.subarray(seg.start, seg.end));
+      continue;
+    }
     if (
-      m === 0xe0 ||
-      m === 0xee ||
       (m >= 0xc0 && m <= 0xcf && m !== 0xc8) ||
       (m >= 0xdb && m <= 0xde) ||
       m === 0xc4 ||
@@ -455,10 +467,20 @@ function gifShape(buf) {
       if (label === 0xff && buf[pos + 2] === 11) {
         const id = buf.toString('latin1', pos + 3, pos + 14);
         end = gifSubBlocksEnd(buf, pos + 14);
-        if (end >= 0 && GIF_KEPT_APPLICATIONS.has(id)) parts.push(buf.subarray(pos, end));
+        if (end >= 0 && GIF_KEPT_APPLICATIONS.has(id)) {
+          // NETSCAPE2.0 and ANIMEXTS1.0 carry one 3-byte sub-block (id 1, the loop
+          // count); any other length is a payload, so the picture is refused.
+          if (end !== pos + 19 || buf[pos + 14] !== 3 || buf[pos + 15] !== 1) return null;
+          parts.push(buf.subarray(pos, end));
+        }
       } else {
         end = gifSubBlocksEnd(buf, pos + 2);
-        if (end >= 0 && label === 0xf9) parts.push(buf.subarray(pos, end));
+        if (end >= 0 && label === 0xf9) {
+          // A graphic control block is exactly 4 data bytes; any other length
+          // is a payload the walker does not shape.
+          if (buf[pos + 2] !== 4 || end !== pos + 8) return null;
+          parts.push(buf.subarray(pos, end));
+        }
       }
       if (end < 0) return null;
       pos = end;
@@ -563,11 +585,16 @@ function webpShape(whole) {
   return { bytes: Buffer.concat([riff, body]), end: declared };
 }
 
+// Top-level boxes a HEIF picture is made of. Any other box (free, skip, uuid,
+// and so on) can carry data the walker does not shape, so it is refused.
+const HEIF_BOXES = new Set(['ftyp', 'meta', 'mdat', 'moov']);
+
 // ISO base media (HEIF): the top-level boxes, walked by their sizes. Returns
 // the offset just past the last box, or null when they do not walk.
 function heifEnd(buf) {
   let pos = 0;
   while (pos + 8 <= buf.length) {
+    if (!HEIF_BOXES.has(buf.toString('latin1', pos + 4, pos + 8))) return null;
     let size = buf.readUInt32BE(pos);
     if (size === 1) {
       if (pos + 16 > buf.length) return null;
@@ -604,9 +631,14 @@ function storedPictureBytes(input) {
   const buffer = asBuffer(input);
   if (buffer === null) return { bytes: input };
   const kind = recognisedImageKind(buffer);
-  if (kind === null || !SHAPERS[kind]) return { bytes: buffer };
+  if (kind === null) return { bytes: buffer };
+  // TIFF has no walker yet: it is stored as sent, metadata and trailing bytes
+  // included (see image-kind.md, Gaps). Refusing it is an owner decision.
+  if (!SHAPERS[kind]) return { bytes: buffer };
   const shaped = SHAPERS[kind](buffer);
-  if (shaped === null) return { bytes: buffer };
+  // A structure that does not walk cannot be stripped or bounded, so it is
+  // refused rather than stored as sent.
+  if (shaped === null) return { refused: true };
   if (shaped.end < buffer.length) return { refused: true };
   return { bytes: shaped.bytes };
 }

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeStorageBase } from '../helpers/fake-storage-base.mjs';
 import { makeLoadWrappedAdapterClass } from '../helpers/fake-wrapped-adapter.mjs';
 import { FakeS3Storage, FakePutObjectCommand } from '../helpers/fake-s3-storage.mjs';
+import { JPEG_BYTES, GIF_BYTES, WEBP_BYTES, pngBytes } from '../helpers/real-images.mjs';
 
 const require = createRequire(import.meta.url);
 const { defineScanningStorageAdapter } = require('../../src/scanning-storage.js');
@@ -23,15 +24,10 @@ const { digestBytes } = require('../../src/pdq.js');
 const GhostErrors = require('@tryghost/errors');
 
 const PAD = Buffer.alloc(24, 0x11);
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xdb]), PAD]);
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), PAD]);
-const GIF = Buffer.concat([Buffer.from('GIF89a', 'latin1'), PAD]);
-const WEBP = Buffer.concat([
-  Buffer.from('RIFF', 'latin1'),
-  Buffer.from([0x20, 0, 0, 0]),
-  Buffer.from('WEBPVP8 ', 'latin1'),
-  PAD,
-]);
+const JPEG = JPEG_BYTES;
+const PNG = pngBytes();
+const GIF = GIF_BYTES;
+const WEBP = WEBP_BYTES;
 const AVIF = Buffer.concat([Buffer.from([0, 0, 0, 0x1c]), Buffer.from('ftypavif', 'latin1'), PAD]);
 // Two directory entries of sixteen bytes after the six-byte header.
 const ICO = Buffer.concat([Buffer.from([0, 0, 1, 0, 2, 0]), Buffer.alloc(32, 0x22)]);

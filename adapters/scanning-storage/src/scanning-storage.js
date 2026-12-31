@@ -589,7 +589,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
 
     async save(file, targetDir) {
       this.#refuseIfNoVerdictSource();
-      const buffer = this.#storedBytes(await fs.readFile(file.path));
+      const sentBytes = await fs.readFile(file.path);
+      const buffer = this.#storedBytes(sentBytes);
       if (this.#takePendingOverwrite(file && file.name, targetDir)) {
         // The caller removed this name a moment ago and is replacing it.
         // wrapped.save() would see a free name only on a backend that
@@ -643,6 +644,12 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           proceed: async (scanned) => {
             const { fixed, remember } = promised();
             const name = fixed ?? withRandomName(file).name;
+            // The wrapped adapter copies the file at file.path, so the bytes it
+            // is given must be the stored bytes that were checked and recorded,
+            // not the bytes as sent (metadata and any extra data included).
+            if (!buffer.equals(sentBytes)) {
+              await fs.writeFile(file.path, buffer);
+            }
             const url = await this.wrapped.save({ ...file, name }, targetDir);
             if (remember) {
               rememberStoredName(this.storedNames, storedBasename(url, name));

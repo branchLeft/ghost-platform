@@ -468,6 +468,9 @@ class HoldRegistry {
     // targetPath and its own promote/refuse callback, so every place that
     // content was ever promised to a caller is written on promotion.
     this.entries = new Map();
+    // Room promised to holds still writing their bytes: not yet in `entries`,
+    // but counted against the limit so concurrent holds cannot overshoot it.
+    this.reserved = new Set();
     // digest -> reason. Terminal for this process; persisted in the sidecar
     // so a restart does not quietly start the loop again.
     this.stuck = new Map();
@@ -493,8 +496,19 @@ class HoldRegistry {
   async hold(digest, buffer, { targetPath, onAllow, onRefuse }) {
     if (this.#joinExisting(digest, { targetPath, onAllow, onRefuse })) return;
     // Checked before any byte is written: a refused hold leaves nothing behind.
+    // The room is reserved here, synchronously, so a concurrent hold() that
+    // awaits below sees it taken and cannot pass the same check.
     this.#assertRoom(buffer.length);
+    const reservation = { bytes: buffer.length };
+    this.reserved.add(reservation);
+    try {
+      await this.#writeAndRegister(digest, buffer, { targetPath, onAllow, onRefuse });
+    } finally {
+      this.reserved.delete(reservation);
+    }
+  }
 
+  async #writeAndRegister(digest, buffer, { targetPath, onAllow, onRefuse }) {
     // Bytes already on disk that match their digest are left alone (another
     // feature may be reading them); anything else -- nothing yet, or a copy
     // that does not hash to its name -- is replaced by the bytes in hand.
@@ -541,9 +555,14 @@ class HoldRegistry {
   #assertRoom(incomingBytes) {
     let bytes = 0;
     for (const entry of this.entries.values()) bytes += entry.bytes || 0;
-    if (this.entries.size + 1 > this.maxHeldFiles || bytes + incomingBytes > this.maxHeldBytes) {
+    let files = this.entries.size;
+    for (const reservation of this.reserved) {
+      files += 1;
+      bytes += reservation.bytes;
+    }
+    if (files + 1 > this.maxHeldFiles || bytes + incomingBytes > this.maxHeldBytes) {
       throw new HoldCapacityError(
-        `hold limit reached for owner ${this.owner}: ${this.entries.size} files, ${bytes} bytes held`
+        `hold limit reached for owner ${this.owner}: ${files} files, ${bytes} bytes held`
       );
     }
   }

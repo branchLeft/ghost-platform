@@ -10,7 +10,7 @@ import {
   makeLoadWrappedAdapterClass,
 } from '../helpers/fake-wrapped-adapter.mjs';
 import * as bytes from '../helpers/media-bytes.mjs';
-import { pngBytes } from '../helpers/real-images.mjs';
+import { JPEG_BYTES, pngBytes } from '../helpers/real-images.mjs';
 
 const require = createRequire(import.meta.url);
 const { defineScanningStorageAdapter } = require('../../src/scanning-storage.js');
@@ -348,7 +348,7 @@ describe('video and audio on a tier that refuses them', () => {
 
   it('is decided from the bytes: an image named x.mp4 with a video type is checked and stored, through save()', async () => {
     const { instance, verdictClient } = buildAdapter();
-    const file = await tempUpload(bytes.pngBytes(), { name: 'x.mp4', type: 'video/mp4' });
+    const file = await tempUpload(pngBytes(), { name: 'x.mp4', type: 'video/mp4' });
     await expect(instance.save(file, '2026/10')).resolves.toBeDefined();
     expect(verdictClient.asked).toHaveLength(1);
     expect(instance.wrapped.saved).toHaveLength(1);
@@ -425,7 +425,7 @@ describe('video and audio on Professional', () => {
 
   it('still checks an image, so the tier opens nothing but video and audio', async () => {
     const { instance, verdictClient } = buildAdapter({ allowVideoAudio: true });
-    await instance.saveRaw(bytes.pngBytes(), '2026/10/x.png');
+    await instance.saveRaw(pngBytes(), '2026/10/x.png');
     expect(verdictClient.asked).toHaveLength(1);
   });
 });
@@ -437,8 +437,8 @@ const { storedPictureBytes } = require('../../src/image-kind.js');
 // (image-kind.md, tier-policy.md). The two lists below are the two halves.
 describe('an image, on every tier and feature: the check decides, as before', () => {
   const IMAGE_FIXTURES = [
-    ['an image', () => bytes.pngBytes()],
-    ['a video poster image', () => bytes.jpegBytes()],
+    ['an image', () => pngBytes()],
+    ['a video poster image', () => JPEG_BYTES],
     ['a still AVIF', () => bytes.stillImageBytes('avif')],
   ];
 
@@ -459,7 +459,7 @@ describe('an image, on every tier and feature: the check decides, as before', ()
         );
 
         it('refuses known material, seals it, and stores nothing', async () => {
-          const buffer = bytes.pngBytes();
+          const buffer = pngBytes();
           const { instance, metrics, quarantinePath } = buildAdapter({
             feature,
             allowVideoAudio,
@@ -475,7 +475,7 @@ describe('an image, on every tier and feature: the check decides, as before', ()
         });
 
         it('holds, without writing to storage, while the verdict is unavailable', async () => {
-          const buffer = bytes.pngBytes();
+          const buffer = pngBytes();
           const { instance } = buildAdapter({
             feature,
             allowVideoAudio,
