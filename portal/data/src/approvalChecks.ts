@@ -120,7 +120,12 @@ export function isPaidSignUp(tenant: CheckedTenant): boolean {
 
 /** The rules the approval is held to, in the order they are reported. */
 export type CheckFailure =
-  'no-trial' | 'trial-not-ended' | 'not-paid' | 'name-missing' | 'sign-in-not-ready' | 'no-open-hold';
+  | 'no-trial'
+  | 'trial-not-ended'
+  | 'not-paid'
+  | 'name-missing'
+  | 'sign-in-not-ready'
+  | 'no-open-hold';
 
 /**
  * Every rule a real tenant fails. `payment` is null when the tenant has no
