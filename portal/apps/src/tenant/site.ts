@@ -76,7 +76,7 @@ function renderCustomDomainSlot(customDomainPath: string | undefined): string {
 function renderAdminLink(tenant: Tenant): string {
   const [first] = tenant.hostnames;
   if (tenant.state !== 'live' || first === undefined) return '';
-  return `<p data-slot="admin"><a href="${escapeHtml(`https://${first}/ghost/`)}">SITE_ADMIN_LINK</a></p>`;
+  return `<p data-slot="admin"><a href="${escapeHtml(`https://${first}/ghost/`)}">Go to your site admin</a></p>`;
 }
 
 function renderHostnames(hostnames: readonly string[]): string {
