@@ -1,5 +1,5 @@
 {
-  "id": "c16d764b-a96c-4fef-960b-2b7aedd84655",
+  "id": "d51466ab-7b1a-48ac-bd40-0bb2717f7a71",
   "prevId": "d762be4d-3540-4429-b2c3-1f3d8aacf40f",
   "version": "7",
   "dialect": "postgresql",
@@ -3112,13 +3112,6 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "tenant_register_zitadel_org_id_unique": {
-          "name": "tenant_register_zitadel_org_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "zitadel_org_id"
-          ]
-        },
         "tenant_register_host_slot_unique": {
           "name": "tenant_register_host_slot_unique",
           "nullsNotDistinct": false,
@@ -3183,7 +3176,7 @@
           "to": [
             "portal_tenant"
           ],
-          "using": "\"portal\".\"tenant_register\".\"zitadel_org_id\" = public.bound_organisation()"
+          "using": "\"portal\".\"tenant_register\".\"account_id\" = portal.organisation_account_id()"
         },
         "controller_read": {
           "name": "controller_read",
