@@ -285,3 +285,34 @@ describe('what the roles may do with the table', () => {
     expect(await storedExtensions(demoId)).toHaveLength(1);
   });
 });
+
+describe('the worker lists the asks it has yet to grant', () => {
+  it('lists a LIVE demo whose prospect asked, and drops it once granted', async () => {
+    const { address, demoId } = await liveDemo();
+    await prospect.requestExtension(address, answers());
+    expect(await provisioner.extensionRequestsToGrant()).toContain(demoId);
+    await provisioner.grantExtension(demoId);
+    expect(await provisioner.extensionRequestsToGrant()).not.toContain(demoId);
+  });
+
+  it('does not list a demo that is not LIVE or EXPIRING, however it was asked', async () => {
+    const { address, demoId } = await liveDemo();
+    await prospect.requestExtension(address, answers());
+    await provisioner.transition(demoId, 'FROZEN');
+    expect(await provisioner.extensionRequestsToGrant()).not.toContain(demoId);
+  });
+
+  it('does not list a demo whose prospect asked to end it, and the grant is refused', async () => {
+    const { address, demoId } = await liveDemo();
+    await prospect.requestExtension(address, answers());
+    await prospect.requestEnd(address);
+    expect(await provisioner.extensionRequestsToGrant()).not.toContain(demoId);
+    const refused = await provisioner.grantExtension(demoId).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(ExtensionRefusedError);
+  });
+
+  it('does not list a demo with no extension request', async () => {
+    const { demoId } = await liveDemo();
+    expect(await provisioner.extensionRequestsToGrant()).not.toContain(demoId);
+  });
+});
