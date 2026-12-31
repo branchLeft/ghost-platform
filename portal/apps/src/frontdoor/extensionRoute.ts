@@ -75,12 +75,11 @@ export async function handleExtension(
   if (!parsed.ok) {
     return { status: 422, body: renderExtensionForm(contact, choices, parsed.field) };
   }
-  let demoId: string;
   try {
-    ({ demoId } = await ports.requestExtension(request.verifiedAddress, {
+    await ports.requestExtension(request.verifiedAddress, {
       ...parsed.answers,
       consentWording: EXTENSION_CONSENT_WORDING,
-    }));
+    });
   } catch (error) {
     if (error instanceof InvalidDemoExtensionError) {
       const field = Object.keys(FIELDS).includes(error.field)

@@ -21,6 +21,7 @@ import {
 } from '../demoExtension.js';
 import { DemoEndHeldError, NoDemoToEndError, isHeldRefusal } from '../demoEnd.js';
 import { ExtensionRefusedError, assertExtensionAllowed } from '../demoLifecycle.js';
+import type { DemoState } from '../demoStates.js';
 import {
   parseSignupName,
   parseSignupSubject,
@@ -275,7 +276,7 @@ export class ProspectDb {
         .orderBy(desc(demoStateEvent.sequence))
         .limit(1);
       if (latest === undefined) throw new ExtensionRefusedError(own.demoId, 'state');
-      assertExtensionAllowed(own.demoId, latest.toState, 0);
+      assertExtensionAllowed(own.demoId, latest.toState as DemoState, 0);
       try {
         await tx.insert(demoExtensionRequest).values({ ...row, demoId: own.demoId });
       } catch (error) {
