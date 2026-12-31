@@ -747,6 +747,7 @@ describe('the statements the command writes', () => {
       'GRANT DELETE ON TABLE portal.demo_slot_binding TO "portal_provisioner"',
     ]);
     expect(all.filter((s) => s.includes('UPDATE'))).toEqual([
+      'GRANT UPDATE ("theme", "set_at") ON TABLE portal.admin_theme TO "portal_owner"',
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.health_reading TO "portal_owner"',
       'GRANT UPDATE ("state") ON TABLE portal.move_approval TO "portal_owner"',
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.support_access_reading TO "portal_owner"',

@@ -1720,3 +1720,31 @@ export const safetyReport = portal
     ]
   )
   .enableRLS();
+
+/** The colour themes an admin may choose for the owner console. */
+export const ADMIN_THEMES = ['light', 'dark'] as const;
+
+/**
+ * One row per admin account that chose a theme, keyed by the sign-in subject. Written and read
+ * only by the owner role (OwnerDb.adminThemeOf and setAdminTheme), through the column grants in
+ * migration 0057. Row security is on with no policy, so every other role reads and writes nothing.
+ */
+export const adminTheme = portal
+  .table(
+    'admin_theme',
+    {
+      subject: text('subject').primaryKey(),
+      theme: text('theme').notNull(),
+      setAt: timestamp('set_at', { withTimezone: true })
+        .notNull()
+        .default(sql`clock_timestamp()`),
+    },
+    (table) => [
+      check('admin_theme_subject_known', sql`length(${table.subject}) > 0`),
+      check(
+        'admin_theme_known',
+        sql`${table.theme} IN (${sql.raw(ADMIN_THEMES.map((t) => `'${t}'`).join(', '))})`
+      ),
+    ]
+  )
+  .enableRLS();
