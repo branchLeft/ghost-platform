@@ -183,13 +183,13 @@ describe('the button on the trial page', () => {
 
   it('is a plain link to the running trial’s start route, with no token', async () => {
     expect(await page('LIVE', ZONE)).toContain(
-      `<a href="https://owners-site.${ZONE}/__gate/start">TRIAL_OPEN_SITE_BUTTON</a>`
+      `<a href="https://owners-site.${ZONE}/__gate/start">Open your site</a>`
     );
   });
 
   it('is absent for a trial that is not running, or with sign-in off', async () => {
-    expect(await page('EXPIRING', ZONE)).not.toContain('TRIAL_OPEN_SITE_BUTTON');
-    expect(await page('LIVE')).not.toContain('TRIAL_OPEN_SITE_BUTTON');
+    expect(await page('EXPIRING', ZONE)).not.toContain('Open your site');
+    expect(await page('LIVE')).not.toContain('Open your site');
   });
 });
 

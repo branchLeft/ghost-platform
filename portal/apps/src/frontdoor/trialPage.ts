@@ -67,6 +67,6 @@ export function renderTrialPage(trial: TrialView | undefined, now: Date, openUrl
     `<progress value="${percent}" max="100" aria-label="TRIAL_PROGRESS_LABEL">${percent}%</progress>` +
     (openUrl === undefined
       ? ''
-      : `<p><a href="${escapeHtml(openUrl)}">TRIAL_OPEN_SITE_BUTTON</a></p>`)
+      : `<p><a href="${escapeHtml(openUrl)}">Open your site</a></p>`)
   );
 }
