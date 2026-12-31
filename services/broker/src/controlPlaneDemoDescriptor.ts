@@ -63,6 +63,8 @@ export interface DemoDescriptorInput {
   /** The end of the term the database issued on entering PROVISIONING. Never computed here. */
   readonly expiresAt: Date;
   readonly argon2idHash: string;
+  /** Whether this trial may send mail to other addresses. Absent: the owner's address only. */
+  readonly mailTrust?: 'trusted' | 'untrusted';
 }
 
 /**
@@ -115,6 +117,7 @@ export function buildDemoDescriptor(
       ceiling: estate.mail.ceiling,
       estateCeiling: estate.mail.estateCeiling,
       identity: { kind: 'demo', localPart: slotDirName },
+      ...(input.mailTrust === undefined ? {} : { trust: input.mailTrust }),
     },
     hostname: { kind: 'ours', sub: input.label, gated: true },
     gate: { kind: 'passphrase', argon2idHash: input.argon2idHash },

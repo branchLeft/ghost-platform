@@ -111,10 +111,14 @@ export {
 export class ProspectDb {
   private readonly db: PortalDb;
 
-  /** `newId` is the seam for a test; by default a demo id comes from the random source. */
+  /**
+   * `newId` is the seam for a test; by default a demo id comes from the random source.
+   * `mailTrust` is the setting a new request's mail trust comes from.
+   */
   constructor(
     pool: Pool,
-    private readonly newId: () => string = randomUUID
+    private readonly newId: () => string = randomUUID,
+    private readonly mailTrust: 'trusted' | 'untrusted' = 'trusted'
   ) {
     this.db = connect(pool);
   }
@@ -142,7 +146,7 @@ export class ProspectDb {
     const demoId = this.newId();
     return this.run(async (tx) => {
       try {
-        await tx.insert(demoRequest).values({ ...row, demoId });
+        await tx.insert(demoRequest).values({ ...row, demoId, mailTrust: this.mailTrust });
       } catch (error) {
         const found = readDatabaseError(error);
         if (found?.constraint === 'demo_request_erasure_owed')
@@ -176,6 +180,7 @@ export class ProspectDb {
           demoId: demoRequest.demoId,
           publicationName: demoRequest.publicationName,
           submittedAt: demoRequest.submittedAt,
+          mailTrust: demoRequest.mailTrust,
         })
         .from(demoRequest)
         .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))

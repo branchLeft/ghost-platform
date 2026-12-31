@@ -41,6 +41,7 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
         allowPlaceholderCopy: true,
         port: 0,
         pictureCheck: false,
+        trialMailTrust: 'untrusted',
         problemEmail: undefined,
       },
       { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }

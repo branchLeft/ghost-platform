@@ -18,7 +18,7 @@ import { UNCHECKED_LOGO_VERDICTS, type LogoVerdictSource } from './logoCheck.js'
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
 const config = loadFrontDoorConfig(process.env);
 const pool = createPortalPool({ connectionString: config.databaseUrl, onError: writeLine });
-const prospect = new ProspectDb(pool);
+const prospect = new ProspectDb(pool, undefined, config.trialMailTrust);
 const signIn = createFrontDoorSignIn(config, { onError: writeLine });
 
 /**
