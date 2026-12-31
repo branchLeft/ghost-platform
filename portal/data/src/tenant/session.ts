@@ -861,9 +861,29 @@ export class TenantDb {
    * rejects; it is never read as an admission.
    */
   async scopeForOrganisation(zitadelOrgId: string): Promise<TenantScope | null> {
+    const scopes = await this.tenantsForOrganisation(zitadelOrgId);
+    return scopes[0] ?? null;
+  }
+
+  /**
+   * Every tenant on the account the organisation names, oldest first, so one
+   * sign-in reaches each of them. The register's organisation lookup follows the
+   * account, so a second account's session reads none of these rows. Empty by the
+   * same rules `scopeForOrganisation` applies: no tenant may sign in as a mark, and
+   * a database failure rejects.
+   */
+  async tenantsForOrganisation(zitadelOrgId: string): Promise<TenantScope[]> {
     // Every mark holds a colon and no identity-provider organisation id does.
-    if (zitadelOrgId.includes(':')) return null;
-    return this.scopeOfRowNaming(zitadelOrgId);
+    if (zitadelOrgId.includes(':')) return [];
+    const rows = await this.db.transaction(async (tx) => {
+      await enterRole(tx, 'portal_tenant');
+      await bind(tx, 'portal.organisation_id', zitadelOrgId);
+      return tx
+        .select({ tenantId: tenantRegister.tenantId })
+        .from(tenantRegister)
+        .orderBy(asc(tenantRegister.createdAt), asc(tenantRegister.tenantId));
+    });
+    return rows.map((row) => bindTenant(parseTenantId(row.tenantId)));
   }
 
   /**
