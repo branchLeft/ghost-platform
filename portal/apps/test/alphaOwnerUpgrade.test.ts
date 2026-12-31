@@ -126,7 +126,8 @@ describe('the alpha owner gate on the Essentials upgrade', () => {
 });
 
 /** The one sentence a refused person reads, in full, and nothing else in its place. */
-const REFUSAL_SENTENCE = 'Paid plans are not available until private beta. Reach out for more info.';
+const REFUSAL_SENTENCE =
+  'Paid plans are not available until private beta. Reach out for more info.';
 
 describe('what a refused person sees', () => {
   it('shows a non-owner the refusal sentence on the Essentials page, with no form, reading nothing', async () => {
