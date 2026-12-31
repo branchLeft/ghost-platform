@@ -113,10 +113,10 @@ describe('the days waiting read as a number and then its word', () => {
   });
 });
 
-describe('the names cell keeps publication, site and tenant on lines of their own', () => {
-  it('separates the three lines', () => {
+describe('the names cell keeps publication, site, address and tenant on lines of their own', () => {
+  it('separates the four lines', () => {
     const html = namesHtml('tenant-1', { siteName: 'Site', publicationName: 'Pub' });
-    expect(html.split('<br>')).toHaveLength(3);
+    expect(html.split('<br>')).toHaveLength(4);
     expect(html).toMatch(/^<span>REQUEST_PUBLICATION_NAME Pub<\/span><br>/);
   });
 });
