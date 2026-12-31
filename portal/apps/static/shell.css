@@ -943,6 +943,12 @@ html[data-theme='dark'] header > nav > a[href='/essentials'] {
   color: #000000;
 }
 
+/* Hover and focus on the lone link turn its background to the dark paper: its text must go light. */
+html[data-theme='dark'] h1 + p + p > a:only-child:hover,
+html[data-theme='dark'] h1 + p + p > a:only-child:focus-visible {
+  color: #ececf0;
+}
+
 html[data-theme='dark'] header > nav > a[href='/essentials'][aria-current='page'] {
   background: var(--yellow);
   color: #000000;

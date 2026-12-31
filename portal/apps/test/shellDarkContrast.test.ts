@@ -22,6 +22,12 @@ const YELLOW_TEXT_SELECTORS = [
   "header > nav > a[href='/essentials'][aria-current='page']",
 ];
 
+// Hover and focus on the lone link: its background is the dark paper, so its text must be light.
+const PAPER_TEXT_SELECTORS = [
+  "h1 + p + p > a:only-child:hover",
+  "h1 + p + p > a:only-child:focus-visible",
+];
+
 function luminance(hex: string): number {
   const n = parseInt(hex.replace('#', ''), 16);
   const channel = (shift: number): number => {
@@ -66,6 +72,14 @@ describe('dark theme contrast', () => {
   it('keeps the light text on the dark paper readable', () => {
     expect(ratio(INK, PAPER)).toBeGreaterThanOrEqual(MIN_RATIO);
   });
+
+  for (const selector of PAPER_TEXT_SELECTORS) {
+    it(`text on the dark paper is readable in the dark theme: ${selector}`, () => {
+      const colour = darkColourFor(selector);
+      expect(colour, `no fixed dark colour for ${selector}`).toBeDefined();
+      expect(ratio(colour!, PAPER)).toBeGreaterThanOrEqual(MIN_RATIO);
+    });
+  }
 
   for (const selector of YELLOW_TEXT_SELECTORS) {
     it(`text on yellow is readable in the dark theme: ${selector}`, () => {
