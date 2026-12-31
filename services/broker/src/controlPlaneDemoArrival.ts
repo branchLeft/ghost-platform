@@ -19,6 +19,12 @@ import { isReservedTestAddress, type MailSinkStore } from './testMailSink.js';
 
 export type ArrivalAddressClass = 'reserved' | 'real' | 'refused';
 
+/**
+ * Whether a trial may send mail to a real address. A trusted trial's transactional
+ * mail goes out; an untrusted trial's is refused, and nothing is sent.
+ */
+export type TrialTrust = 'trusted' | 'untrusted';
+
 // One address and nothing else: no space, comma, semicolon, angle bracket, quote,
 // bracket or backslash, so a second recipient or a display name cannot ride along.
 const PLAIN_ADDRESS = /^[^\s@,;<>"'()[\]\\]+@[^\s@,;<>"'()[\]\\]+$/;
@@ -55,19 +61,28 @@ export interface SendArrivalDeps {
    * trimmed and in lower case.
    */
   readonly acceptsProspect?: (address: string) => boolean;
+  /**
+   * The trust of the trial that owns the arrival's hostname. Missing, or a
+   * hostname it does not know, means untrusted: a real address is refused.
+   */
+  readonly trustOf?: (hostname: string) => TrialTrust | undefined;
   /** Reason codes only: never an address or a passphrase. */
   readonly log: (line: string) => void;
 }
 
 /** Thrown, with a fixed message, when an arrival is refused before anything is sent. */
 export class ArrivalRefusedError extends Error {
-  constructor(readonly reason: 'address' | 'no-real-mailer' | 'not-accepted') {
+  constructor(
+    readonly reason: 'address' | 'no-real-mailer' | 'not-accepted' | 'untrusted-trial'
+  ) {
     super(
       reason === 'address'
         ? 'arrival refused: the address is not one plain address'
         : reason === 'no-real-mailer'
           ? 'arrival refused: no real mail path is configured for a prospect address'
-          : 'arrival refused: the prospect address is not accepted for a real arrival'
+          : reason === 'untrusted-trial'
+            ? 'arrival refused: the trial is untrusted, so its mail is not sent'
+            : 'arrival refused: the prospect address is not accepted for a real arrival'
     );
     this.name = 'ArrivalRefusedError';
   }
@@ -133,6 +148,10 @@ export function createSendArrival(deps: SendArrivalDeps): (arrival: Arrival) => 
     if (kind === 'real' && deps.acceptsProspect?.(arrival.address.trim().toLowerCase()) !== true) {
       deps.log('arrival: prospect address not accepted, nothing sent');
       throw new ArrivalRefusedError('not-accepted');
+    }
+    if (kind === 'real' && deps.trustOf?.(arrival.hostname) !== 'trusted') {
+      deps.log('arrival: trial is untrusted, nothing sent');
+      throw new ArrivalRefusedError('untrusted-trial');
     }
     await copyPassphraseToOwner(ownerCopyFor(deps, arrival, kind), {
       hostname: arrival.hostname,

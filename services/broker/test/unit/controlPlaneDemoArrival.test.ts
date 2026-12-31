@@ -26,6 +26,7 @@ function rig(
     ownerFails?: boolean;
     realFails?: boolean;
     acceptsProspect?: ((address: string) => boolean) | undefined;
+    trustOf?: ((hostname: string) => 'trusted' | 'untrusted' | undefined) | undefined;
   } = {}
 ) {
   const {
@@ -33,6 +34,7 @@ function rig(
     ownerFails = false,
     realFails = false,
     acceptsProspect = () => true,
+    trustOf = () => 'trusted',
   } = options;
   const order: string[] = [];
   const ownerMail: { to: string; text: string }[] = [];
@@ -60,6 +62,7 @@ function rig(
             realMail.push(arrival);
           },
           acceptsProspect,
+          trustOf,
         }
       : {}),
     log: (line) => logs.push(line),
@@ -284,5 +287,17 @@ describe('the production sendArrival', () => {
       expect(line).not.toContain('example.invalid');
       expect(line).not.toContain('example.com');
     }
+  });
+});
+
+describe('an untrusted trial sends nothing to a real prospect', () => {
+  it('refuses with the untrusted reason before the owner copy: nothing is sent or held', async () => {
+    const { send, sink, order, ownerMail, realMail, logs } = rig({ trustOf: () => 'untrusted' });
+    await expect(send(PROSPECT_ARRIVAL)).rejects.toMatchObject({ reason: 'untrusted-trial' });
+    expect(order).toEqual([]);
+    expect(ownerMail).toEqual([]);
+    expect(realMail).toEqual([]);
+    expect(sink.take(PROSPECT_ARRIVAL.address)).toEqual([]);
+    expect(logs.some((line) => line.includes('untrusted'))).toBe(true);
   });
 });
