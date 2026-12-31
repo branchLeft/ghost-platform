@@ -4,7 +4,12 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
-import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from '../src/siteWords.js';
+import {
+  BYLINE_MAX,
+  PUBLICATION_NAME_MAX,
+  SITE_WORDS_PATTERN,
+  TAGLINE_MAX,
+} from '../src/siteWords.js';
 
 /** The fifteen principals, by the part each plays. */
 export type Principal =
@@ -298,6 +303,8 @@ const OWN_DEMO_REQUEST_SUBQUERY =
   '(demo_id IN ( SELECT r.demo_id\n   FROM portal.demo_request r\n  WHERE (r.verified_address = public.bound_address())))';
 /** The customer's own words for their site, from the sign-up: its name and tagline. */
 const SITE_WORDS = '0036_signup_site_words';
+/** The customer's byline on the register, and the sign-up that takes it with the address. */
+const SIGNUP_BYLINE = '0057_signup_byline';
 /** The name and the confirmed address the sign-in gave an acceptance: two nullable columns and their checks. */
 const DOCUMENT_ACCEPTANCE_IDENTITY = '0042_document_acceptance_identity';
 /** The verified address a sign-up was made with, and the sign-up that keeps it. */
@@ -306,6 +313,8 @@ const ACCEPT_SIGNUP_WITH_ADDRESS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 const ACCEPT_SIGNUP_WITH_WORDS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
+const ACCEPT_SIGNUP_WITH_BYLINE =
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -561,6 +570,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.signup_address',
       since: SIGNUP_ADDRESS,
       grants: [{ grantee: 'ownerRole', privileges: ['SELECT'] }],
+    },
+    // The address and the byline together; it calls one of the two above.
+    {
+      kind: 'function',
+      identity: ACCEPT_SIGNUP_WITH_BYLINE,
+      since: SIGNUP_BYLINE,
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
     // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
     // console timer calls it; it takes no argument, so no caller can shorten the term.
@@ -1691,6 +1707,12 @@ export const FUNCTIONS: Record<
           'src=6b914730d6e0219e7356762556adcc77b274c32f5fdad3c7dceefabb6a1e0d77 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: SIGNUP_BYLINE,
+        fingerprint:
+          'src=b56dc5a92c4ba98545cb71558901bb9d44c1d02e587c10f7d2b5be08151a81f9 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   'portal.name_skeleton(pg_catalog.text)': {
@@ -1704,6 +1726,13 @@ export const FUNCTIONS: Record<
     definer: true,
     fingerprint:
       'src=183e9cb5c8b50c41bc442640e27b418eb7ccdb3812b9a1476126b71e87fcb21c lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  [ACCEPT_SIGNUP_WITH_BYLINE]: {
+    since: SIGNUP_BYLINE,
+    definer: true,
+    fingerprint:
+      'src=a78d4b7544933bbd17f9f534cf4d96ab5b64d018ccff010b9ab4d9c4c3197a72 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.accept_signup(pg_catalog.text,pg_catalog.text)': {
@@ -2609,6 +2638,15 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
             `<= ${String(PUBLICATION_NAME_MAX)}) AND (publication_name ~ '${SITE_WORDS_PATTERN}'::text)))`,
           'constraint tenant_register_tagline_shape CHECK (((char_length(tagline) ' +
             `<= ${String(TAGLINE_MAX)}) AND (tagline ~ '${SITE_WORDS_PATTERN}'::text)))`,
+        ],
+      },
+      // The customer's byline for their first posts: null for a tenant made without one.
+      {
+        since: SIGNUP_BYLINE,
+        lines: [
+          `column byline text notnull=false ${PLAIN}`,
+          'constraint tenant_register_byline_shape CHECK (((char_length(byline) ' +
+            `<= ${String(BYLINE_MAX)}) AND (byline ~ '${SITE_WORDS_PATTERN}'::text)))`,
         ],
       },
       // The federation switch: off by default, and never on for a demo slot.

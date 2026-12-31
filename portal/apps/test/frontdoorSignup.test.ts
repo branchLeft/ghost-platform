@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  BYLINE_MAX,
   InvalidSignupError,
   InvalidSiteWordsError,
   InvalidTenantNameError,
@@ -74,7 +75,7 @@ describe('the sign-up route', () => {
     }
   });
 
-  it('shows a signed-in visitor a form of three inputs, only the tagline optional, and records nothing on a GET', async () => {
+  it('shows a signed-in visitor a form of four inputs, only the byline and tagline optional, and records nothing on a GET', async () => {
     const d = deps();
     const response = await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, d);
     expect(response.status).toBe(200);
@@ -87,6 +88,7 @@ describe('the sign-up route', () => {
     expect(inputs).toEqual([
       ['name', '64', true],
       ['publicationName', '100', true],
+      ['byline', String(BYLINE_MAX), false],
       ['tagline', '200', false],
     ]);
     expect(d.asked).toEqual([]);
@@ -126,7 +128,7 @@ describe('the sign-up route', () => {
       d
     );
     expect(d.asked).toEqual([{ subject: SUBJECT, name: 'nice-name', site: NO_WORDS }]);
-    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'tagline']);
+    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'byline', 'tagline']);
   });
 
   it('answers a repeat exactly as the first sign-up', async () => {
