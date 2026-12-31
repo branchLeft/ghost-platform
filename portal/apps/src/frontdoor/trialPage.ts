@@ -51,6 +51,12 @@ export const TRIAL_STATE_WORDS: Readonly<Record<string, string>> = {};
 /** The words for a state the page has no words for. */
 export const TRIAL_STATE_UNKNOWN = 'TRIAL_STATE_UNKNOWN';
 
+/** The states the trial holder may extend once from (see `assertExtensionAllowed`). */
+const EXTENDABLE_STATES: readonly string[] = ['LIVE', 'EXPIRING'];
+
+/** The link to the one self-service extension, shown only in a state that may be extended. */
+const EXTENSION_LINK = '<p><a href="/extension">EXTENSION_LINK_LABEL</a></p>';
+
 /** The answer to a customer with no trial: a plain message, not an error. */
 export const NO_TRIAL =
   '<h1>NO_TRIAL_HEADING</h1><p>NO_TRIAL_BODY</p>' + '<p><a href="/account">ACCOUNT_LINK</a></p>';
@@ -62,12 +68,14 @@ export const NO_TRIAL =
 export function renderTrialPage(trial: TrialView | undefined, now: Date): string {
   if (trial === undefined) return NO_TRIAL;
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
+  const extendLink = EXTENDABLE_STATES.includes(trial.state) ? EXTENSION_LINK : '';
   if (trial.endsAt === null) {
     return (
       '<h1>TRIAL_HEADING</h1>' +
       `<dl><dt>TRIAL_ADDRESS</dt><dd>${escapeHtml(trial.label)}</dd>` +
       `<dt>TRIAL_ENDS</dt><dd>TRIAL_NO_END_DATE</dd>` +
-      `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>`
+      `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
+      extendLink
     );
   }
   const share = elapsedShare({ startsAt: trial.startsAt, endsAt: trial.endsAt }, now);
@@ -77,6 +85,7 @@ export function renderTrialPage(trial: TrialView | undefined, now: Date): string
     `<dl><dt>TRIAL_ADDRESS</dt><dd>${escapeHtml(trial.label)}</dd>` +
     `<dt>TRIAL_ENDS</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
     `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
-    `<progress value="${percent}" max="100" aria-label="TRIAL_PROGRESS_LABEL">${percent}%</progress>`
+    `<progress value="${percent}" max="100" aria-label="TRIAL_PROGRESS_LABEL">${percent}%</progress>` +
+      extendLink
   );
 }
