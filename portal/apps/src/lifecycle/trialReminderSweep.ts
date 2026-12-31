@@ -93,8 +93,13 @@ export async function sweepTrialReminders(deps: ReminderSweepDeps): Promise<Remi
       await deps.send(trial.customerEmail, reminderMail(trial));
       sent += 1;
     } catch {
-      await deps.release(trial.trialId, trial.endsAt);
       failed += 1;
+      // A release that also fails must not end the pass: the other trials still get their turn.
+      try {
+        await deps.release(trial.trialId, trial.endsAt);
+      } catch {
+        deps.log(JSON.stringify({ event: 'trial_reminder_release_failed' }));
+      }
     }
   }
   deps.log(JSON.stringify({ event: 'trial_reminder_sweep', sent, skipped, failed }));
