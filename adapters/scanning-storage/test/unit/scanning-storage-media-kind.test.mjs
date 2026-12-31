@@ -427,6 +427,8 @@ describe('video and audio on Professional', () => {
   });
 });
 
+const { storedPictureBytes } = require('../../src/image-kind.js');
+
 // Images are checked on every tier, as before. Files that are not images are
 // refused on a tier that takes only images, and stored unchecked on Professional
 // (image-kind.md, tier-policy.md). The two lists below are the two halves.
@@ -446,7 +448,8 @@ describe('an image, on every tier and feature: the check decides, as before', ()
             const { instance, verdictClient, metrics } = buildAdapter({ feature, allowVideoAudio });
             const buffer = build();
             await expect(upload(instance, buffer)).resolves.toEqual(expect.any(String));
-            expect(verdictClient.asked).toEqual([digestBytes(buffer)]);
+            // The check sees the stored bytes: a picture's metadata is removed first.
+            expect(verdictClient.asked).toEqual([digestBytes(storedPictureBytes(buffer).bytes)]);
             expect(storedCount(instance)).toBe(1);
             expect(metrics.calls).toContainEqual(['verdict', 'no-known-match']);
           }

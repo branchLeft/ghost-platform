@@ -3,8 +3,10 @@
 //
 // The image gate (src/image-kind.js) reads the leading bytes of an upload, so a
 // test that means "a picture" needs bytes that are one. pngBytes(label) gives a
-// valid PNG whose pixels are fixed by the label and whose tEXt chunk carries
-// it, so two labels give two different files with the same picture kind.
+// valid PNG whose pixels are fixed by the label, so two labels give two
+// different files with the same picture kind. It carries no text chunk: the
+// stored bytes of a picture have their metadata removed, and a label kept in a
+// text chunk would make the stored file differ from the one sent.
 // JPEG, GIF and WebP fixtures are the minimal files the decoder reads;
 // image-kind.test.mjs proves each one decodes.
 import zlib from 'node:zlib';
@@ -41,7 +43,6 @@ export function pngBytes(label = 'image', side = 8) {
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', header),
-    chunk('tEXt', Buffer.from(`label\0${label}`, 'latin1')),
     chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))),
     chunk('IEND', Buffer.alloc(0)),
   ]);
@@ -57,6 +58,7 @@ export const GIF_BYTES = Buffer.from(
   'base64'
 );
 export const WEBP_BYTES = Buffer.from(
-  'UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=',
+  // A 16x16 WebP written by sharp: its RIFF size matches its length, so no bytes follow its end.
+  'UklGRjoAAABXRUJQVlA4IC4AAAAQAgCdASoQABAAAUAmJaACdLoB+AH4AAPIAP7tTd/9QWCsy/ew/+jBcBwPeEAA',
   'base64'
 );

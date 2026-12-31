@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { JPEG_BYTES, GIF_BYTES, WEBP_BYTES, pngBytes } from '../helpers/real-images.mjs';
 import * as bytes from '../helpers/media-bytes.mjs';
 
@@ -276,3 +276,81 @@ describe('isUnreadPicture: picture kinds the check does not read, by their bytes
 function pdfLike() {
   return Buffer.from('not-any-known-container-0123456789');
 }
+
+describe('stored picture bytes', () => {
+  const { storedPictureBytes } = require('../../src/image-kind.js');
+
+  // Complete files, so their ends are real: the fixtures above are cut short.
+  let jpeg;
+  let webp;
+  beforeAll(async () => {
+    const source = {
+      create: { width: 16, height: 16, channels: 3, background: { r: 200, g: 10, b: 10 } },
+    };
+    jpeg = await sharp(source).jpeg().toBuffer();
+    webp = await sharp(source).webp().toBuffer();
+  });
+
+  // An EXIF APP1 segment carrying a payload, and a comment, after SOI.
+  function withMetadata(picture) {
+    const exifBody = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), Buffer.alloc(200, 0x41)]);
+    const app1 = Buffer.concat([
+      Buffer.from([0xff, 0xe1]),
+      Buffer.from([0, exifBody.length + 2]),
+      exifBody,
+    ]);
+    const com = Buffer.from([0xff, 0xfe, 0, 6, 0x68, 0x69, 0x21, 0x21]);
+    return Buffer.concat([picture.subarray(0, 2), app1, com, picture.subarray(2)]);
+  }
+
+  it('strips JPEG metadata and keeps the picture decodable', async () => {
+    const dirty = withMetadata(jpeg);
+    const { bytes, refused } = storedPictureBytes(dirty);
+    expect(refused).toBeUndefined();
+    expect(bytes.length).toBeLessThan(dirty.length);
+    expect(bytes.includes(Buffer.from('Exif\0\0', 'latin1'))).toBe(false);
+    expect(bytes.includes(Buffer.from([0xff, 0xfe]))).toBe(false);
+    expect((await sharp(bytes).metadata()).format).toBe('jpeg');
+  });
+
+  it('keeps the orientation of a picture with EXIF orientation', async () => {
+    const oriented = await sharp(jpeg).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    const { bytes } = storedPictureBytes(oriented);
+    const meta = await sharp(bytes).metadata();
+    expect(meta.orientation).toBe(6);
+    // Only the orientation is kept: the EXIF block is the 26-byte minimum.
+    expect(meta.exif.length).toBeLessThan(64);
+  });
+
+  it('strips PNG text chunks and keeps the picture', async () => {
+    const { bytes } = storedPictureBytes(pngBytes('stored'));
+    expect(bytes.includes(Buffer.from('tEXt'))).toBe(false);
+    expect((await sharp(bytes).metadata()).format).toBe('png');
+  });
+
+  it('keeps GIF and WebP pictures decodable as sent', async () => {
+    const gif = storedPictureBytes(GIF_BYTES);
+    expect(gif.refused).toBeUndefined();
+    expect((await sharp(gif.bytes).metadata()).format).toBe('gif');
+    const web = storedPictureBytes(webp);
+    expect(web.refused).toBeUndefined();
+    expect((await sharp(web.bytes).metadata()).format).toBe('webp');
+  });
+
+  it('refuses bytes after the end of a JPEG, PNG, GIF or WebP', () => {
+    const tail = Buffer.from('hidden-video-bytes');
+    for (const picture of [jpeg, pngBytes('tail'), GIF_BYTES, webp]) {
+      expect(storedPictureBytes(Buffer.concat([picture, tail])).refused).toBe(true);
+    }
+  });
+
+  it('refuses a JPEG whose trailing bytes contain an end marker', () => {
+    const tail = Buffer.from([0xff, 0xd9, 0x00]);
+    expect(storedPictureBytes(Buffer.concat([jpeg, tail])).refused).toBe(true);
+  });
+
+  it('passes bytes that are not a picture through unchanged', () => {
+    const text = Buffer.from('plain text, not a picture');
+    expect(storedPictureBytes(text).bytes).toEqual(text);
+  });
+});

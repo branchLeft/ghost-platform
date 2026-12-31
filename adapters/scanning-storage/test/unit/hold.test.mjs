@@ -1186,3 +1186,74 @@ describe('HoldRegistry with real digests', () => {
     });
   });
 });
+
+describe('HoldRegistry per-site limits', () => {
+  const { HoldCapacityError } = require('../../src/hold.js');
+  const registries = [];
+
+  async function makeRegistry(owner, overrides = {}) {
+    const quarantinePath = await fs.mkdtemp(path.join(os.tmpdir(), 'hold-cap-'));
+    const registry = new HoldRegistry({
+      checks: [],
+      policy: ALLOW_POLICY,
+      quarantinePath,
+      owner,
+      computeDigest: digestBytes,
+      retryIntervalMs: 1_000_000,
+      maxRetryIntervalMs: 1_000_000,
+      logger: SILENT_LOGGER,
+      ...overrides,
+    });
+    registries.push(registry);
+    return { registry, quarantinePath };
+  }
+
+  const target = { targetPath: 'a.jpg', onAllow: () => {}, onRefuse: () => {} };
+
+  afterEach(() => {
+    for (const registry of registries.splice(0)) registry.stopAll();
+  });
+
+  it('refuses a new hold past the file limit, typed, and writes nothing for it', async () => {
+    const { registry, quarantinePath } = await makeRegistry('LocalImagesStorage:/cap-test', {
+      maxHeldFiles: 2,
+    });
+    await registry.hold(digestBytes(Buffer.from('one')), Buffer.from('one'), target);
+    await registry.hold(digestBytes(Buffer.from('two')), Buffer.from('two'), target);
+    const third = Buffer.from('three');
+    const error = await registry.hold(digestBytes(third), third, target).catch((e) => e);
+    expect(error).toBeInstanceOf(HoldCapacityError);
+    expect(error.code).toBe('HOLD_CAPACITY');
+    expect(fsSync.existsSync(path.join(quarantinePath, digestBytes(third)))).toBe(false);
+    expect(registry.heldSummary().count).toBe(2);
+  });
+
+  it('refuses a new hold past the byte limit', async () => {
+    const { registry } = await makeRegistry('LocalImagesStorage:/cap-test', { maxHeldBytes: 10 });
+    await registry.hold(digestBytes(Buffer.from('12345678')), Buffer.from('12345678'), target);
+    const next = Buffer.from('9999');
+    await expect(registry.hold(digestBytes(next), next, target)).rejects.toBeInstanceOf(
+      HoldCapacityError
+    );
+  });
+
+  it('joining a hold already held is never refused at the limit', async () => {
+    const { registry } = await makeRegistry('LocalImagesStorage:/cap-test', { maxHeldFiles: 1 });
+    const same = Buffer.from('same');
+    await registry.hold(digestBytes(same), same, target);
+    await registry.hold(digestBytes(same), same, { ...target, targetPath: 'b.jpg' });
+    expect(registry.heldSummary().count).toBe(1);
+  });
+
+  it('a second site has its own limit and is unaffected', async () => {
+    const first = await makeRegistry('LocalImagesStorage:/cap-test', { maxHeldFiles: 1 });
+    const second = await makeRegistry('other-site', { maxHeldFiles: 1 });
+    await first.registry.hold(digestBytes(Buffer.from('a')), Buffer.from('a'), target);
+    const b = Buffer.from('b');
+    await expect(first.registry.hold(digestBytes(b), b, target)).rejects.toBeInstanceOf(
+      HoldCapacityError
+    );
+    await second.registry.hold(digestBytes(b), b, target);
+    expect(second.registry.heldSummary().count).toBe(1);
+  });
+});
