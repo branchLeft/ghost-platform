@@ -106,7 +106,7 @@ export function renderTrialPage(
   now: Date,
   demoZone: string,
   openUrl?: string,
-  extensionMounted = false,
+  extensionMounted = false
 ): string {
   if (reading === undefined) return NO_TRIAL;
   if (reading === NOT_STARTED) return NOT_STARTED_PAGE;
