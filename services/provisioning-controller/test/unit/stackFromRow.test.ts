@@ -252,7 +252,7 @@ describe('stackFromRow', () => {
   // subscribers, is not held. Its bulkEmail settings still point at the live spool, so the stub
   // transport does not stop them. `it.fails` pins the gap: it passes while the bulk route is live,
   // and turns red when a fix holds it. Flip to `it` once the owner decides hold vs send-from-new-site.
-  it.fails('holds a move\'s bulk mail (newsletters to subscribers) until release: not the live spool', () => {
+  it.fails("holds a move's bulk mail (newsletters to subscribers) until release: not the live spool", () => {
     const result = stackFromRow({ ...demoRow, mail: true, promotionId: 'promotion-1' }, demoFacts);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
