@@ -2360,9 +2360,33 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null',
     'prospectRole'
   ),
-  policy('portal.demo_reminder', 'provisioner_read', DEMO_REMINDER, 'r', 'true', 'null', 'provisionerRole'),
-  policy('portal.demo_reminder', 'provisioner_insert', DEMO_REMINDER, 'a', 'null', 'true', 'provisionerRole'),
-  policy('portal.demo_reminder', 'provisioner_delete', DEMO_REMINDER, 'd', 'true', 'null', 'provisionerRole'),
+  policy(
+    'portal.demo_reminder',
+    'provisioner_read',
+    DEMO_REMINDER,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_reminder',
+    'provisioner_insert',
+    DEMO_REMINDER,
+    'a',
+    'null',
+    'true',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_reminder',
+    'provisioner_delete',
+    DEMO_REMINDER,
+    'd',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
   // The provisioner (no bypass) keeps the reads and inserts it had, admitted by policy (0049).
   policy(
     'portal.demo_state_event',

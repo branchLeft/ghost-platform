@@ -45,7 +45,11 @@ async function main(): Promise<number> {
   // The reminder's "Your trial" link is required: without it the mail would have no page to point at.
   if (config.trialPageUrl === undefined) {
     writeLine(
-      JSON.stringify({ event: 'reminder_inputs_unusable', error: 'missing', names: [LIFECYCLE_VARIABLES.trialPageUrl] })
+      JSON.stringify({
+        event: 'reminder_inputs_unusable',
+        error: 'missing',
+        names: [LIFECYCLE_VARIABLES.trialPageUrl],
+      })
     );
     return 2;
   }
