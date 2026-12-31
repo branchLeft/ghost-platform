@@ -1,10 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
+import {
+  DEMO_REQUEST_CONTENT_SECURITY_POLICY,
+  PORTAL_CONTENT_SECURITY_POLICY,
+} from '../contentSecurityPolicy.js';
 import { renderPage } from '../shell/html.js';
 import { staticFile } from '../shell/staticFiles.js';
 import { handleAccount, type AccountDeps, type AccountPorts } from './accountRoute.js';
 import { handleDemoRequest, type DemoRequestPorts } from './demoRequestRoute.js';
 import type { DemoRequestChoices } from './demoRequestPage.js';
+import { LOOK_SCRIPT, LOOK_SCRIPT_PATH } from './lookScript.js';
 import { handleEnd, type EndPorts } from './endRoute.js';
 import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import { refusalPage } from './refusalPage.js';
@@ -78,9 +82,14 @@ function send(
   response: ServerResponse,
   status: number,
   body: string | Buffer,
-  type = 'text/html; charset=utf-8'
+  type = 'text/html; charset=utf-8',
+  policy: string = PORTAL_CONTENT_SECURITY_POLICY
 ): void {
-  response.writeHead(status, { ...HEADERS, 'content-type': type });
+  response.writeHead(status, {
+    ...HEADERS,
+    'content-security-policy': policy,
+    'content-type': type,
+  });
   response.end(body);
 }
 
@@ -153,6 +162,12 @@ export function createFrontDoor(options: FrontDoorOptions) {
         : refuse(response, 405, 'METHOD_NOT_ALLOWED');
     }
     // The shell's stylesheet and fonts, from the table the tenant portal shares. Read before any session.
+    // The form's one script: our own file, served as text from the same source the form reads.
+    if (path === LOOK_SCRIPT_PATH) {
+      return method === 'GET' || method === 'HEAD'
+        ? send(response, 200, LOOK_SCRIPT, 'text/javascript; charset=utf-8')
+        : refuse(response, 405, 'METHOD_NOT_ALLOWED');
+    }
     const asset = staticFile(path);
     if (asset !== undefined) {
       return method === 'GET' || method === 'HEAD'
@@ -268,7 +283,13 @@ export function createFrontDoor(options: FrontDoorOptions) {
           ? send(response, 401, 'UNAUTHORIZED')
           : send(response, 404, 'NOT_FOUND');
       }
-      return send(response, result.status, page);
+      return send(
+        response,
+        result.status,
+        page,
+        undefined,
+        isForm ? DEMO_REQUEST_CONTENT_SECURITY_POLICY : PORTAL_CONTENT_SECURITY_POLICY
+      );
     } catch (error) {
       report('route', error);
       return refuse(response, 500, 'FAILED');

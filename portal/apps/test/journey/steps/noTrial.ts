@@ -2,6 +2,12 @@ import { moveApproval } from '../../../../data/src/schema.js';
 import type { JourneyContext, JourneyStep } from '../walk.js';
 import { approvalQueue } from './console.js';
 
+/*
+ * The tenant walked here is a demo slot. It came from no trial and nobody signed up as it, so it is
+ * still refused. A paid sign-up with no trial is approved: it asked by signing up, and the owner's
+ * queue offers it without any page of its own (`consoleSignupRequest.test.ts`).
+ */
+
 /** The Essentials page of a tenant that came from no trial: a placeholder, and no form. */
 export const noTrialPage: JourneyStep = {
   id: 'no-trial-essentials-page',

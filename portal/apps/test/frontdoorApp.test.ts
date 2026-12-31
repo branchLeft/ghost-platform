@@ -427,6 +427,61 @@ function fetchBytes(
   });
 }
 
+describe('the form page: its own policy, and one script of ours', () => {
+  const FORM_POLICY =
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+  function getWithHeaders(path: string): Promise<{
+    status: number;
+    headers: Record<string, string | string[] | undefined>;
+    body: string;
+  }> {
+    return new Promise((resolve, reject) => {
+      const port = Number(new URL(origin).port);
+      const req = httpRequest({ host: '127.0.0.1', port, method: 'GET', path }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          body += chunk;
+        });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  it('serves the form with the policy that opens a script from our own origin, and no other script', async () => {
+    const reply = await getWithHeaders('/request');
+    expect(reply.headers['content-security-policy']).toBe(FORM_POLICY);
+    expect(FORM_POLICY).not.toContain('unsafe-inline');
+    expect(FORM_POLICY).not.toContain('unsafe-eval');
+  });
+
+  it('carries exactly one script tag, and it names our own file', async () => {
+    const reply = await getWithHeaders('/request');
+    const tags = [...reply.body.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]);
+    expect(tags).toEqual(['<script src="/request-look.js" defer>']);
+  });
+
+  it('serves our script from our own origin as JavaScript, written with textContent only', async () => {
+    const reply = await getWithHeaders('/request-look.js');
+    expect(reply.status).toBe(200);
+    expect(reply.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(reply.body).toContain('textContent');
+    expect(reply.body).not.toContain('innerHTML');
+    expect(reply.body).not.toContain('insertAdjacentHTML');
+    expect(reply.body).not.toContain('outerHTML');
+  });
+
+  it("leaves every other page's policy as it was", async () => {
+    for (const path of ['/healthz', '/shell.css', '/signup', '/no-such-page']) {
+      const reply = await getWithHeaders(path);
+      expect(reply.headers['content-security-policy'], path).toBe(PORTAL_CONTENT_SECURITY_POLICY);
+    }
+  });
+});
+
 describe('the fonts', () => {
   it.each(['/fonts/jost.woff2', '/fonts/courier-prime.woff2'])(
     'serves %s signed out, as font/woff2 with the file’s exact bytes',

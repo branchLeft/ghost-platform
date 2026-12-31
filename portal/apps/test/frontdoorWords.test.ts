@@ -172,7 +172,7 @@ describe('the front door pages say what the owner approved', () => {
     const form = renderAccountForm();
     expect(seen(form)).toContain(said('account.heading', 'account.body'));
     for (const key of ['address', 'given', 'family'] as const) {
-      expect(form).toContain(`<label>${words[`account.${key}`]} <span class="required"`);
+      expect(form).toContain(`<label><span>${words[`account.${key}`]} <span class="required"`);
     }
     expect(seen(form)).toContain(`* ${formWords['form-head.3']}`);
     expect(form).toContain(`>${words['account.submit']}</button>`);
