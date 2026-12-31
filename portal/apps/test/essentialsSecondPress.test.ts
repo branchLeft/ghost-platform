@@ -4,10 +4,13 @@ import { createEssentialsRoutes, type UpgradeHolds } from '../src/tenant/essenti
 import {
   ESSENTIALS_SEND_PATH,
   ESSENTIALS_SENT_PATH,
+  ESSENTIALS_UNAVAILABLE_PATH,
 } from '../src/tenant/promotionPages.js';
+import { PromotionError } from '../src/tenant/promotionError.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 
-// The provisioning API is replaced: a second press must never reach it.
+// The provisioning API is replaced. The second press is asked without a consent, so the API
+// replays the request it holds: pending stays pending, a failed one reopens, nothing is recorded twice.
 const { requestPromotion } = vi.hoisted(() => ({ requestPromotion: vi.fn() }));
 vi.mock('../src/tenant/promotionRequest.js', () => ({ requestPromotion }));
 
@@ -35,21 +38,36 @@ function press(holds: UpgradeHolds) {
   return action(SCOPE, { subject: 'test' }, FORM);
 }
 
-describe('a second press of Keep my site while a request is open', () => {
+describe('a second press of Keep my site while a hold is open', () => {
   beforeEach(() => {
     requestPromotion.mockReset();
     requestPromotion.mockResolvedValue('REQUESTED');
   });
 
-  it('is answered with the sent page and the API is not asked again', async () => {
+  it('asks the API again, so a failed or timed-out request can be retried', async () => {
     const landing = await press(holdsAnswering(false));
     expect(landing).toBe(ESSENTIALS_SENT_PATH);
-    expect(requestPromotion).not.toHaveBeenCalled();
+    expect(requestPromotion).toHaveBeenCalledTimes(1);
   });
 
-  it('records no second consent: the API is never handed one for an open request', async () => {
+  it('records no second consent: the second ask carries none', async () => {
     await press(holdsAnswering(false));
-    expect(requestPromotion).not.toHaveBeenCalled();
+    expect(requestPromotion).toHaveBeenCalledTimes(1);
+    expect(requestPromotion.mock.calls[0]?.[3]).toBeUndefined();
+  });
+
+  it('keeps the hold when the second ask is refused or unreachable (the first press still stands)', async () => {
+    const holds = holdsAnswering(false);
+    requestPromotion.mockRejectedValue(new PromotionError('PROVISIONING_UNREACHABLE'));
+    await expect(press(holds)).rejects.toThrow(PromotionError);
+    expect(holds.releaseHold).not.toHaveBeenCalled();
+  });
+
+  it('answers not-promotable without ending the first press hold', async () => {
+    const holds = holdsAnswering(false);
+    requestPromotion.mockResolvedValue('NOT_PROMOTABLE');
+    expect(await press(holds)).toBe(ESSENTIALS_UNAVAILABLE_PATH);
+    expect(holds.releaseHold).not.toHaveBeenCalled();
   });
 
   it('a first press still asks the API once, with its consent', async () => {
