@@ -1711,6 +1711,14 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: PROMOTED_TRIAL_NAME,
+        fingerprint:
+          'src=26ae017254abe51329800fe1526e049c7cfb731ee9eff8b87d718bec26df9cbb lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'portal.held_demo_slots(pg_catalog.uuid[])': {
     since: DEMO_HOLD,

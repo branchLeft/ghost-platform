@@ -146,7 +146,7 @@ describe('a sign-up is tied to no trial', () => {
   });
 
   it("with the person not matched, a stranger's trial is tied: the test above would be red", async () => {
-    await sabotage(SAME_PERSON, 'ON true', 2);
+    await sabotage(SAME_PERSON, 'ON true', 3);
     const demoId = await trialOf(person(), ['EXTENDED']);
     expect(await tiedAtSignUp(person())).toBe(demoId);
   });

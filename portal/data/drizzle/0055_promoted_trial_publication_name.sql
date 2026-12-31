@@ -36,3 +36,22 @@ BEGIN
 	RETURN NEW;
 END
 $$;
+--> statement-breakpoint
+-- The four-argument sign-up (0036) sets the publication name after the insert, so a NULL it was
+-- given would overwrite the name the trigger just copied. A sign-up that gave none keeps the copy.
+CREATE OR REPLACE FUNCTION portal.accept_signup(p_subject text, p_name text, p_publication_name text, p_tagline text) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  v_outcome text;
+BEGIN
+  v_outcome := portal.accept_signup(p_subject, p_name);
+  IF v_outcome = 'created' THEN
+    UPDATE portal.tenant_register AS r
+       SET publication_name = COALESCE(p_publication_name, r.publication_name), tagline = p_tagline
+     WHERE r.tenant_name = p_name;
+  END IF;
+  RETURN v_outcome;
+END
+$$;
