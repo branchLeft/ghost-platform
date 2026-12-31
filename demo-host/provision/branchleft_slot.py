@@ -2326,13 +2326,15 @@ def check_slot_compose(text: str, slot: str) -> str:
             )
         if slot == SLOT_ZERO:
             accepted.append(_expected_slot_zero_compose(url, slug, added=added, break_glass=break_glass))
-    # The 0.13.0 shape plus the images-only trusted-pictures key, for a trial
-    # whose owner is on the sealed approved list. Its own shape, not a widening.
-    accepted.append(_expected_compose(slot, url, slug, capped=True, added=_ALL_NEW_KEYS, trusted_pictures=True))
-    accepted.append(_expected_compose(slot, url, slug, capped=False, added=_ALL_NEW_KEYS, trusted_pictures=True))
+    # The 0.15.0 shape (every demo writes the sign-up keys) plus the images-only
+    # trusted-pictures key, for a trial whose owner is on the sealed approved
+    # list: the document render-core 0.16.0 writes for that descriptor. Its own
+    # shape, not a widening.
+    accepted.append(_expected_compose(slot, url, slug, capped=True, added=_ALL_0_15_KEYS, break_glass=break_glass, trusted_pictures=True))
+    accepted.append(_expected_compose(slot, url, slug, capped=False, added=_ALL_0_15_KEYS, break_glass=break_glass, trusted_pictures=True))
     if slot == SLOT_ZERO:
         accepted.append(
-            _expected_slot_zero_compose(url, slug, added=_ALL_NEW_KEYS, trusted_pictures=True)
+            _expected_slot_zero_compose(url, slug, added=_ALL_0_15_KEYS, break_glass=break_glass, trusted_pictures=True)
         )
     for expected in accepted:
         if doc == expected:
