@@ -78,10 +78,12 @@ export const TRIAL_STATE_UNKNOWN = 'Unknown';
 /** The answer to a customer with no trial: a plain message, not an error. */
 export const NO_TRIAL =
   '<h1>No trial yet.</h1><p>There is no trial on this log-in.</p>' +
-  '<p><a href="/account">ACCOUNT_LINK</a></p>';
+  '<p><a href="/request">Request a trial</a></p>';
 
 /** The answer to a customer whose request is in but whose site has no lease yet. */
-export const NOT_STARTED_PAGE = '<h1>NOT_STARTED_HEADING</h1><p>NOT_STARTED_BODY</p>';
+export const NOT_STARTED_PAGE =
+  '<h1>Not started yet.</h1>' +
+  '<p>We have your request. Your trial starts once your site is ready.</p>';
 
 /**
  * The page for a signed-in customer. With no trial it shows `NO_TRIAL`; with a request not yet
@@ -98,7 +100,7 @@ export function renderTrialPage(reading: TrialReading, now: Date, demoZone: stri
     return (
       '<h1>Your trial</h1>' +
       `<dl><dt>Address</dt><dd>${address}</dd>` +
-      `<dt>Ends</dt><dd>TRIAL_NO_END_DATE</dd>` +
+      `<dt>Ends</dt><dd>No end date</dd>` +
       `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>`
     );
   }
