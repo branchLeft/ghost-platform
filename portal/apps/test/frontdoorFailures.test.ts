@@ -54,6 +54,7 @@ async function start(overrides: {
     demo: {
       submit: () => Promise.resolve({ demoId: 'demo-id' }),
       ownRequest: () => Promise.resolve(undefined),
+      ownQueue: () => Promise.resolve(undefined),
       ownTrial: () => Promise.resolve(undefined),
       requestEnd: () => Promise.resolve({ demoId: 'demo-id' }),
       signUp: overrides.signUp ?? (() => Promise.resolve('created')),
