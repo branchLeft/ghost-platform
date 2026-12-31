@@ -21,6 +21,7 @@ import { createSafetyScreen } from './safetyScreen.js';
 import {
   approvalRecorder,
   createRequestsScreen,
+  NO_TRIAL_DEMO_ID,
   QUEUE_PATH,
   WAITING_STEPS,
   type ProvisioningOptions,
@@ -98,7 +99,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   // estate's settings; the console asks the same questions before it calls the provisioning API.
   const estate = options.estate;
   const checks = {
-    readinessOf: (tenantId: string, demoId: string) =>
+    readinessOf: (tenantId: string, demoId: string | undefined) =>
       options.db.approvalReadinessOf(tenantId, estate, demoId),
     markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
     recordReference: (tenantId: string, reference: string) =>
@@ -107,7 +108,10 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,
-    async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
+    async (demoId, tenantId) =>
+      demoId === NO_TRIAL_DEMO_ID
+        ? options.db.signupAddressOf(tenantId)
+        : (await options.db.demoRequest(demoId))?.verifiedAddress,
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
