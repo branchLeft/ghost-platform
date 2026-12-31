@@ -610,11 +610,14 @@ function waitingLine(step: WaitingStep): string {
   }
 }
 
+/** The parent of every site's address, as the sign-up page tells the customer it. */
+const SITE_ADDRESS_PARENT = 'sites.publicpress.co.uk';
+
 /**
  * The names a waiting or approved row shows, each escaped; a name not given says so. The tenant id
  * sits beside them, so a name the customer chose cannot be taken for another customer's.
  */
-function namesHtml(
+export function namesHtml(
   tenantId: string,
   names: { siteName: string | null; publicationName: string | null } | undefined
 ): string {
@@ -625,7 +628,13 @@ function namesHtml(
         : escapeHtml(value);
     return `<span>${label} ${shown}</span>`;
   };
-  return `${line('REQUEST_PUBLICATION_NAME', names?.publicationName)} ${line('REQUEST_SITE_NAME', names?.siteName)} <span>REQUEST_TENANT_ID <code>${escapeHtml(tenantId)}</code></span>`;
+  // The address the site will have: its name under the sites parent. Shown only when a name is held.
+  const siteName = names?.siteName;
+  const address =
+    siteName === undefined || siteName === null || siteName === ''
+      ? null
+      : `${siteName}.${SITE_ADDRESS_PARENT}`;
+  return `${line('REQUEST_PUBLICATION_NAME', names?.publicationName)} ${line('REQUEST_SITE_NAME', siteName)} ${line('REQUEST_SITE_ADDRESS', address)} <span>REQUEST_TENANT_ID <code>${escapeHtml(tenantId)}</code></span>`;
 }
 
 /**
