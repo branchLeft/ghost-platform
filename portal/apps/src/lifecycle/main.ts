@@ -92,7 +92,7 @@ async function main(): Promise<number> {
         mailer: ownerMailer,
         demoZone: estate.zones.demoZone,
         trialPageUrl: config.trialPageUrl ?? '',
-      }),
+      })
     );
     const sendArrival = createSendArrival({
       sink: new FileMailSink(config.sinkDir, Date.now),
