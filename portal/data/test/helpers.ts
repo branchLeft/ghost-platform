@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { eq } from 'drizzle-orm';
+import { and, eq, like, ne, notLike, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { parseApproval } from '../src/approvals.js';
 import { recordApprovalIn } from '../src/approvalWrite.js';
@@ -122,11 +122,15 @@ export async function tenantNamed(fx: Fixture, name: string): Promise<string> {
   return row.tenantId;
 }
 
-/** Replaces a sign-up's mark with an erased one, as erasure does, so it matches no person. */
+/**
+ * Replaces a sign-up's mark with an erased one, as erasure does, so it matches no person. The
+ * account's identity organisation is erased with its last tenant, as the erasure function does
+ * (0036), so the organisation no longer names a live account.
+ */
 export async function markErased(fx: Fixture, tenantId: string): Promise<void> {
   const mine = eq(tenantRegister.tenantId, tenantId);
   const [row] = await fx.adminDb
-    .select({ mark: tenantRegister.zitadelOrgId })
+    .select({ mark: tenantRegister.zitadelOrgId, accountId: tenantRegister.accountId })
     .from(tenantRegister)
     .where(mine);
   if (!row?.mark.startsWith('pending:')) throw new Error('the tenant holds no sign-up mark');
@@ -134,6 +138,22 @@ export async function markErased(fx: Fixture, tenantId: string): Promise<void> {
     .update(tenantRegister)
     .set({ zitadelOrgId: row.mark.replace('pending:', 'erased:') })
     .where(mine);
+  const [live] = await fx.adminDb
+    .select({ tenantId: tenantRegister.tenantId })
+    .from(tenantRegister)
+    .where(
+      and(
+        eq(tenantRegister.accountId, row.accountId),
+        ne(tenantRegister.tenantId, tenantId),
+        notLike(tenantRegister.zitadelOrgId, 'erased:%')
+      )
+    )
+    .limit(1);
+  if (live !== undefined) return;
+  await fx.adminDb
+    .update(account)
+    .set({ identityOrgId: sql`'erased:' || ${account.accountId}::text` })
+    .where(and(eq(account.accountId, row.accountId), like(account.identityOrgId, 'pending:%')));
 }
 
 /**

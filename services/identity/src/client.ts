@@ -51,6 +51,13 @@ export interface InviteText {
   readonly footerText: string;
 }
 
+/** The mail types whose english text the reconciler sets. */
+export type MailType = 'invite_user' | 'passwordreset' | 'verifyemail' | 'password_change';
+
+/** The log-in pages' texts, by screen (e.g. `loginText`), then by field. The
+ * service holds the whole set and replaces it on every write. */
+export type LoginTexts = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
 /** The request fields of Zitadel's default login policy (UpdateLoginPolicyRequest
  * in proto/zitadel/admin.proto at v4.19.4), in the JSON names the admin API uses.
  * The update replaces the whole policy, so every field here is sent on each
@@ -76,10 +83,45 @@ export interface LoginPolicyFields {
   readonly forceMfaLocalOnly: boolean;
 }
 
+/** The instance's default password complexity policy: the minimum length and
+ * the character classes a password must include. Sent whole on each write. */
+export interface PasswordComplexity {
+  readonly minLength: number;
+  readonly hasUppercase: boolean;
+  readonly hasLowercase: boolean;
+  readonly hasNumber: boolean;
+  readonly hasSymbol: boolean;
+}
+
 /** The instance restriction on public organisation registration. The allowed
  * languages are not read or written: the write leaves them as they are. */
 export interface Restrictions {
   readonly disallowPublicOrgRegistration: boolean;
+}
+
+/** The colour, watermark and theme values of the log-in branding. */
+export interface LabelPolicyValues {
+  readonly primaryColor: string;
+  readonly warnColor: string;
+  readonly backgroundColor: string;
+  readonly fontColor: string;
+  readonly primaryColorDark: string;
+  readonly backgroundColorDark: string;
+  readonly warnColorDark: string;
+  readonly fontColorDark: string;
+  readonly hideLoginNameSuffix: boolean;
+  readonly disableWatermark: boolean;
+  /** Zitadel's enum name, e.g. `THEME_MODE_LIGHT`. */
+  readonly themeMode: string;
+}
+
+/** The instance's active branding. The asset fields are URLs, not hashes: the
+ * bytes behind a URL are compared to decide whether an asset is right. */
+export interface ExistingLabelPolicy extends LabelPolicyValues {
+  /** Empty when no logo is set. */
+  readonly logoUrl: string;
+  /** Empty when no font is set. */
+  readonly fontUrl: string;
 }
 
 /** What the reconciler needs from Zitadel, and no more. Every read is by
@@ -109,6 +151,14 @@ export interface ZitadelClient {
     projectId: string,
     application: DesiredApplication
   ): Promise<{ id: string; clientId: string }>;
+  /** Rewrites an existing application's OIDC configuration from the desired
+   * state. Used only to add post-logout URIs the application lacks. */
+  updateApplication(
+    ownerOrgId: string,
+    projectId: string,
+    applicationId: string,
+    application: DesiredApplication
+  ): Promise<void>;
   findGrant(
     ownerOrgId: string,
     projectId: string,
@@ -121,8 +171,22 @@ export interface ZitadelClient {
     roleKeys: readonly string[]
   ): Promise<{ id: string }>;
   listSmtp(): Promise<readonly ExistingSmtp[]>;
-  getInviteText(): Promise<InviteText>;
-  setInviteText(text: InviteText): Promise<void>;
+  /** The english text of a mail type, as the service holds it. */
+  getMessageText(type: MailType): Promise<InviteText>;
+  setMessageText(type: MailType, text: InviteText): Promise<void>;
+  /** Every log-in page's english text, as the service holds it. */
+  getLoginText(): Promise<LoginTexts>;
+  setLoginText(texts: LoginTexts): Promise<void>;
+  /** The active branding (not the draft). */
+  getActiveLabelPolicy(): Promise<ExistingLabelPolicy>;
+  /** Replaces the draft branding's values; the draft is shown only once activated. */
+  updateLabelPolicy(values: LabelPolicyValues): Promise<void>;
+  /** Uploads an asset to the draft branding. `kind` selects the logo or the font. */
+  uploadLabelAsset(kind: 'logo' | 'font', file: Uint8Array, contentType: string): Promise<void>;
+  /** The bytes behind an asset URL the active branding reports; null for no URL. */
+  readLabelAsset(url: string): Promise<Uint8Array | null>;
+  /** Makes the draft branding the active one. */
+  activateLabelPolicy(): Promise<void>;
   /** Creates an inactive provider. `host` is `name:port`; the account name is
    * the sender address. */
   createSmtp(smtp: SmtpConfig, password: string, description: string): Promise<{ id: string }>;
@@ -131,6 +195,8 @@ export interface ZitadelClient {
   deleteSmtp(id: string): Promise<void>;
   findUser(ownerOrgId: string, userName: string): Promise<ExistingUser | null>;
   /** The instance's default login policy, with the request fields only. */
+  getPasswordComplexity(): Promise<PasswordComplexity>;
+  setPasswordComplexity(policy: PasswordComplexity): Promise<void>;
   getLoginPolicy(): Promise<LoginPolicyFields>;
   /** Replaces the default login policy: the caller sends every field, as read. */
   setLoginPolicy(policy: LoginPolicyFields): Promise<void>;

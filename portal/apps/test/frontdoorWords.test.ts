@@ -12,7 +12,8 @@ import {
 } from 'ghost-platform-portal-data/prospect';
 import { ACCOUNT_RECEIVED, renderAccountForm } from '../src/frontdoor/accountPage.js';
 import { DESCRIPTION_MIN } from '../src/frontdoor/demoRequestPage.js';
-import { handleDemoRequest } from '../src/frontdoor/demoRequestRoute.js';
+import { FACT_GATES, shownSentences } from '../src/frontdoor/factGates.js';
+import { handleDemoRequest, RECEIVED_SENTENCES } from '../src/frontdoor/demoRequestRoute.js';
 import { handleEnd } from '../src/frontdoor/endRoute.js';
 import { handleProvision } from '../src/frontdoor/provisionRoute.js';
 import { refusalPage } from '../src/frontdoor/refusalPage.js';
@@ -138,7 +139,7 @@ describe('the front door pages say what the owner approved', () => {
 
   it('the paid sign-up', async () => {
     const form = seen(await signUp('GET'));
-    const start = said('paid-form.1', 'paid-form.2');
+    const start = said('paid-form.1', 'paid-form.2', 'paid-form.note');
     const [name, publication, tagline, send] = [
       words['paid-form.3'],
       formWords['form-about.1'],
@@ -215,7 +216,16 @@ describe('the front door pages say what the owner approved', () => {
       }
     );
     expect(status).toBe(200);
-    expect(seen(body)).toBe(`Thank you. We're on it. ${said('trial-received.1')}`);
+    // Every fact the sentences state is still false on the live system, so their sentences are held back.
+    expect(seen(body)).toBe("Thank you. We're on it.");
+  });
+
+  it('holds back each sentence of the sent page whose fact is not yet true, and no approved word is changed', () => {
+    for (const sentence of RECEIVED_SENTENCES) {
+      expect(words['trial-received.1']).toContain(sentence.text);
+    }
+    expect(Object.values(FACT_GATES)).toEqual([false, false, false]);
+    expect(shownSentences(RECEIVED_SENTENCES)).toEqual([]);
   });
 
   it('the page for a full register, with each place to follow behind its logo', async () => {

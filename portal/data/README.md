@@ -63,8 +63,9 @@ register exposes nothing.
 `public.bound_tenant()` raises when neither a tenant nor an organisation is
 bound, so an unbound statement fails instead of returning nothing or
 everything. When only an organisation is bound it returns null: no tenant row
-matches, and the `organisation_lookup` policy exposes just that organisation's
-register row, which is how a session's organisation becomes a bound tenant.
+matches, and the `organisation_lookup` policy exposes the register rows
+of that organisation's account, which is how a session's organisation becomes a
+bound tenant. It finds the account through `portal.organisation_account_id()`.
 
 The register's writes are pinned twice (`test/registerWrites.test.ts`). The
 manifest grants `portal_tenant` `SELECT` only, so the test shows the role holds
@@ -786,6 +787,35 @@ full 14 by 14 matrix of states, through the operation and straight at the
 table; the term read back from the stored row; the extension's before and
 after record; a rebuild's end; the label's uniqueness, with two simultaneous
 allocations; and the provisioner's `UPDATE` and `DELETE` refused with `42501`.
+
+## A trial with no end date
+
+The owner may give one running trial no end date, from the console's trials
+screen. It is a row in `portal.demo_open_term` (migration
+`0051_demo_open_term`): the demo and the database's time. The term itself is not
+changed, so the stored end stays as it was issued.
+
+**Who writes and reads it.** `portal_owner` can `SELECT` and `INSERT`
+(`OwnerDb.giveNoEndDate`, `noEndDateDemoIds`), and `portal_provisioner` can
+`SELECT`. No role updates or deletes a row. `giveNoEndDate` refuses a demo that
+is not LIVE or EXTENDED (`TrialNotRunningError`).
+
+The front door (`portal_prospect`) reads the demo id of such a row, and only for
+its own demo: migration `0054_open_term_front_door_read` adds a column grant and
+an own-row policy, the same condition as the request's own-row policy. The
+customer's trial page then shows no end date while the trial is LIVE or EXTENDED
+(`ProspectDb.ownTrial`). Once it is EXPIRING or KILLED the stored end is shown.
+
+**What it changes.** The reaper's two reads (`expiredTerms`, `expireIfDue`)
+leave such a LIVE or EXTENDED demo alone. `expireIfDue` and `giveNoEndDate`
+both take the demo's hold lock first, so an expiry under way cannot miss a row
+being written. The owner's stop ends it as it ends any trial. Its customer's own
+end request still ends it too: that makes it EXPIRING, which these reads do not
+skip. The row goes with the request when the trial's record is erased (cascade).
+
+Control cases (`test/demoOpenTerm.test.ts`): a flagged and an unflagged trial
+past their terms; a flagged EXTENDED one; the stop and the customer's end; the
+refused states and logins; an expiry racing the write.
 
 ## The front door's request
 

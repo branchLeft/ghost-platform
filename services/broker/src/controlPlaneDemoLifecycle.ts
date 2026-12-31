@@ -37,6 +37,18 @@ export interface LifecycleWorkerStore extends LifecycleStore {
    * place that cleared since the last pass is filled before the pass provisions.
    */
   promoteWaiting(places: number): Promise<readonly string[]>;
+  /**
+   * The open requests with no state yet, or at VERIFIED, oldest submission
+   * first; `begun` when the demo is already at VERIFIED.
+   */
+  unadmittedRequests(): Promise<readonly { readonly demoId: string; readonly begun: boolean }[]>;
+  /** Begins a request's demo at VERIFIED. */
+  beginDemo(demoId: string): Promise<unknown>;
+  /**
+   * Moves a VERIFIED demo to CLAIMED or WAITING. HELD_BACK writes nothing and
+   * the request is offered again on a later pass.
+   */
+  admit(demoId: string): Promise<{ readonly state: 'CLAIMED' | 'WAITING' | 'HELD_BACK' }>;
   /** The demos whose latest state is CLAIMED, oldest claim first. */
   claimedDemoIds(): Promise<readonly string[]>;
   /** The slot of each binding a demo still holds, in any order: not a PURGED demo's, nor a FAILED demo's once its hostname is retired. */
@@ -92,7 +104,7 @@ export interface CompletedPass {
   readonly failed: number;
   /** Demos that were no longer CLAIMED, or had no request or term: left alone. */
   readonly left: number;
-  /** Demos whose provisioning threw something else: logged by name, the pass went on. */
+  /** Demos whose admission or provisioning threw something else: logged by name, the pass went on. */
   readonly errored: number;
   /** True when a CLAIMED demo was left for the next pass because every candidate slot was held. */
   readonly noFreeSlot: boolean;
@@ -164,11 +176,24 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
     const promoted = (await store.promoteWaiting(deps.slots.length)).length;
     if (promoted > 0) log(`lifecycle: promoted ${promoted} waiting to CLAIMED`);
 
+    let errored = 0;
+    let admitted = 0;
+    // Nothing else starts a saved request. After the promotion, so those waiting are served first.
+    for (const { demoId, begun } of await store.unadmittedRequests()) {
+      try {
+        if (!begun) await store.beginDemo(demoId);
+        if ((await store.admit(demoId)).state !== 'HELD_BACK') admitted += 1;
+      } catch (error) {
+        log(`lifecycle: request not admitted (${nameOf(error)})`);
+        errored += 1;
+      }
+    }
+    if (admitted > 0) log(`lifecycle: admitted ${admitted} requests`);
+
     const claimed = await store.claimedDemoIds();
     let live = 0;
     let failed = 0;
     let left = 0;
-    let errored = 0;
     let noFreeSlot = false;
 
     for (const demoId of claimed) {

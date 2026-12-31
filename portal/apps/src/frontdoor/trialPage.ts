@@ -12,8 +12,11 @@ export interface TrialView {
   readonly label: string;
   /** When the trial started. */
   readonly startsAt: Date;
-  /** When the trial ends, from the newest state event's end date. */
-  readonly endsAt: Date;
+  /**
+   * When the trial ends, from the newest state event's end date. Null when the owner has given
+   * the trial no end date: it then runs until the owner stops it, and the page says so.
+   */
+  readonly endsAt: Date | null;
   /** The newest state event's state, as the database stores it. */
   readonly state: string;
 }
@@ -32,7 +35,10 @@ export function formatTrialDate(date: Date): string {
  * The share of the trial that has gone by `now`, from 0 to 1. A trial with no length
  * shows as finished rather than dividing by zero.
  */
-export function elapsedShare(trial: TrialView, now: Date): number {
+export function elapsedShare(
+  trial: { readonly startsAt: Date; readonly endsAt: Date },
+  now: Date
+): number {
   const total = trial.endsAt.getTime() - trial.startsAt.getTime();
   if (total <= 0) return 1;
   const share = (now.getTime() - trial.startsAt.getTime()) / total;
@@ -55,9 +61,17 @@ export const NO_TRIAL =
  */
 export function renderTrialPage(trial: TrialView | undefined, now: Date): string {
   if (trial === undefined) return NO_TRIAL;
-  const share = elapsedShare(trial, now);
-  const percent = Math.round(share * 100);
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
+  if (trial.endsAt === null) {
+    return (
+      '<h1>TRIAL_HEADING</h1>' +
+      `<dl><dt>TRIAL_ADDRESS</dt><dd>${escapeHtml(trial.label)}</dd>` +
+      `<dt>TRIAL_ENDS</dt><dd>TRIAL_NO_END_DATE</dd>` +
+      `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>`
+    );
+  }
+  const share = elapsedShare({ startsAt: trial.startsAt, endsAt: trial.endsAt }, now);
+  const percent = Math.round(share * 100);
   return (
     '<h1>TRIAL_HEADING</h1>' +
     `<dl><dt>TRIAL_ADDRESS</dt><dd>${escapeHtml(trial.label)}</dd>` +

@@ -1,3 +1,4 @@
+import type { PasswordComplexity } from './client.js';
 import type { IdentityConfig, SmtpConfig } from './config.js';
 import { ConfigError } from './errors.js';
 
@@ -72,6 +73,46 @@ export const SIGN_UP_FORMS_OFF: DesiredSignUp = {
   disallowPublicOrgRegistration: true,
 };
 
+/** The log-in service's branding, as declared. Light theme only; the watermark
+ * is off; the login-name suffix is not managed (it stays as the instance has it). */
+export interface DesiredBranding {
+  readonly primaryColor: string;
+  readonly backgroundColor: string;
+  readonly fontColor: string;
+  readonly themeMode: 'THEME_MODE_LIGHT';
+  readonly disableWatermark: boolean;
+  /** File names within the service's assets directory. */
+  readonly logoFile: string;
+  readonly fontFile: string;
+}
+
+export const BRANDING: DesiredBranding = {
+  primaryColor: '#3255a4',
+  backgroundColor: '#fafaf7',
+  fontColor: '#000000',
+  themeMode: 'THEME_MODE_LIGHT',
+  disableWatermark: true,
+  logoFile: 'wordmark.svg',
+  fontFile: 'jost.woff2',
+};
+
+/** The bytes of the branding assets, read by the command and passed in. */
+export interface BrandingAssets {
+  readonly logo: Uint8Array;
+  readonly font: Uint8Array;
+}
+
+/** The floor for the instance's password complexity. The reconciler raises the
+ * live policy to this and never lowers it: a stronger value set by hand stays.
+ * Length over symbols, since symbol rules are the ones older users trip on. */
+export const PASSWORD_FLOOR: PasswordComplexity = {
+  minLength: 12,
+  hasUppercase: true,
+  hasLowercase: true,
+  hasNumber: true,
+  hasSymbol: false,
+};
+
 export interface DesiredState {
   readonly ownerOrgName: string;
   readonly tenantOrgs: readonly DesiredTenantOrg[];
@@ -84,6 +125,8 @@ export interface DesiredState {
   readonly signUp: DesiredSignUp;
   /** The instance's mail provider; absent when the configuration names none. */
   readonly smtp?: SmtpConfig;
+  /** The log-in branding; set by `desiredState`, absent only in a hand-built state. */
+  readonly branding?: DesiredBranding;
 }
 
 /** The one sign-in return path. The reconciler registers it and both
@@ -246,7 +289,7 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
         key: 'console',
         name: 'owner-console',
         redirectUris: [`${origin('console')}${CALLBACK_PATH}`],
-        postLogoutRedirectUris: [`${origin('console')}/`],
+        postLogoutRedirectUris: [`${origin('console')}/`, `${origin('console')}/login`],
         requiredRole: ROLE_OWNER,
         devMode: localDev !== undefined,
       },
@@ -254,7 +297,7 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
         key: 'portal',
         name: 'tenant-portal',
         redirectUris: [`${origin('portal')}${CALLBACK_PATH}`],
-        postLogoutRedirectUris: [`${origin('portal')}/`],
+        postLogoutRedirectUris: [`${origin('portal')}/`, `${origin('portal')}/login`],
         requiredRole: ROLE_TENANT_ADMIN,
         devMode: localDev !== undefined,
       },
@@ -262,7 +305,7 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
         key: 'prospect',
         name: 'prospect-front-door',
         redirectUris: [`${origin('frontdoor')}${CALLBACK_PATH}`],
-        postLogoutRedirectUris: [`${origin('frontdoor')}/`],
+        postLogoutRedirectUris: [`${origin('frontdoor')}/`, `${origin('frontdoor')}/login`],
         requiredRole: ROLE_PROSPECT,
         devMode: localDev !== undefined,
       },
@@ -274,6 +317,7 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
     })),
     signUp: { ...SIGN_UP_FORMS_OFF },
     ...(config.smtp ? { smtp: config.smtp } : {}),
+    branding: BRANDING,
   };
   assertInvariants(state);
   return state;

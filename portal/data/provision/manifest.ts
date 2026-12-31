@@ -246,12 +246,20 @@ const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 const DEMO_END = '0027_demo_end_request';
 /** The owner's stop, on record: the stop worker carries each one out. */
 const DEMO_STOP = '0043_demo_stop_request';
+/** The owner's "no end date" for one trial: the reaper leaves such a trial. */
+const DEMO_OPEN_TERM = '0051_demo_open_term';
+/** An account holds at most one active demo: the register's BEFORE trigger and its function (0053). */
+const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
+/** The customer's page reads the "no end date" of its own trial (0054). */
+const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
 const DEMO_HOLD = '0040_demo_upgrade_hold';
 /** A hold is refused while the owner's stop is on record (0045 replaces the guard's body). */
 const DEMO_HOLD_STOP = '0045_hold_refuses_stop';
+/** The identity organisation is unique on the account; the register's own uniqueness is dropped. */
+const ORG_ON_ACCOUNT = '0050_identity_org_on_account';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
@@ -281,6 +289,8 @@ const CONTROLLER_FACT_FIRST = '0031_controller_fact';
 const CONTROLLER_FACT = '0032_controller_fact';
 /** The customer's read of their own demo's state and label (0049): row security and the front door's grants. */
 const CUSTOMER_READ = '0049_customer_demo_read';
+/** The portal admin account's read of five safety-report columns (0052): the collector's series. */
+const SAFETY_REPORT_OWNER_READ = '0052_safety_report_owner_read';
 /** The customer policies' condition as the server deparses it (a subquery over the request table). */
 const OWN_DEMO_REQUEST_SUBQUERY =
   '(demo_id IN ( SELECT r.demo_id\n   FROM portal.demo_request r\n  WHERE (r.verified_address = public.bound_address())))';
@@ -452,6 +462,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: FIRST,
       grants: [{ grantee: 'tenantRole', privileges: ['EXECUTE'] }],
     },
+    // The register's organisation lookup calls this as the tenant role.
+    {
+      kind: 'function',
+      identity: 'portal.organisation_account_id()',
+      since: ORG_ON_ACCOUNT,
+      grants: [{ grantee: 'tenantRole', privileges: ['EXECUTE'] }],
+    },
     // The front door's own-row policy calls this as the invoking role.
     {
       kind: 'function',
@@ -479,6 +496,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.refuse_safety_report_change()',
       since: SAFETY_REPORT,
+      grants: [],
+    },
+    // The register's one-active-demo trigger calls this; it reads every register row as its
+    // definer, and PUBLIC's default EXECUTE is revoked when it is created.
+    {
+      kind: 'function',
+      identity: 'portal.refuse_second_active_demo()',
+      since: ONE_ACTIVE_DEMO,
       grants: [],
     },
     // The erasure step's one exception to the history's append-only rule. Only the
@@ -741,7 +766,8 @@ export function manifest(major: number, database: string): readonly ManifestObje
     },
     // The owner's safety reports, append-only. OwnerDb.recordSafetyReport inserts the
     // four data columns; the database sets the id, the time written and the login. No
-    // role holds SELECT, UPDATE or DELETE, and the triggers refuse both to the table's owner too.
+    // role holds UPDATE or DELETE, and the triggers refuse both to the table's owner too.
+    // The owner role reads five columns (0052), not the login or the id.
     {
       kind: 'table',
       identity: 'portal.safety_report',
@@ -751,6 +777,18 @@ export function manifest(major: number, database: string): readonly ManifestObje
           grantee: 'ownerRole',
           privileges: ['INSERT'],
           columns: ['site_label', 'item_number', 'outcome', 'report_made_at'],
+        },
+      ],
+      added: [
+        {
+          since: SAFETY_REPORT_OWNER_READ,
+          grants: [
+            {
+              grantee: 'ownerRole',
+              privileges: ['SELECT'],
+              columns: ['site_label', 'item_number', 'outcome', 'report_made_at', 'recorded_at'],
+            },
+          ],
         },
       ],
     },
@@ -1327,6 +1365,23 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // The owner's login gives a trial no end date from the admin screen and reads which have
+    // one; the reaper's role reads it. No role updates or deletes a row.
+    {
+      kind: 'table',
+      identity: 'portal.demo_open_term',
+      since: DEMO_OPEN_TERM,
+      grants: [
+        { grantee: 'ownerRole', privileges: ['SELECT', 'INSERT'] },
+        { grantee: 'provisionerRole', privileges: ['SELECT'] },
+      ],
+      added: [
+        {
+          since: OPEN_TERM_FRONT_DOOR,
+          grants: [{ grantee: 'prospectRole', privileges: ['SELECT'], columns: ['demo_id'] }],
+        },
+      ],
+    },
     // ProspectDb.requestAccount inserts and can read nothing back, so the front
     // door cannot be made to say who has asked. No other role holds anything on it.
     {
@@ -1411,6 +1466,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.move_approval': { enabled: true, forced: false },
   'portal.demo_end_request': { enabled: true, forced: false },
   'portal.demo_stop_request': { enabled: true, forced: false },
+  'portal.demo_open_term': { enabled: true, forced: false },
   // One role may insert and none may read: there is no row to keep from anyone.
   'portal.account_request': { enabled: false, forced: false },
   'portal.erasure_owed': { enabled: false, forced: false },
@@ -1567,6 +1623,13 @@ export const FUNCTIONS: Record<
       'src=0b5cf011a720bc96e6624363e79835b03ba87c67d91a3d91f42addb8deb36c23 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=search_path=pg_catalog, pg_temp',
   },
+  'portal.refuse_second_active_demo()': {
+    since: ONE_ACTIVE_DEMO,
+    definer: true,
+    fingerprint:
+      'src=0f7fd5fffb95a1df77c916d73212f82fa674dcf706dcdb8daa95038e5d0c39ca lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.erase_tenant_history(pg_catalog.uuid)': {
     since: ERASURE_HISTORY,
     definer: true,
@@ -1620,6 +1683,13 @@ export const FUNCTIONS: Record<
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
     ],
+  },
+  'portal.organisation_account_id()': {
+    since: ORG_ON_ACCOUNT,
+    definer: true,
+    fingerprint:
+      'src=49ed8d0ab6b4ba8c2aadf78fe247c83092930375802d271265b212253306d49a lang=sql ' +
+      'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.signups_waiting()': {
     since: SIGNUPS_WAITING,
@@ -1766,6 +1836,11 @@ export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   { identity: 'portal.demo_request:demo_request_erased_mark', since: TRIAL_ERASURE },
   // Writes every settings and placement change to the history, in the same transaction.
   { identity: 'portal.tenant_register:tenant_register_history', since: HISTORY_TRIGGER },
+  // Refuses a second active demo on one account, read from the register's own rows (0053).
+  {
+    identity: 'portal.tenant_register:tenant_register_one_active_demo_per_account',
+    since: ONE_ACTIVE_DEMO,
+  },
   // Refuse every UPDATE, DELETE and TRUNCATE of a recorded approval, to the table's owner too.
   { identity: 'portal.approval:approval_append_only', since: FACTS_TRIGGERS },
   { identity: 'portal.approval:approval_no_truncate', since: FACTS_TRIGGERS },
@@ -1871,6 +1946,14 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null'
   ),
   policy(
+    'portal.tenant_register',
+    'organisation_lookup',
+    ORG_ON_ACCOUNT,
+    'r',
+    '(account_id = portal.organisation_account_id())',
+    'null'
+  ),
+  policy(
     'portal.account',
     'tenant_account',
     ACCOUNT,
@@ -1908,6 +1991,14 @@ export const POLICIES: readonly PolicyEntry[] = [
     REGISTER,
     'r',
     '(zitadel_org_id = public.bound_organisation())',
+    'null'
+  ),
+  policy(
+    'portal.tenant_register',
+    'organisation_lookup',
+    ORG_ON_ACCOUNT,
+    'r',
+    '(account_id = portal.organisation_account_id())',
     'null'
   ),
   policy(
@@ -2224,6 +2315,34 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null',
     'provisionerRole'
   ),
+  // The owner's login alone gives a trial no end date; the reaper's role reads it.
+  policy(
+    'portal.demo_open_term',
+    'open_term_insert',
+    DEMO_OPEN_TERM,
+    'a',
+    'null',
+    '(EXISTS ( SELECT 1\n   FROM portal.demo_request\n  WHERE (demo_request.demo_id = demo_open_term.demo_id)))',
+    'ownerRole'
+  ),
+  policy(
+    'portal.demo_open_term',
+    'provisioner_read',
+    DEMO_OPEN_TERM,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_open_term',
+    'own_open_term',
+    OPEN_TERM_FRONT_DOOR,
+    'r',
+    OWN_DEMO_REQUEST_SUBQUERY,
+    'null',
+    'prospectRole'
+  ),
   // The provisioner (no bypass) keeps the reads and inserts it had, admitted by policy (0049).
   policy(
     'portal.demo_state_event',
@@ -2467,6 +2586,16 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
             'portal.record_tenant_register_history()',
         ],
       },
+      // One active demo per account: the BEFORE trigger that refuses a second (0053).
+      {
+        since: ONE_ACTIVE_DEMO,
+        lines: [
+          'trigger tenant_register_one_active_demo_per_account CREATE TRIGGER ' +
+            'tenant_register_one_active_demo_per_account BEFORE INSERT OR UPDATE OF kind, account_id, ' +
+            'demo_id ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION ' +
+            'portal.refuse_second_active_demo()',
+        ],
+      },
       // The controller's plan inputs: unset until the owner sets them, and each shape pinned.
       {
         since: FACTS,
@@ -2500,6 +2629,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'index portal.tenant_register_host_port_unique CREATE UNIQUE INDEX tenant_register_host_port_unique ON portal.tenant_register USING btree (host, app_host_port)',
           'index portal.tenant_register_host_uid_unique CREATE UNIQUE INDEX tenant_register_host_uid_unique ON portal.tenant_register USING btree (host, app_host_uid)',
         ],
+      },
+    ],
+    // The identity organisation is unique on the account, not on each tenant row (0050).
+    revised: [
+      {
+        since: ORG_ON_ACCOUNT,
+        replaces: 'constraint tenant_register_zitadel_org_id_unique',
+        lines: [],
+      },
+      {
+        since: ORG_ON_ACCOUNT,
+        replaces: 'index portal.tenant_register_zitadel_org_id_unique',
+        lines: [],
       },
     ],
   },
@@ -3329,6 +3471,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'trigger demo_upgrade_hold_guard CREATE TRIGGER demo_upgrade_hold_guard BEFORE INSERT ON portal.demo_upgrade_hold FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_guard()',
       'trigger demo_upgrade_hold_frozen CREATE TRIGGER demo_upgrade_hold_frozen BEFORE DELETE OR UPDATE ON portal.demo_upgrade_hold FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_frozen()',
       'trigger demo_upgrade_hold_no_truncate CREATE TRIGGER demo_upgrade_hold_no_truncate BEFORE TRUNCATE ON portal.demo_upgrade_hold FOR EACH STATEMENT EXECUTE FUNCTION portal.demo_upgrade_hold_frozen()',
+    ],
+  },
+  'portal.demo_open_term': {
+    since: DEMO_OPEN_TERM,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column set_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default set_at now()',
+      'constraint demo_open_term_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id) ON DELETE CASCADE',
+      'constraint demo_open_term_pkey PRIMARY KEY (demo_id)',
+      'index portal.demo_open_term_pkey CREATE UNIQUE INDEX demo_open_term_pkey ON ' +
+        'portal.demo_open_term USING btree (demo_id)',
     ],
   },
   'portal.demo_stop_request': {

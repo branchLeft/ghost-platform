@@ -1,15 +1,21 @@
 import type {
   ExistingApplication,
   ExistingGrant,
+  ExistingLabelPolicy,
   ExistingSmtp,
   ExistingUser,
   InviteText,
   LoginPolicyFields,
+  LoginTexts,
+  MailType,
+  PasswordComplexity,
   Restrictions,
+  LabelPolicyValues,
   ZitadelClient,
 } from '../src/client.js';
+import { LabelPolicyUnchangedError } from '../src/management.js';
 import type { SmtpConfig } from '../src/config.js';
-import type { DesiredApplication } from '../src/desired.js';
+import type { BrandingAssets, DesiredApplication } from '../src/desired.js';
 
 /** A stand-in for Zitadel's default login policy, with every field present. */
 export const DEFAULT_LOGIN_POLICY: LoginPolicyFields = {
@@ -34,6 +40,18 @@ export const DEFAULT_LOGIN_POLICY: LoginPolicyFields = {
 
 /** An in-memory stand-in with the one behaviour the reconciler depends on:
  * the same name resolves to the same record, and a write is counted. */
+function blankMail(): InviteText {
+  return {
+    title: '',
+    preHeader: '',
+    subject: '',
+    greeting: '',
+    text: '',
+    buttonText: '',
+    footerText: '',
+  };
+}
+
 export class FakeZitadel implements ZitadelClient {
   orgs = new Map<string, string>();
   projects = new Map<string, string>();
@@ -42,12 +60,40 @@ export class FakeZitadel implements ZitadelClient {
   grants = new Map<string, ExistingGrant>();
   smtp = new Map<string, ExistingSmtp & { password: string }>();
   users = new Map<string, ExistingUser>();
+  /** Zitadel's own defaults before any branding is set. */
+  activeLabel: ExistingLabelPolicy = {
+    primaryColor: '#5469d4',
+    warnColor: '#cd3d56',
+    backgroundColor: '#fafafa',
+    fontColor: '#000000',
+    primaryColorDark: '#2073c4',
+    backgroundColorDark: '#121212',
+    warnColorDark: '#ff3b5b',
+    fontColorDark: '#ffffff',
+    hideLoginNameSuffix: false,
+    disableWatermark: false,
+    themeMode: 'THEME_MODE_AUTO',
+    logoUrl: '',
+    fontUrl: '',
+  };
+  /** The draft, which activation publishes. */
+  draftLabel: LabelPolicyValues | null = null;
+  draftAssets: { logo?: string; font?: string } = {};
+  /** Served assets, by URL. */
+  served = new Map<string, Uint8Array>();
   writes = 0;
   /** The names of the writes made, in order. */
   events: string[] = [];
   /** A write with this name is refused, as an instance that rejects it would. */
   failWrite: string | null = null;
   loginPolicy: LoginPolicyFields = { ...DEFAULT_LOGIN_POLICY };
+  passwordComplexity: PasswordComplexity = {
+    minLength: 8,
+    hasUppercase: false,
+    hasLowercase: false,
+    hasNumber: false,
+    hasSymbol: false,
+  };
   restrictions: Restrictions = { disallowPublicOrgRegistration: false };
   private counter = 0;
 
@@ -98,6 +144,21 @@ export class FakeZitadel implements ZitadelClient {
     });
     return { id, clientId };
   }
+  async updateApplication(
+    _owner: string,
+    _project: string,
+    applicationId: string,
+    application: DesiredApplication
+  ) {
+    this.writes += 1;
+    const existing = [...this.apps.values()].find((app) => app.id === applicationId);
+    if (!existing) throw new Error(`no application ${applicationId}`);
+    this.apps.set(application.name, {
+      ...existing,
+      redirectUris: application.redirectUris,
+      postLogoutRedirectUris: application.postLogoutRedirectUris,
+    });
+  }
   async findGrant(_owner: string, _project: string, grantedOrgId: string) {
     return this.grants.get(grantedOrgId) ?? null;
   }
@@ -130,12 +191,28 @@ export class FakeZitadel implements ZitadelClient {
     buttonText: 'Accept invite',
     footerText: '',
   };
-  async getInviteText() {
-    return { ...this.inviteText };
+  /** The other mail types' english texts, as the service holds them. */
+  mailTexts: Record<Exclude<MailType, 'invite_user'>, InviteText> = {
+    passwordreset: blankMail(),
+    verifyemail: blankMail(),
+    password_change: blankMail(),
+  };
+  async getMessageText(type: MailType) {
+    return type === 'invite_user' ? { ...this.inviteText } : { ...this.mailTexts[type] };
   }
-  async setInviteText(text: InviteText) {
+  async setMessageText(type: MailType, text: InviteText) {
     this.writes += 1;
-    this.inviteText = { ...text };
+    if (type === 'invite_user') this.inviteText = { ...text };
+    else this.mailTexts[type] = { ...text };
+  }
+  /** The log-in pages' english texts: an empty set until one is written. */
+  loginTexts: LoginTexts = {};
+  async getLoginText() {
+    return JSON.parse(JSON.stringify(this.loginTexts)) as LoginTexts;
+  }
+  async setLoginText(texts: LoginTexts) {
+    this.writes += 1;
+    this.loginTexts = JSON.parse(JSON.stringify(texts)) as LoginTexts;
   }
   async listSmtp() {
     return [...this.smtp.values()].map(({ password: _password, ...rest }) => rest);
@@ -164,6 +241,17 @@ export class FakeZitadel implements ZitadelClient {
     this.writes += 1;
     this.smtp.delete(id);
   }
+  async getPasswordComplexity() {
+    return { ...this.passwordComplexity };
+  }
+
+  async setPasswordComplexity(policy: PasswordComplexity) {
+    this.writes += 1;
+    this.events.push('setPasswordComplexity');
+    if (this.failWrite === 'setPasswordComplexity') throw new Error('refused');
+    this.passwordComplexity = { ...policy };
+  }
+
   async getLoginPolicy() {
     return { ...this.loginPolicy };
   }
@@ -182,6 +270,40 @@ export class FakeZitadel implements ZitadelClient {
     if (this.failWrite === 'setRestrictions') throw new Error('refused');
     this.restrictions = { ...restrictions };
   }
+
+  async getActiveLabelPolicy() {
+    return { ...this.activeLabel };
+  }
+  async updateLabelPolicy(values: LabelPolicyValues) {
+    // As Zitadel does: a write that changes nothing on the draft is refused.
+    const current: LabelPolicyValues = this.draftLabel ?? this.activeLabel;
+    const keys = Object.keys(values) as (keyof LabelPolicyValues)[];
+    if (keys.every((key) => current[key] === values[key])) {
+      throw new LabelPolicyUnchangedError(400, '/admin/v1/policies/label');
+    }
+    this.writes += 1;
+    this.draftLabel = { ...values };
+  }
+  async uploadLabelAsset(kind: 'logo' | 'font', file: Uint8Array) {
+    this.writes += 1;
+    const url = `https://id.example.test/assets/v1/instance/policy/label/${kind}-${this.counter}`;
+    this.counter += 1;
+    this.served.set(url, file);
+    this.draftAssets[kind] = url;
+  }
+  async readLabelAsset(url: string) {
+    if (url === '') return null;
+    return this.served.get(url) ?? null;
+  }
+  async activateLabelPolicy() {
+    this.writes += 1;
+    if (this.draftLabel === null) throw new Error('nothing drafted to activate');
+    this.activeLabel = {
+      ...this.draftLabel,
+      logoUrl: this.draftAssets.logo ?? '',
+      fontUrl: this.draftAssets.font ?? '',
+    };
+  }
 }
 
 export const HOSTNAMES = {
@@ -195,3 +317,10 @@ export const TWO_TENANTS = [
   { slug: 'alpha', displayName: 'ALPHA' },
   { slug: 'beta-two', displayName: 'BETA' },
 ];
+
+/** Stand-in branding bytes: the reconciler compares bytes, so any fixed content
+ * serves. The real files are read only by the command and the real proof. */
+export const ASSETS: BrandingAssets = {
+  logo: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+  font: new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0, 1, 2, 3]),
+};

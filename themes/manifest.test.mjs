@@ -130,6 +130,28 @@ describe('the committed manifest', () => {
     }
   });
 
+  it('records the Jost font the log-in service ships, with its licence and copies as pinned', () => {
+    const sf = REAL.serviceFonts.find((f) => f.family === 'Jost');
+    assert.ok(sf, 'Jost is missing from serviceFonts');
+    assert.equal(sf.licence.spdx, 'OFL-1.1');
+    assert.deepEqual(sf.reservedFontNames, []);
+    const canonical = path.join(HERE, 'licences', sf.dir, sf.licence.file);
+    assert.equal(sha256File(canonical), sf.licence.sha256, 'Jost licence differs from its pin');
+    const text = fs.readFileSync(canonical, 'utf8');
+    assert.ok(text.includes(sf.licence.copyright), 'Jost: copyright line not in licence');
+    assert.deepEqual(declaredReservedNames(text), []);
+    for (const rel of sf.licenceCopies) {
+      assert.equal(sha256File(path.join(HERE, '..', rel)), sf.licence.sha256, `${rel} differs`);
+    }
+    for (const file of sf.shipped) {
+      assert.equal(
+        sha256File(path.join(HERE, '..', file.path)),
+        file.sha256,
+        `${file.path} differs`
+      );
+    }
+  });
+
   it('serves fonts only as relative same-origin files', () => {
     const css = fontsCss(REAL);
     assert.ok(!/:\/\/|url\("\//.test(css), 'fonts.css must hold relative URLs only');
@@ -456,6 +478,20 @@ describe('the embedded font records: red cases', () => {
     const m = clone();
     m.embeddedFontFamilies.push({ ...m.embeddedFontFamilies[0], family: 'Orphan', dir: 'orphan' });
     assert.match(validateManifest(m).join('\n'), /embedded font Orphan: no theme embeds it/);
+  });
+});
+
+describe('the service font records: red cases', () => {
+  it('a service font under a reserved name fails', () => {
+    const m = clone();
+    m.serviceFonts[0].reservedFontNames = ['Jost'];
+    assert.match(validateManifest(m).join('\n'), /reservedFontNames must be empty/);
+  });
+
+  it('a service font shipped outside services/ fails', () => {
+    const m = clone();
+    m.serviceFonts[0].shipped[0].path = 'themes/jost.woff2';
+    assert.match(validateManifest(m).join('\n'), /must be a font under services\//);
   });
 });
 

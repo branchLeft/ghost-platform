@@ -24,7 +24,9 @@ async function tryStopping(
     (demoId) => {
       stops.push(demoId);
       return Promise.resolve();
-    }
+    },
+    () => Promise.resolve(new Set<string>()),
+    () => Promise.resolve()
   );
   let outcome: string;
   try {
@@ -70,7 +72,9 @@ async function postStop(
     (demoId) => {
       stops.push(demoId);
       return Promise.resolve();
-    }
+    },
+    () => Promise.resolve(new Set<string>()),
+    () => Promise.resolve()
   );
   let outcome: string;
   try {
@@ -126,5 +130,57 @@ describe('sabotage: a trial with a move approval is never stopped', () => {
       outcome: 'NotStoppableError',
     });
     expect(await postStop(createTrialsScreen, fields)).toEqual({ stopped: 1, outcome: '/trials' });
+  });
+});
+
+/** One action of the no-end-date pair posted as `orgId`; counts what was written. */
+async function postKeep(
+  make: typeof createTrialsScreen,
+  orgId: string,
+  fields: Record<string, string>
+): Promise<{ readonly kept: number; readonly outcome: string }> {
+  const kept: string[] = [];
+  const screen = make(
+    OWNER_ORG,
+    () => Promise.resolve([]),
+    () => Promise.resolve(new Set<string>()),
+    () => Promise.resolve(),
+    () => Promise.resolve(new Set<string>()),
+    (demoId) => {
+      kept.push(demoId);
+      return Promise.resolve();
+    }
+  );
+  let outcome: string;
+  try {
+    outcome =
+      (await screen.actions['/trials/keep']?.(
+        true,
+        { subject: 'u', orgId },
+        new URLSearchParams(fields)
+      )) ?? 'none';
+  } catch (error) {
+    outcome = error instanceof Error ? error.name : 'threw';
+  }
+  return { kept: kept.length, outcome };
+}
+
+describe('sabotage: only the owner gives a trial no end date', () => {
+  it('RED: without the check a tenant organisation session gives one, GREEN: the real action refuses and records nothing', async () => {
+    const broken = await importSabotaged<TrialsModule>(
+      'trials-keep-no-owner-check',
+      'if (identity.orgId !== ownerOrgId) throw new NotOwnerError();',
+      '',
+      TRIALS
+    );
+    const fields = { demo_id: DEMO, confirm: 'yes' };
+    expect(await postKeep(broken.createTrialsScreen, 'org-tenant', fields)).toEqual({
+      kept: 1,
+      outcome: '/trials',
+    });
+    expect(await postKeep(createTrialsScreen, 'org-tenant', fields)).toEqual({
+      kept: 0,
+      outcome: 'NotOwnerError',
+    });
   });
 });

@@ -344,6 +344,41 @@
       "when": 1798305000000,
       "tag": "0049_customer_demo_read",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798306000000,
+      "tag": "0050_identity_org_on_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798307000000,
+      "tag": "0051_demo_open_term",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798308000000,
+      "tag": "0052_safety_report_owner_read",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798309000000,
+      "tag": "0053_demo_one_active_per_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798312000000,
+      "tag": "0054_open_term_front_door_read",
+      "breakpoints": true
     }
   ]
 }

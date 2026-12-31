@@ -414,6 +414,8 @@ describe('handleSignup answers each state with its own copy', () => {
   ];
 
   it.each(cases)('%s', async (_name, cls, extra, status, marker) => {
+    // Each marker is an approved word, so the answer's copy is checked against the fixture.
+    expect(Object.values(words).some((approved) => approved.includes(marker))).toBe(true);
     const result = await handleSignup(request, {
       ports: { signUp: () => failWith(cls, extra) },
       limit: LIMIT,
@@ -505,7 +507,9 @@ describe('the gate on every form path, signed in', () => {
       expect(page.status, `${page.probe.method} ${page.probe.path}`).toBe(200);
     }
     for (const page of served.filter((x) => x.probe.method === 'POST')) {
-      expect(page.body, page.probe.path).toContain(words['trial-received.1']);
+      // Held back until their facts are true: the sent page says only that the request is in.
+      expect(page.body, page.probe.path).toContain("Thank you. We're on it.");
+      expect(page.body, page.probe.path).not.toContain('We will email you the link.');
     }
   });
 

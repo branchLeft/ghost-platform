@@ -96,7 +96,9 @@ export const tenantRegister = portal
     'tenant_register',
     {
       tenantId: uuid('tenant_id').primaryKey(),
-      zitadelOrgId: text('zitadel_org_id').notNull().unique(),
+      // Not unique: many tenant rows may share one account, and the account holds
+      // the identity organisation's uniqueness.
+      zitadelOrgId: text('zitadel_org_id').notNull(),
       createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       kind: text('kind').notNull(),
       tenantName: text('tenant_name'),
@@ -243,11 +245,12 @@ export const tenantRegister = portal
         using: sql`${table.tenantId} = public.bound_tenant()`,
         withCheck: sql`${table.tenantId} = public.bound_tenant()`,
       }),
+      // An organisation reads every tenant of the account it names.
       pgPolicy('organisation_lookup', {
         as: 'permissive',
         for: 'select',
         to: portalTenant,
-        using: sql`${table.zitadelOrgId} = public.bound_organisation()`,
+        using: sql`${table.accountId} = portal.organisation_account_id()`,
       }),
       // The provisioning controller reads every tenant's row, and nothing else.
       pgPolicy('controller_read', {
@@ -1384,6 +1387,44 @@ export const demoStopRequest = portal
         for: 'select',
         to: portalProvisioner,
         using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * A trial the owner has given no end date: one row per demo, added from the admin
+ * screen by the owner's login alone. While it stands the reaper does not expire
+ * the trial (see `expiredTermRows`); the owner's stop still ends it. A row is
+ * never edited. It goes with the trial's request when the trial's record is erased.
+ */
+export const demoOpenTerm = portal
+  .table(
+    'demo_open_term',
+    {
+      demoId: uuid('demo_id')
+        .primaryKey()
+        .references(() => demoRequest.demoId, { onDelete: 'cascade' }),
+      setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      pgPolicy('open_term_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalOwner,
+        withCheck: sql`EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = ${table.demoId})`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+      pgPolicy('own_open_term', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProspect,
+        using: sql`${table.demoId} IN (SELECT r.demo_id FROM portal.demo_request r WHERE r.verified_address = public.bound_address())`,
       }),
     ]
   )

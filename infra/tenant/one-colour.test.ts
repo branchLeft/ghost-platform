@@ -2,8 +2,10 @@ import { load } from 'js-yaml';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { GhostTenant as GhostTenantClass } from './index';
 import { TEST_ZONES, tenantZeroEquivalent } from './test/fixtures';
-import { installMocks } from './test/harness';
+import { installMocks, pictureCheckOn } from './test/harness';
 import { type ComposeDocument, ghostServices } from './test/composeServices';
+
+pictureCheckOn();
 
 /**
  * Mode A: a tenant's rendered `compose.yml` never carries two Ghost services,

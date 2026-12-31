@@ -40,6 +40,8 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
         accountsEveryone: false,
         allowPlaceholderCopy: true,
         port: 0,
+        pictureCheck: false,
+        problemEmail: undefined,
       },
       { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }
     );
@@ -79,6 +81,11 @@ describe('signing in at the front door', () => {
     expect(scope.split(' ')).toContain('email');
   });
 
+  it('asks the sign-in service for its account chooser, so a refused account is not returned at once', async () => {
+    const reply = await browser.request('/login');
+    expect(new URL(reply.location ?? '').searchParams.get('prompt')).toBe('select_account');
+  });
+
   it('green: admits a confirmed address, and holds it for the visitor’s forms', async () => {
     expect((await browser.finish(issuer.issue(visitor(true)))).status).toBe(302);
     expect(JSON.parse((await browser.request('/address')).body)).toMatchObject({
@@ -97,7 +104,19 @@ describe('signing in at the front door', () => {
     const reply = await browser.request('/auth/callback?state=STATE&code=CODE');
     expect(reply.status).toBe(400);
     expect(reply.body).toContain(`<h1>${words['wrong-login.1']}</h1>`);
-    expect(reply.body).toContain('<a href="/login">');
+    expect(reply.body).toContain('<a href="/logout">');
+  });
+
+  it('the way back from a refusal ends the sign-in service’s session, then asks to log in again', async () => {
+    const refusal = await browser.request('/auth/callback?state=STATE&code=CODE');
+    expect(refusal.body).toContain('<a href="/logout">');
+    const ended = await browser.request('/logout');
+    expect(ended.status).toBe(302);
+    const endUrl = new URL(ended.location ?? '');
+    expect(endUrl.pathname).toBe('/oidc/v1/end_session');
+    expect(endUrl.searchParams.get('post_logout_redirect_uri')).toMatch(/\/login$/);
+    const again = await browser.request('/login');
+    expect(new URL(again.location ?? '').searchParams.get('prompt')).toBe('select_account');
   });
 
   it('red: without the question, an address that is not confirmed is admitted', async () => {

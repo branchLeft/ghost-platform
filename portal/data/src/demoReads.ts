@@ -26,6 +26,7 @@ import {
 import { deriveRequestView, type DemoRequestView } from './demoRequest.js';
 import {
   demoEndRequest,
+  demoOpenTerm,
   demoRequest,
   demoSlotBinding,
   demoStateEvent,
@@ -112,6 +113,39 @@ export async function listRequests(tx: Tx): Promise<DemoRequestView[]> {
   return rows.map(deriveRequestView);
 }
 
+/** An open request the lifecycle has not admitted yet; `begun` when it is already at VERIFIED. */
+export interface UnadmittedRequest {
+  readonly demoId: string;
+  readonly begun: boolean;
+}
+
+/**
+ * The open requests with no state event, or whose latest state is VERIFIED,
+ * oldest submission first.
+ */
+export async function unadmittedRequestsOldestFirst(tx: Tx): Promise<UnadmittedRequest[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const rows = await tx
+    .select({ demoId: demoRequest.demoId, toState: latest.toState })
+    .from(demoRequest)
+    .leftJoin(latest, eq(latest.demoId, demoRequest.demoId))
+    .where(
+      and(
+        eq(demoRequest.claimOpen, true),
+        or(isNull(latest.demoId), eq(latest.toState, 'VERIFIED'))
+      )
+    )
+    .orderBy(asc(demoRequest.submittedAt), asc(demoRequest.demoId));
+  return rows.map((row) => ({ demoId: row.demoId, begun: row.toState !== null }));
+}
+
 /**
  * How many demos are in any of `states` right now: each demo counts once, by
  * its latest row. Read inside the caller's transaction, so a count taken under
@@ -175,7 +209,9 @@ function termPassedSql(leaseEndsAt: SQLWrapper, toState: SQLWrapper): SQL {
 
 /**
  * The demos in LIVE, EXTENDED or EXPIRING whose term has passed (see
- * `termPassedSql`), read in the caller's transaction. The term end is the
+ * `termPassedSql`), read in the caller's transaction. A LIVE or EXTENDED demo
+ * the owner gave no end date (`demoOpenTerm`) is left out; an EXPIRING one is
+ * not, since what made it EXPIRING was already decided (its customer's own end). The term end is the
  * latest event's `lease_ends_at`, which the database's CHECK keeps set for
  * every slot-holding state.
  */
@@ -192,10 +228,12 @@ export async function expiredTermRows(tx: Tx): Promise<ExpiredTermRow[]> {
   const rows = await tx
     .select({ demoId: latest.demoId, toState: latest.toState })
     .from(latest)
+    .leftJoin(demoOpenTerm, eq(demoOpenTerm.demoId, latest.demoId))
     .where(
       and(
         inArray(latest.toState, ['LIVE', 'EXTENDED', 'EXPIRING']),
-        termPassedSql(latest.leaseEndsAt, latest.toState)
+        termPassedSql(latest.leaseEndsAt, latest.toState),
+        or(eq(latest.toState, 'EXPIRING'), isNull(demoOpenTerm.demoId))
       )
     );
   return rows.map((row) => ({ demoId: row.demoId, state: row.toState as DemoState }));
@@ -204,7 +242,7 @@ export async function expiredTermRows(tx: Tx): Promise<ExpiredTermRow[]> {
 /**
  * The demo's latest row, when that row is in a slot-holding state (LIVE,
  * EXTENDED or EXPIRING) and its term has passed (see `termPassedSql`);
- * undefined otherwise. Read in the caller's transaction, so a write that
+ * undefined otherwise, and for a LIVE or EXTENDED demo with no end date. Read in the caller's transaction, so a write that
  * follows it in the same transaction decides on the row it read.
  */
 export async function dueSlotHolder(tx: Tx, demoId: string): Promise<DemoEventView | undefined> {
@@ -219,6 +257,7 @@ export async function dueSlotHolder(tx: Tx, demoId: string): Promise<DemoEventVi
     .limit(1);
   if (row === undefined || row.due !== true) return undefined;
   if (!['LIVE', 'EXTENDED', 'EXPIRING'].includes(row.toState)) return undefined;
+  if (row.toState !== 'EXPIRING' && (await openTermExists(tx, demoId))) return undefined;
   const { due: _due, ...event } = row;
   return deriveEventView(event);
 }
@@ -267,6 +306,15 @@ export async function stopRequestedDemoIds(tx: Tx): Promise<string[]> {
     .where(not(eq(latest.toState, 'KILLED')))
     .orderBy(asc(demoStopRequest.requestedAt), asc(latest.demoId));
   return rows.map((row) => row.demoId);
+}
+
+/** Whether the owner has given this demo no end date. */
+export async function openTermExists(tx: Tx, demoId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ demoId: demoOpenTerm.demoId })
+    .from(demoOpenTerm)
+    .where(eq(demoOpenTerm.demoId, demoId));
+  return row !== undefined;
 }
 
 /** Whether the owner has put this demo on record to stop. */

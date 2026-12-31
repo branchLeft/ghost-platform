@@ -8,6 +8,8 @@ export interface ReminderTrial {
   readonly customerEmail: string | null;
   readonly askedToEnd: boolean;
   readonly movingToPlan: boolean;
+  /** The owner gave the trial no end date, so there is no ending to remind of. */
+  readonly noEndDate: boolean;
   readonly siteUrl: string;
   readonly portalUrl: string;
   readonly totalDays: number;
@@ -19,9 +21,9 @@ export interface ReminderMail {
   readonly text: string;
 }
 
-/** Due when the trial is not ended, not stopped by its customer, not moving to a plan, has an address, and ends within the lead. */
+/** Due when the trial has an end date, is not ended or stopped by its customer, is not moving to a plan, has an address, and ends within the lead. */
 export function isReminderDue(trial: ReminderTrial, now: Date): boolean {
-  if (Number.isNaN(trial.endsAt.getTime())) return false;
+  if (trial.noEndDate || Number.isNaN(trial.endsAt.getTime())) return false;
   if (trial.customerEmail === null || trial.askedToEnd || trial.movingToPlan) return false;
   const left = trial.endsAt.getTime() - now.getTime();
   return left > 0 && left <= REMINDER_LEAD_MS;

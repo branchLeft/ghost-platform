@@ -16,7 +16,7 @@ import {
   smtpDescription,
   smtpFingerprint,
 } from '../src/smtp.js';
-import { FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
+import { ASSETS, FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
 
 const SMTP = {
   host: 'mx1.example.test',
@@ -119,7 +119,8 @@ describe('the smtp block of the configuration', () => {
       reconcile(
         new FakeZitadel(),
         { ...state, smtp: { ...SMTP, host: 'localhost', tls: true } },
-        { smtpPassword: 'p' }
+        { smtpPassword: 'p' },
+        ASSETS
       )
     ).rejects.toThrow(/smtp.host must be a DNS name/);
   });
@@ -212,7 +213,7 @@ describe('the fingerprint', () => {
 describe('reconciling the mail provider', () => {
   it('creates it, activates it, and a second run writes nothing', async () => {
     const fake = new FakeZitadel();
-    const first = await reconcile(fake, withSmtp(), { smtpPassword: 'pw-one' });
+    const first = await reconcile(fake, withSmtp(), { smtpPassword: 'pw-one' }, ASSETS);
     const smtp = first.actions.find((a) => a.kind === 'smtp');
     expect(smtp).toEqual({ kind: 'smtp', name: SMTP.senderAddress, status: 'created' });
     const [stored] = [...fake.smtp.values()];
@@ -226,45 +227,50 @@ describe('reconciling the mail provider', () => {
       password: 'pw-one',
     });
     const writes = fake.writes;
-    const second = await reconcile(fake, withSmtp(), { smtpPassword: 'pw-one' });
+    const second = await reconcile(fake, withSmtp(), { smtpPassword: 'pw-one' }, ASSETS);
     expect(fake.writes).toBe(writes);
     expect(second.actions.every((a) => a.status === 'unchanged')).toBe(true);
   });
 
   it('puts the account name as the sender address, never a separate user', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, withSmtp(), { smtpPassword: 'p' });
+    await reconcile(fake, withSmtp(), { smtpPassword: 'p' }, ASSETS);
     expect([...fake.smtp.values()][0]?.user).toBe(SMTP.senderAddress);
   });
 
   it('replaces the provider when only the password file changed, and removes the old one', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, withSmtp(), { smtpPassword: 'pw-one' });
-    const result = await reconcile(fake, withSmtp(), { smtpPassword: 'pw-two' });
+    await reconcile(fake, withSmtp(), { smtpPassword: 'pw-one' }, ASSETS);
+    const result = await reconcile(fake, withSmtp(), { smtpPassword: 'pw-two' }, ASSETS);
     expect(result.actions.find((a) => a.kind === 'smtp')?.status).toBe('updated');
     expect(fake.smtp.size).toBe(1);
     const [only] = [...fake.smtp.values()];
     expect(only?.password).toBe('pw-two');
     expect(only?.active).toBe(true);
     const writes = fake.writes;
-    await reconcile(fake, withSmtp(), { smtpPassword: 'pw-two' });
+    await reconcile(fake, withSmtp(), { smtpPassword: 'pw-two' }, ASSETS);
     expect(fake.writes).toBe(writes);
   });
 
   it('replaces the provider when a setting changed', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, withSmtp(), { smtpPassword: 'p' });
-    await reconcile(fake, withSmtp({ ...SMTP, senderName: 'RENAMED' }), { smtpPassword: 'p' });
+    await reconcile(fake, withSmtp(), { smtpPassword: 'p' }, ASSETS);
+    await reconcile(
+      fake,
+      withSmtp({ ...SMTP, senderName: 'RENAMED' }),
+      { smtpPassword: 'p' },
+      ASSETS
+    );
     expect(fake.smtp.size).toBe(1);
     expect([...fake.smtp.values()][0]?.senderName).toBe('RENAMED');
   });
 
   it('replaces a provider whose settings were edited by hand but kept the description', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, withSmtp(), { smtpPassword: 'p' });
+    await reconcile(fake, withSmtp(), { smtpPassword: 'p' }, ASSETS);
     const [id] = [...fake.smtp.keys()];
     fake.smtp.set(id!, { ...fake.smtp.get(id!)!, host: 'evil.example.test:587' });
-    const result = await reconcile(fake, withSmtp(), { smtpPassword: 'p' });
+    const result = await reconcile(fake, withSmtp(), { smtpPassword: 'p' }, ASSETS);
     expect(result.actions.find((a) => a.kind === 'smtp')?.status).toBe('updated');
     expect([...fake.smtp.values()][0]?.host).toBe('mx1.example.test:587');
   });
@@ -273,7 +279,7 @@ describe('reconciling the mail provider', () => {
     const fake = new FakeZitadel();
     const state = withSmtp();
     const created = await fake.createSmtp(state.smtp!, 'pw', smtpDescription(state.smtp!, 'pw'));
-    await reconcile(fake, state, { smtpPassword: 'pw' });
+    await reconcile(fake, state, { smtpPassword: 'pw' }, ASSETS);
     expect(fake.smtp.size).toBe(1);
     expect(fake.smtp.get(created.id)?.active).toBe(true);
   });
@@ -282,11 +288,11 @@ describe('reconciling the mail provider', () => {
     const fake = new FakeZitadel();
     const state = withSmtp();
     await fake.createSmtp(state.smtp!, 'old', smtpDescription(state.smtp!, 'old'));
-    await reconcile(fake, state, { smtpPassword: 'new' });
+    await reconcile(fake, state, { smtpPassword: 'new' }, ASSETS);
     const current = await fake.createSmtp(state.smtp!, 'x', smtpDescription(state.smtp!, 'new'));
     expect(fake.smtp.size).toBe(2);
     await fake.activateSmtp(current.id);
-    const result = await reconcile(fake, state, { smtpPassword: 'new' });
+    const result = await reconcile(fake, state, { smtpPassword: 'new' }, ASSETS);
     expect(result.actions.find((a) => a.kind === 'smtp')?.status).toBe('updated');
     expect(fake.smtp.size).toBe(1);
   });
@@ -297,7 +303,7 @@ describe('reconciling the mail provider', () => {
     const foreign = await fake.createSmtp(state.smtp!, 'hand', 'added by hand');
     await fake.activateSmtp(foreign.id);
     const before = JSON.stringify([...fake.smtp.entries()]);
-    const result = await reconcile(fake, state, { smtpPassword: 'p' });
+    const result = await reconcile(fake, state, { smtpPassword: 'p' }, ASSETS);
     expect(result.drift).toBe(true);
     expect(result.actions.find((a) => a.kind === 'smtp')?.status).toBe('drift');
     expect(JSON.stringify([...fake.smtp.entries()])).toBe(before);
@@ -308,18 +314,21 @@ describe('reconciling the mail provider', () => {
     const fake = new FakeZitadel();
     const state = withSmtp();
     const foreign = await fake.createSmtp(state.smtp!, 'hand', 'added by hand');
-    await reconcile(fake, state, { smtpPassword: 'p' });
+    await reconcile(fake, state, { smtpPassword: 'p' }, ASSETS);
     expect(fake.smtp.has(foreign.id)).toBe(true);
     expect(fake.smtp.size).toBe(2);
   });
 
   it('refuses a missing password, and a password with nothing to use it', async () => {
-    await expect(reconcile(new FakeZitadel(), withSmtp())).rejects.toThrow(/no password/);
+    await expect(reconcile(new FakeZitadel(), withSmtp(), {}, ASSETS)).rejects.toThrow(
+      /no password/
+    );
     await expect(
       reconcile(
         new FakeZitadel(),
         desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: [] })),
-        { smtpPassword: 'p' }
+        { smtpPassword: 'p' },
+        ASSETS
       )
     ).rejects.toThrow(/smtp is not configured/);
   });
@@ -328,14 +337,16 @@ describe('reconciling the mail provider', () => {
     const fake = new FakeZitadel();
     await reconcile(
       fake,
-      desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }))
+      desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS })),
+      {},
+      ASSETS
     );
     expect(fake.smtp.size).toBe(0);
   });
 
   it('never puts the password in an action or an error', async () => {
     const fake = new FakeZitadel();
-    const result = await reconcile(fake, withSmtp(), { smtpPassword: 'S3CRET-VALUE' });
+    const result = await reconcile(fake, withSmtp(), { smtpPassword: 'S3CRET-VALUE' }, ASSETS);
     expect(JSON.stringify(result)).not.toContain('S3CRET-VALUE');
     expect([...fake.smtp.values()][0]?.description).not.toContain('S3CRET-VALUE');
   });
@@ -345,7 +356,11 @@ describe('the mail provider over the management API', () => {
   function harness(answer: (call: { url: string; method: string; body: unknown }) => unknown) {
     const calls: { url: string; method: string; body: unknown }[] = [];
     const fetch: FetchLike = async (url, init) => {
-      const call = { url, method: init.method, body: JSON.parse(init.body ?? 'null') as unknown };
+      const call = {
+        url,
+        method: init.method,
+        body: JSON.parse(typeof init.body === 'string' ? init.body : 'null') as unknown,
+      };
       calls.push(call);
       return { ok: true, status: 200, json: async () => answer(call) };
     };

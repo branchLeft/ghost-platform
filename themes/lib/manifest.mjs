@@ -227,6 +227,38 @@ export function validateManifest(m) {
       problems.push(`embedded font ${family}: no theme embeds it; remove the record`);
   }
 
+  // Fonts a platform service ships (not a theme's): each licence is pinned like
+  // an embedded family's, and the files shipped beside it are hashed.
+  for (const f of m.serviceFonts ?? []) {
+    const where = `service font ${f.family}`;
+    if (typeof f.family !== 'string' || f.family === '')
+      problems.push('service font: family required');
+    if (!SLUG.test(f.dir ?? '')) problems.push(`${where}: dir must be a lowercase slug`);
+    if (!GITHUB.test(f.upstream ?? ''))
+      problems.push(`${where}: upstream must be a github.com repository URL`);
+    if (!HEX40.test(f.commit ?? '')) problems.push(`${where}: commit must be a full 40-hex commit`);
+    checkLicence(problems, where, f.licence);
+    if (f.licence?.spdx && f.licence.spdx !== 'OFL-1.1')
+      problems.push(`${where}: service fonts are carried under OFL-1.1 only`);
+    if (!Array.isArray(f.reservedFontNames) || f.reservedFontNames.length > 0)
+      problems.push(
+        `${where}: reservedFontNames must be empty: a modified file may not ship under a reserved name`
+      );
+    if (f.modification !== 'none') problems.push(`${where}: modification must be "none"`);
+    if (!Array.isArray(f.shipped) || f.shipped.length === 0)
+      problems.push(`${where}: shipped must name the font files`);
+    for (const file of f.shipped ?? []) {
+      if (!/^services\/[^\\]*\.(woff2?|ttf|otf)$/.test(file.path ?? '') || file.path.includes('..'))
+        problems.push(
+          `${where}: shipped path ${JSON.stringify(file.path)} must be a font under services/`
+        );
+      if (!HEX64.test(file.sha256 ?? ''))
+        problems.push(`${where}: ${file.path} sha256 must be 64 hex characters`);
+    }
+    if (!Array.isArray(f.licenceCopies) || f.licenceCopies.length === 0)
+      problems.push(`${where}: licenceCopies must name the licence text shipped beside the font`);
+  }
+
   const excluded = new Set();
   for (const e of m.excluded) {
     const where = `excluded ${e.name}`;

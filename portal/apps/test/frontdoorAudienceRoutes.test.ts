@@ -5,16 +5,20 @@ import { createFrontDoor, type FrontDoorSession } from '../src/frontdoor/app.js'
 import { listedAdmission } from '../src/frontdoor/audience.js';
 import { createRouter } from '../src/frontdoor/router.js';
 import { refusalPage } from '../src/frontdoor/refusalPage.js';
+import { STATIC_FILES } from '../src/shell/staticFiles.js';
 
 /**
- * Every route, in both audiences. The listed audience refuses everything except the health check
- * and the sign-in start and return paths; the public audience serves the front door as before.
+ * Every route, in both audiences. The listed audience refuses everything except the health check,
+ * the sign-in start and return paths, sign-out, and the shell's stylesheet and fonts; the public
+ * audience serves the front door as before.
  */
 
 const PUBLIC_ORIGIN = 'https://front.example.test';
 const CALLBACK_PATH = '/callback';
 const ACCEPTED = 'listed@example.test';
-const LISTED_ROUTES = ['/', '/request', '/provision', '/end', '/signup', '/account', '/shell.css'];
+const GATED_ROUTES = ['/', '/request', '/provision', '/end', '/signup', '/account'];
+const ASSET_ROUTES = STATIC_FILES.map(([path]) => path);
+const LISTED_ROUTES = [...GATED_ROUTES, ...ASSET_ROUTES];
 const SIGNED_IN_UNLISTED: FrontDoorSession = { subject: 'sub-2', address: 'other@example.test' };
 const SIGNED_IN_LISTED: FrontDoorSession = { subject: 'sub-1', address: ACCEPTED };
 
@@ -48,6 +52,7 @@ async function serve(options: {
               }
             : undefined
         ),
+      ownTrial: () => Promise.resolve(undefined),
       requestEnd: () => Promise.resolve({ demoId: 'unused' }),
       signUp: () => Promise.resolve('created'),
       ...{ requestAccount: () => Promise.resolve() },
@@ -147,7 +152,7 @@ const signedInListed = () => Promise.resolve(SIGNED_IN_LISTED);
 describe('the listed audience refuses every route but the open ones', () => {
   it('answers a signed-out caller with the bare 404 on every route, /account included', async () => {
     open = await serve({ session: signedOut, listed: true });
-    for (const path of [...LISTED_ROUTES, '/logout', '/no-such-page']) {
+    for (const path of [...GATED_ROUTES, '/no-such-page', '/fonts/other.woff2']) {
       const answer = await get(open.port, path);
       expect(answer, path).toEqual({ status: 404, body: 'NOT_FOUND' });
     }
@@ -163,8 +168,16 @@ describe('the listed audience refuses every route but the open ones', () => {
 
   it('answers a signed-in address the account list does not accept with the bare 404', async () => {
     open = await serve({ session: signedInUnlisted, listed: true });
-    for (const path of [...LISTED_ROUTES, '/logout']) {
+    for (const path of GATED_ROUTES) {
       expect((await get(open.port, path)).status, path).toBe(404);
+    }
+  });
+
+  it('answers the stylesheet and fonts to a signed-out caller', async () => {
+    open = await serve({ session: signedOut, listed: true });
+    expect(ASSET_ROUTES).toEqual(['/shell.css', '/fonts/jost.woff2', '/fonts/courier-prime.woff2']);
+    for (const path of ASSET_ROUTES) {
+      expect((await get(open.port, path)).status, path).toBe(200);
     }
   });
 
@@ -186,10 +199,10 @@ describe('the listed audience refuses every route but the open ones', () => {
     expect((await get(open.port, '/healthz')).status).toBe(200);
   });
 
-  it('always answers /healthz and the sign-in start and return paths, to anybody', async () => {
+  it('always answers /healthz, the sign-in start and return paths and sign-out, to anybody', async () => {
     open = await serve({ session: signedOut, listed: true });
     expect(await get(open.port, '/healthz')).toEqual({ status: 200, body: 'OK' });
-    for (const path of ['/login', CALLBACK_PATH]) {
+    for (const path of ['/login', CALLBACK_PATH, '/logout']) {
       expect(await get(open.port, path), path).toEqual({ status: 200, body: 'SIGN_IN' });
     }
   });

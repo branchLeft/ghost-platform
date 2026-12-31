@@ -4,6 +4,7 @@ import {
   InvalidDemoRequestError,
   type DemoRequestInput,
 } from 'ghost-platform-portal-data/prospect';
+import { shownSentences, type GatedSentence } from './factGates.js';
 import { checkLogo, LogoRefusedError, type LogoCheckOptions } from './logoCheck.js';
 import { SIGN_IN_REQUIRED } from './accountPage.js';
 import {
@@ -55,9 +56,24 @@ export interface DemoRequestDeps {
   readonly logo: LogoCheckOptions;
 }
 
+/**
+ * The sentences after a request is sent, each held back until the fact it states
+ * is true (see factGates.ts). Their words are the approved ones, unchanged.
+ */
+export const RECEIVED_SENTENCES: readonly GatedSentence[] = [
+  {
+    facts: ['waitingPlace', 'clearedPlace'],
+    text: 'Your trial site will be ready within minutes, or as soon as a place is free if they are all taken.',
+  },
+  { facts: ['arrivalMail'], text: 'We will email you the link.' },
+];
+
 /** The page after a request is sent. Exported so the gate can count its unfilled words. */
 export const REQUEST_RECEIVED =
-  "<h1>Thank you. We're on it.</h1><p>Your trial site will be ready within minutes, or as soon as a place is free if they are all taken. We will email you the link.</p>";
+  "<h1>Thank you. We're on it.</h1>" +
+  (shownSentences(RECEIVED_SENTENCES).length === 0
+    ? ''
+    : `<p>${shownSentences(RECEIVED_SENTENCES).join(' ')}</p>`);
 const REQUEST_EXISTS =
   '<h1>You already have a trial.</h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';
 const ERASURE_OWED =

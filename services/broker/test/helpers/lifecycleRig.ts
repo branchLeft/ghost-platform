@@ -114,6 +114,18 @@ export function memoryWorkerStore(
       for (const id of moved) states.set(id, 'CLAIMED');
       return moved;
     },
+    async unadmittedRequests() {
+      return [...states]
+        .filter(([, state]) => state === 'REQUESTED' || state === 'VERIFIED')
+        .map(([demoId, state]) => ({ demoId, begun: state === 'VERIFIED' }));
+    },
+    async beginDemo(demoId: string) {
+      states.set(demoId, 'VERIFIED');
+    },
+    async admit(demoId: string) {
+      states.set(demoId, 'CLAIMED');
+      return { state: 'CLAIMED' as const };
+    },
     async claimedDemoIds() {
       calls.push('claimed');
       if (store.failOn === 'claimed') throw new Error('claimed read failed');

@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { SLOT_COUNT } from 'ghost-platform-portal-data/provisioner';
+import { listedAccepts } from '../frontdoor/audience.js';
 import { parseAcceptance } from '../shell/acceptance.js';
 import { parsePort, readText, type FileReader } from '../shell/config.js';
 import { assertHeaderValue, validateContact } from '../tenant/supportValidation.js';
@@ -25,6 +26,7 @@ export const LIFECYCLE_VARIABLES = {
   arrivalAccountListFile: 'LIFECYCLE_ARRIVAL_ACCOUNT_LIST_FILE',
   trialPageUrl: 'LIFECYCLE_TRIAL_PAGE_URL',
   demoBindingsFile: 'LIFECYCLE_DEMO_BINDINGS_FILE',
+  breakGlassPublicKeyFile: 'LIFECYCLE_BREAK_GLASS_PUBLIC_KEY_FILE',
 } as const;
 
 /** The owner copy's mail login, in the shape `createOwnerMailer` takes. The password is a secret: never log it. */
@@ -44,6 +46,11 @@ export interface LifecycleConfig {
   readonly databaseUrl: string;
   /** Where the held demos are written for the promotion controller. Absent: nothing is written. */
   readonly demoBindingsFile?: string;
+  /**
+   * The public half of the break-glass key, read by the caller. Absent: every
+   * demo's description says `disabled`. Named but unusable: the start is refused.
+   */
+  readonly breakGlassPublicKeyFile?: string;
   readonly brokerUrl: string;
   /** Path of the 32 raw bytes of the broker signing key. The caller reads it. */
   readonly brokerKeyFile: string;
@@ -155,6 +162,13 @@ function arrivalRulesOf(
   }
 }
 
+function arrivalAcceptsOf(
+  accepts: ((address: string) => boolean) | undefined
+): ((address: string) => boolean) | undefined {
+  if (accepts === undefined) return undefined;
+  return (address) => listedAccepts(address.trim().toLowerCase(), accepts);
+}
+
 /** The mail domain of an address `addressOf` accepted, in lower case. */
 function domainOf(address: string): string {
   return address.slice(address.lastIndexOf('@') + 1).toLowerCase();
@@ -263,6 +277,12 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     bad.push(names.smtpSender, names.smtpUser);
   }
   const arrival = arrivalRulesOf(env, read, bad);
+  const breakGlassPublicKeyFile = present(env[names.breakGlassPublicKeyFile])
+    ? pathOf(env[names.breakGlassPublicKeyFile])
+    : undefined;
+  if (present(env[names.breakGlassPublicKeyFile]) && breakGlassPublicKeyFile === undefined) {
+    bad.push(names.breakGlassPublicKeyFile);
+  }
   const demoBindingsFile = present(env[names.demoBindingsFile])
     ? pathOf(env[names.demoBindingsFile])
     : undefined;
@@ -291,6 +311,7 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
   return {
     databaseUrl,
     ...(demoBindingsFile !== undefined && { demoBindingsFile }),
+    ...(breakGlassPublicKeyFile !== undefined && { breakGlassPublicKeyFile }),
     brokerUrl,
     brokerKeyFile,
     estateFile,
@@ -300,11 +321,9 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     ownerEmail,
     smtp: { host, port, security: 'STARTTLS', user, password, sender },
     // The broker passes a lower-case address already; lower-casing here as well keeps
-    // the comparison case-blind whatever calls it.
-    arrivalAccepts:
-      arrival.accepts === undefined
-        ? undefined
-        : (address: string) => arrival.accepts?.(address.trim().toLowerCase()) === true,
+    // the comparison case-blind whatever calls it. The same rule as the front door's entry:
+    // a listed address that signs in under its derived sign-up address is mailed at it.
+    arrivalAccepts: arrivalAcceptsOf(arrival.accepts),
     trialPageUrl: arrival.trialPageUrl,
   };
 }

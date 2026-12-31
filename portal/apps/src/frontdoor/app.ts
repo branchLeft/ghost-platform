@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
-import { renderPage, STYLESHEET } from '../shell/html.js';
+import { renderPage } from '../shell/html.js';
+import { staticFile } from '../shell/staticFiles.js';
 import { handleAccount, type AccountDeps, type AccountPorts } from './accountRoute.js';
 import { handleDemoRequest, type DemoRequestPorts } from './demoRequestRoute.js';
 import type { DemoRequestChoices } from './demoRequestPage.js';
@@ -8,6 +9,7 @@ import { handleEnd, type EndPorts } from './endRoute.js';
 import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import { refusalPage } from './refusalPage.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
+import { handleTrial, type TrialPorts } from './trialRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 import type { RequestLimits } from './requestLimit.js';
 import { unfilledSlots } from './placeholderGuard.js';
@@ -31,7 +33,12 @@ export interface FrontDoorOptions {
   readonly publicOrigin: string;
   /** Reads the signed-in session from a request; undefined is signed out. A throw is a 503. */
   readonly session: (request: IncomingMessage) => Promise<FrontDoorSession | undefined>;
-  readonly demo: DemoRequestPorts & ProvisionPorts & EndPorts & SignupPorts & AccountPorts;
+  readonly demo: DemoRequestPorts &
+    ProvisionPorts &
+    EndPorts &
+    SignupPorts &
+    AccountPorts &
+    TrialPorts;
   /** Whether an address may ask for an account. */
   readonly acceptsAccount: AccountDeps['accepts'];
   /** How often one place, one address and one email domain may ask in a day. */
@@ -47,6 +54,8 @@ export interface FrontDoorOptions {
    * with an unfilled placeholder is never sent: it is refused, and the slot names are logged once.
    */
   readonly allowPlaceholderCopy?: boolean;
+  /** Where a person reports a problem on the sign-up form; undefined leaves the line out. */
+  readonly problemEmail?: string | undefined;
   /** Receives one line per swallowed error: the step and the error's name only. */
   readonly onError?: (line: string) => void;
 }
@@ -66,7 +75,7 @@ const HEADERS: Readonly<Record<string, string>> = {
 function send(
   response: ServerResponse,
   status: number,
-  body: string,
+  body: string | Buffer,
   type = 'text/html; charset=utf-8'
 ): void {
   response.writeHead(status, { ...HEADERS, 'content-type': type });
@@ -141,10 +150,11 @@ export function createFrontDoor(options: FrontDoorOptions) {
         ? send(response, 200, 'OK')
         : refuse(response, 405, 'METHOD_NOT_ALLOWED');
     }
-    // The shell's stylesheet, the same string the tenant portal serves. Read before any session.
-    if (path === '/shell.css') {
+    // The shell's stylesheet and fonts, from the table the tenant portal shares. Read before any session.
+    const asset = staticFile(path);
+    if (asset !== undefined) {
       return method === 'GET' || method === 'HEAD'
-        ? send(response, 200, STYLESHEET, 'text/css; charset=utf-8')
+        ? send(response, 200, asset.body, asset.type)
         : refuse(response, 405, 'METHOD_NOT_ALLOWED');
     }
     const isForm = path === '/' || path === '/request';
@@ -152,7 +162,8 @@ export function createFrontDoor(options: FrontDoorOptions) {
     const isEnd = path === '/end';
     const isSignup = path === '/signup';
     const isAccount = path === '/account';
-    if (!isForm && !isProvision && !isEnd && !isSignup && !isAccount) {
+    const isTrial = path === '/trial';
+    if (!isForm && !isProvision && !isEnd && !isSignup && !isAccount && !isTrial) {
       return refuse(response, 404, 'NOT_FOUND');
     }
     if (method === 'POST' && request.headers.origin !== options.publicOrigin) {
@@ -195,38 +206,44 @@ export function createFrontDoor(options: FrontDoorOptions) {
               wait: options.wait,
             }
           )
-        : isSignup
-          ? await handleSignup(
-              {
-                method,
-                verifiedSubject: session?.subject,
-                verifiedAddress: session?.address,
-                fields,
-              },
-              {
-                ports: options.demo,
-                limit: (address) => options.limits.signup(request, address, now()),
-              }
+        : isTrial
+          ? await handleTrial(
+              { method, verifiedAddress: session?.address },
+              { ports: options.demo }
             )
-          : isEnd
-            ? await handleEnd(
-                { method, verifiedAddress: session?.address },
-                { ports: options.demo }
+          : isSignup
+            ? await handleSignup(
+                {
+                  method,
+                  verifiedSubject: session?.subject,
+                  verifiedAddress: session?.address,
+                  fields,
+                },
+                {
+                  ports: options.demo,
+                  limit: (address) => options.limits.signup(request, address, now()),
+                  problemEmail: options.problemEmail,
+                }
               )
-            : isProvision
-              ? await handleProvision(
+            : isEnd
+              ? await handleEnd(
                   { method, verifiedAddress: session?.address },
                   { ports: options.demo }
                 )
-              : await handleDemoRequest(
-                  {
-                    method,
-                    verifiedSubject: session?.subject,
-                    verifiedAddress: session?.address,
-                    fields,
-                  },
-                  { ports: options.demo, choices: options.choices, logo: options.logo }
-                );
+              : isProvision
+                ? await handleProvision(
+                    { method, verifiedAddress: session?.address },
+                    { ports: options.demo }
+                  )
+                : await handleDemoRequest(
+                    {
+                      method,
+                      verifiedSubject: session?.subject,
+                      verifiedAddress: session?.address,
+                      fields,
+                    },
+                    { ports: options.demo, choices: options.choices, logo: options.logo }
+                  );
       if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
       if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
         response.setHeader('retry-after', String(result.retryAfterSeconds));

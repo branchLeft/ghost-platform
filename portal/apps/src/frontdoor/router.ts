@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { refuse } from './app.js';
+import { staticFile } from '../shell/staticFiles.js';
 
 /**
  * Sends each request to the shell's sign-in or to the front door. It lives apart from main.ts,
@@ -16,7 +17,8 @@ export interface RouterOptions {
   readonly onError: (line: string) => void;
   /**
    * The `listed` audience's test. When set, every path is refused with a bare 404 unless it
-   * returns true, except `/healthz` and the sign-in start and return paths, which are never refused.
+   * returns true, except `/healthz`, the sign-in start and return paths, `/logout`, and the
+   * shell's stylesheet and fonts: those are never refused.
    * Unset, nothing is refused (the `public` audience).
    */
   readonly admits?: ((request: IncomingMessage) => Promise<boolean>) | undefined;
@@ -25,9 +27,19 @@ export interface RouterOptions {
 // The audience gate says nothing about what is behind it: no page and no words.
 const BARE = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' };
 
-/** Paths answered whoever asks: the health check, and the sign-in start and return. */
+/**
+ * Paths answered whoever asks: the health check, the sign-in start and return, sign-out, and the
+ * shell's stylesheet and fonts. Those files hold no account or page content, and a signed-out
+ * sign-up page cannot render without them.
+ */
 function isOpenPath(path: string, callbackPath: string): boolean {
-  return path === '/healthz' || path === '/login' || path === callbackPath;
+  return (
+    path === '/healthz' ||
+    path === '/login' ||
+    path === '/logout' ||
+    path === callbackPath ||
+    staticFile(path) !== undefined
+  );
 }
 
 /** Sign-in and sign-out belong to the shell; every other path is the front door's. */

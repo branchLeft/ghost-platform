@@ -8,7 +8,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { GhostTenant as GhostTenantClass } from './index';
 import { composePaths, diff, envFilePaths, flatten, type DiffEntry } from './test/diff';
 import { TEST_ZONES, tenantZeroEquivalent } from './test/fixtures';
-import { installMocks, unwrap } from './test/harness';
+import { installMocks, unwrap, pictureCheckOn } from './test/harness';
+
+pictureCheckOn();
 
 /**
  * The reviewed, intentional output diff: what the 4.0.0 component rendered

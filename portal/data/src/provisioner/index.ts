@@ -51,6 +51,8 @@ import {
 import {
   claimedDemoIdsOldestFirst,
   waitingDemoIdsOldestFirst,
+  unadmittedRequestsOldestFirst,
+  type UnadmittedRequest,
   countDemosIn,
   countFailedHoldingSlot,
   dueSlotHolder,
@@ -250,6 +252,9 @@ export class ProvisionerDb {
   async expireIfDue(demoId: string): Promise<boolean> {
     try {
       return await this.run(async (tx) => {
+        // Before the read, not only in `append`: the owner's "no end date" takes this lock too,
+        // so the read below sees one that was written first.
+        await lockDemoHold(tx, demoId);
         const latest = await dueSlotHolder(tx, demoId);
         if (latest === undefined) return false;
         if (latest.toState === 'EXPIRING') return true;
@@ -631,6 +636,14 @@ export class ProvisionerDb {
    */
   claimedDemoIds(): Promise<string[]> {
     return this.run((tx) => claimedDemoIdsOldestFirst(tx));
+  }
+
+  /**
+   * The open requests still to be admitted, oldest first. Read only: the
+   * lifecycle worker begins and admits each one in its own step.
+   */
+  unadmittedRequests(): Promise<UnadmittedRequest[]> {
+    return this.run((tx) => unadmittedRequestsOldestFirst(tx));
   }
 
   /**

@@ -493,3 +493,17 @@ describe('the verdict volume is read-only in Ghost', () => {
     expect(readWrite(real)).toBe(1);
   });
 });
+
+describe('safety.verdictSource = "trusted-pictures" renders the images switch only', () => {
+  it('sets storage__images__verdictSource and nothing for media or files', () => {
+    const descriptor = validate(
+      withVerdictSource(entryTenantDescriptor, 'trusted-pictures'),
+      TEST_ZONES
+    );
+    const env = envOf(descriptor);
+    expect(env['storage__images__verdictSource']).toBe('trusted-pictures');
+    expect(env['storage__media__verdictSource']).toBeUndefined();
+    expect(env['storage__files__verdictSource']).toBeUndefined();
+    expect(verdictKeys(env)).toEqual(['storage__images__verdictSource']);
+  });
+});

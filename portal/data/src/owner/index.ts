@@ -40,13 +40,19 @@ import {
   countDemosIn,
   eventsOf,
   hostnameOf,
+  latestEvent,
   listDemos,
   listHostnames,
   listRequests,
   requestOf,
 } from '../demoReads.js';
 import type { DemoRequestView } from '../demoRequest.js';
-import type { DemoEventView, DemoSummary, HostnameView } from '../demoLifecycle.js';
+import {
+  TrialNotRunningError,
+  type DemoEventView,
+  type DemoSummary,
+  type HostnameView,
+} from '../demoLifecycle.js';
 import {
   documentVersion,
   healthReading,
@@ -59,6 +65,7 @@ import {
   tenantHistory,
   tenantRegister,
   approval,
+  demoOpenTerm,
   demoStopRequest,
   demoUpgradeHold,
   moveApproval,
@@ -180,10 +187,40 @@ export {
   type SupportRequestView,
 } from '../supportAccess.js';
 import { parseTenantId } from '../tenantId.js';
-import { parseTenantKind } from '../tenantKind.js';
+import { parseTenantKind, type TenantKind } from '../tenantKind.js';
 import { normaliseTenantName, TenantNameTakenError } from '../tenantName.js';
+import { ACTIVE_DEMO_CONSTRAINT, AccountHasActiveDemoError } from '../demoAccount.js';
 import { FOREIGN_KEY_VIOLATION, readDatabaseError, UNIQUE_VIOLATION } from '../databaseError.js';
 import { TenantNotRegisteredError, type TenantRegistration } from '../tenant/session.js';
+
+/**
+ * The account a registration joins. A demo joins its organisation's existing account, so the
+ * register's one-active-demo rule sees the demos already on it; a second claim for the same
+ * organisation is then refused by that rule, not by the account's unique constraint. Any other
+ * kind, or a first claim, makes an account of its own, as before.
+ */
+async function accountForRegistration(
+  tx: Tx,
+  zitadelOrgId: string,
+  kind: TenantKind
+): Promise<string> {
+  if (kind === 'DEMO') {
+    // The owner role cannot read the account table (row security shows it none), but it reads
+    // the register: every row of an organisation names that organisation's account.
+    const [known] = await tx
+      .select({ accountId: tenantRegister.accountId })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.zitadelOrgId, zitadelOrgId))
+      .limit(1);
+    if (known !== undefined) return known.accountId;
+  }
+  const [created] = await tx
+    .insert(account)
+    .values({ identityOrgId: zitadelOrgId })
+    .returning({ accountId: account.accountId });
+  if (created === undefined) throw new Error('the account insert returned no row');
+  return created.accountId;
+}
 
 export { InvalidTenantNameError, TenantNameTakenError } from '../tenantName.js';
 export {
@@ -285,6 +322,11 @@ export {
 export interface NewTenantRegistration extends TenantRegistration {
   /** Absent for a demo slot, which has no customer name. */
   tenantName?: string;
+  /**
+   * The demo this register row is for (a DEMO row). The one-active-demo rule reads its state, so
+   * a claim names the demo it claims; absent otherwise.
+   */
+  demoId?: string;
 }
 
 /** A register row's identity: who the tenant is, as `registerTenant` wrote it. */
@@ -428,17 +470,14 @@ export class OwnerDb {
       // leaves no account behind to block a retry under the same organisation.
       await this.run(async (tx) => {
         await bind(tx, 'portal.changed_by', 'registration');
-        const [created] = await tx
-          .insert(account)
-          .values({ identityOrgId: registration.zitadelOrgId })
-          .returning({ accountId: account.accountId });
-        if (created === undefined) throw new Error('the account insert returned no row');
+        const accountId = await accountForRegistration(tx, registration.zitadelOrgId, kind);
         await tx.insert(tenantRegister).values({
           tenantId,
           zitadelOrgId: registration.zitadelOrgId,
           kind,
           tenantName,
-          accountId: created.accountId,
+          accountId,
+          demoId: registration.demoId ?? null,
         });
       });
     } catch (error) {
@@ -448,6 +487,9 @@ export class OwnerDb {
         refused.constraint === 'tenant_register_tenant_name_unique'
       ) {
         throw new TenantNameTakenError();
+      }
+      if (refused?.constraint === ACTIVE_DEMO_CONSTRAINT) {
+        throw new AccountHasActiveDemoError();
       }
       throw error;
     }
@@ -1630,6 +1672,33 @@ export class OwnerDb {
       await lockDemoHold(tx, demoId);
       if ((await openHoldId(tx, demoId)) !== undefined) throw new UpgradeHoldRefusedError('held');
       await tx.insert(demoStopRequest).values({ demoId }).onConflictDoNothing();
+    });
+  }
+
+  /**
+   * Gives one running trial no end date: the reaper then leaves it until the owner stops it.
+   * One row per demo, so asking twice changes nothing. The check and the write run under the
+   * demo's hold lock, which the reaper takes before it expires a trial, so the two cannot cross.
+   *
+   * @throws TrialNotRunningError when the demo is not LIVE or EXTENDED
+   */
+  async giveNoEndDate(demoId: string): Promise<void> {
+    if (!UUID_PATTERN.test(demoId)) throw new TypeError('giveNoEndDate: the demo id is not a UUID');
+    await this.run(async (tx) => {
+      await lockDemoHold(tx, demoId);
+      const latest = await latestEvent(tx, demoId);
+      if (latest === undefined || !RUNNING_STATES.includes(latest.toState)) {
+        throw new TrialNotRunningError(demoId);
+      }
+      await tx.insert(demoOpenTerm).values({ demoId }).onConflictDoNothing();
+    });
+  }
+
+  /** The demos the owner has given no end date: a read, it writes nothing. */
+  noEndDateDemoIds(): Promise<Set<string>> {
+    return this.run(async (tx) => {
+      const rows = await tx.select({ demoId: demoOpenTerm.demoId }).from(demoOpenTerm);
+      return new Set(rows.map((row) => row.demoId));
     });
   }
 

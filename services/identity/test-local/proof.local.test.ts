@@ -15,6 +15,7 @@ import { CLAIM_RESOURCE_OWNER } from '../src/tokens.js';
 import { createTokenVerifier } from '../src/verifier.js';
 import { createUser, instanceUrl, projectGrantId, signIn } from './signin.js';
 import type { TestUser } from './signin.js';
+import { readBrandingAssets } from '../src/brandingAssets.js';
 
 const tokenFile = process.env['ZITADEL_TOKEN_FILE'] ?? '';
 const config = validateConfig({
@@ -68,7 +69,7 @@ const client = managementClient({
 });
 
 const setup = async (): Promise<void> => {
-  outputs = (await reconcile(client, desiredState(config))).outputs;
+  outputs = (await reconcile(client, desiredState(config), {}, readBrandingAssets())).outputs;
   const tenant = async (slug: string): Promise<TestUser> => {
     const orgId = outputs.tenantOrgIds[slug]!;
     return createUser({
@@ -94,8 +95,14 @@ const setup = async (): Promise<void> => {
 
 describe('reconciling a real Zitadel', () => {
   it('creates two tenant organisations, and a second run changes nothing', async () => {
-    const first = await reconcile(client, desiredState(config));
+    const first = await reconcile(client, desiredState(config), {}, readBrandingAssets());
     expect(first.drift).toBe(false);
+    // Another proof in this directory may have applied the branding first, so
+    // this run either updates it or finds it unchanged. The served policy is
+    // checked by the branding proof below.
+    expect(['updated', 'unchanged']).toContain(
+      first.actions.find((a) => a.kind === 'branding')?.status
+    );
     // The owner's and prospects' organisations may already exist: another proof
     // in this directory reconciles the same instance first.
     expect(
@@ -104,13 +111,13 @@ describe('reconciling a real Zitadel', () => {
       )
     ).toHaveLength(2);
 
-    const second = await reconcile(client, desiredState(config));
+    const second = await reconcile(client, desiredState(config), {}, readBrandingAssets());
     expect(second.actions.every((a) => a.status === 'unchanged')).toBe(true);
     expect(second.outputs).toEqual(first.outputs);
   });
 
   it('holds two distinct clients and gives each tenant the tenant role only', async () => {
-    const { outputs } = await reconcile(client, desiredState(config));
+    const { outputs } = await reconcile(client, desiredState(config), {}, readBrandingAssets());
     expect(outputs.clientIds.console).not.toBe(outputs.clientIds.portal);
     expect(outputs.tenantOrgIds['alpha']).not.toBe(outputs.tenantOrgIds['beta']);
     expect((await client.findOrg(OWNER_ORG_NAME))?.id).toBe(outputs.ownerOrgId);
@@ -132,6 +139,63 @@ describe('reconciling a real Zitadel', () => {
     );
     expect(consoleApp?.redirectUris).toEqual(['https://console.proof.test/auth/callback']);
     expect(portalApp?.redirectUris).toEqual(['https://portal.proof.test/auth/callback']);
+  });
+});
+
+describe('the log-in branding', () => {
+  it('is unchanged on a further run, and the served policy shows the declared values', async () => {
+    // The earlier tests' first run applied the branding; this block checks what
+    // stands after it, and that a further run changes nothing.
+    const again = await reconcile(client, desiredState(config), {}, readBrandingAssets());
+    expect(again.actions.find((a) => a.kind === 'branding')?.status).toBe('unchanged');
+
+    // The served policy, not the draft: the colours, light theme and watermark.
+    const active = await client.getActiveLabelPolicy();
+    expect(active.primaryColor).toBe('#3255a4');
+    expect(active.backgroundColor).toBe('#fafaf7');
+    expect(active.fontColor).toBe('#000000');
+    expect(active.themeMode).toBe('THEME_MODE_LIGHT');
+    expect(active.disableWatermark).toBe(true);
+    // The logo Zitadel serves is the file, byte for byte.
+    const served = await client.readLabelAsset(active.logoUrl);
+    expect(Buffer.from(served ?? []).equals(Buffer.from(readBrandingAssets().logo))).toBe(true);
+  });
+
+  it('repairs an asset-only change, where Zitadel refuses the unchanged values, and then settles', async () => {
+    // The values already match the active policy; only the logo bytes differ.
+    // Zitadel refuses the values write as NotChanged, and the reconciler must
+    // still upload both assets and activate.
+    const assets = readBrandingAssets();
+    const changedLogo = new TextEncoder().encode(
+      new TextDecoder().decode(assets.logo) + '\n<!-- asset-only repair proof -->\n'
+    );
+    const repaired = await reconcile(
+      client,
+      desiredState(config),
+      {},
+      {
+        ...assets,
+        logo: changedLogo,
+      }
+    );
+    expect(repaired.actions.find((a) => a.kind === 'branding')?.status).toBe('updated');
+    const afterRepair = await client.getActiveLabelPolicy();
+    expect(afterRepair.primaryColor).toBe('#3255a4');
+    expect(afterRepair.themeMode).toBe('THEME_MODE_LIGHT');
+    const servedRepair = await client.readLabelAsset(afterRepair.logoUrl);
+    expect(Buffer.from(servedRepair ?? []).equals(Buffer.from(changedLogo))).toBe(true);
+
+    // Restoring the declared logo is also an asset-only repair.
+    const restored = await reconcile(client, desiredState(config), {}, assets);
+    expect(restored.actions.find((a) => a.kind === 'branding')?.status).toBe('updated');
+    const servedRestored = await client.readLabelAsset(
+      (await client.getActiveLabelPolicy()).logoUrl
+    );
+    expect(Buffer.from(servedRestored ?? []).equals(Buffer.from(assets.logo))).toBe(true);
+
+    // With the declared bytes served again, a further run changes nothing.
+    const settled = await reconcile(client, desiredState(config), {}, assets);
+    expect(settled.actions.find((a) => a.kind === 'branding')?.status).toBe('unchanged');
   });
 });
 
