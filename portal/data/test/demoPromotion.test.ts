@@ -461,7 +461,13 @@ describe('promoteDemo, the media folder is minted, never derived', () => {
   it('keeps the caller targets beside the folder and passes no other tenant field into it', async () => {
     const { effects, swaps } = fake();
     await promoteDemo(request(), effects, fixedBytes(0));
-    expect(swaps).toEqual([{ ...TARGETS, mediaFolder: Buffer.alloc(16).toString('base64url') }]);
+    expect(swaps).toEqual([
+      {
+        ...TARGETS,
+        mediaFolder: Buffer.alloc(16).toString('base64url'),
+        publicationName: PUBLICATION,
+      },
+    ]);
   });
 
   it('gives a different tenant the same folder only if the random source does', async () => {
