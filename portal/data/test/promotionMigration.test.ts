@@ -52,6 +52,16 @@ async function apply(): Promise<void> {
 }
 
 /**
+ * The grant migration 0055, which is later than 0032, gives the provisioner on move_approval.
+ * Running 0032 again drops and recreates that table, and with it that grant, so the test applies
+ * 0055's grant on the table again after 0032 and before it compares the grants.
+ */
+const LATER_GRANTS = readFileSync(join(MIGRATIONS, '0055_demo_reminder.sql'), 'utf8')
+  .split('--> statement-breakpoint')
+  .map((part) => part.trim())
+  .filter((part) => part.includes('GRANT') && part.includes('ON "portal"."move_approval"'));
+
+/**
  * A copy of the migrations folder whose journal stops just before 0032: the journal is cut at
  * 0032, and every migration file from 0032 on is removed from the copy.
  */
@@ -105,6 +115,7 @@ describe('migration 0032', () => {
     const [tenantsBefore] = await fx.adminDb.select({ n: count() }).from(tenantRegister);
     await apply();
     await apply();
+    for (const statement of LATER_GRANTS) await fx.admin.query(statement);
     expect(await grantsSnapshot()).toEqual(before);
     const [tenantsAfter] = await fx.adminDb.select({ n: count() }).from(tenantRegister);
     expect(tenantsAfter).toEqual(tenantsBefore);

@@ -52,9 +52,7 @@ export async function reminderCandidates(tx: Tx): Promise<ReminderCandidate[]> {
     .innerJoin(demoRequest, eq(demoRequest.demoId, latest.demoId))
     .leftJoin(demoEndRequest, eq(demoEndRequest.demoId, latest.demoId))
     .leftJoin(demoOpenTerm, eq(demoOpenTerm.demoId, latest.demoId))
-    .where(
-      and(inArray(latest.toState, ['LIVE', 'EXTENDED']), isNotNull(latest.leaseEndsAt))
-    );
+    .where(and(inArray(latest.toState, ['LIVE', 'EXTENDED']), isNotNull(latest.leaseEndsAt)));
   const out: ReminderCandidate[] = [];
   for (const row of rows) {
     if (row.leaseEndsAt === null || row.leaseIssuedAt === null) continue;
