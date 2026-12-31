@@ -27,6 +27,7 @@ import { referenceIsAcceptable } from './billingScreen.js';
 import { KIND_LABEL } from './documentsScreen.js';
 import type { SignupLock } from './signupLock.js';
 import { moveOf, type ApprovedMove } from './moveRecord.js';
+import type { ApprovalMailSender } from './approvalMail.js';
 
 /**
  * Where the owner console reaches the provisioning API, and the credential it
@@ -310,7 +311,8 @@ export function createRequestsScreen(
   registeredAmong?: RegisteredAmong,
   lock?: SignupLock,
   checks?: ApprovalChecks,
-  namesOf?: NamesOf
+  namesOf?: NamesOf,
+  approvalMail?: ApprovalMailSender
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
   const exclusive = <T>(work: () => Promise<T>): Promise<T> =>
@@ -398,6 +400,11 @@ export function createRequestsScreen(
         const refused = refusedForGoodPathOf(error);
         if (refused !== undefined) return refused;
         throw error;
+      }
+      // Only the click that found the request pending mails the customer, so a repeated click
+      // for an approved request sends nothing. The send is not awaited: the sender never throws.
+      if (waiting?.tier === 'essentials' && body !== undefined && approvalMail !== undefined) {
+        void approvalMail(body.signup_address);
       }
       return QUEUE_PATH;
     }

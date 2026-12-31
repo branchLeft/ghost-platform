@@ -13,6 +13,7 @@ import {
   type FileReader,
 } from '../shell/config.js';
 import type { ProvisioningOptions } from './requestsScreen.js';
+import type { OwnerMailerOptions } from '../lifecycle/ownerMailer.js';
 
 export interface OwnerConsoleConfig {
   readonly issuer: string;
@@ -35,6 +36,11 @@ export interface OwnerConsoleConfig {
    * nothing, as it always did.
    */
   readonly estate?: EstateSettings;
+  /**
+   * Set by `CONSOLE_SMTP_HOST` with the other `CONSOLE_SMTP_*` names; absent, an Essentials
+   * approval is recorded and no mail is sent.
+   */
+  readonly approvalMail?: OwnerMailerOptions;
 }
 
 /**
@@ -103,6 +109,28 @@ export function loadProvisioning(
 }
 
 /** Everything the owner console needs, from its own variables. */
+/**
+ * The transactional mailer for the approval mail, from `CONSOLE_SMTP_*`. An unset host means none
+ * is configured. Once the host is set, every other name is required, so a half-set mailer is refused.
+ */
+export function loadApprovalMail(
+  env: Readonly<Record<string, string | undefined>>,
+  read: FileReader = readText
+): OwnerMailerOptions | undefined {
+  const host = env['CONSOLE_SMTP_HOST']?.trim();
+  if (host === undefined || host === '') return undefined;
+  const password = read(requireEnv(env, 'CONSOLE_SMTP_PASSWORD_FILE')).trim();
+  if (password === '') throw new ConfigError('the console SMTP password file is empty');
+  return {
+    host,
+    port: parsePort(requireEnv(env, 'CONSOLE_SMTP_PORT'), 587),
+    security: 'STARTTLS',
+    user: requireEnv(env, 'CONSOLE_SMTP_USER'),
+    password,
+    sender: requireEnv(env, 'CONSOLE_SMTP_SENDER'),
+  };
+}
+
 export function loadConsoleConfig(
   env: Readonly<Record<string, string | undefined>>,
   read: FileReader = readText
@@ -112,6 +140,7 @@ export function loadConsoleConfig(
   const trustedProxies = parseTrustedProxyList(env, 'CONSOLE_TRUSTED_PROXIES');
   const provisioning = loadProvisioning(env, read);
   const estate = loadEstate(env, read);
+  const approvalMail = loadApprovalMail(env, read);
   return {
     issuer: requireEnv(env, 'CONSOLE_ISSUER_URL'),
     clientId: outputs.clientIds.console,
@@ -124,5 +153,6 @@ export function loadConsoleConfig(
     ...(trustedProxies === undefined ? {} : { trustedProxies }),
     ...(provisioning === undefined ? {} : { provisioning }),
     ...(estate === undefined ? {} : { estate }),
+    ...(approvalMail === undefined ? {} : { approvalMail }),
   };
 }
