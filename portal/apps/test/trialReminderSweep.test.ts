@@ -156,4 +156,32 @@ describe('reminderMail', () => {
     );
     expect(mail.text).not.toContain('PLACEHOLDER');
   });
+
+  it('sends the first wording with its HTML part and pictures for a trial not yet extended', () => {
+    const mail = reminderMail(trial());
+    expect(mail.subject).toBe('Your trial is ending soon');
+    expect(mail.html).toContain('Your trial is ending soon');
+    expect(mail.attachments?.length).toBeGreaterThan(0);
+  });
+
+  it('sends the extended wording to the customer address for a due trial already extended', async () => {
+    const sent: { to: string; subject: string; text: string }[] = [];
+    await sweepTrialReminders({
+      trials: async () => [trial({ extended: true })],
+      now: () => NOW,
+      claim: async () => true,
+      release: async () => undefined,
+      send: async (to, mail) => {
+        sent.push({ to, subject: mail.subject, text: mail.text });
+      },
+      log: () => undefined,
+    });
+    expect(sent).toEqual([
+      {
+        to: 'customer@example.org',
+        subject: 'Your extended trial is ending soon',
+        text: 'Your PublicPress trial site is about to end, and you have used your one extension. To keep it, email us at contact@branchleft.co.uk.',
+      },
+    ]);
+  });
 });
