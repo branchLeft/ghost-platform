@@ -24,8 +24,17 @@ describe('the signed-in customer trial page', () => {
     const html = renderTrialPage(trial, new Date('2027-01-05T00:00:00Z'), ZONE);
     expect(html).toContain('https://example-site.demo.example.test');
     expect(html).toContain('8 January 2027');
-    expect(html).toContain('TRIAL_STATE_UNKNOWN');
-    expect(html).toContain('<progress value="57" max="100"');
+    expect(html).toContain('<dt>State</dt><dd>Unknown</dd>');
+    expect(html).toContain('<progress value="57" max="100" aria-label="Time used"');
+  });
+
+  it('shows the approved state words for a state the owner gave words to', () => {
+    const html = renderTrialPage(
+      { ...trial, state: 'LIVE' },
+      new Date('2027-01-05T00:00:00Z'),
+      ZONE
+    );
+    expect(html).toContain('<dt>State</dt><dd>Running</dd>');
   });
 
   it('shows the site as a web address under the demo zone, not the bare label', () => {
@@ -47,15 +56,19 @@ describe('the signed-in customer trial page', () => {
       new Date('2027-01-05T00:00:00Z'),
       ZONE
     );
-    expect(html).toContain('TRIAL_NO_END_DATE');
+    expect(html).toContain('<dd>No end date</dd>');
     expect(html).not.toContain('8 January 2027');
     expect(html).not.toContain('<progress');
-    expect(html).toContain('TRIAL_STATE_UNKNOWN');
+    expect(html).toContain('<dd>Unknown</dd>');
   });
 
   it('shows the plain placeholder message for a customer with no trial', () => {
     expect(renderTrialPage(undefined, new Date('2027-01-05T00:00:00Z'), ZONE)).toBe(NO_TRIAL);
-    expect(NO_TRIAL).toContain('NO_TRIAL_BODY');
+    expect(NO_TRIAL).toContain('<h1>No trial yet.</h1>');
+    expect(NO_TRIAL).toContain('There is no trial on this log-in.');
+    expect(NO_TRIAL).toContain('Request a trial');
+    expect(NO_TRIAL).toContain('href="/request"');
+    expect(NO_TRIAL).not.toContain('href="/account"');
   });
 
   it('escapes the label so the page never carries markup from the database', () => {
