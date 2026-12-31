@@ -21,6 +21,9 @@ const {
   familiesToFreeze,
   freezeFamily,
   markCopiesWithheld,
+  entryOf,
+  keepWithCopy,
+  digestsOfCopy,
   unfreezeFamily,
   liftFreeze,
   frozenOf,
@@ -755,8 +758,10 @@ function defineScanningStorageAdapter(StorageBase, deps) {
             if (remember) {
               rememberStoredName(this.storedNames, storedBasename(url, name));
             }
-            if (scanned) this.#recordCopy(this.#pathOfStoredUrl(url), buffer);
-            await this.#writeIconVariants(buffer, this.#pathOfStoredUrl(url));
+            const storedPath = this.#pathOfStoredUrl(url);
+            if (scanned) this.#recordCopy(storedPath, buffer);
+            if (this.#isFrozenPath(storedPath)) this.#scheduleWithholding();
+            await this.#writeIconVariants(buffer, storedPath);
             return url;
           },
           onHold: (digest) => {
@@ -951,7 +956,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // same upload that were stored before the verdict arrived. Never throws
     // past the refusal that called it: a failure here is logged and counted,
     // and the upload is refused all the same.
-    async #actOnMatch(digest, hintPath) {
+    // `evidence` is the matched bytes and their verdict, where the caller has them.
+    async #actOnMatch(digest, hintPath, evidence) {
       let record;
       try {
         // A lift that ended since the match was sealed removed a freeze's record.
@@ -959,7 +965,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         record = readRefusal(this.quarantinePath, digest) ?? {
           tier: 'one',
           action: 'freeze',
-          classification: null,
+          classification: evidence?.verdict.classification ?? null,
+          matchType: evidence?.verdict.matchType,
         };
         this.#count('recordMatch', record.tier);
         this.logger.error(
@@ -972,7 +979,10 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         for (const key of keys) bump(waitingMatches, key, 1);
         return await this.#serial(async () => {
           try {
-            return await this.#freezeCopies(record, digest, hintPath);
+            // No lift runs beside this, so the record stays from here on.
+            await this.#sealMatchAgain(digest, evidence);
+            const standing = readRefusal(this.quarantinePath, digest) ?? record;
+            return await this.#freezeCopies(standing, digest, hintPath);
           } finally {
             for (const key of keys) bump(waitingMatches, key, -1);
           }
@@ -981,6 +991,24 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         this.logger.error(`${FREEZE_FAILED_LOG_PREFIX} digest=${digest}`, error);
         this.#count('recordFreezeIncomplete');
         return null;
+      }
+    }
+
+    // The matched bytes have a record again when a lift removed it: without one
+    // the orphan sweep would delete them. A failure does not stop the freeze.
+    async #sealMatchAgain(digest, evidence) {
+      if (evidence === undefined || readRefusal(this.quarantinePath, digest) !== null) return;
+      try {
+        await sealRefusal(
+          this.quarantinePath,
+          digest,
+          evidence.buffer,
+          evidence.verdict,
+          this.computeDigest
+        );
+      } catch (error) {
+        this.logger.error(`${FREEZE_FAILED_LOG_PREFIX} digest=${digest}`, error);
+        this.#count('recordFreezeIncomplete');
       }
     }
 
@@ -1029,7 +1057,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         return null;
       }
       await sealRefusal(this.quarantinePath, digest, buffer, verdict, this.computeDigest);
-      return this.#actOnMatch(digest, copy.path);
+      return this.#actOnMatch(digest, copy.path, { buffer, verdict });
     }
 
     // The stored copies a re-check should ask about next, oldest answer first
@@ -1094,7 +1122,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // that is gone is counted as incomplete, and the others are still withheld.
     async #matchBytes(digest, buffer, verdict) {
       await sealRefusal(this.quarantinePath, digest, buffer, verdict, this.computeDigest);
-      await this.#actOnMatch(digest, undefined);
+      await this.#actOnMatch(digest, undefined, { buffer, verdict });
     }
 
     #noAnswer(storedPath) {
@@ -1128,7 +1156,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       const found = familiesToFreeze(this.quarantinePath, this.owner, { digest });
       if (found.some(({ ledger }) => ledger.frozen?.tier === TIER_TWO)) return 'sealed';
       const copies = found.flatMap(({ ledger }) => ledger.copies);
-      const digests = [...new Set([digest, ...copies.map((c) => c.digest)])];
+      const digests = [...new Set([digest, ...copies.flatMap(digestsOfCopy)])];
       for (const d of digests) {
         const r = readRefusal(this.quarantinePath, d);
         if (r !== null && r.tier !== 'one') return 'sealed';
@@ -1160,6 +1188,15 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           for (const copy of family.copies) await this.#expectOwnBytes(copy);
         }
         stillStands();
+        // An upload of these bytes under another name can have frozen that name
+        // while the lift ran. Its record must not go without its freeze.
+        const lifted = new Set(families.map(({ file }) => file));
+        const missed = digests.some((d) =>
+          familiesToFreeze(this.quarantinePath, this.owner, { digest: d }).some(
+            ({ file, ledger }) => ledger.frozen && !lifted.has(file)
+          )
+        );
+        if (missed) throw new Error('another name of these bytes was frozen while the lift ran');
       } catch (error) {
         this.logger.error(`${LIFT_INCOMPLETE_LOG_PREFIX} digest=${digest}`, error);
         for (const family of families) {
@@ -1170,6 +1207,10 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           );
         }
         return 'incomplete';
+      }
+      // The entry stops naming a kept picture below, so its record goes first.
+      for (const kept of copies.flatMap((c) => c.kept ?? [])) {
+        if (kept !== digest) liftFreeze(this.quarantinePath, kept);
       }
       for (const family of families) {
         unfreezeFamily(
@@ -1217,11 +1258,12 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       return withWriteTimeout(this.#watched(kind, storedPath, call), this.writeTimeoutMs);
     }
 
-    // Counts a store call as unsettled until the store itself answers.
-    #watched(kind, storedPath, call) {
+    // Counts a store call as unsettled until the store itself answers. `bytes`
+    // is what an upload writes, so a takedown can keep it whatever the store says.
+    #watched(kind, storedPath, call, bytes) {
       const key = this.#scoped(`${kind}\0${storedPath}`);
       const operation = Promise.resolve(call());
-      const open = { startedAt: Date.now(), expiryLogged: false };
+      const open = { startedAt: Date.now(), expiryLogged: false, bytes };
       const calls = unsettledCalls.get(key) ?? new Set();
       unsettledCalls.set(key, calls.add(open));
       const settled = () => {
@@ -1236,7 +1278,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // the path waits for both. No timeout of its own, because the entry must be
     // made however late the store answers; the callers bound the request.
     #writeUpload(targetPath, buffer, scanned) {
-      return this.#watched('upload', this.#relativePath(targetPath), async () => {
+      const write = async () => {
         let url;
         try {
           url = await this.wrapped.saveRaw(buffer, targetPath);
@@ -1248,13 +1290,23 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         // written: then it is kept and covered like any other copy.
         if (scanned || this.#isFrozenPath(targetPath)) this.#recordCopy(targetPath, buffer);
         return url;
-      });
+      };
+      const stored = this.#watched('upload', this.#relativePath(targetPath), write, buffer);
+      // Once the write counts as answered, a frozen path is taken down at once:
+      // a pass that ran before then left the copy alone.
+      const takeDown = () => {
+        if (this.#isFrozenPath(targetPath)) this.#scheduleWithholding();
+      };
+      stored.then(takeDown, takeDown);
+      return stored;
     }
 
     // A write answered with an error can still have landed. On a frozen path
-    // the entry must name what is there, or the takedown never finishes.
+    // the entry must name what is there, or the takedown never finishes; and
+    // bytes refused meanwhile must have an entry, or nothing takes them down.
     async #recordIfLanded(targetPath, buffer) {
-      if (!this.#isFrozenPath(targetPath)) return;
+      const refused = readRefusal(this.quarantinePath, this.computeDigest(buffer)) !== null;
+      if (!refused && !this.#isFrozenPath(targetPath)) return;
       try {
         const state = await this.#storedStateOf({ path: targetPath });
         if (state.kind === 'bytes' && state.bytes.equals(buffer)) {
@@ -1276,6 +1328,12 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       return root !== '' && relative.startsWith(`${root}/`)
         ? relative.slice(root.length + 1)
         : relative;
+    }
+
+    // The pictures of the uploads to a path that the store has not answered.
+    #openUploadsOf(storedPath) {
+      const calls = unsettledCalls.get(this.#scoped(`upload\0${this.#relativePath(storedPath)}`));
+      return calls === undefined ? [] : [...calls].map((open) => open.bytes);
     }
 
     #isUnsettled(kind, storedPath) {
@@ -1352,42 +1410,62 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         const withheld = [];
         for (const copy of frozen.copies) {
           summary.copies += 1;
-          if (await this.#withholdCopy(copy, record, item)) {
-            withheld.push(copy);
-            summary.withheld += 1;
-          } else {
-            summary.incomplete += 1;
-            this.#count('recordFreezeIncomplete');
-          }
+          const done = await this.#withholdCopy(copy, record, item);
+          if (done === null) this.#countIncomplete(summary);
+          else withheld.push(done);
         }
         // Only the entries this freeze withheld change; an upload that entered
         // the family while the copies were being withheld keeps its entry.
-        markCopiesWithheld(file, withheld);
+        // What was written meanwhile is taken down now, not at the next timer.
+        if (this.#closeEntries(file, withheld, summary)) this.#scheduleWithholding();
       }
       return summary;
+    }
+
+    #countIncomplete(summary) {
+      summary.incomplete += 1;
+      this.#count('recordFreezeIncomplete');
+    }
+
+    // Marks the copies withheld. One whose path was written while it was being
+    // taken down stays open: it is said, and counted as incomplete. True when
+    // there is one.
+    #closeEntries(file, copies, summary) {
+      const reopened = markCopiesWithheld(file, copies);
+      summary.withheld += copies.length - reopened.length;
+      for (const copy of reopened) {
+        this.logger.error(
+          `${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=reopened`,
+          new Error('the path was written while its copy was being taken down')
+        );
+        this.#countIncomplete(summary);
+      }
+      return reopened.length > 0;
     }
 
     // Withholds one copy of a family. The copy's bytes must be the bytes its
     // ledger digest names; they are sealed, and the sealed file must read back
     // whole, before anything is deleted or blanked. A copy already gone, or
     // already holding the blank, whose bytes are whole in quarantine is
-    // finished here with no write. True when the copy is withheld: taken out,
-    // or covered by the blank picture. Never throws.
+    // finished here with no write. Answers the entry it dealt with when the copy
+    // is withheld (taken out, or covered by the blank picture), else null. Never
+    // throws.
     async #withholdCopy(copy, record, item) {
       const down = await this.#takeDownCopy(copy, record, item);
       // A lift's write that has not answered can still put the copy back, so
       // the takedown stays owed until it does.
-      if (down && this.#writeHoldsTakedown('restore', copy.path, copy.path)) {
+      if (down !== null && this.#writeHoldsTakedown('restore', copy.path, copy.path)) {
         this.logger.error(
           `${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=unsettled`,
           new Error('a write back to this path has not answered yet')
         );
-        return false;
+        return null;
       }
       return down;
     }
 
-    async #takeDownCopy(copy, record, item) {
+    async #takeDownCopy(entry, record, item) {
+      let copy = entry;
       // A write still open can land after the copy is read, and the removal
       // would then hit a picture nobody kept. A later pass reads what landed.
       if (this.#writeHoldsTakedown('upload', this.#relativePath(copy.path), copy.path)) {
@@ -1395,31 +1473,42 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           `${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=unsettled`,
           new Error('a write to this path has not answered yet')
         );
-        return false;
+        return null;
       }
+      // Uploads still open here are past the ceiling and may land at any moment
+      // from now on. No new one starts: the path is frozen.
+      const openUploads = this.#openUploadsOf(copy.path);
       let state;
       try {
         state = copy.withheld ? { kind: 'withheld' } : await this.#storedStateOf(copy);
+        if (state.kind === 'bytes' && openUploads.some((bytes) => bytes.equals(state.bytes))) {
+          // It landed, whether or not the store ever says so.
+          copy = this.#entryOfLanded(copy, state.bytes);
+        }
       } catch (error) {
         this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=keep`, error);
-        return false;
+        return null;
       }
       if (state.kind === 'bytes' && this.computeDigest(state.bytes) !== copy.digest) {
         this.logger.error(
           `${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=check`,
           new Error('the stored bytes are not the digest the copy ledger names')
         );
-        return false;
+        return null;
       }
       try {
         const bytes = state.kind === 'bytes' ? state.bytes : await this.#quarantinedCopyBytes(copy);
         await this.#sealCopy(copy, record, item, bytes);
+        // The removal below may take out one of these instead of what was read.
+        if (state.kind === 'bytes') {
+          for (const open of openUploads) await this.#sealBeside(copy, record, item, open);
+        }
       } catch (error) {
         this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=keep`, error);
-        return false;
+        return null;
       }
       // Withheld already, or gone, or holding the blank: nothing to remove.
-      if (state.kind !== 'bytes') return true;
+      if (state.kind !== 'bytes') return copy;
       try {
         const { name, dir } = this.#deleteArgsOf(copy.path);
         await this.#tracked('removal', copy.path, () => this.wrapped.delete(name, dir));
@@ -1434,9 +1523,25 @@ function defineScanningStorageAdapter(StorageBase, deps) {
             `${FREEZE_COVERED_LOG_PREFIX} path=${copy.path} delete refused; blank written`
           );
         }
-        return covered;
+        return covered ? copy : null;
       }
-      return true;
+      return copy;
+    }
+
+    // The entry of a copy whose path holds an open upload's bytes: the ledger
+    // names them from now on, as if the store had answered.
+    #entryOfLanded(copy, bytes) {
+      if (this.computeDigest(bytes) === copy.digest) return copy;
+      this.#recordCopy(copy.path, bytes);
+      return entryOf(this.quarantinePath, this.owner, this.storagePath, copy.path) ?? copy;
+    }
+
+    // Seals an open upload's picture beside the copy whose path it may land on.
+    async #sealBeside(copy, record, item, bytes) {
+      const digest = this.computeDigest(bytes);
+      if (digest === copy.digest) return;
+      keepWithCopy(this.quarantinePath, this.owner, this.storagePath, copy.path, digest);
+      await this.#sealCopy({ ...copy, digest }, record, item, bytes);
     }
 
     // What is at a copy's path now: its bytes, the blank picture, or nothing.
@@ -1579,13 +1684,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           if (!stillFrozen(file)) break;
           const record = this.#recordOfOpenCopy(ledger);
           const item = Number.isInteger(record.item) && record.item >= 1 ? record.item : undefined;
-          if (await this.#withholdCopy(copy, record, item)) {
-            markCopiesWithheld(file, [copy]);
-            summary.withheld += 1;
-          } else {
-            summary.incomplete += 1;
-            this.#count('recordFreezeIncomplete');
-          }
+          const done = await this.#withholdCopy(copy, record, item);
+          if (done === null) this.#countIncomplete(summary);
+          else this.#closeEntries(file, [done], summary);
         }
       }
       return summary;
@@ -1655,18 +1756,31 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         if (typeof storedPath !== 'string' || storedPath === '') {
           throw new Error('the stored path is unknown');
         }
-        recordCopy(
+        const digest = this.computeDigest(buffer);
+        const family = recordCopy(
           this.quarantinePath,
           this.owner,
           this.storagePath,
           storedPath,
-          this.computeDigest(buffer)
+          digest
         );
+        // Asked after the entry is on disk. A match made while these bytes were
+        // being written either finds the entry, or has its record here.
+        const refused = readRefusal(this.quarantinePath, digest);
+        if (refused !== null) this.#freezeFamilyOf(family, refused, digest);
       } catch (error) {
         // The object is already stored; failing the upload now would not
         // undo it. A copy missing from the ledger is one a freeze cannot
         // reach, so it is said aloud.
         this.logger.error(`${COPY_LEDGER_FAILED_LOG_PREFIX} wraps=${this.wrapsName}`, error);
+      }
+    }
+
+    // Bytes refused on this site were stored under another name: that name's
+    // family is frozen too. The caller's write starts the pass that takes it down.
+    #freezeFamilyOf(family, record, digest) {
+      for (const { file } of familiesToFreeze(this.quarantinePath, this.owner, { family })) {
+        this.#freezeOne(file, record, digest);
       }
     }
 
@@ -1859,7 +1973,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         if (this.metrics) {
           this.metrics.recordRefusal('verdict');
         }
-        await this.#actOnMatch(verdict.evidence, hintPath);
+        await this.#actOnMatch(verdict.evidence, hintPath, { buffer, verdict });
         throw buildRefusalError(GhostErrors, verdict, AUDIENCE.TENANT_STAFF);
       }
 
@@ -2018,8 +2132,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         },
         // Nothing was written for a hold, so there is nothing of its own to
         // undo; but a sibling copy of the same upload may already be served.
-        onRefuse: async (digest) => {
-          if (typeof digest === 'string') await this.#actOnMatch(digest, targetPath);
+        onRefuse: async (digest, evidence) => {
+          if (typeof digest === 'string') await this.#actOnMatch(digest, targetPath, evidence);
         },
       };
     }

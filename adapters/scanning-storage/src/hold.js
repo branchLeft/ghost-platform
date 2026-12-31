@@ -832,7 +832,7 @@ class HoldRegistry {
       // Sealed before any callback runs, so every other owner's next
       // retry sees the refusal even if this one fails partway.
       await sealRefusal(this.quarantinePath, digest, buffer, verdict, this.computeDigest);
-      await this.#resolveRefused(digest, entry);
+      await this.#resolveRefused(digest, entry, { buffer, verdict });
       return;
     }
 
@@ -872,9 +872,9 @@ class HoldRegistry {
   // The bytes stay: they are the sealed record, indistinguishable from a
   // synchronous refusal. Nothing was ever written to a served location for
   // a hold, so onRefuse has nothing of this registry's to undo.
-  async #resolveRefused(digest, entry) {
+  async #resolveRefused(digest, entry, evidence) {
     for (const hold of entry.holds) {
-      await hold.onRefuse(digest);
+      await hold.onRefuse(digest, evidence);
     }
     this.#forget(digest);
     this.#release(digest, { keepBytes: true });
