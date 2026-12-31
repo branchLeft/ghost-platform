@@ -1,3 +1,5 @@
+import { trialReminderEmail } from './trialEmails.js';
+
 /** The reminder goes two days before a trial site is deleted. */
 export const REMINDER_LEAD_MS = 2 * 24 * 60 * 60 * 1000;
 
@@ -10,12 +12,14 @@ export interface ReminderTrial {
   readonly movingToPlan: boolean;
   /** The owner gave the trial no end date, so there is no ending to remind of. */
   readonly noEndDate: boolean;
+  /** The customer has already extended this trial once. Its reminder takes the second wording. */
+  readonly extended: boolean;
   readonly siteUrl: string;
   readonly portalUrl: string;
   readonly totalDays: number;
 }
 
-/** The mail sent. Every reader-facing word is an ALL_CAPS placeholder until the owner writes it. */
+/** The mail sent. Its words are the owner-approved reminder words, or the ALL_CAPS placeholders for an extended trial. */
 export interface ReminderMail {
   readonly subject: string;
   readonly text: string;
@@ -29,18 +33,31 @@ export function isReminderDue(trial: ReminderTrial, now: Date): boolean {
   return left > 0 && left <= REMINDER_LEAD_MS;
 }
 
-export function reminderMail(trial: ReminderTrial): ReminderMail {
+/** The second wording, for a trial already extended once. Its words are not approved yet. */
+function extendedReminderMail(trial: ReminderTrial): ReminderMail {
   const date = trial.endsAt.toISOString().slice(0, 10);
   const text = [
-    'REMINDER_BODY_PLACEHOLDER',
+    'EXTENDED_REMINDER_BODY_PLACEHOLDER',
     '',
-    `REMINDER_ADDRESS_LABEL_PLACEHOLDER: ${trial.siteUrl}`,
-    `REMINDER_DATE_LABEL_PLACEHOLDER: ${date}`,
-    `REMINDER_PORTAL_LABEL_PLACEHOLDER: ${trial.portalUrl}`,
+    `EXTENDED_REMINDER_ADDRESS_LABEL_PLACEHOLDER: ${trial.siteUrl}`,
+    `EXTENDED_REMINDER_DATE_LABEL_PLACEHOLDER: ${date}`,
+    `EXTENDED_REMINDER_PORTAL_LABEL_PLACEHOLDER: ${trial.portalUrl}`,
     '',
-    'REMINDER_FOOTER_PLACEHOLDER',
+    'EXTENDED_REMINDER_FOOTER_PLACEHOLDER',
   ].join('\n');
-  return { subject: 'REMINDER_SUBJECT_PLACEHOLDER', text };
+  return { subject: 'EXTENDED_REMINDER_SUBJECT_PLACEHOLDER', text };
+}
+
+/** The approved reminder words (the plain-text part of trialReminderEmail), or the extended placeholder words. */
+export function reminderMail(trial: ReminderTrial): ReminderMail {
+  if (trial.extended) return extendedReminderMail(trial);
+  const mail = trialReminderEmail({
+    siteUrl: trial.siteUrl,
+    endsAt: trial.endsAt,
+    portalUrl: trial.portalUrl,
+    totalDays: trial.totalDays,
+  });
+  return { subject: mail.subject, text: mail.text };
 }
 
 export interface ReminderSweepDeps {
