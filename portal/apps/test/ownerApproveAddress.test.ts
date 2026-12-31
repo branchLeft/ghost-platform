@@ -88,7 +88,10 @@ describe('Approve sends the verified sign-up address with the call', () => {
     expect(reply.location).toBe('/requests/signup-address-missing');
     const page = await browser.request(reply.location ?? '');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('REQUEST_SIGNUP_ADDRESS_MISSING');
+    expect(page.body).toContain('This sign-up cannot be approved yet.');
+    expect(page.body).toContain(
+      'The sign-up has no address on record. Nothing was approved, and nothing was sent.'
+    );
     expect(page.body).toContain('href="/requests"');
     expect(rig.approveCalls).toEqual([]);
     expect(rig.mock.store.listRequests('approved')).toEqual([]);
