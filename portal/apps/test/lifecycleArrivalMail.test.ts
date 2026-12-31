@@ -16,7 +16,6 @@ const OWNER = 'owner@example.org';
 const PROSPECT = 'prospect@example.com';
 const INVALID = 'journey-test@example.invalid';
 const PASSPHRASE = 'plum-river-ladder-47';
-const TRIAL = 'https://trial.example.org/start';
 const DEMO_ZONE = 'demo.example.org';
 const HOSTNAME = 'k7m-vale-bright';
 const SITE = `https://${HOSTNAME}.${DEMO_ZONE}`;
@@ -31,7 +30,6 @@ const MEANT = trialReadyEmail({
   siteUrl: SITE,
   passphrase: PASSPHRASE,
   endsAt: ENDS,
-  portalUrl: TRIAL,
 });
 
 function arrival(address: string): Arrival {
@@ -106,7 +104,6 @@ function rig(port: number, accepts: ((address: string) => boolean) | undefined):
     sendToProspect: createTrialArrivalSender({
       mailer: createOwnerMailer(optionsFor(port)),
       demoZone: DEMO_ZONE,
-      trialPageUrl: TRIAL,
     }),
     ...(accepts === undefined ? {} : { acceptsProspect: accepts }),
     log: (line) => logs.push(line),
