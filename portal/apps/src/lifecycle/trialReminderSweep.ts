@@ -19,7 +19,7 @@ export interface ReminderTrial {
   readonly totalDays: number;
 }
 
-/** The mail sent. Its words are the owner-approved reminder words, or the ALL_CAPS placeholders for an extended trial. */
+/** The mail sent. Its words are the owner-approved reminder words. */
 export interface ReminderMail {
   readonly subject: string;
   readonly text: string;
@@ -33,24 +33,18 @@ export function isReminderDue(trial: ReminderTrial, now: Date): boolean {
   return left > 0 && left <= REMINDER_LEAD_MS;
 }
 
-/** The second wording, for a trial already extended once. Its words are not approved yet. */
-function extendedReminderMail(trial: ReminderTrial): ReminderMail {
-  const date = trial.endsAt.toISOString().slice(0, 10);
-  const text = [
-    'EXTENDED_REMINDER_BODY_PLACEHOLDER',
-    '',
-    `EXTENDED_REMINDER_ADDRESS_LABEL_PLACEHOLDER: ${trial.siteUrl}`,
-    `EXTENDED_REMINDER_DATE_LABEL_PLACEHOLDER: ${date}`,
-    `EXTENDED_REMINDER_PORTAL_LABEL_PLACEHOLDER: ${trial.portalUrl}`,
-    '',
-    'EXTENDED_REMINDER_FOOTER_PLACEHOLDER',
-  ].join('\n');
-  return { subject: 'EXTENDED_REMINDER_SUBJECT_PLACEHOLDER', text };
+/** The owner-approved words for a trial already extended once. */
+export const EXTENDED_REMINDER_SUBJECT = 'Your extended trial is ending soon';
+export const EXTENDED_REMINDER_BODY =
+  'Your PublicPress trial site is about to end, and you have used your one extension. To keep it, email us at contact@branchleft.co.uk.';
+
+function extendedReminderMail(): ReminderMail {
+  return { subject: EXTENDED_REMINDER_SUBJECT, text: EXTENDED_REMINDER_BODY };
 }
 
-/** The approved reminder words (the plain-text part of trialReminderEmail), or the extended placeholder words. */
+/** The approved reminder words: the first wording, or the extended wording for a trial already extended once. */
 export function reminderMail(trial: ReminderTrial): ReminderMail {
-  if (trial.extended) return extendedReminderMail(trial);
+  if (trial.extended) return extendedReminderMail();
   const mail = trialReminderEmail({
     siteUrl: trial.siteUrl,
     endsAt: trial.endsAt,

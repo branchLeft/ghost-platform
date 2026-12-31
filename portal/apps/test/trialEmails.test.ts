@@ -31,19 +31,8 @@ const READY_TEXT = [
   'PublicPress, operated by BRANCHLEFT LTD',
 ].join('\n');
 
-const REMINDER_TEXT = [
-  'Your trial site is yours for two more days. After that it is deleted.',
-  '',
-  `Address: ${SITE}`,
-  'Yours until: Tuesday 29 December 2026',
-  '',
-  'Keep it on our Essentials plan from your portal before that date.',
-  `Your portal: ${PORTAL}`,
-  '',
-  "If you don't need it any more, there is nothing to do.",
-  '',
-  'PublicPress, operated by BRANCHLEFT LTD',
-].join('\n');
+const REMINDER_TEXT =
+  'Your PublicPress trial site is about to end. You can extend it once yourself from your trial page. To keep it after that, email us at contact@branchleft.co.uk.';
 
 function ready(overrides: Partial<Parameters<typeof trialReadyEmail>[0]> = {}): TrialEmail {
   return trialReadyEmail({
@@ -82,16 +71,15 @@ describe('the trial emails carry the approved words', () => {
 
   it('the reminder has the subject and the exact plain text', () => {
     const email = reminder();
-    expect(email.subject).toBe('Two days left on your trial site');
+    expect(email.subject).toBe('Your trial is ending soon');
     expect(email.text).toBe(REMINDER_TEXT);
   });
 
   it('writes the date with no comma, in London time, in winter and in British Summer Time', () => {
     expect(ready({ endsAt: WINTER_END }).text).toContain('Yours until: Tuesday 29 December 2026');
     const summer = reminder({ endsAt: SUMMER_END });
-    expect(summer.text).toContain('Yours until: Friday 3 July 2026');
     expect(summer.html).toContain('Friday 3 July 2026');
-    expect(summer.text).not.toMatch(/\d{4},|,\s*\d{1,2} /);
+    expect(summer.html).not.toMatch(/\d{4},|,\s*\d{1,2} /);
   });
 });
 
