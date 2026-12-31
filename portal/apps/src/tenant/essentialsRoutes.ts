@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { currentConsentWording, CONSENT_WORDING_VERSION } from './consentWording.js';
 import { readEssentialsChoices } from './essentialsChoices.js';
 import { PromotionError } from './promotionError.js';
-import { mayUpgradeDuringAlpha } from '../shell/alphaOwner.js';
+import { ALPHA_REFUSAL_SENTENCE, mayUpgradeDuringAlpha } from '../shell/alphaOwner.js';
 import { UpgradeHoldRefusedError } from 'ghost-platform-portal-data/tenant';
 import {
   ESSENTIALS_OPEN_PATH,
@@ -42,7 +42,10 @@ export interface UpgradeHolds {
   releaseHold(scope: TenantScope, holdId: string, reason: 'controller-not-recorded'): Promise<void>;
 }
 
-export type PromotionPage = (scope: TenantScope) => Promise<string>;
+export type PromotionPage = (
+  scope: TenantScope,
+  identity: { readonly subject: string }
+) => Promise<string>;
 export type PromotionAction = (
   scope: TenantScope,
   identity: { readonly subject: string },
@@ -136,8 +139,11 @@ export function createEssentialsRoutes(
 ): RouteSet {
   if (settings === undefined) return NO_ROUTES;
   const pages: Record<string, PromotionPage> = {
-    [ESSENTIALS_PATH]: async (scope) =>
-      (await hasTrial(reader, scope))
+    // A non-owner is shown the refusal in place of the form, before the trial is read.
+    [ESSENTIALS_PATH]: async (scope, identity) =>
+      !mayUpgradeDuringAlpha(alphaOwnerSubject, identity.subject)
+        ? `<p>${ALPHA_REFUSAL_SENTENCE}</p>`
+        : (await hasTrial(reader, scope))
         ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
         : renderNotForThisTenant(),
     [ESSENTIALS_SENT_PATH]: async () => renderEssentialsSent(),
