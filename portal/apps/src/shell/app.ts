@@ -20,6 +20,12 @@ import { ExpiringStore, SpentLogins, type SessionRecord } from './sessions.js';
 
 const LOGIN_TTL_SECONDS = 600;
 const DEFAULT_SESSION_SECONDS = 3600;
+/**
+ * How long the session cookie outlives the server session it names. The server still refuses an
+ * expired session, but the browser keeps the cookie, so an expired visitor is recognised as stale
+ * and sent to sign in again rather than given a bare 404 for having no cookie.
+ */
+const SESSION_COOKIE_GRACE_SECONDS = 7 * 24 * 3600;
 const TOKEN_EXCHANGE_TIMEOUT_MS = 5000;
 
 const MAX_FORM_BYTES = 4096;
@@ -282,7 +288,13 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     response.writeHead(302, {
       ...SECURITY_HEADERS,
       location: '/',
-      'set-cookie': [clearLogin, setCookie(sessionName, id, { maxAge: expiresAt - now, secure })],
+      'set-cookie': [
+        clearLogin,
+        setCookie(sessionName, id, {
+          maxAge: expiresAt - now + SESSION_COOKIE_GRACE_SECONDS,
+          secure,
+        }),
+      ],
     });
     response.end();
   }
