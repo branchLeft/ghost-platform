@@ -15,9 +15,9 @@ describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
     expect(refusalPage('NOT_FOUND')).not.toContain('WRONG_LOGIN_BODY');
   });
 
-  it('the no-trial answer links to the front door, not the account page', () => {
-    expect(NO_TRIAL).toContain('<a href="/">ACCOUNT_LINK</a>');
-    expect(NO_TRIAL).not.toContain('/account');
+  it('the no-trial answer keeps the approved words and link from main', () => {
+    expect(NO_TRIAL).toContain('<a href="/request">Request a trial</a>');
+    expect(NO_TRIAL).not.toContain('ACCOUNT_LINK');
   });
 
   it('console and tenant refusals say wrong log-in and give a log-out link', () => {
