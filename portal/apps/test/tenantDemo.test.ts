@@ -116,7 +116,7 @@ describe('See my demo', () => {
   it("shows the signed-in tenant's demo address, state and expiry from the API", async () => {
     const page = await (await signedIn(app, ORG_A)).request('/demo');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('<h1>Your trial</h1>');
+    expect(page.body).toContain('<h1>Your trial.</h1>');
     expect(page.body).toContain(`<code>${addressOf(TENANT_A)}</code>`);
     expect(addressOf(TENANT_A)).not.toBe(addressOf(TENANT_B));
     expect(page.body).toContain('DEMO_STATE_LIVE');

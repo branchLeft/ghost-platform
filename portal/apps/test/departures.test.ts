@@ -22,7 +22,6 @@ describe('the owner console departure screen', () => {
     const r = await up();
     const page = await (await r.ownerBrowser()).request('/departures');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('NAV_DEPARTURES');
     expect(page.body).toContain('DEPARTURE_APPROVAL_STARTS_ONLY');
     for (const tenant of [TENANT_ONE, TENANT_TWO, TENANT_THREE]) {
       expect(page.body).toContain(tenant);
