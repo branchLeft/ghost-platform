@@ -527,7 +527,10 @@ export function createRequestsScreen(
       [NOT_FOUND_PATH]: outcome('REQUEST_NOT_FOUND'),
       [NOT_APPROVABLE_PATH]: outcome('REQUEST_NOT_APPROVABLE'),
       [SIGNUP_LAPSED_PATH]: outcome('REQUEST_SIGNUP_LAPSED'),
-      [SIGNUP_ADDRESS_MISSING_PATH]: outcome('REQUEST_SIGNUP_ADDRESS_MISSING'),
+      [SIGNUP_ADDRESS_MISSING_PATH]: outcome(
+        'This sign-up cannot be approved yet.',
+        '<p>The sign-up has no address on record. Nothing was approved, and nothing was sent.</p>'
+      ),
       [REFERENCE_REFUSED_PATH]: outcome('REQUEST_REFERENCE_REFUSED'),
       [INVOICE_RECORDED_PATH]: outcome('Invoice recorded.'),
       [RETURN_REFUSED_PATH]: outcome('APPROVAL_RETURN_REFUSED'),
