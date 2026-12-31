@@ -13,6 +13,8 @@ const SIGNED_IN = {
 function deps(problemEmail?: string | undefined): SignupDeps {
   return {
     problemEmail,
+    // During the alpha only the alpha owner is shown the sign-up form.
+    alphaOwnerSubject: SIGNED_IN.verifiedSubject,
     limit: () => ({ giveBack: () => undefined }),
     ports: { signUp: () => Promise.resolve('created') },
   };
