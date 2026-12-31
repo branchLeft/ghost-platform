@@ -17,6 +17,7 @@ import { SIGN_IN_REQUIRED } from './accountPage.js';
 import { SOCIAL_LINKS } from './socialLinks.js';
 import type { Counted, TooMany } from './requestLimit.js';
 import { escapeHtml } from '../shell/html.js';
+import { ALPHA_REFUSAL_SENTENCE, mayUpgradeDuringAlpha } from '../shell/alphaOwner.js';
 
 /** The note a person reads before they start: their trial is not backed up. Owner's words. */
 export const TRIAL_NOT_BACKED_UP_NOTE =
@@ -39,7 +40,12 @@ export const PROBLEM_REPORT_LEAD = 'If something goes wrong, email us at';
  */
 export interface SignupPorts {
   /** Records the sign-up under the session's subject; the data layer holds every rule. */
-  signUp(verifiedSubject: string, name: string, site: SiteWordsInput): Promise<SignupOutcome>;
+  signUp(
+    verifiedSubject: string,
+    name: string,
+    site: SiteWordsInput,
+    verifiedAddress: string
+  ): Promise<SignupOutcome>;
 }
 
 export interface SignupRequest {
@@ -66,6 +72,8 @@ export interface SignupDeps {
   readonly limit: (address: string) => Counted | TooMany;
   /** Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`; undefined leaves the line out. */
   readonly problemEmail?: string | undefined;
+  /** During the alpha, the one subject who may sign up with no trial; absent, nobody may. */
+  readonly alphaOwnerSubject?: string;
 }
 
 /** The form's fields: the site name, the publication's name, and the optional tagline. */
@@ -124,6 +132,7 @@ const BUSY =
   "We're doing our best to scale at pace. Please come back soon, and follow " +
   'the <a href="https://blog.branchleft.co.uk/">branchLeft blog</a> and our socials for updates.</p>' +
   SOCIAL_LINKS;
+const ALPHA_OWNER_ONLY = `<p>${ALPHA_REFUSAL_SENTENCE}</p>`;
 const RECEIVED =
   '<h1>Thank you. Your name is reserved.</h1><p>We will email you an invoice to pay by bank transfer. Once it is paid and we have approved your sign-up, we make your site. We hold the name for 30 days.</p>';
 
@@ -134,6 +143,10 @@ export async function handleSignup(
   const { verifiedSubject, verifiedAddress } = request;
   if (verifiedSubject === undefined || verifiedAddress === undefined) {
     return { status: 401, body: SIGN_IN_REQUIRED };
+  }
+  // Server-side and first: during the alpha a sign-up with no trial is the alpha owner's only.
+  if (!mayUpgradeDuringAlpha(deps.alphaOwnerSubject, verifiedSubject)) {
+    return { status: 403, body: ALPHA_OWNER_ONLY };
   }
   const problemEmail = deps.problemEmail;
   if (request.method === 'GET') return { status: 200, body: form(problemEmail) };
@@ -152,7 +165,7 @@ export async function handleSignup(
   if ('retryAfterSeconds' in counted) return { status: 429, body: '', ...counted };
   let created = false;
   try {
-    const outcome = await deps.ports.signUp(verifiedSubject, name, site);
+    const outcome = await deps.ports.signUp(verifiedSubject, name, site, verifiedAddress);
     created = outcome === 'created';
   } catch (error) {
     if (error instanceof InvalidTenantNameError) {

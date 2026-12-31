@@ -20,7 +20,9 @@ export type PromotionRefusal =
   /** The customer did not choose a period and a mail choice, or chose a value the form does not offer. */
   | 'CHOICE_NOT_GIVEN'
   /** The trial is already being ended (its term passed and the sweep has begun), so the request is not taken and nothing is asked. */
-  | 'TRIAL_ENDING';
+  | 'TRIAL_ENDING'
+  /** During the alpha only the configured owner may upgrade a trial to Essentials; anyone else is refused before anything is read or asked. */
+  | 'ALPHA_OWNER_ONLY';
 
 const MESSAGES: Readonly<Record<PromotionRefusal, string>> = {
   NOT_A_DEMO: 'the signed-in tenant is not a demo',
@@ -32,6 +34,7 @@ const MESSAGES: Readonly<Record<PromotionRefusal, string>> = {
   CONSENT_NOT_GIVEN: 'the customer did not tick the consent box',
   CHOICE_NOT_GIVEN: 'the customer did not choose a period and a mail choice',
   TRIAL_ENDING: 'the trial is already being ended, so the upgrade request was not taken',
+  ALPHA_OWNER_ONLY: 'during the alpha only the owner may upgrade a trial to Essentials',
 };
 
 export class PromotionError extends Error {

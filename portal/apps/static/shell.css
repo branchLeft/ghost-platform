@@ -305,6 +305,21 @@ main button:active {
   box-shadow: 0 0 0 var(--pink);
 }
 
+/* A disabled button is not the working blue one: paper, dashed, faded, no press. */
+button:disabled,
+button:disabled:hover,
+button:disabled:active,
+main button:disabled:active {
+  background: var(--paper);
+  color: var(--ink);
+  outline: 2px dashed var(--ink);
+  outline-offset: 3px;
+  opacity: 0.5;
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+
 /* What went wrong, said once, above the form. */
 [role='alert'],
 main > p:first-child:not(:only-child):has(+ h1) {
@@ -475,9 +490,17 @@ section > p:last-child {
 }
 
 table {
-  width: 100%;
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
   margin: 1.25rem 0 2rem;
+}
+
+/* A wide list scrolls sideways on a small screen; its headings never break mid-word. */
+table > thead > tr > th,
+table > tbody > tr > td {
+  white-space: nowrap;
 }
 
 th,
@@ -490,6 +513,7 @@ td {
 
 th {
   font: 400 0.9375rem/1.5 var(--mono);
+  white-space: nowrap;
 }
 
 /* ---------- The address of a site that is ready: the page's one loud thing ---------- */

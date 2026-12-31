@@ -76,6 +76,10 @@ export interface MemoryWorkerStore extends LifecycleWorkerStore {
   swept: string[];
   /** The threshold each sweep was asked for. */
   readonly sweepAsked: number[];
+  /** Demos whose extension the prospect asked for and no pass has granted yet, oldest first. */
+  readonly extensionAsks: string[];
+  /** The error each named grant throws, as a refused extension would. */
+  readonly extensionRefusals: Map<string, Error>;
 }
 
 export function memoryWorkerStore(
@@ -125,6 +129,18 @@ export function memoryWorkerStore(
     async admit(demoId: string) {
       states.set(demoId, 'CLAIMED');
       return { state: 'CLAIMED' as const };
+    },
+    extensionAsks: [],
+    extensionRefusals: new Map(),
+    async extensionRequestsToGrant() {
+      return [...store.extensionAsks];
+    },
+    async grantExtension(demoId: string) {
+      calls.push(`grantExtension:${demoId}`);
+      const refusal = store.extensionRefusals.get(demoId);
+      if (refusal !== undefined) throw refusal;
+      store.extensionAsks.splice(store.extensionAsks.indexOf(demoId), 1);
+      return undefined;
     },
     async claimedDemoIds() {
       calls.push('claimed');

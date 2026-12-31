@@ -20,6 +20,12 @@ import { ExpiringStore, SpentLogins, type SessionRecord } from './sessions.js';
 
 const LOGIN_TTL_SECONDS = 600;
 const DEFAULT_SESSION_SECONDS = 3600;
+/**
+ * How long the session cookie outlives the server session it names. The server still refuses an
+ * expired session, but the browser keeps the cookie, so an expired visitor is recognised as stale
+ * and sent to sign in again rather than given a bare 404 for having no cookie.
+ */
+const SESSION_COOKIE_GRACE_SECONDS = 7 * 24 * 3600;
 const TOKEN_EXCHANGE_TIMEOUT_MS = 5000;
 
 const MAX_FORM_BYTES = 4096;
@@ -126,6 +132,11 @@ export interface ShellOptions<S> extends OidcClient {
   /** The whole page for a refusal, by its code. Absent, the code itself is the answer. */
   readonly refusalPage?: (code: string) => string;
   /**
+   * The refusal code for a signed-in caller the bind no longer admits. Absent, the caller is sent to
+   * `/login` (a silent bounce); given, the session ends and the caller is refused with this code.
+   */
+  readonly unboundCode?: string;
+  /**
    * A per-client limit on `GET /login` and the callback, keyed on the client
    * address the trusted proxies vouch for and answered `429` with
    * `retry-after`. Absent, nothing is limited: behind the edge the socket peer
@@ -143,6 +154,11 @@ type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<v
 export interface Shell extends Handler {
   /** The signed-in identity of this request's session cookie; undefined when signed out. */
   readonly signedIn: (request: IncomingMessage) => Signed | undefined;
+  /**
+   * True when the request carries this application's session cookie and no live session answers it:
+   * the cookie is expired or unknown. False for a live session, and for a request with no cookie.
+   */
+  readonly staleSession: (request: IncomingMessage) => boolean;
 }
 
 /** The identity a session carries, the same for a page, an action and `signedIn`. */
@@ -281,7 +297,13 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     response.writeHead(302, {
       ...SECURITY_HEADERS,
       location: '/',
-      'set-cookie': [clearLogin, setCookie(sessionName, id, { maxAge: expiresAt - now, secure })],
+      'set-cookie': [
+        clearLogin,
+        setCookie(sessionName, id, {
+          maxAge: expiresAt - now + SESSION_COOKIE_GRACE_SECONDS,
+          secure,
+        }),
+      ],
     });
     response.end();
   }
@@ -325,6 +347,10 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       }
       if (bound !== null) return { ...session, bound };
       sessions.delete(id);
+      if (options.unboundCode !== undefined) {
+        refuse(response, 403, options.unboundCode);
+        return null;
+      }
     }
     response.writeHead(302, { ...SECURITY_HEADERS, location: '/login' });
     response.end();
@@ -501,6 +527,10 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       const session = sessions.get(parseCookies(request.headers.cookie).get(sessionName));
       if (!session) return undefined;
       return identityOf(session);
+    },
+    staleSession: (request: IncomingMessage): boolean => {
+      const id = parseCookies(request.headers.cookie).get(sessionName);
+      return id !== undefined && sessions.get(id) === null;
     },
   });
 }

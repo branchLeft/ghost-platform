@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProspectDb } from 'ghost-platform-portal-data/prospect';
-import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
+import { ExtensionRefusedError, ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createFixture, type Fixture } from '../../data/test/helpers.js';
 import { endShiftSeconds } from '../../data/test/demoHelpers.js';
 import { FIELDS, type ExtensionChoices } from '../src/frontdoor/extensionPage.js';
@@ -32,7 +32,6 @@ beforeAll(async () => {
   deps = {
     ports: {
       requestExtension: (a, i) => prospect.requestExtension(a, i),
-      grantExtension: (d) => provisioner.grantExtension(d),
     },
     contact: CONTACT,
     choices: CHOICES,
@@ -106,18 +105,35 @@ describe('GET /extension', () => {
 });
 
 describe('POST /extension', () => {
-  it('records a consented request with the wording shown and moves the expiry by 7 days', async () => {
+  it('records a consented request with the wording shown; the worker grants it on its next pass, moving the expiry by 7 days', async () => {
     const { address, demoId } = await liveDemo();
     const before = (await provisioner.history(demoId)).length;
     const response = await handleExtension(post(address), deps);
     expect(response.status).toBe(200);
-    expect(response.body).toContain('EXTENSION_GRANTED_HEADING');
+    expect(response.body).toContain('EXTENSION_REQUESTED_HEADING');
     expect(response.body).toContain('href="https://book.example.test/call"');
     const stored = await provisioner.extensionRequest(demoId);
     expect(stored?.consentWording).toBe('EXTENSION_CONSENT_WORDING');
     expect(stored?.consentedAt).toBeInstanceOf(Date);
+    // Recorded, not granted: the route moves no term.
+    expect((await provisioner.currentState(demoId))?.toState).toBe('LIVE');
+    expect(await provisioner.extensionRequestsToGrant()).toContain(demoId);
+    // The lifecycle worker's grant, as its pass makes it.
+    await provisioner.grantExtension(demoId);
     expect(await endShiftSeconds(fixture.adminDb, demoId, before, before + 1)).toBe(7 * 24 * 3600);
     expect((await provisioner.currentState(demoId))?.toState).toBe('EXTENDED');
+  });
+
+  it('a second extension is refused: once granted, the worker no longer lists the demo and a second grant is refused', async () => {
+    const { address, demoId } = await liveDemo();
+    await handleExtension(post(address), deps);
+    await provisioner.grantExtension(demoId);
+    expect(await provisioner.extensionRequestsToGrant()).not.toContain(demoId);
+    const again = await provisioner.grantExtension(demoId).catch((error: unknown) => error);
+    expect(again).toBeInstanceOf(ExtensionRefusedError);
+    expect(
+      (await provisioner.history(demoId)).filter((event) => event.extensionDays > 0)
+    ).toHaveLength(1);
   });
 
   it('refuses a request without consent, records nothing and moves nothing', async () => {
@@ -156,24 +172,25 @@ describe('POST /extension', () => {
     expect(await provisioner.extensionRequest(demoId)).toBeUndefined();
   });
 
-  it('answers a second request 409 with the call to book, and the term moves once', async () => {
+  it('answers a second request 409 with the call to book, and only one request is ever recorded', async () => {
     const { address, demoId } = await liveDemo();
     await handleExtension(post(address), deps);
     const again = await handleExtension(post(address), deps);
     expect(again.status).toBe(409);
     expect(again.body).toContain('EXTENSION_ALREADY_HEADING');
-    expect(
-      (await provisioner.history(demoId)).filter((event) => event.extensionDays > 0)
-    ).toHaveLength(1);
+    // The fixture is shared: other tests leave requests behind, so count this demo only.
+    const ours = (await provisioner.extensionRequestsToGrant()).filter((id) => id === demoId);
+    expect(ours).toEqual([demoId]);
   });
 
-  it('records the request but gives no extension when the demo is not running, and says so', async () => {
+  it('refuses the request while the demo is not running: nothing is recorded, and the holder is told', async () => {
     const { address, demoId } = await liveDemo();
     await provisioner.transition(demoId, 'FROZEN');
     const response = await handleExtension(post(address), deps);
-    expect(response.status).toBe(409);
+    expect(response.status).toBe(200);
     expect(response.body).toContain('EXTENSION_NOT_GIVEN_HEADING');
-    expect(response.body).toContain('href="https://book.example.test/call"');
+    expect(response.body).toContain('EXTENSION_BOOK_CALL_LABEL');
+    expect(await provisioner.extensionRequestsToGrant()).not.toContain(demoId);
     expect((await provisioner.currentState(demoId))?.toState).toBe('FROZEN');
   });
 
@@ -182,7 +199,7 @@ describe('POST /extension', () => {
     expect(response.status).toBe(404);
   });
 
-  it('asks for sign-in with nobody signed in and calls neither port', async () => {
+  it('asks for sign-in with nobody signed in and records nothing', async () => {
     const response = await handleExtension(post(undefined), deps);
     expect(response.status).toBe(401);
   });

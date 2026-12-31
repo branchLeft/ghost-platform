@@ -45,6 +45,7 @@ jobs:
       contents: read
     outputs:
       scan: ${{ steps.changes.outputs.scan }}
+      demo: ${{ steps.demo.outputs.demo }}
     steps:
       # Full history, so the base commit of the diff below exists on the runner.
       - name: Checkout
@@ -86,6 +87,38 @@ jobs:
           esac
           echo "scan=${run}" >> "$GITHUB_OUTPUT"
           echo "Format and lint have input: ${run}"
+
+      # The same rule for the demo-host proofs: they skip only when every changed
+      # path is in a tree demo-host/provision never reads. The script is read
+      # from the base commit when the base has one.
+      - name: Test the demo proof decision table
+        run: python3 -m unittest discover -s scripts -p 'test_ci_demo_proof_scope.py'
+
+      - name: Decide whether the demo-host proofs have input
+        id: demo
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          decision=run
+          if git cat-file -e "${BASE}^{commit}" 2>/dev/null && git cat-file -e "${HEAD}^{commit}" 2>/dev/null; then
+            script="${RUNNER_TEMP}/ci_demo_proof_scope.py"
+            if git cat-file -e "${BASE}:scripts/ci_demo_proof_scope.py" 2>/dev/null; then
+              git show "${BASE}:scripts/ci_demo_proof_scope.py" > "$script"
+            else
+              git show "${HEAD}:scripts/ci_demo_proof_scope.py" > "$script"
+            fi
+            git diff --no-renames --name-status -z "${BASE}...${HEAD}" > "${RUNNER_TEMP}/demo-changes.z"
+            decision=$(python3 -I "$script" < "${RUNNER_TEMP}/demo-changes.z")
+          fi
+          case "$decision" in
+            skip) run=false ;;
+            run) run=true ;;
+            *) echo "The decision printed: '${decision}'"; exit 1 ;;
+          esac
+          echo "demo=${run}" >> "$GITHUB_OUTPUT"
+          echo "The demo-host proofs have input: ${run}"
 
   format-and-lint:
     name: Format and lint
@@ -264,18 +297,21 @@ jobs:
       # The demo go-live step (demo-host/provision/demo_go_live.py): each refusal of the demo go-live step dropped in a scratch copy: the suite
       # must go red for every one, and green on the real copy.
       - name: Demo go-live sabotage proof
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.demo != 'false') }}
         run: python3 demo-host/provision/sabotage_demo_go_live.py
 
       # The demo host's export release (demo-host/provision/export_release.py):
       # each refusal dropped in a scratch copy, the suite red for every one and
       # green on the real copy. Its tests run in the discover step above.
       - name: Demo host export release sabotage proof
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.demo != 'false') }}
         run: python3 demo-host/provision/sabotage_export_release.py
 
       # The demo isolation probe (demo-host/provision/branchleft_demo_isolation_probe.py):
       # each guarantee broken in a scratch copy, the suite red for every one and
       # green on the real copy. Its tests run in the discover step above.
       - name: Demo isolation probe sabotage proof
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.demo != 'false') }}
         run: python3 demo-host/provision/sabotage_branchleft_demo_isolation_probe.py
 
       - name: App host provisioning script tests
@@ -294,6 +330,7 @@ jobs:
         run: 'python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3'
 
       - name: Demo host provisioning script tests
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.demo != 'false') }}
         run: python3 -m unittest discover -s demo-host/provision -p 'test_*.py'
         env:
           BRANCHLEFT_DOCKER_PROOFS_ELSEWHERE: '1'
@@ -364,17 +401,20 @@ jobs:
       # Each gate of the demo site block broken in a scratch copy: the suite must
       # go red for every one, and green on the real copy.
       - name: Demo site block sabotage proof
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.demo != 'false') }}
         run: python3 demo-host/provision/sabotage_render_demo_site.py
 
       # The recycle's host-side residue check: each wipe the
       # reset does loosened in a scratch copy of the wrapper, the residue
       # suite must go red for every one, and green on the real copy.
       - name: Recycle residue sabotage proof
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.demo != 'false') }}
         run: python3 demo-host/provision/sabotage_recycle_residue.py
 
       # The edge access-log scan (demo-host/provision/scan_edge_access_log.py):
       # each detection dropped in a scratch copy must turn its test red.
       - name: Edge access-log scan sabotage proof
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.demo != 'false') }}
         run: python3 demo-host/provision/sabotage_scan_edge_access_log.py
 
       # The control host's backup-worker installer. Its tests also tie the
@@ -540,6 +580,9 @@ jobs:
   # leaves room for checkout and set-up.
   docker-proofs:
     name: Docker image proofs
+    needs: changes
+    # Runs unless the run was cancelled, so a failed decision cannot skip it.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 100
 
@@ -558,6 +601,7 @@ jobs:
         run: 'python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3'
 
       - name: Docker image proofs (Tier 2 and real Caddy)
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.demo != 'false') }}
         working-directory: demo-host/provision
         run: >-
           python3 -m unittest -v

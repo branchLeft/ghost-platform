@@ -46,6 +46,10 @@ const frontDoor = createFrontDoor({
   acceptsAccount: config.acceptsAccount,
   allowPlaceholderCopy: config.allowPlaceholderCopy,
   problemEmail: config.problemEmail,
+  trialSignIn: config.trialSignIn,
+  ...(config.alphaOwnerSubject === undefined
+    ? {}
+    : { alphaOwnerSubject: config.alphaOwnerSubject }),
   choices: {
     themes: CURATED_THEMES,
     fonts: CURATED_FONTS,
@@ -65,6 +69,7 @@ const route = createFrontDoorRoute(config, {
   frontDoor,
   callbackPath: CALLBACK_PATH,
   onError: writeLine,
+  staleSession: signIn.staleSession,
 });
 
 createServer((request, response) => void route(request, response)).listen(config.port);

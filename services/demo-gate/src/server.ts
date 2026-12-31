@@ -9,7 +9,6 @@ import {
 } from 'ghost-platform-request-guard/dist/index.js';
 import { loadConfig } from './config.js';
 import { createDerivationGate } from './derivationGate.js';
-import { createMailProofReader } from './mailProof.js';
 import { createLeaseReader, createSlotsSource } from './slots.js';
 import { createTrafficCounterStore } from './trafficCounter.js';
 import { createFileLedger } from './usedTokens.js';
@@ -33,8 +32,7 @@ const handler = createGateHandler({
   arrival: config.invitation
     ? {
         ledger: createFileLedger(config.invitation.ledgerDir),
-        mailProofOf: createMailProofReader(config.invitation.mailProofDir),
-        mailProofMaxAgeSeconds: config.invitation.mailProofMaxAgeSeconds,
+        portalSignInUrl: config.invitation.portalSignInUrl,
       }
     : undefined,
   slots,

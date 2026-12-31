@@ -165,37 +165,36 @@ describe('loadConfig', () => {
       ...base,
       GATE_TRUSTED_PROXIES: EDGE,
       GATE_INVITE_STATE_DIR: '/state/invites',
-      GATE_MAIL_PROOF_DIR: '/state/mail',
+      GATE_PORTAL_SIGN_IN_URL: 'https://portal.example/trial/open',
       ...over,
     });
 
-    it('is absent unless a folder is named, so there is no arrival route by default', () => {
+    it('is absent unless a setting is named, so there is no sign-in route by default', () => {
       expect(load({ ...base, GATE_TRUSTED_PROXIES: EDGE }).invitation).toBeUndefined();
     });
 
-    it('reads both directories and the proof age, with a default of an hour', () => {
-      const { invitation } = load(withDirs());
-      expect(invitation).toEqual({
+    it('reads the ledger folder and the portal address', () => {
+      expect(load(withDirs()).invitation).toEqual({
         ledgerDir: '/state/invites',
-        mailProofDir: '/state/mail',
-        mailProofMaxAgeSeconds: 3600,
+        portalSignInUrl: 'https://portal.example/trial/open',
       });
-      const bounded = load(withDirs({ GATE_MAIL_PROOF_MAX_AGE_SECONDS: '120' }));
-      expect(bounded.invitation?.mailProofMaxAgeSeconds).toBe(120);
     });
 
-    it.each(['GATE_INVITE_STATE_DIR', 'GATE_MAIL_PROOF_DIR'])(
-      'refuses to start with %s set alone: an arrival that cannot be single-use or ready is not offered',
+    it.each(['GATE_INVITE_STATE_DIR', 'GATE_PORTAL_SIGN_IN_URL'])(
+      'refuses to start with %s missing: a sign-in needs both',
       (name) => {
         expect(() => load(withDirs({ [name]: undefined }))).toThrow(name);
       }
     );
 
-    it('refuses an out-of-range proof age', () => {
-      expect(() => load(withDirs({ GATE_MAIL_PROOF_MAX_AGE_SECONDS: '0' }))).toThrow(
-        'GATE_MAIL_PROOF_MAX_AGE_SECONDS'
-      );
-    });
+    it.each(['http://portal.example/x', 'https://portal.example/x?site=a', 'not a url'])(
+      'refuses the portal address %s',
+      (url) => {
+        expect(() => load(withDirs({ GATE_PORTAL_SIGN_IN_URL: url }))).toThrow(
+          'GATE_PORTAL_SIGN_IN_URL'
+        );
+      }
+    );
   });
 
   describe('the trial page setting', () => {

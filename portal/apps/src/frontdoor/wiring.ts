@@ -14,6 +14,8 @@ export interface FrontDoorRouteDeps {
   readonly frontDoor: (request: IncomingMessage, response: ServerResponse) => Promise<void>;
   readonly callbackPath: string;
   readonly onError: (line: string) => void;
+  /** The shell's stale-cookie test: an expired or unknown session cookie is sent to sign in again. */
+  readonly staleSession?: ((request: IncomingMessage) => boolean) | undefined;
 }
 
 /**
@@ -29,6 +31,7 @@ export function createFrontDoorRoute(config: FrontDoorConfig, deps: FrontDoorRou
     signIn: deps.signIn,
     frontDoor: deps.frontDoor,
     onError: deps.onError,
+    staleSession: deps.staleSession,
     admits:
       config.audience === 'listed'
         ? // A private audience admits only the listed addresses. `everyone` in the account list is

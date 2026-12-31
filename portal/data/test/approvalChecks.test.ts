@@ -14,8 +14,17 @@ import { isPendingOrganisation } from '../src/signup.js';
 import type { EstateSettings } from '../src/estatePlacement.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { TenantNotBillableError } from '../src/billing.js';
-import { account } from '../src/schema.js';
-import { createFixture, linkTrial, seedApproval, TENANT_B, type Fixture } from './helpers.js';
+import { randomUUID } from 'node:crypto';
+import { ProspectDb } from '../src/prospect/index.js';
+import { account, tenantRegister } from '../src/schema.js';
+import {
+  createFixture,
+  linkTrial,
+  seedApproval,
+  TENANT_B,
+  trialRequest,
+  type Fixture,
+} from './helpers.js';
 
 // What the owner's approval needs of a real tenant before it is recorded: it has paid, and its
 // identity organisation is a real id or a well-formed placeholder. Every refusal records nothing
@@ -144,6 +153,19 @@ describe('the rules, as pure functions', () => {
     expect(isPaidSignUp(tenant(real, 'site', null, null, null))).toBe(false);
     // A trial of its own is never needed to be checked for a sign-up: the trial is there.
     expect(failedChecks(tenant(PENDING, 'site', null, KEY, 'trial'), 'paid')).toEqual([]);
+  });
+
+  it('refuses a paid sign-up whose trial is open but was not linked, even with its own mark', () => {
+    const open = { ...tenant(PENDING, 'site', null, KEY, null), unlinkedTrialOpen: true };
+    expect(failedChecks(open, 'paid')).toEqual(['trial-not-ended']);
+    expect(failedChecks({ ...open, unlinkedTrialOpen: false }, 'paid')).toEqual([]);
+    // A linked trial is never refused by this rule.
+    expect(
+      failedChecks(
+        { ...tenant(PENDING, 'site', null, KEY, 'trial'), unlinkedTrialOpen: true },
+        'paid'
+      )
+    ).toEqual([]);
   });
 
   it('reads an organisation as ready, exempt or refused', () => {
@@ -521,5 +543,30 @@ describe('marking paid with the reference', () => {
 
   it('refuses a demo slot', async () => {
     await expect(owner.markPaid(TENANT_B, 'INV-13')).rejects.toBeInstanceOf(TenantNotBillableError);
+  });
+});
+
+describe('a sign-up whose trial is open but was not linked', () => {
+  it('is refused as having no trial, and records nothing', async () => {
+    counter += 1;
+    const subject = `subject-unlinked-${randomUUID()}`;
+    const name = `unlinked-${String(counter)}`;
+    // The trial is submitted but not running, so the sign-up is not linked to it.
+    await new ProspectDb(fx.prospect).submit(trialRequest(subject));
+    await new ProspectDb(fx.prospect).signUp(subject, name);
+    const [row] = await fx.adminDb
+      .select({ tenantId: tenantRegister.tenantId, demoId: tenantRegister.demoId })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.tenantName, name));
+    if (row === undefined) throw new Error('the sign-up made no register row');
+    expect(row.demoId).toBeNull();
+    await owner.markPaid(row.tenantId, `INV-unlinked-${String(counter)}`);
+    expect(await owner.approvalReadinessOf(row.tenantId, estate())).toMatchObject({
+      blockers: ['trial-not-ended'],
+    });
+    await expect(owner.approveAndPlace(approvalFor(row.tenantId), estate())).rejects.toBeInstanceOf(
+      TenantTrialError
+    );
+    await nothingHappened(row.tenantId);
   });
 });

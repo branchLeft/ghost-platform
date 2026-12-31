@@ -18,6 +18,7 @@ function trial(overrides: Partial<ReminderTrial> = {}): ReminderTrial {
     askedToEnd: false,
     movingToPlan: false,
     noEndDate: false,
+    extended: false,
     siteUrl: 'https://site.example.org',
     portalUrl: 'https://portal.example.org',
     totalDays: 14,
@@ -41,6 +42,7 @@ function deps(trials: readonly ReminderTrial[]) {
       sweepTrialReminders({
         trials: async () => trials,
         now: () => NOW,
+        firstWordingOpen: true,
         claim: async (trialId, endsAt) => {
           const key = `${trialId}|${endsAt.toISOString()}`;
           if (claimed.has(key)) return false;
@@ -98,9 +100,7 @@ describe('sweepTrialReminders', () => {
   it('sends one reminder to the customer address of a due trial', async () => {
     const d = deps([trial()]);
     const summary = await d.sweep();
-    expect(d.sent).toEqual([
-      { to: 'customer@example.org', subject: 'REMINDER_SUBJECT_PLACEHOLDER' },
-    ]);
+    expect(d.sent).toEqual([{ to: 'customer@example.org', subject: 'Your trial is ending soon' }]);
     expect(summary).toEqual({ sent: 1, skipped: 0, failed: 0 });
   });
 
@@ -129,6 +129,53 @@ describe('sweepTrialReminders', () => {
     expect(d.sent).toHaveLength(1);
   });
 
+  it('keeps going when releasing a failed claim also fails, and sends the next trial', async () => {
+    const sent: string[] = [];
+    let sends = 0;
+    const summary = await sweepTrialReminders({
+      trials: async () => [
+        trial({ trialId: 'trial-1' }),
+        trial({ trialId: 'trial-2', customerEmail: 'second@example.org' }),
+      ],
+      now: () => NOW,
+      firstWordingOpen: true,
+      claim: async () => true,
+      release: async () => {
+        throw new Error('database unavailable');
+      },
+      send: async (to) => {
+        sends += 1;
+        if (sends === 1) throw new Error('smtp refused');
+        sent.push(to);
+      },
+      log: () => undefined,
+    });
+    expect(sent).toEqual(['second@example.org']);
+    expect(summary).toEqual({ sent: 1, skipped: 0, failed: 1 });
+  });
+
+  it('holds the first wording while it is not open, and does not claim it', async () => {
+    const claims: string[] = [];
+    const sent: string[] = [];
+    const summary = await sweepTrialReminders({
+      trials: async () => [trial({ trialId: 'first' }), trial({ trialId: 'ext', extended: true })],
+      now: () => NOW,
+      firstWordingOpen: false,
+      claim: async (trialId) => {
+        claims.push(trialId);
+        return true;
+      },
+      release: async () => undefined,
+      send: async (_to, mail) => {
+        sent.push(mail.subject);
+      },
+      log: () => undefined,
+    });
+    expect(claims).toEqual(['ext']);
+    expect(sent).toEqual(['Your extended trial is ending soon']);
+    expect(summary).toEqual({ sent: 1, skipped: 1, failed: 0 });
+  });
+
   it('logs counts only, never an address or an id', async () => {
     const d = deps([trial()]);
     await d.sweep();
@@ -139,12 +186,48 @@ describe('sweepTrialReminders', () => {
 });
 
 describe('reminderMail', () => {
-  it('carries the site address and the end date, with ALL_CAPS placeholder words', () => {
+  it('uses the approved reminder words', () => {
     const mail = reminderMail(trial());
-    expect(mail.subject).toBe('REMINDER_SUBJECT_PLACEHOLDER');
-    expect(mail.text).toContain('https://site.example.org');
-    expect(mail.text).toContain('2027-01-12');
-    expect(mail.text).toContain('REMINDER_BODY_PLACEHOLDER');
-    expect(mail.text).not.toMatch(/[a-z]{4,} [a-z]{4,} [a-z]{4,}/);
+    expect(mail.subject).toBe('Your trial is ending soon');
+    expect(mail.text).toBe(
+      'Your PublicPress trial site is about to end. You can extend it once yourself from your trial page. To keep it after that, email us at contact@branchleft.co.uk.'
+    );
+  });
+
+  it('uses the approved extended wording for a trial already extended once', () => {
+    const mail = reminderMail(trial({ extended: true }));
+    expect(mail.subject).toBe('Your extended trial is ending soon');
+    expect(mail.text).toBe(
+      'Your PublicPress trial site is about to end, and you have used your one extension. To keep it, email us at contact@branchleft.co.uk.'
+    );
+    expect(mail.text).not.toContain('PLACEHOLDER');
+  });
+
+  it('sends the first wording as plain text only, with no HTML part or pictures', () => {
+    const mail = reminderMail(trial());
+    expect(mail.subject).toBe('Your trial is ending soon');
+    expect(Object.keys(mail).sort()).toEqual(['subject', 'text']);
+  });
+
+  it('sends the extended wording to the customer address for a due trial already extended', async () => {
+    const sent: { to: string; subject: string; text: string }[] = [];
+    await sweepTrialReminders({
+      trials: async () => [trial({ extended: true })],
+      now: () => NOW,
+      firstWordingOpen: false,
+      claim: async () => true,
+      release: async () => undefined,
+      send: async (to, mail) => {
+        sent.push({ to, subject: mail.subject, text: mail.text });
+      },
+      log: () => undefined,
+    });
+    expect(sent).toEqual([
+      {
+        to: 'customer@example.org',
+        subject: 'Your extended trial is ending soon',
+        text: 'Your PublicPress trial site is about to end, and you have used your one extension. To keep it, email us at contact@branchleft.co.uk.',
+      },
+    ]);
   });
 });
