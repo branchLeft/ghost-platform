@@ -104,6 +104,45 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
   /tenants/{tenant}/promotion-requests:
+    get:
+      operationId: getOpenPromotionRequest
+      summary: Read the tenant's open request
+      description: >-
+        The one open request of `{tenant}`, in state `pending`, as recorded by
+        `createPromotionRequest`. Only that tenant's own request is ever
+        returned: the tenant credential is checked against `{tenant}`, and no
+        other tenant's request is read. Answers 404 `request-not-found` when the
+        tenant has no open request.
+      security:
+        - tenantCredential: []
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          description: >-
+            The platform tenant id, taken from the scope bound at sign-in,
+            never from a request field.
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: The tenant's open request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionRequest'
+        '400':
+          $ref: '#/components/responses/Rejected'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The tenant has no open request (`request-not-found`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: createPromotionRequest
       summary: Ask for the Essentials tier, or open the Professional enquiry

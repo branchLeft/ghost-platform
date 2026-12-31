@@ -4,7 +4,7 @@
 
 import { client } from './client.gen.js';
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client/index.js';
-import type { ApproveDepartureData, ApproveDepartureErrors, ApproveDepartureResponses, ApprovePromotionRequestData, ApprovePromotionRequestErrors, ApprovePromotionRequestResponses, CreatePromotionRequestData, CreatePromotionRequestErrors, CreatePromotionRequestResponses, CreateTicketData, CreateTicketErrors, CreateTicketResponses, GetDemoData, GetDemoErrors, GetDemoResponses, GetTenantData, GetTenantErrors, GetTenantResponses, ListDeparturesData, ListDeparturesErrors, ListDeparturesResponses, ListPromotionRequestsData, ListPromotionRequestsErrors, ListPromotionRequestsResponses, ListTicketsData, ListTicketsErrors, ListTicketsResponses, MoveTicketData, MoveTicketErrors, MoveTicketResponses } from './types.gen.js';
+import type { ApproveDepartureData, ApproveDepartureErrors, ApproveDepartureResponses, ApprovePromotionRequestData, ApprovePromotionRequestErrors, ApprovePromotionRequestResponses, CreatePromotionRequestData, CreatePromotionRequestErrors, CreatePromotionRequestResponses, CreateTicketData, CreateTicketErrors, CreateTicketResponses, GetDemoData, GetDemoErrors, GetDemoResponses, GetOpenPromotionRequestData, GetOpenPromotionRequestErrors, GetOpenPromotionRequestResponses, GetTenantData, GetTenantErrors, GetTenantResponses, ListDeparturesData, ListDeparturesErrors, ListDeparturesResponses, ListPromotionRequestsData, ListPromotionRequestsErrors, ListPromotionRequestsResponses, ListTicketsData, ListTicketsErrors, ListTicketsResponses, MoveTicketData, MoveTicketErrors, MoveTicketResponses } from './types.gen.js';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -89,6 +89,17 @@ export const getDemo = <ThrowOnError extends boolean = false>(options: Options<G
 export const approveDeparture = <ThrowOnError extends boolean = false>(options: Options<ApproveDepartureData, ThrowOnError>): RequestResult<ApproveDepartureResponses, ApproveDepartureErrors, ThrowOnError> => (options.client ?? client).post<ApproveDepartureResponses, ApproveDepartureErrors, ThrowOnError>({
     security: [{ name: 'X-Owner-Credential', type: 'apiKey' }],
     url: '/tenants/{tenant}/departure',
+    ...options
+});
+
+/**
+ * Read the tenant's open request
+ *
+ * The one open request of `{tenant}`, in state `pending`, as recorded by `createPromotionRequest`. Only that tenant's own request is ever returned: the tenant credential is checked against `{tenant}`, and no other tenant's request is read. Answers 404 `request-not-found` when the tenant has no open request.
+ */
+export const getOpenPromotionRequest = <ThrowOnError extends boolean = false>(options: Options<GetOpenPromotionRequestData, ThrowOnError>): RequestResult<GetOpenPromotionRequestResponses, GetOpenPromotionRequestErrors, ThrowOnError> => (options.client ?? client).get<GetOpenPromotionRequestResponses, GetOpenPromotionRequestErrors, ThrowOnError>({
+    security: [{ name: 'X-Tenant-Credential', type: 'apiKey' }],
+    url: '/tenants/{tenant}/promotion-requests',
     ...options
 });
 

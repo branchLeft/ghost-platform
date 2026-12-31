@@ -45,6 +45,18 @@ export function createHandlers(
       );
     },
 
+    getOpenPromotionRequest(request, context) {
+      const { tenant } = request.path;
+      const why = authorizeTenant(credentials, context.rawRequest, tenant);
+      if (why !== undefined) return Promise.resolve(refused(why));
+      const open = store.openRequestOf(tenant);
+      return Promise.resolve(
+        open === undefined
+          ? { status: 404, body: { code: 'request-not-found' } }
+          : { status: 200, body: open }
+      );
+    },
+
     createPromotionRequest(request, context) {
       const { tenant } = request.path;
       const why = authorizeTenant(credentials, context.rawRequest, tenant);

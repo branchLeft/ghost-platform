@@ -447,6 +447,15 @@ export class ProvisioningStore {
     return found !== undefined && this.refused(found.tenant_id) ? undefined : found;
   }
 
+  /** The tenant's own open (pending) request; undefined when it has none, and never another tenant's. */
+  openRequestOf(tenantId: string): PromotionRequest | undefined {
+    this.refresh?.();
+    if (this.refused(tenantId)) return undefined;
+    return [...this.requests.values()].find(
+      (request) => request.tenant_id === tenantId && request.state === 'pending'
+    );
+  }
+
   createRequest(tenantId: string, tier: PromotionTier, consent?: ConsentRecord): CreateOutcome {
     this.refresh?.();
     if (this.refused(tenantId)) return { kind: 'no-demo' };

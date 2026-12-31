@@ -410,7 +410,7 @@ read-only adapters the run uses, and every statement it sends is a read.
 ## Part 3: the provisioning API contract and its mock
 
 `openapi.yaml` is the contract the customer portal and the owner console are
-built against: read a demo, ask for the Essentials tier or open the Professional
+built against: read a demo, read the tenant's own open request, ask for the Essentials tier or open the Professional
 enquiry, list the requests waiting on the owner, approve one, read a
 tenant, and hold every contact request as a ticket the owner moves through its
 lifecycle. It is registered in `speckify.yaml` as `provisioning-api`. Nothing serves
