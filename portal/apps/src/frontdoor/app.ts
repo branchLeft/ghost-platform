@@ -355,9 +355,13 @@ export function createFrontDoor(options: FrontDoorOptions) {
                           options.demo.ownRequestState?.(address) ?? Promise.resolve(undefined),
                       }
                     );
-      if (result.location !== undefined) {
-        response.writeHead(result.status, { ...HEADERS, location: result.location });
-        return response.end();
+      // The route's result is a union: narrow before reading `location`.
+      const redirectTo =
+        'location' in result && typeof result.location === 'string' ? result.location : undefined;
+      if (redirectTo !== undefined) {
+        response.writeHead(302, { ...HEADERS, location: redirectTo });
+        response.end();
+        return;
       }
       return answer(response, result);
     } catch (error) {
