@@ -29,7 +29,7 @@ export function renderPage(page: Page): string {
     '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(page.title)}</title><link rel="stylesheet" href="/shell.css"></head><body>` +
-    `<header><strong>${escapeHtml(page.title)}</strong><nav>${nav}</nav>` +
+    `<header><img src="/wordmark.svg" alt="${escapeHtml(page.title)}" width="218" height="44"><nav>${nav}</nav>` +
     `<form method="post" action="/logout"><button type="submit">${escapeHtml(page.signOutLabel)}</button></form></header>` +
     `<main>${page.body}</main></body></html>`
   );

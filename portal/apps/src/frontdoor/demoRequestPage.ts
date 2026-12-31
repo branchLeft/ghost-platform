@@ -367,7 +367,7 @@ function stepInputs(
   const marks = (name: CarriedField) =>
     refused.includes(name) ? ` aria-invalid="true"${described(name)}` : '';
   const labelled = (name: CarriedField, input: string) =>
-    `<p><label>${LABELS[name]}${star(name)} ${input}</label></p>${refusal(name)}`;
+    `<p><label><span>${LABELS[name]}${star(name)}</span> ${input}</label></p>${refusal(name)}`;
   const line = (name: CarriedField, attributes: string) =>
     labelled(
       name,
