@@ -578,6 +578,11 @@ the service is.
   connection file that is named and cannot be read. A gate that cannot read answers 500 and
   records nothing, so a fault never lets an unaccepted promotion through. The mock's default
   is `NO_DOCUMENTS_PENDING` (`mock/noDocumentsGate.ts`), which the smoke test loads.
+- **A sign-up with no trial asks by signing up.** For a real tenant the register holds with no
+  trial and no place, the service records one pending `essentials` request itself, naming the nil
+  UUID as its demo, with no consent and no ticket. It cannot tell whether the sign-up has paid, so
+  the owner console asks the portal database before it shows or approves the request. Its approval
+  is not signed for a demo host: there is no demo to import, and the site is built new.
 - **Approve starts the move and does not finish it.** The tenant is `essentials` in state
   `provisioning` and the demo is `PROMOTING` until the executor, which is not wired to this
   service, says otherwise. `invoice_ref` stays null until something raises the invoice.

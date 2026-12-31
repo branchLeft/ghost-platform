@@ -2,7 +2,7 @@ import type { AcceptableDocument } from '../generated/index.js';
 import type { Handlers } from '../generated/server.js';
 import { authorizeOwner, authorizeTenant, type Credentials, type Refusal } from './auth.js';
 import { isGateNotConfigured, type DocumentsGate } from './documentsGate.js';
-import type { ProvisioningStore } from './store.js';
+import { NO_DEMO_ID, type ProvisioningStore } from './store.js';
 
 /**
  * The contract's operations over the in-memory store. The generated server
@@ -171,7 +171,7 @@ export function createHandlers(
       // and signed by the store. A value that is missing or unreadable refuses the approval by name.
       let slug: string | undefined;
       let demoId: string | undefined;
-      if (sources !== undefined && waiting !== undefined) {
+      if (sources !== undefined && waiting !== undefined && waiting.demo_id !== NO_DEMO_ID) {
         try {
           slug = await sources.siteNameOf(waiting.tenant_id);
         } catch {
