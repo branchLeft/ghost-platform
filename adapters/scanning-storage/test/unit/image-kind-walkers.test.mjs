@@ -636,3 +636,31 @@ describe('HEIF top-level boxes: only the picture boxes are kept', () => {
     expect(storedPictureBytes(h)).toEqual({ refused: true });
   });
 });
+
+describe('JPEG APP0 shorter than a JFIF header', () => {
+  it('refuses an APP0 whose data is shorter than 14 bytes', () => {
+    const short = Buffer.from([0xff, 0xe0, 0x00, 0x09]);
+    const data = Buffer.from('JFIF\0', 'latin1');
+    const seg = Buffer.concat([short, data]);
+    const j = Buffer.concat([Buffer.from([0xff, 0xd8]), seg, JPEG_BYTES.subarray(20)]);
+    expect(storedPictureBytes(j)).toEqual({ refused: true });
+  });
+});
+
+describe('GIF blocks whose length is right but whose end is not', () => {
+  it('refuses a graphic control block of size 4 that runs on into more data', () => {
+    const gce = Buffer.from([0x21, 0xf9, 4, 0, 0, 0, 0, 5, 0x01, 0x02, 0]);
+    const g = Buffer.concat([gifHeader(), gce, gifImage(), TRAILER]);
+    expect(storedPictureBytes(g)).toEqual({ refused: true });
+  });
+
+  it('refuses a loop extension whose sub-block is not the loop count', () => {
+    const netscape = Buffer.concat([
+      Buffer.from([0x21, 0xff, 11]),
+      Buffer.from('NETSCAPE2.0', 'latin1'),
+      Buffer.from([3, 2, 0, 0, 0]),
+    ]);
+    const g = Buffer.concat([gifHeader(), netscape, gifImage(), TRAILER]);
+    expect(storedPictureBytes(g)).toEqual({ refused: true });
+  });
+});
