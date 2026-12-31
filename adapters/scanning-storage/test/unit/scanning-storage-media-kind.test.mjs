@@ -10,6 +10,7 @@ import {
   makeLoadWrappedAdapterClass,
 } from '../helpers/fake-wrapped-adapter.mjs';
 import * as bytes from '../helpers/media-bytes.mjs';
+import { JPEG_BYTES, pngBytes } from '../helpers/real-images.mjs';
 
 const require = createRequire(import.meta.url);
 const { defineScanningStorageAdapter } = require('../../src/scanning-storage.js');
@@ -93,6 +94,7 @@ function buildAdapter({
   unavailable = [],
   quarantinePath = path.join(tmpDir, 'quarantine'),
   refuseUploadsReason,
+  holdMaxFiles,
 } = {}) {
   const Adapter = defineScanningStorageAdapter(FakeStorageBase, {
     loadWrappedAdapterClass: makeLoadWrappedAdapterClass({ FakeAdapter: FakeWrappedAdapter }),
@@ -120,6 +122,7 @@ function buildAdapter({
     holdLogger: { error: (...args) => logged.push(args.map(String).join(' ')) },
     refuseUploadsReason,
   };
+  if (holdMaxFiles !== undefined) options.holdMaxFiles = holdMaxFiles;
   if (allowVideoAudio !== undefined) {
     // One tier fact sets both: entry-media-tier and tier-policy.js resolve
     // allowNonImage from the same key as allowVideoAudio.
@@ -345,7 +348,7 @@ describe('video and audio on a tier that refuses them', () => {
 
   it('is decided from the bytes: an image named x.mp4 with a video type is checked and stored, through save()', async () => {
     const { instance, verdictClient } = buildAdapter();
-    const file = await tempUpload(bytes.pngBytes(), { name: 'x.mp4', type: 'video/mp4' });
+    const file = await tempUpload(pngBytes(), { name: 'x.mp4', type: 'video/mp4' });
     await expect(instance.save(file, '2026/10')).resolves.toBeDefined();
     expect(verdictClient.asked).toHaveLength(1);
     expect(instance.wrapped.saved).toHaveLength(1);
@@ -422,18 +425,20 @@ describe('video and audio on Professional', () => {
 
   it('still checks an image, so the tier opens nothing but video and audio', async () => {
     const { instance, verdictClient } = buildAdapter({ allowVideoAudio: true });
-    await instance.saveRaw(bytes.pngBytes(), '2026/10/x.png');
+    await instance.saveRaw(pngBytes(), '2026/10/x.png');
     expect(verdictClient.asked).toHaveLength(1);
   });
 });
+
+const { storedPictureBytes } = require('../../src/image-kind.js');
 
 // Images are checked on every tier, as before. Files that are not images are
 // refused on a tier that takes only images, and stored unchecked on Professional
 // (image-kind.md, tier-policy.md). The two lists below are the two halves.
 describe('an image, on every tier and feature: the check decides, as before', () => {
   const IMAGE_FIXTURES = [
-    ['an image', () => bytes.pngBytes()],
-    ['a video poster image', () => bytes.jpegBytes()],
+    ['an image', () => pngBytes()],
+    ['a video poster image', () => JPEG_BYTES],
     ['a still AVIF', () => bytes.stillImageBytes('avif')],
   ];
 
@@ -446,14 +451,15 @@ describe('an image, on every tier and feature: the check decides, as before', ()
             const { instance, verdictClient, metrics } = buildAdapter({ feature, allowVideoAudio });
             const buffer = build();
             await expect(upload(instance, buffer)).resolves.toEqual(expect.any(String));
-            expect(verdictClient.asked).toEqual([digestBytes(buffer)]);
+            // The check sees the stored bytes: a picture's metadata is removed first.
+            expect(verdictClient.asked).toEqual([digestBytes(storedPictureBytes(buffer).bytes)]);
             expect(storedCount(instance)).toBe(1);
             expect(metrics.calls).toContainEqual(['verdict', 'no-known-match']);
           }
         );
 
         it('refuses known material, seals it, and stores nothing', async () => {
-          const buffer = bytes.pngBytes();
+          const buffer = pngBytes();
           const { instance, metrics, quarantinePath } = buildAdapter({
             feature,
             allowVideoAudio,
@@ -469,7 +475,7 @@ describe('an image, on every tier and feature: the check decides, as before', ()
         });
 
         it('holds, without writing to storage, while the verdict is unavailable', async () => {
-          const buffer = bytes.pngBytes();
+          const buffer = pngBytes();
           const { instance } = buildAdapter({
             feature,
             allowVideoAudio,
@@ -668,5 +674,42 @@ describe('a theme tree', () => {
     await fs.writeFile(path.join(root, 'index.hbs'), '<html></html>');
     await expect(instance.screenTree(root)).resolves.toBeUndefined();
     expect(verdictClient.asked).toHaveLength(2);
+  });
+});
+
+describe('stored pictures and the per-site hold limit, through both entry points', () => {
+  const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
+  const caught = (promise) =>
+    promise.then(
+      () => null,
+      (error) => error
+    );
+
+  it.each(ENTRY_POINTS)('%s refuses a picture with data after its end', async (_n, enter) => {
+    const dirty = Buffer.concat([pngBytes('tail-refused'), Buffer.from('hidden-after-end')]);
+    const { instance, metrics } = buildAdapter();
+    const error = await caught(enter(instance, dirty));
+    expect(error).toBeInstanceOf(GhostErrors.UnsupportedMediaTypeError);
+    expect(error.statusCode).toBe(415);
+    expect(error.message).toBe('Unsupported media error, cannot upload image.');
+    expect(refusalReasons(metrics)).toContain('not-image');
+    expect(storedCount(instance)).toBe(0);
+  });
+
+  it.each(ENTRY_POINTS)('%s refuses with a 503 at the site hold limit', async (_n, enter) => {
+    const first = pngBytes('hold-first');
+    const second = pngBytes('hold-second');
+    const { instance } = buildAdapter({
+      holdMaxFiles: 1,
+      unavailable: [sha256(first), sha256(second)],
+    });
+    try {
+      await enter(instance, first);
+      const error = await caught(enter(instance, second));
+      expect(error).toBeInstanceOf(GhostErrors.MaintenanceError);
+      expect(error.statusCode).toBe(503);
+    } finally {
+      instance.hold.stopAll();
+    }
   });
 });

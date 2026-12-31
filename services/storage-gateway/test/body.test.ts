@@ -19,6 +19,8 @@ import type { RefusalLogEntry } from '../src/admit.js';
 import type { CredentialRecord } from '../src/contracts.js';
 import {
   SPOOL_THRESHOLD_BYTES,
+  SpoolBudget,
+  SpoolWaitExpired,
   receiveBody,
   resolveBodyCeiling,
   sweepSpoolDir,
@@ -662,5 +664,168 @@ describe('receiveBody: a bad spool threshold fails closed', () => {
       thresholdBytes: 1000,
     });
     expect(body.size).toBe(1000);
+  });
+});
+
+describe('SpoolBudget: the process-wide spool cap', () => {
+  it('lets eight declared uploads spool at once and makes the ninth wait for room', async () => {
+    const budget = new SpoolBudget(8 * 1000);
+    const size = 1000;
+    const sources = Array.from({ length: 9 }, () => bytesOf(size));
+    const results = sources.map((data) =>
+      receiveBody(sourceOf(data, 300), options({ spoolBudget: budget, declaredLength: size }))
+    );
+    const outcome = await Promise.race([
+      results[8]?.then(() => 'done'),
+      new Promise((resolve) => setTimeout(() => resolve('waiting'), 50)),
+    ]);
+    expect(outcome).toBe('waiting');
+    expect(budget.reservedBytes).toBe(8 * 1000);
+
+    const first = await results[0];
+    if (first?.ok !== true) throw new Error('the first upload must be accepted');
+    await first.body.dispose();
+    const ninth = await results[8];
+    if (ninth?.ok !== true) throw new Error('the ninth upload must be accepted once room frees');
+    expect(ninth.body.size).toBe(size);
+    expect(budget.reservedBytes).toBe(8 * 1000);
+    await ninth.body.dispose();
+    for (const result of results.slice(1, 8)) {
+      const settled = await result;
+      if (settled.ok) await settled.body.dispose();
+    }
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('refuses at once an upload whose reservation could never fit the whole budget', async () => {
+    const budget = new SpoolBudget(1000);
+    const result = await receiveBody(
+      sourceOf(bytesOf(2000), 300),
+      options({ spoolBudget: budget, ceilingBytes: 2000 })
+    );
+    expect(result).toMatchObject({ ok: false, refusal: { code: 'body-too-large' } });
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('gives the reservation back when a spooled body is refused mid-stream', async () => {
+    const budget = new SpoolBudget(10_000);
+    const data = bytesOf(3000);
+    const result = await receiveBody(
+      sourceOf(data, 300),
+      options({ spoolBudget: budget, ceilingBytes: 2000 })
+    );
+    expect(result.ok).toBe(false);
+    expect(budget.reservedBytes).toBe(0);
+    expect(await spoolFiles()).toEqual([]);
+  });
+
+  it('refuses a budget that is not a positive whole number of bytes', () => {
+    expect(() => new SpoolBudget(0)).toThrow();
+    expect(() => new SpoolBudget(1.5)).toThrow();
+  });
+});
+
+describe('SpoolBudget: each tenant holds at most its share', () => {
+  it('makes a tenant at its share wait while the budget still has room for another tenant', async () => {
+    const budget = new SpoolBudget(4000, 2000);
+    const a1 = await budget.reserve(2000, undefined, 5000, 'a');
+    let aSecond = false;
+    const a2 = budget.reserve(1000, undefined, 5000, 'a').then((release) => {
+      aSecond = true;
+      return release;
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(aSecond).toBe(false);
+    // Tenant b fits in the budget's remaining room and its own share: it goes at once.
+    const b1 = await budget.reserve(1000, undefined, 5000, 'b');
+    expect(budget.reservedBy('b')).toBe(1000);
+    expect(budget.reservedBy('a')).toBe(2000);
+    // A's second reservation goes once A gives back part of its share.
+    a1();
+    (await a2)();
+    b1();
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('lets a tenant holding nothing reserve more than its share, up to the whole budget', async () => {
+    const budget = new SpoolBudget(1000, 500);
+    const result = await receiveBody(
+      sourceOf(bytesOf(600), 300),
+      options({ spoolBudget: budget, ceilingBytes: 600, spoolTenant: 'a' })
+    );
+    expect(result.ok).toBe(true);
+    expect(budget.reservedBy('a')).toBe(600);
+    if (result.ok) await result.body.dispose();
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('makes a tenant that holds a reservation wait for a second one that passes its share', async () => {
+    const budget = new SpoolBudget(4000, 2000);
+    const big = await budget.reserve(3000, undefined, 5000, 'a');
+    await expect(budget.reserve(1000, undefined, 30, 'a')).rejects.toBeInstanceOf(SpoolWaitExpired);
+    expect(budget.reservedBy('a')).toBe(3000);
+    big();
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('refuses at once an upload that is larger than the whole budget, whatever the share', async () => {
+    const budget = new SpoolBudget(1000, 500);
+    const result = await receiveBody(
+      sourceOf(bytesOf(1200), 300),
+      options({ spoolBudget: budget, ceilingBytes: 1200, spoolTenant: 'a' })
+    );
+    expect(result).toMatchObject({ ok: false, refusal: { code: 'body-too-large' } });
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('refuses a share that is not a positive whole number at most the budget', () => {
+    expect(() => new SpoolBudget(1000, 0)).toThrow();
+    expect(() => new SpoolBudget(1000, 1001)).toThrow();
+  });
+});
+
+describe('SpoolBudget: a waiter that leaves lets the next one through', () => {
+  it('grants the waiter behind one that expired, with no release needed', async () => {
+    const budget = new SpoolBudget(1000);
+    // Three tenants, so only budget room decides who waits: the 500-byte waiter
+    // is queued first and cannot fit in the 300 bytes left, so the 200-byte one
+    // waits behind it until the 500-byte one expires.
+    const holder = await budget.reserve(700, undefined, 5000, 'h');
+    const expired = budget.reserve(500, undefined, 30, 'a');
+    const behind = budget.reserve(200, undefined, 5000, 'b');
+    await expect(expired).rejects.toBeInstanceOf(SpoolWaitExpired);
+    const outcome = await Promise.race([
+      behind.then(() => 'granted'),
+      new Promise((resolve) => setTimeout(() => resolve('still waiting'), 100)),
+    ]);
+    expect(outcome).toBe('granted');
+    expect(budget.reservedBytes).toBe(900);
+    holder();
+    (await behind)();
+    expect(budget.reservedBytes).toBe(0);
+  });
+});
+
+describe('SpoolBudget: a wait for room is bounded', () => {
+  it('rejects a reservation that stays unfunded past its wait, and holds nothing', async () => {
+    const budget = new SpoolBudget(1000);
+    const first = await budget.reserve(1000);
+    await expect(budget.reserve(500, undefined, 30)).rejects.toBeInstanceOf(SpoolWaitExpired);
+    expect(budget.reservedBytes).toBe(1000);
+    first();
+    expect(budget.reservedBytes).toBe(0);
+  });
+
+  it('answers a body whose spool wait runs out as upstream-throttled, with no file left', async () => {
+    const budget = new SpoolBudget(3000);
+    const holder = await budget.reserve(2500);
+    const result = await receiveBody(
+      sourceOf(bytesOf(2000), 300),
+      options({ spoolBudget: budget, ceilingBytes: 2000, spoolWaitMs: 30 })
+    );
+    expect(result).toMatchObject({ ok: false, refusal: { code: 'upstream-throttled' } });
+    expect(await spoolFiles()).toEqual([]);
+    holder();
+    expect(budget.reservedBytes).toBe(0);
   });
 });
