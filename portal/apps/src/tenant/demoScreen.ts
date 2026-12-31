@@ -93,12 +93,12 @@ export async function readOwnDemo(
 
 /** The screen's markup, already escaped. Strings still awaiting the owner's copy are ALL_CAPS placeholders. */
 export function renderDemo(reading: DemoReading): string {
-  if (reading === null) return '<h1>Your trial</h1><p>NO_DEMO_FOUND</p>';
+  if (reading === null) return '<h1>Your trial.</h1><p>NO_DEMO_FOUND</p>';
   const state = Object.hasOwn(STATE_PLACEHOLDER, reading.state)
     ? STATE_PLACEHOLDER[reading.state]
     : undefined;
   if (state === undefined) {
-    return '<h1>Your trial</h1><p>DEMO_STATE_UNKNOWN</p>';
+    return '<h1>Your trial.</h1><p>DEMO_STATE_UNKNOWN</p>';
   }
   const expiry = reading.expires_at === null ? null : new Date(reading.expires_at);
   const address =
@@ -108,7 +108,7 @@ export function renderDemo(reading: DemoReading): string {
       ? 'No end date'
       : `<time datetime="${expiry.toISOString()}">${escapeHtml(formatTrialDate(expiry))}</time>`;
   return (
-    '<h1>Your trial</h1>' +
+    '<h1>Your trial.</h1>' +
     `<dl><dt>Address</dt><dd>${address}</dd>` +
     `<dt>State</dt><dd>${state}</dd>` +
     `<dt>Ends</dt><dd>${expires}</dd></dl>`
