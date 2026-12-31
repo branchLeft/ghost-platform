@@ -33,11 +33,13 @@ function settingsAnswering(state: string | null): ProvisioningSettings {
   };
 }
 
+const OWNER = 'owner-subject-for-test';
+
 async function essentialsPage(state: string | null): Promise<string> {
-  const routes = createEssentialsRoutes(settingsAnswering(state), fromTrial);
+  const routes = createEssentialsRoutes(settingsAnswering(state), fromTrial, undefined, OWNER);
   const page = routes.pages[ESSENTIALS_PATH];
   if (page === undefined) throw new Error('the essentials page is not registered');
-  return page(bindTenant(TENANT));
+  return page(bindTenant(TENANT), { subject: OWNER });
 }
 
 describe('Ask for Essentials: a trial already on the plan', () => {
