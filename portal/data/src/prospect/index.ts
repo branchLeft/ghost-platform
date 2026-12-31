@@ -20,6 +20,8 @@ import {
   type DemoExtensionInput,
 } from '../demoExtension.js';
 import { DemoEndHeldError, NoDemoToEndError, isHeldRefusal } from '../demoEnd.js';
+import { ExtensionRefusedError, assertExtensionAllowed } from '../demoLifecycle.js';
+import type { DemoState } from '../demoStates.js';
 import {
   parseSignupName,
   parseSignupSubject,
@@ -71,6 +73,7 @@ export {
   type DemoExtensionInput,
 } from '../demoExtension.js';
 export { DemoEndHeldError, NoDemoToEndError } from '../demoEnd.js';
+export { ExtensionRefusedError } from '../demoLifecycle.js';
 export {
   InvalidAccountRequestError,
   parseAccountRequest,
@@ -247,6 +250,7 @@ export class ProspectDb {
    * @throws InvalidDemoExtensionError
    * @throws InvalidDemoRequestError when the address is not one the table could hold
    * @throws NoDemoToExtendError
+   * @throws ExtensionRefusedError when the demo is not LIVE or EXPIRING; nothing is written
    * @throws DemoExtensionExistsError
    */
   async requestExtension(
@@ -264,6 +268,15 @@ export class ProspectDb {
         .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
         .limit(1);
       if (own === undefined) throw new NoDemoToExtendError();
+      // Refused before anything is written: only a LIVE or EXPIRING demo takes a request.
+      const [latest] = await tx
+        .select({ toState: demoStateEvent.toState })
+        .from(demoStateEvent)
+        .where(eq(demoStateEvent.demoId, own.demoId))
+        .orderBy(desc(demoStateEvent.sequence))
+        .limit(1);
+      if (latest === undefined) throw new ExtensionRefusedError(own.demoId, 'state');
+      assertExtensionAllowed(own.demoId, latest.toState as DemoState, 0);
       try {
         await tx.insert(demoExtensionRequest).values({ ...row, demoId: own.demoId });
       } catch (error) {
@@ -327,8 +340,9 @@ export class ProspectDb {
    * through the one function the database gives this role (`portal.accept_signup`).
    * The subject is the identity service's, from the session; the name is the
    * visitor's, normalised here and held to the same rules by the function. The words
-   * for the site are the visitor's too, kept as typed (`siteWords.ts`). Nothing
-   * else is sent, so nothing else can be set: the record is a real tenant with no
+   * for the site are the visitor's too, kept as typed (`siteWords.ts`). The address
+   * is the one the identity service verified, kept so an approval can name the new
+   * site's owner. Nothing else is sent, so nothing else can be set: the record is a real tenant with no
    * place, no tier and a placeholder for its identity organisation. The same
    * sign-up again is answered `repeat` and writes nothing. A refusal says which
    * rule and never carries a name, and leaves no row.
@@ -345,18 +359,23 @@ export class ProspectDb {
   async signUp(
     verifiedSubject: string,
     name: string,
-    site?: SiteWordsInput
+    site?: SiteWordsInput,
+    verifiedAddress?: string
   ): Promise<SignupOutcome> {
     const subject = parseSignupSubject(verifiedSubject);
     const tenantName = parseSignupName(name);
     const words = site === undefined ? undefined : parseSiteWords(site);
     const publicationName = words?.publicationName ?? null;
     const tagline = words?.tagline ?? null;
+    const address =
+      verifiedAddress === undefined ? undefined : parseVerifiedAddress(verifiedAddress);
+    const call =
+      address === undefined
+        ? sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text) AS outcome`
+        : sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text, ${address}::text) AS outcome`;
     try {
       return await this.run(async (tx) => {
-        const result = await tx.execute(
-          sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text) AS outcome`
-        );
+        const result = await tx.execute(call);
         const outcome = result.rows[0]?.['outcome'];
         if (outcome !== 'created' && outcome !== 'repeat') {
           throw new Error('the sign-up answered with no outcome');

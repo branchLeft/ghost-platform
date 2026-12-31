@@ -1,4 +1,8 @@
-import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
+
+/** The secret the tests' one browser holds; a link is tied to its hash unless a test says otherwise. */
+export const TIE_SECRET = 'T'.repeat(43);
+const tieHashOf = (secret: string): string => createHash('sha256').update(secret).digest('hex');
 
 export interface MintClaims {
   sub: string;
@@ -7,6 +11,7 @@ export interface MintClaims {
   iat: number;
   exp: number;
   jti: string;
+  tie: string;
 }
 
 export interface TestKeyPair {
@@ -41,6 +46,7 @@ export function mintInvitation(
     iat: nowSeconds,
     exp: nowSeconds + 300,
     jti: randomUUID(),
+    tie: tieHashOf(TIE_SECRET),
     ...claims,
   };
   return mintRaw(privateKey, JSON.stringify(full));

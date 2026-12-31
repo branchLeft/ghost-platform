@@ -80,7 +80,7 @@ class StagesAgainstAFakeEdge(unittest.TestCase):
     def test_a_reused_arrival_link_names_the_replay(self) -> None:
         report = run_stages(STAGES, FakeEdge(token_reusable=True))
         failed = next(r for r in report.results if r.outcome is Outcome.FAILED)
-        self.assertIn("a replayed arrival form", failed.detail)
+        self.assertIn("a replayed arrival link", failed.detail)
         self.assertIn("saw 303", failed.detail)
 
     def test_a_passphrase_in_the_arrival_link_is_red_at_arrival_only(self) -> None:
@@ -88,13 +88,13 @@ class StagesAgainstAFakeEdge(unittest.TestCase):
         self.assertEqual(Outcome.FAILED, got["arrival"])
         self.assertEqual(Outcome.NOT_RUN, got["gated-read"])
 
-    def test_a_broken_mail_path_that_still_says_ready_is_red_at_arrival_only(self) -> None:
-        got = outcomes(FakeEdge(mail_broken=True))
+    def test_a_link_that_opens_in_any_browser_is_red_at_arrival_only(self) -> None:
+        got = outcomes(FakeEdge(untied=True))
         self.assertEqual(Outcome.FAILED, got["arrival"])
         self.assertEqual(Outcome.NOT_RUN, got["gated-read"])
-        report = run_stages(STAGES, FakeEdge(mail_broken=True))
+        report = run_stages(STAGES, FakeEdge(untied=True))
         failed = next(r for r in report.results if r.outcome is Outcome.FAILED)
-        self.assertIn("the arrival link with the mail path down", failed.detail)
+        self.assertIn("the arrival link in another browser", failed.detail)
 
     def test_a_sound_run_is_green_and_not_complete_while_stages_are_pending(self) -> None:
         report = run_stages(STAGES, FakeEdge())

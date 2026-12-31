@@ -49,6 +49,13 @@ export interface LifecycleWorkerStore extends LifecycleStore {
    * the request is offered again on a later pass.
    */
   admit(demoId: string): Promise<{ readonly state: 'CLAIMED' | 'WAITING' | 'HELD_BACK' }>;
+  /**
+   * The demos whose prospect asked for an extension that is not granted yet,
+   * oldest request first. Read only: each is granted in its own step.
+   */
+  extensionRequestsToGrant(): Promise<readonly string[]>;
+  /** Grants a demo's recorded extension request: seven days on its term, once. Refuses as the rules do. */
+  grantExtension(demoId: string): Promise<unknown>;
   /** The demos whose latest state is CLAIMED, oldest claim first. */
   claimedDemoIds(): Promise<readonly string[]>;
   /** The slot of each binding a demo still holds, in any order: not a PURGED demo's, nor a FAILED demo's once its hostname is retired. */
@@ -189,6 +196,19 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
       }
     }
     if (admitted > 0) log(`lifecycle: admitted ${admitted} requests`);
+
+    // A refused grant (the demo ended, or already holds its extension since the read) is logged and left
+    // for the next pass to read again; it is not a pass error.
+    let extended = 0;
+    for (const demoId of await store.extensionRequestsToGrant()) {
+      try {
+        await store.grantExtension(demoId);
+        extended += 1;
+      } catch (error) {
+        log(`lifecycle: extension not granted (${nameOf(error)})`);
+      }
+    }
+    if (extended > 0) log(`lifecycle: granted ${extended} extensions`);
 
     const claimed = await store.claimedDemoIds();
     let live = 0;

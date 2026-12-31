@@ -1,4 +1,5 @@
 import { parseAcceptance } from '../shell/acceptance.js';
+import { ALPHA_OWNER_VARIABLE, parseAlphaOwnerSubject } from '../shell/alphaOwner.js';
 import {
   ConfigError,
   parseOrigin,
@@ -10,6 +11,7 @@ import {
   type FileReader,
 } from '../shell/config.js';
 import { parseAudience, type Audience } from './audience.js';
+import { parseSignInKey, type TrialSignInSettings } from './trialSignIn.js';
 
 export interface FrontDoorConfig {
   readonly publicOrigin: string;
@@ -38,11 +40,15 @@ export interface FrontDoorConfig {
   readonly allowPlaceholderCopy: boolean;
   /** Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`; undefined leaves the line out. */
   readonly problemEmail: string | undefined;
+  /** Set by `PORTAL_ALPHA_OWNER_SUBJECT`: the one subject who may sign up with no trial during the alpha. Absent, nobody may. */
+  readonly alphaOwnerSubject?: string;
   /**
    * The image check switch, `STORAGE_GATEWAY_PICTURE_CHECK`, the same variable the
    * storage gateway reads. Off: a logo is let through unchecked. On: it is checked.
    */
   readonly pictureCheck: boolean;
+  /** Signing in to a trial's admin, from `parseTrialSignIn`; undefined offers no button. */
+  readonly trialSignIn?: TrialSignInSettings | undefined;
 }
 
 /**
@@ -92,6 +98,23 @@ export function parseAccepted(
   });
 }
 
+/**
+ * `FRONTDOOR_TRIAL_ZONE` (the zone trial sites sit under) and
+ * `FRONTDOOR_TRIAL_SIGN_IN_KEY_FILE` (the PEM private key), both or neither. Neither is off.
+ */
+export function parseTrialSignIn(
+  env: Readonly<Record<string, string | undefined>>,
+  read: FileReader
+): TrialSignInSettings | undefined {
+  const zone = env['FRONTDOOR_TRIAL_ZONE'];
+  const keyFile = env['FRONTDOOR_TRIAL_SIGN_IN_KEY_FILE'];
+  if (!zone && !keyFile) return undefined;
+  if (!zone || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(zone)) {
+    throw new ConfigError('FRONTDOOR_TRIAL_ZONE must be a lower-case domain name');
+  }
+  return { zone, key: parseSignInKey(read(requireEnv(env, 'FRONTDOOR_TRIAL_SIGN_IN_KEY_FILE'))) };
+}
+
 /** Everything the front door needs, from its own variables and the reconciler's outputs file. */
 export function loadFrontDoorConfig(
   env: Readonly<Record<string, string | undefined>>,
@@ -104,6 +127,7 @@ export function loadFrontDoorConfig(
   }
   // Required, unlike the portal's: without it every visitor would count as one.
   const trustedProxies = parseTrustedProxyList(env, 'FRONTDOOR_TRUSTED_PROXIES');
+  const alphaOwnerSubject = parseAlphaOwnerSubject(env[ALPHA_OWNER_VARIABLE]);
   if (trustedProxies === undefined) {
     throw new ConfigError('FRONTDOOR_TRUSTED_PROXIES is required');
   }
@@ -134,5 +158,7 @@ export function loadFrontDoorConfig(
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
     pictureCheck,
     problemEmail: parseProblemEmail(env['FRONTDOOR_PROBLEM_EMAIL']),
+    trialSignIn: parseTrialSignIn(env, read),
+    ...(alphaOwnerSubject === undefined ? {} : { alphaOwnerSubject }),
   };
 }

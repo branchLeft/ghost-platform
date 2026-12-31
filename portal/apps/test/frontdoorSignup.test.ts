@@ -22,7 +22,8 @@ const SOURCE = 'frontdoor/signupRoute.ts';
 const SIGNED_OUT_REFUSAL = `  if (verifiedSubject === undefined || verifiedAddress === undefined) {
     return { status: 401, body: SIGN_IN_REQUIRED };
   }`;
-const SUBJECT_FROM_SESSION = 'await deps.ports.signUp(verifiedSubject, name, site);';
+const SUBJECT_FROM_SESSION =
+  'await deps.ports.signUp(verifiedSubject, name, site, verifiedAddress);';
 const SUBJECT = 'subject-of-a-visitor';
 const ADDRESS = 'visitor@example.test';
 const SIGNED_IN = { verifiedSubject: SUBJECT, verifiedAddress: ADDRESS };
@@ -42,6 +43,7 @@ function deps(outcome: 'created' | 'repeat' | Error = 'created'): SignupDeps & {
   const asked: Asked[] = [];
   return {
     asked,
+    alphaOwnerSubject: SUBJECT,
     limit: () => ({ giveBack: () => undefined }),
     ports: {
       signUp: (subject, name, site) => {
@@ -268,10 +270,11 @@ describe('sabotage: the sign-up route', () => {
       SOURCE
     );
     const d = deps();
+    // The configured owner is signed in, so the owner gate passes and the removed check is what is tested.
     const response = await mutant.handleSignup(
       {
         method: 'POST',
-        verifiedSubject: undefined,
+        verifiedSubject: SUBJECT,
         verifiedAddress: undefined,
         fields: { name: 'nice-name' },
       },
@@ -285,7 +288,7 @@ describe('sabotage: the sign-up route', () => {
     const mutant = await importSabotaged<SignupModule>(
       'signup-form-subject',
       SUBJECT_FROM_SESSION,
-      "await deps.ports.signUp(request.fields['subject'] ?? verifiedSubject, name, site);",
+      "await deps.ports.signUp(request.fields['subject'] ?? verifiedSubject, name, site, verifiedAddress);",
       SOURCE
     );
     const d = deps();

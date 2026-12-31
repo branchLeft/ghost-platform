@@ -168,7 +168,7 @@ describe('Ask for Essentials: the request', () => {
     const browser = await signedIn(app.origin, org);
     const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<a href="/logout">LOG_OUT_LINK_TEXT</a>');
     expect(requests()).toHaveLength(0);
     expect(errorLines.join('\n')).toContain('PromotionError');
   });
@@ -236,7 +236,7 @@ describe('Ask for Essentials: the consent', () => {
     const browser = await signedIn(app.origin, ORG_B);
     const reply = await postForm(browser, app.origin, '/essentials/request');
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<a href="/logout">LOG_OUT_LINK_TEXT</a>');
     expect(requests()).toHaveLength(0);
     expect(errorLines.join('\n')).toContain('PromotionError');
   });
@@ -302,7 +302,7 @@ describe('Ask for Essentials: when it cannot be done', () => {
     const browser = await signedIn(app.origin, ORG_B);
     const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<a href="/logout">LOG_OUT_LINK_TEXT</a>');
     expect(errorLines).toEqual([
       JSON.stringify({ event: 'portal.error', step: 'action', error: 'PromotionError' }),
     ]);
