@@ -325,7 +325,25 @@ async function sealRefusal(
   buffer,
   verdict,
   computeDigest,
-  { onRecordWritten, now = () => new Date().toISOString(), item, tierOverride } = {}
+  { onRecordWritten, now, item, tierOverride } = {}
+) {
+  await recordRefusal(quarantinePath, digest, verdict, { now, item, tierOverride });
+  if (onRecordWritten) await onRecordWritten();
+  if (await quarantinedBytesMatch(quarantinePath, digest, computeDigest)) return;
+  for (const aside of asideCopiesOf(quarantinePath, digest)) {
+    restoreAside(aside, path.join(quarantinePath, digest));
+    if (await quarantinedBytesMatch(quarantinePath, digest, computeDigest)) return;
+  }
+  await quarantineBytes(quarantinePath, digest, buffer);
+}
+
+// The record alone. On its own only for a matched picture whose bytes are
+// gone, because its path was written again before the verdict arrived.
+async function recordRefusal(
+  quarantinePath,
+  digest,
+  verdict,
+  { now = () => new Date().toISOString(), item, tierOverride } = {}
 ) {
   // A refused digest that no policy tier names (a caller passing a bare
   // verdict) is a freeze, the reversible one.
@@ -340,13 +358,6 @@ async function sealRefusal(
     }
     await writeFileAtomic(refusalPath(quarantinePath, digest), JSON.stringify(record));
   }
-  if (onRecordWritten) await onRecordWritten();
-  if (await quarantinedBytesMatch(quarantinePath, digest, computeDigest)) return;
-  for (const aside of asideCopiesOf(quarantinePath, digest)) {
-    restoreAside(aside, path.join(quarantinePath, digest));
-    if (await quarantinedBytesMatch(quarantinePath, digest, computeDigest)) return;
-  }
-  await quarantineBytes(quarantinePath, digest, buffer);
 }
 
 const RELEASING_INFIX = '.releasing.';
@@ -691,6 +702,12 @@ function keepWith(copy, digest) {
   copy.kept = [...new Set([...(copy.kept ?? []), digest])];
 }
 
+// Whether a path of this entry held `digest` before it was written again. The
+// sizes made from that picture can still show it under their own names.
+function supersededBy(copy, digest) {
+  return (copy.past ?? []).includes(digest);
+}
+
 // Every digest a copy's entry names: what its path holds, and what is kept.
 function digestsOfCopy(copy) {
   return [copy.digest, ...(copy.kept ?? [])];
@@ -724,9 +741,12 @@ function recordCopy(
   if (copy === undefined) {
     copy = { path: storedPath };
     ledger.copies.push(copy);
-  } else if (ledger.frozen && copy.digest !== digest) {
-    // The picture this one replaces may be sealed: a lift must find it.
-    keepWith(copy, copy.digest);
+  } else if (copy.digest !== digest) {
+    // The picture this one replaces may be matched later: the match must find
+    // this family.
+    copy.past = [...new Set([...(copy.past ?? []), copy.digest])];
+    // It may already be sealed: a lift must find it.
+    if (ledger.frozen) keepWith(copy, copy.digest);
   }
   copy.digest = digest;
   copy.askedAt = nowIso;
@@ -800,7 +820,11 @@ function familiesToFreeze(quarantinePath, owner, { digest, family }) {
       continue;
     }
     if (ledger === null || ledger.owner !== owner) continue;
-    if (ledger.family === family || ledger.copies.some((c) => digestsOfCopy(c).includes(digest))) {
+    // A digest only superseded here counts where the family has another copy
+    // that could be a size made from it. A lone path holds only its new picture.
+    const named = (c) =>
+      digestsOfCopy(c).includes(digest) || (ledger.copies.length > 1 && supersededBy(c, digest));
+    if (ledger.family === family || ledger.copies.some(named)) {
       found.push({ file, ledger });
     }
   }
@@ -1075,6 +1099,8 @@ module.exports = {
   entryOf,
   keepWithCopy,
   digestsOfCopy,
+  supersededBy,
+  recordRefusal,
   writeLedger,
   unfreezeFamily,
   frozenOf,

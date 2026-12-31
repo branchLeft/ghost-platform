@@ -63,6 +63,11 @@ incomplete when it does not; the others are withheld either way.
 `askedAt` first; a ledger from an older release has no `askedAt`, and its copies
 come first.
 
+A path written again keeps the digests it held before. A match on one of those
+covers the family all the same: the refusal is recorded and each stored copy is
+sealed under its own digest. The matched bytes are no longer at any path, so
+they are not sealed; this is logged and counted as incomplete.
+
 A ledger that exists but cannot be read (damaged, or with no list of copies)
 answers every path of its family frozen, and is logged (`COPY_LEDGER_FAILED`):
 "cannot tell" is never taken for "nothing frozen".

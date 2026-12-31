@@ -1864,6 +1864,34 @@ describe('nothing that lands late stays served on a frozen path', () => {
   });
 });
 
+describe('a listed picture whose path was written again before the verdict', () => {
+  it.each([
+    ['one', NEAR_CSAM],
+    ['two', EXACT_CSAM],
+  ])('covers its other sizes and seals them, at tier %s', async (tier, verdict) => {
+    const { adapter, logged } = build({ refuseDelete: true });
+    await storeAll(adapter, ORIGINAL, VARIANT, PROCESSED, OTHER);
+    await adapter.saveRaw(pngBytes('written-over'), ORIGINAL.key);
+
+    const summary = await adapter.applyVerdict(digestBytes(ORIGINAL.bytes), verdict);
+
+    expect(summary).toMatchObject({ families: 1, incomplete: 0 });
+    expect(await adapter.wrapped.read({ path: VARIANT.key })).toEqual(blankPicture());
+    expect(await present(adapter, VARIANT.key)).toBe(false);
+    expect(await present(adapter, OTHER.key)).toBe(true);
+    expect(readRefusal(quarantinePath, digestBytes(ORIGINAL.bytes))).toMatchObject({ tier });
+    expect(await quarantined()).toContain(digestBytes(VARIANT.bytes));
+    expect(logged.join('\n')).toContain('step=superseded-unsealed');
+  });
+
+  it('still answers nothing for a digest no path ever held', async () => {
+    const { adapter } = build();
+    await storeAll(adapter, ORIGINAL);
+    expect(await adapter.applyVerdict(digestBytes(OTHER.bytes), NEAR_CSAM)).toBeNull();
+    expect(await present(adapter, ORIGINAL.key)).toBe(true);
+  });
+});
+
 describe('a write that lands around a takedown leaves nothing served, and nothing unkept', () => {
   const clean = pngBytes('clean-new-picture');
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -2058,7 +2086,13 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
   it('a start-up leaves a family that a stopped lift is still taking down as it is', async () => {
     const first = build({ refuseDelete: true });
     await storeAll(first.adapter, PROCESSED);
-    await sealRefusal(quarantinePath, digestBytes(PROCESSED.bytes), PROCESSED.bytes, NEAR_CSAM, digestBytes);
+    await sealRefusal(
+      quarantinePath,
+      digestBytes(PROCESSED.bytes),
+      PROCESSED.bytes,
+      NEAR_CSAM,
+      digestBytes
+    );
     const { markFamilyLifting } = require('../../src/quarantine.js');
     markFamilyLifting(ledgerFiles()[0], true);
     const second = build({ refuseDelete: true });
@@ -2071,8 +2105,17 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
   it('a start-up passes over an unreadable record and an unreadable ledger, and still freezes what it can', async () => {
     const first = build({ refuseDelete: true });
     await storeAll(first.adapter, PROCESSED, ORIGINAL);
-    await sealRefusal(quarantinePath, digestBytes(PROCESSED.bytes), PROCESSED.bytes, NEAR_CSAM, digestBytes);
-    await fs.writeFile(path.join(quarantinePath, `${digestBytes(OTHER.bytes)}${REFUSED_SUFFIX}`), '{not json');
+    await sealRefusal(
+      quarantinePath,
+      digestBytes(PROCESSED.bytes),
+      PROCESSED.bytes,
+      NEAR_CSAM,
+      digestBytes
+    );
+    await fs.writeFile(
+      path.join(quarantinePath, `${digestBytes(OTHER.bytes)}${REFUSED_SUFFIX}`),
+      '{not json'
+    );
     await fs.writeFile(path.join(quarantinePath, `garbage${COPIES_SUFFIX}`), '{not json');
     const second = build({ refuseDelete: true });
     second.adapter.wrapped.files = first.adapter.wrapped.files;
@@ -2091,7 +2134,9 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
     await pause(50);
 
     expect(servedAt(second.adapter.wrapped, ORIGINAL.key, ORIGINAL.bytes)).toBe(false);
-    expect(readRefusal(quarantinePath, digestBytes(PROCESSED.bytes))).toMatchObject({ tier: 'one' });
+    expect(readRefusal(quarantinePath, digestBytes(PROCESSED.bytes))).toMatchObject({
+      tier: 'one',
+    });
   });
 
   it('an upload still open beside an exact match, not yet landed, is kept and not refused', async () => {
