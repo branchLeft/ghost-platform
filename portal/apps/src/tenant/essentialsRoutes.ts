@@ -123,8 +123,9 @@ async function hasTrial(reader: TrialReader, scope: TenantScope): Promise<boolea
  * nothing the request carries. The one who may ask is the customer who came
  * from a trial: signing up makes them a `REAL` tenant with that trial on their
  * register row. A tenant with no trial, a demo slot included, is refused before
- * the API is asked, because the owner's Approve would be. With no settings the
- * screens do not exist.
+ * the API is asked: a demo slot can never be approved, and a sign-up with no
+ * trial has asked already by signing up. With no settings the screens do not
+ * exist.
  */
 export function createEssentialsRoutes(
   settings: ProvisioningSettings | undefined,
