@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  renderProfessionalLimited,
-  renderProfessionalSent,
-} from '../src/tenant/promotionPages.js';
+import { renderProfessionalLimited, renderProfessionalSent } from '../src/tenant/promotionPages.js';
 
 describe('the enquiry sent and limit pages', () => {
   it('sent page keeps its heading and draws a link back to the site', () => {
