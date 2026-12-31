@@ -122,6 +122,11 @@ export class FileRegisterReader implements TenantRegisterReader {
     return matches[0];
   }
 
+  /** The file register holds no tier, so no tenant in it is paid: the rollout moves none unless `sites` is written. */
+  async paidSlugs(): Promise<string[]> {
+    return [];
+  }
+
   /** Every entry in the file, for the read-only plan mode. Nothing is written. */
   async list(): Promise<RegisterEntry[]> {
     return listAt(this.path, await readTrustedJson(this.path), 'entries').map((e) =>

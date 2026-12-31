@@ -131,7 +131,7 @@ async function rolloutRunFor(
 ): Promise<RolloutRun> {
   const ssh = config.sshEntry as SshEntryConfig;
   const releaseRecord = ssh.releaseRecord as ReleaseRecordSettings;
-  const sites = await resolveRolloutSites(register, rollout.sites);
+  const sites = await resolveRolloutSites(register, rollout.sites, rollout.holdSites);
   const keys = new FileSlotKeys(join(dirname(config.stateFile), 'slot-keys'));
   const now = (): string => new Date().toISOString();
   const proofs = new AwsCliProofStore(releaseRecord.store);

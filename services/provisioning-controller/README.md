@@ -769,9 +769,10 @@ times and owners, no gzip name or time), the workflow packs twice and compares, 
 
 ## The site rollout (off by default)
 
-With `rollout.enabled: true` and a list of site slugs, each run moves the listed sites, one at a
-time, to the newest accepted Ghost release, and sends a site back when it is unhealthy after its
-move. The rules the pass keeps (`src/siteRollout.ts`, `src/nextMove.ts`):
+With `rollout.enabled: true`, each run moves the sites, one at a time, to the newest accepted Ghost
+release, and sends a site back when it is unhealthy after its move. With no `sites` key the sites are
+every paid tenant the register holds (a tier is set), in register order. A `sites` list, when written,
+is the whole list in order. `holdSites` names sites never moved, from either source. The rules the pass keeps (`src/siteRollout.ts`, `src/nextMove.ts`):
 
 - **A move needs the offline proof of both digests.** Before a move opens, the proof of the digest
   it goes to and the proof of the digest it comes from must both be stored and confirmed by the host.

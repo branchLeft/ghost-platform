@@ -26,29 +26,36 @@ import {
 /** A register that can list its tenants, so a slug can be found. Both registers can. */
 export interface ListableRegister extends TenantRegisterReader {
   list(): Promise<RegisterEntry[]>;
+  /** The slugs of every paid tenant (one with a tier), in register order. Read only when `sites` is not written. */
+  paidSlugs(): Promise<string[]>;
 }
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
 /**
- * The sites in their configured order. A slug the register does not list is an erased site: it is
- * skipped by the rule, and never stops the controller. Only a site the register lists can move.
+ * The sites in their configured order, less the held ones. With no list written (`slugs` undefined)
+ * the order is the register's, over the paid tenants. A slug the register does not list is an erased
+ * site: it is skipped by the rule, and never stops the controller. Only a site the register lists can move.
  */
 export async function resolveRolloutSites(
   register: ListableRegister,
-  slugs: readonly string[]
+  slugs: readonly string[] | undefined,
+  holdSlugs: readonly string[] = []
 ): Promise<RolloutSite[]> {
   const entries = await register.list();
-  return slugs.map((slug) => {
-    const entry = entries.find((e) => e.slug === slug);
-    if (entry === undefined) return { slug, tenantId: '', status: 'erased' };
-    return {
-      slug,
-      tenantId: entry.tenantId,
-      status: 'ready',
-      ...(entry.imageDigest !== undefined && { firstDigest: entry.imageDigest }),
-    };
-  });
+  const chosen = slugs ?? (await register.paidSlugs());
+  return chosen
+    .filter((slug) => !holdSlugs.includes(slug))
+    .map((slug): RolloutSite => {
+      const entry = entries.find((e) => e.slug === slug);
+      if (entry === undefined) return { slug, tenantId: '', status: 'erased' };
+      return {
+        slug,
+        tenantId: entry.tenantId,
+        status: 'ready',
+        ...(entry.imageDigest !== undefined && { firstDigest: entry.imageDigest }),
+      };
+    });
 }
 
 /** What the pass needs from the ssh transport: the status verb's reply, and the deploy command's exit code. */

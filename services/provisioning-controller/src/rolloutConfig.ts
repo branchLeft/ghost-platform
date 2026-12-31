@@ -6,12 +6,17 @@
  */
 export interface RolloutConfig {
   /**
-   * The site slugs, in the order they move. Empty means the pass has nothing to do. A site left off
-   * this list is never touched: taking it off the list is how an owner holds it. Being created or
-   * moved, and being erased, are read from the controller's own steps and the register; those sites
-   * are skipped.
+   * The site slugs, in the order they move, when the list is written. Absent, every paid tenant the
+   * register holds moves, in register order (a paid tenant is one with a tier). Written, it is the
+   * whole list and an empty one means the pass has nothing to do. Being created or moved, and being
+   * erased, are read from the controller's own steps and the register; those sites are skipped.
    */
-  readonly sites: readonly string[];
+  readonly sites?: readonly string[];
+  /**
+   * The slugs an owner holds back: never moved, whether they came from `sites` or from the paid list.
+   * Absent or empty holds none.
+   */
+  readonly holdSites?: readonly string[];
   /** The controller's own uid: the only user that may write the state file. */
   readonly controllerUid: number;
   /**
@@ -21,7 +26,7 @@ export interface RolloutConfig {
   readonly metricsFile?: string;
 }
 
-const KEYS = ['enabled', 'sites', 'controllerUid', 'metricsFile'];
+const KEYS = ['enabled', 'sites', 'holdSites', 'controllerUid', 'metricsFile'];
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -46,12 +51,24 @@ export function parseRolloutConfig(raw: unknown, problems: string[]): RolloutCon
   if (enabled !== true) return undefined;
 
   const sites = raw['sites'];
-  let slugs: string[] = [];
-  if (!Array.isArray(sites) || !sites.every((s) => typeof s === 'string' && SLUG.test(s))) {
-    problems.push('rollout.sites is not a list of site slugs');
-  } else {
-    slugs = sites as string[];
-    if (new Set(slugs).size !== slugs.length) problems.push('rollout.sites names a site twice');
+  let slugs: string[] | undefined;
+  if (sites !== undefined) {
+    if (!Array.isArray(sites) || !sites.every((s) => typeof s === 'string' && SLUG.test(s))) {
+      problems.push('rollout.sites is not a list of site slugs');
+    } else {
+      slugs = sites as string[];
+      if (new Set(slugs).size !== slugs.length) problems.push('rollout.sites names a site twice');
+    }
+  }
+  const holds = raw['holdSites'];
+  let held: string[] = [];
+  if (holds !== undefined) {
+    if (!Array.isArray(holds) || !holds.every((s) => typeof s === 'string' && SLUG.test(s))) {
+      problems.push('rollout.holdSites is not a list of site slugs');
+    } else {
+      held = holds as string[];
+      if (new Set(held).size !== held.length) problems.push('rollout.holdSites names a site twice');
+    }
   }
   const uid = raw['controllerUid'];
   if (!isWhole(uid, 0)) problems.push('rollout.controllerUid is not a whole uid');
@@ -64,7 +81,8 @@ export function parseRolloutConfig(raw: unknown, problems: string[]): RolloutCon
   }
   if (problems.length > 0) return undefined;
   return {
-    sites: slugs,
+    ...(slugs !== undefined && { sites: slugs }),
+    ...(held.length > 0 && { holdSites: held }),
     controllerUid: uid as number,
     ...(metricsFile !== undefined && { metricsFile: metricsFile as string }),
   };
