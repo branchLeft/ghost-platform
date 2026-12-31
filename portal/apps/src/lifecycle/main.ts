@@ -92,7 +92,6 @@ async function main(): Promise<number> {
             sendToProspect: createTrialArrivalSender({
               mailer: ownerMailer,
               demoZone: estate.zones.demoZone,
-              trialPageUrl: config.trialPageUrl,
             }),
             acceptsProspect: config.arrivalAccepts,
           }
