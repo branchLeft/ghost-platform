@@ -1,4 +1,4 @@
-import { escapeHtml, renderPage } from './html.js';
+import { renderPage } from './html.js';
 
 /**
  * The refusal page for the console and the tenant portal. A sign-in refused for the wrong
@@ -20,7 +20,7 @@ export function portalRefusalPage(options: {
       title: options.title,
       nav: [],
       signOutLabel: options.signOutLabel,
-      body: `<p>${escapeHtml(code)}</p>` + lead + '<p><a href="/logout">LOG_OUT_LINK_TEXT</a></p>',
+      body: lead + '<p><a href="/logout">LOG_OUT_LINK_TEXT</a></p>',
     });
   };
 }

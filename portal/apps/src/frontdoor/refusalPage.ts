@@ -46,15 +46,17 @@ export function refusalPage(code: string): string {
   const again = code === 'SIGN_IN_REFUSED' ? '<p><a href="/logout">Log in</a></p>' : '';
   // A sign-in refused for the wrong log-in says so, and where to go: the front door's own page.
   const wrongLogin = code === 'SIGN_IN_REFUSED' ? `<p>${REFUSAL_COPY.wrongLogin}</p>` : '';
+  // No sign-out button: a refusal may reach someone who is not signed in.
+  // What follows the heading sits in a div, so the address style for a ready site (`h1 + p + p`
+  // in shell.css) never picks out this page's links.
   return renderPage({
     title: 'PublicPress',
     nav: [],
-    signOutLabel: 'Log out',
     body:
-      `<h1>${escapeHtml(heading)}</h1>` +
+      `<h1>${escapeHtml(heading)}</h1><div class="refusal">` +
       (next === undefined ? '' : `<p>${escapeHtml(next)}</p>`) +
       wrongLogin +
       again +
-      `<p><a href="/">${REFUSAL_COPY.homeLink}</a></p>`,
+      `<p><a href="/">${REFUSAL_COPY.homeLink}</a></p></div>`,
   });
 }
