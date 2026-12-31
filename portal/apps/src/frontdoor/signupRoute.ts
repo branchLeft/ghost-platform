@@ -23,6 +23,7 @@ export const TRIAL_NOT_BACKED_UP_NOTE =
   '<p class="note">Your trial site is not backed up. Keep a copy of anything you write on it.</p>';
 /** The words before the problem address. Owner's words. */
 export const PROBLEM_REPORT_LEAD = 'If something goes wrong, email us at';
+import { mayUpgradeDuringAlpha } from '../shell/alphaOwner.js';
 
 /**
  * The front door's sign-up route: `GET /signup` shows the form and `POST /signup`
@@ -66,6 +67,8 @@ export interface SignupDeps {
   readonly limit: (address: string) => Counted | TooMany;
   /** Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`; undefined leaves the line out. */
   readonly problemEmail?: string | undefined;
+  /** During the alpha, the one subject who may sign up with no trial; absent, nobody may. */
+  readonly alphaOwnerSubject?: string;
 }
 
 /** The form's fields: the site name, the publication's name, and the optional tagline. */
@@ -124,6 +127,8 @@ const BUSY =
   "We're doing our best to scale at pace. Please come back soon, and follow " +
   'the <a href="https://blog.branchleft.co.uk/">branchLeft blog</a> and our socials for updates.</p>' +
   SOCIAL_LINKS;
+const ALPHA_OWNER_ONLY =
+  '<h1>SIGNUP_ALPHA_OWNER_ONLY_TITLE</h1><p>SIGNUP_ALPHA_OWNER_ONLY_BODY</p>';
 const RECEIVED =
   '<h1>Thank you. Your name is reserved.</h1><p>We will email you an invoice to pay by bank transfer. Once it is paid and we have approved your sign-up, we make your site. We hold the name for 30 days.</p>';
 
@@ -136,6 +141,10 @@ export async function handleSignup(
     return { status: 401, body: SIGN_IN_REQUIRED };
   }
   const problemEmail = deps.problemEmail;
+  // Server-side and first: during the alpha a sign-up with no trial is the alpha owner's only.
+  if (!mayUpgradeDuringAlpha(deps.alphaOwnerSubject, verifiedSubject)) {
+    return { status: 403, body: ALPHA_OWNER_ONLY };
+  }
   if (request.method === 'GET') return { status: 200, body: form(problemEmail) };
   if (request.method !== 'POST') return { status: 405, body: '' };
 

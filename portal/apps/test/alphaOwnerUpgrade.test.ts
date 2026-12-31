@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bindTenant } from 'ghost-platform-portal-data/tenant';
-import { createEssentialsRoutes, mayUpgradeDuringAlpha } from '../src/tenant/essentialsRoutes.js';
+import { createEssentialsRoutes } from '../src/tenant/essentialsRoutes.js';
+import { mayUpgradeDuringAlpha } from '../src/shell/alphaOwner.js';
 import { ESSENTIALS_SEND_PATH } from '../src/tenant/promotionPages.js';
 import { PromotionError } from '../src/tenant/promotionError.js';
-import { parseAlphaOwnerSubject } from '../src/tenant/config.js';
+import { parseAlphaOwnerSubject } from '../src/shell/alphaOwner.js';
+import {
+  handleSignup,
+  SIGNUP_NAME_FIELD,
+  SIGNUP_PUBLICATION_NAME_FIELD,
+} from '../src/frontdoor/signupRoute.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -84,5 +90,36 @@ describe('the alpha owner gate on the Essentials upgrade', () => {
     expect(parseAlphaOwnerSubject(`  ${OWNER}\n`)).toBe(OWNER);
     expect(parseAlphaOwnerSubject('   ')).toBeUndefined();
     expect(parseAlphaOwnerSubject(undefined)).toBeUndefined();
+  });
+
+  it('refuses a no-trial sign-up from anyone but the owner, before it is recorded', async () => {
+    const signUp = vi.fn(async () => 'created' as const);
+    const deps = {
+      ports: { signUp },
+      limit: () => ({ giveBack: () => undefined }),
+      alphaOwnerSubject: OWNER,
+    };
+    const fields = {
+      [SIGNUP_NAME_FIELD]: 'example-site',
+      [SIGNUP_PUBLICATION_NAME_FIELD]: 'Example',
+    };
+    const refused = await handleSignup(
+      { method: 'POST', verifiedSubject: OTHER, verifiedAddress: 'a@example.test', fields },
+      deps
+    );
+    expect(refused.status).toBe(403);
+    expect(signUp).not.toHaveBeenCalled();
+    const none = await handleSignup(
+      { method: 'POST', verifiedSubject: OTHER, verifiedAddress: 'a@example.test', fields },
+      { ...deps, alphaOwnerSubject: undefined }
+    );
+    expect(none.status).toBe(403);
+    expect(signUp).not.toHaveBeenCalled();
+    const allowed = await handleSignup(
+      { method: 'POST', verifiedSubject: OWNER, verifiedAddress: 'o@example.test', fields },
+      deps
+    );
+    expect(allowed.status).not.toBe(403);
+    expect(signUp).toHaveBeenCalledTimes(1);
   });
 });
