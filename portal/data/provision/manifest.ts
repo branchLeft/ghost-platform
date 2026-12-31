@@ -301,8 +301,8 @@ const OWN_DEMO_REQUEST_SUBQUERY =
   '(demo_id IN ( SELECT r.demo_id\n   FROM portal.demo_request r\n  WHERE (r.verified_address = public.bound_address())))';
 /** The customer's own words for their site, from the sign-up: its name and tagline. */
 const SITE_WORDS = '0036_signup_site_words';
-/** The customer's byline on the register, and the five-argument sign-up that takes it (migration 0055). */
-const SIGNUP_BYLINE = '0055_signup_byline';
+/** Migration 0055: the byline and the five-argument sign-up that takes it, and a trial's name kept on a sign-up. */
+const SIGNUP_TITLE_BYLINE = '0055_signup_title_byline';
 /** The name and the confirmed address the sign-in gave an acceptance: two nullable columns and their checks. */
 const DOCUMENT_ACCEPTANCE_IDENTITY = '0042_document_acceptance_identity';
 const ACCEPT_SIGNUP_WITH_WORDS =
@@ -555,7 +555,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
     {
       kind: 'function',
       identity: ACCEPT_SIGNUP_WITH_BYLINE,
-      since: SIGNUP_BYLINE,
+      since: SIGNUP_TITLE_BYLINE,
       grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
     // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
@@ -1563,6 +1563,12 @@ export const FUNCTIONS: Record<
           'src=7ee5d4d6cdd9b7d25c0673adcf0a1a4b14a3c972d59c9d23f263d3a272ef25a5 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: SIGNUP_TITLE_BYLINE,
+        fingerprint:
+          'src=89e7cd3e6cfa43dfe8398c4738064fb85c241debf4570d5b91d2f9fe65a0123a lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   'portal.demo_upgrade_hold_guard()': {
@@ -1666,7 +1672,7 @@ export const FUNCTIONS: Record<
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
       {
-        since: SIGNUP_BYLINE,
+        since: SIGNUP_TITLE_BYLINE,
         fingerprint:
           'src=8ecc32a74c0373c5dde2ff9383f48c2d7ea979557852535154ec2b5a2c847e60 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
@@ -1726,9 +1732,17 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_TITLE_BYLINE,
+        fingerprint:
+          'src=26ae017254abe51329800fe1526e049c7cfb731ee9eff8b87d718bec26df9cbb lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   [ACCEPT_SIGNUP_WITH_BYLINE]: {
-    since: SIGNUP_BYLINE,
+    since: SIGNUP_TITLE_BYLINE,
     definer: true,
     fingerprint:
       'src=879a4cdd85086cc5ee6f7af92bebf73504832a91e5786e3c28c9fe0a6a7f7b80 lang=plpgsql ' +
@@ -2556,7 +2570,7 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       },
       // The customer's byline for their first posts: null for a tenant made without one.
       {
-        since: SIGNUP_BYLINE,
+        since: SIGNUP_TITLE_BYLINE,
         lines: [
           `column byline text notnull=false ${PLAIN}`,
           'constraint tenant_register_byline_shape CHECK (((char_length(byline) ' +

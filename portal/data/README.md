@@ -141,11 +141,15 @@ checks hold the same rule. A repeat writes nothing, so the first words stay. The
 titles the site with them. Tenant erasure empties both.
 
 The visitor may also give a byline, the name on their posts before they change it (column
-`byline`, migration `0055_signup_byline`, at most 100 characters, the same rule). `signUp`
+`byline`, migration `0055_signup_title_byline`, at most 100 characters, the same rule). `signUp`
 passes it to a five-argument `accept_signup`, which calls the four-argument one and sets the
 byline in the same transaction, and the front door is granted it in `provision/manifest.ts`.
 Tenant erasure empties it with the other words. Nothing reads the byline yet: the controller
 does not title the first posts with it.
+
+A sign-up tied to a running trial takes the trial's publication name if it gives none of its
+own: the same trigger that ties the row to the trial copies the name as the row is made, when it
+has the register's shape, and the four-argument `accept_signup` keeps it.
 
 The function refuses, leaving no row and naming no name, a name that is not the stored
 shape (`signup_name_shape`; plain ASCII only, so a letter from another script or the
