@@ -244,9 +244,18 @@ export function createFrontDoor(options: FrontDoorOptions) {
                       verifiedAddress: session?.address,
                       fields,
                     },
-                    { ports: options.demo, choices: options.choices, logo: options.logo }
+                    {
+                      ports: options.demo,
+                      choices: options.choices,
+                      logo: options.logo,
+                      ownRequest: (address) => options.demo.ownRequest(address),
+                    }
                   );
       if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
+      if (result.status === 302 && result.location !== undefined) {
+        response.writeHead(302, { ...HEADERS, location: result.location });
+        return response.end();
+      }
       if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
         response.setHeader('retry-after', String(result.retryAfterSeconds));
         return refuse(response, result.status, 'TOO_MANY_TODAY');
