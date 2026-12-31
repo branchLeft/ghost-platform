@@ -42,6 +42,7 @@ function deps(trials: readonly ReminderTrial[]) {
       sweepTrialReminders({
         trials: async () => trials,
         now: () => NOW,
+        firstWordingOpen: true,
         claim: async (trialId, endsAt) => {
           const key = `${trialId}|${endsAt.toISOString()}`;
           if (claimed.has(key)) return false;
@@ -154,6 +155,28 @@ describe('sweepTrialReminders', () => {
     expect(summary).toEqual({ sent: 1, skipped: 0, failed: 1 });
   });
 
+  it('holds the first wording while it is not open, and does not claim it', async () => {
+    const claims: string[] = [];
+    const sent: string[] = [];
+    const summary = await sweepTrialReminders({
+      trials: async () => [trial({ trialId: 'first' }), trial({ trialId: 'ext', extended: true })],
+      now: () => NOW,
+      firstWordingOpen: false,
+      claim: async (trialId) => {
+        claims.push(trialId);
+        return true;
+      },
+      release: async () => undefined,
+      send: async (_to, mail) => {
+        sent.push(mail.subject);
+      },
+      log: () => undefined,
+    });
+    expect(claims).toEqual(['ext']);
+    expect(sent).toEqual(['Your extended trial is ending soon']);
+    expect(summary).toEqual({ sent: 1, skipped: 1, failed: 0 });
+  });
+
   it('logs counts only, never an address or an id', async () => {
     const d = deps([trial()]);
     await d.sweep();
@@ -193,6 +216,7 @@ describe('reminderMail', () => {
     await sweepTrialReminders({
       trials: async () => [trial({ extended: true })],
       now: () => NOW,
+      firstWordingOpen: false,
       claim: async () => true,
       release: async () => undefined,
       send: async (to, mail) => {
