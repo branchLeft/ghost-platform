@@ -5,10 +5,12 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   inArray,
   isNotNull,
   isNull,
   not,
+  notInArray,
   or,
   type SQL,
   type SQLWrapper,
@@ -26,6 +28,7 @@ import {
 import { deriveRequestView, type DemoRequestView } from './demoRequest.js';
 import {
   demoEndRequest,
+  demoExtensionRequest,
   demoOpenTerm,
   demoRequest,
   demoSlotBinding,
@@ -144,6 +147,44 @@ export async function unadmittedRequestsOldestFirst(tx: Tx): Promise<UnadmittedR
     )
     .orderBy(asc(demoRequest.submittedAt), asc(demoRequest.demoId));
   return rows.map((row) => ({ demoId: row.demoId, begun: row.toState !== null }));
+}
+
+/**
+ * The demos whose prospect asked for an extension that the lifecycle worker
+ * has not granted yet, oldest request first. A demo is listed only while its
+ * latest state is LIVE or EXPIRING (the states an extension may start from),
+ * it holds no extension already, and its prospect has not asked to end it.
+ * Read only: the worker grants each one in its own step, through
+ * `grantExtension`, which applies the same rules again.
+ */
+export async function demoIdsAwaitingExtensionOldestFirst(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const extended = tx
+    .select({ demoId: demoStateEvent.demoId })
+    .from(demoStateEvent)
+    .where(gt(demoStateEvent.extensionDays, 0));
+  const ended = tx.select({ demoId: demoEndRequest.demoId }).from(demoEndRequest);
+  const rows = await tx
+    .select({ demoId: demoExtensionRequest.demoId })
+    .from(demoExtensionRequest)
+    .innerJoin(demoRequest, eq(demoRequest.demoId, demoExtensionRequest.demoId))
+    .innerJoin(latest, eq(latest.demoId, demoExtensionRequest.demoId))
+    .where(
+      and(
+        inArray(latest.toState, ['LIVE', 'EXPIRING']),
+        notInArray(demoExtensionRequest.demoId, extended),
+        notInArray(demoExtensionRequest.demoId, ended)
+      )
+    )
+    .orderBy(asc(demoRequest.submittedAt), asc(demoExtensionRequest.demoId));
+  return rows.map((row) => row.demoId);
 }
 
 /**

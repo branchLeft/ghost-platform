@@ -143,6 +143,14 @@ export function renderExtensionGranted(contact: ProspectContact): string {
   );
 }
 
+/** The page when the request is recorded: the extension is given on the worker's next pass. */
+export function renderExtensionRequested(contact: ProspectContact): string {
+  return (
+    '<h1>EXTENSION_REQUESTED_HEADING</h1><p>EXTENSION_REQUESTED_BODY</p>' +
+    renderContactBlock(contact)
+  );
+}
+
 /** The page when the request is recorded and no extension was given (spent, or the demo is not running). */
 export function renderExtensionNotGiven(contact: ProspectContact): string {
   return (
