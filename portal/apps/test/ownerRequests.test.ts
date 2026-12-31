@@ -125,11 +125,11 @@ describe('the owner console request queue', () => {
     const browser = await r.ownerBrowser();
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<p>REFUSED</p>');
     expect(r.mock.store.listRequests('approved')).toEqual([]);
     const page = await browser.request('/requests');
     expect(page.status).toBe(500);
-    expect(page.body).toBe('FAILED');
+    expect(page.body).toContain('<p>FAILED</p>');
     expect(r.errors.every((line) => !line.includes('TEST_WRONG_CREDENTIAL'))).toBe(true);
     expect(OWNER_CREDENTIAL).not.toBe('TEST_WRONG_CREDENTIAL');
   });
@@ -140,10 +140,10 @@ describe('the owner console request queue', () => {
     await r.api.close();
     const page = await browser.request('/requests');
     expect(page.status).toBe(500);
-    expect(page.body).toBe('FAILED');
+    expect(page.body).toContain('<p>FAILED</p>');
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<p>REFUSED</p>');
     expect(r.errors.some((line) => line.includes('ProvisioningError'))).toBe(true);
   });
 
