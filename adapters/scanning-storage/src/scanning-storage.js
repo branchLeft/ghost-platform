@@ -3,10 +3,16 @@
 const path = require('node:path');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
+const { AsyncLocalStorage } = require('node:async_hooks');
 
 const {
   readRefusal,
+  markFamilyLifting,
+  markCopiesServed,
+  liftingFamilies,
+  freezeStateOf,
   sealRefusal,
+  quarantinedBytesMatch,
   listSealedItems,
   recordCopy,
   listCopiesToRecheck,
@@ -15,11 +21,14 @@ const {
   familiesToFreeze,
   freezeFamily,
   markCopiesWithheld,
-  writeLedger,
   unfreezeFamily,
   liftFreeze,
   frozenOf,
+  stillFrozen,
+  isLifting,
+  openFrozenFamilies,
 } = require('./quarantine');
+const { blankPicture } = require('./blank-picture');
 const {
   AUDIENCE,
   buildRefusalError,
@@ -39,7 +48,7 @@ const { detectVideoAudioFamily, namesPictureBrand } = require('./media-kind');
 const { isRecognisedImage, isUnreadPicture, storedPictureBytes } = require('./image-kind');
 const { pictureExceedsLimits } = require('./pdq');
 const { stampImageContentType } = require('./content-type');
-const { HOLD_OR_FLAG_NOT_IMPLEMENTED } = require('./policy');
+const { HOLD_OR_FLAG_NOT_IMPLEMENTED, TIER_TWO } = require('./policy');
 const {
   HoldRegistry,
   HoldCapacityError,
@@ -48,13 +57,26 @@ const {
   isWriteTimeoutError,
   resolveWriteTimeoutMs,
   REQUEST_WRITE_TIMEOUT_LOG_PREFIX,
+  HOLD_STILL_PENDING,
 } = require('./hold');
 
 // Fixed prefixes, so a log search or alert has one string to match.
 const MATCH_LOG_PREFIX = 'ScanningStorageAdapter: MATCH';
 const FREEZE_FAILED_LOG_PREFIX = 'ScanningStorageAdapter: FREEZE_FAILED';
 const FREEZE_INCOMPLETE_LOG_PREFIX = 'ScanningStorageAdapter: FREEZE_INCOMPLETE';
+const FREEZE_COVERED_LOG_PREFIX = 'ScanningStorageAdapter: FREEZE_COVERED';
+const BLANK_FAILED_LOG_PREFIX = 'ScanningStorageAdapter: FREEZE_BLANK_FAILED';
+const STALE_LIFT_LOG_PREFIX = 'ScanningStorageAdapter: LIFT_STALE';
+const STALE_LIFT_CHECK_FAILED_LOG_PREFIX = 'ScanningStorageAdapter: LIFT_STALE_CHECK_FAILED';
+const WITHHOLD_PASS_FAILED_LOG_PREFIX = 'ScanningStorageAdapter: WITHHOLD_PASS_FAILED';
+// How often a pass looks again at frozen copies that are still served.
+const DEFAULT_WITHHOLD_RETRY_MS = 60000;
+// How long a write the store has not answered holds a takedown, from its start.
+// After that the takedown goes on: a write that never answers must not leave a
+// matched picture served until the process restarts.
+const DEFAULT_OPEN_WRITE_CEILING_MS = 10 * 60 * 1000;
 const LIFT_INCOMPLETE_LOG_PREFIX = 'ScanningStorageAdapter: FREEZE_LIFT_INCOMPLETE';
+const HELD_PATH_FROZEN_LOG_PREFIX = 'ScanningStorageAdapter: HELD_PATH_FROZEN';
 const COPY_LEDGER_FAILED_LOG_PREFIX = 'ScanningStorageAdapter: COPY_LEDGER_FAILED';
 const RECHECK_FAILED_LOG_PREFIX = 'ScanningStorageAdapter: COPY_RECHECK_FAILED';
 
@@ -361,6 +383,46 @@ function iconVariantFormats(ext, imageTransform) {
   return formats;
 }
 
+// A read that found nothing at the path. Anything else is a failure to read,
+// which never lets a copy count as gone.
+function isNotFound(error) {
+  return (
+    error?.code === 'ENOENT' ||
+    error?.code === 'NoSuchKey' ||
+    error?.name === 'NotFoundError' ||
+    error?.statusCode === 404 ||
+    error?.$metadata?.httpStatusCode === 404
+  );
+}
+
+// One queue per quarantine folder and owner, for the whole process: a freeze, a
+// withholding pass and a lift of the same families never interleave, whichever
+// instance asked. A task that runs inside the queue and asks for the same queue
+// again runs at once, so it cannot wait on itself.
+const queueTails = new Map();
+const insideQueue = new AsyncLocalStorage();
+
+function runQueued(key, task) {
+  if (insideQueue.getStore() === key) return task();
+  const tail = queueTails.get(key) ?? Promise.resolve();
+  const run = tail.then(() => insideQueue.run(key, task));
+  queueTails.set(key, run.catch(() => {}));
+  return run;
+}
+
+// Store calls that have not answered yet, each with when it began, and matches
+// waiting in the queue, both per key for the whole process. A call given up on
+// by its timeout can still land, so a lift and a takedown both ask before they
+// call a path done.
+const unsettledCalls = new Map();
+const waitingMatches = new Map();
+
+function bump(counts, key, by) {
+  const next = (counts.get(key) ?? 0) + by;
+  if (next > 0) counts.set(key, next);
+  else counts.delete(key);
+}
+
 // Builds the decorator over an injected StorageBase, composing with the
 // wrapped adapter rather than subclassing one: README traps 3 and 4 say why.
 function defineScanningStorageAdapter(StorageBase, deps) {
@@ -380,6 +442,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
   }
 
   return class ScanningStorageAdapter extends StorageBase {
+    #withholdPending = false;
+
     // Called by Ghost's adapter manager at boot, before any instance exists,
     // so a misconfigured adapter fails closed at startup rather than on the
     // first upload. Only checks what Ghost's own declarative config can
@@ -538,6 +602,28 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         this.#logSealedRecordsSkipped();
       }
 
+      // A takedown that failed (the store was busy, or the site restarted) is
+      // tried again here. The timer never keeps the process alive, and a pass
+      // that throws is logged inside #scheduleWithholding, so the timer goes on.
+      this.withholdRetryMs =
+        Number(config.withholdRetryMs) > 0
+          ? Number(config.withholdRetryMs)
+          : DEFAULT_WITHHOLD_RETRY_MS;
+      this.openWriteCeilingMs =
+        Number(config.openWriteCeilingMs) > 0
+          ? Number(config.openWriteCeilingMs)
+          : DEFAULT_OPEN_WRITE_CEILING_MS;
+      this.withholdTimer = setInterval(() => this.#scheduleWithholding(), this.withholdRetryMs);
+      this.withholdTimer.unref();
+      // Passes started since construction; read by the tests.
+      this.withholdPasses = 0;
+      // Before the first pass: a lift that stopped part way is reported, and
+      // its family is left alone by every pass (see #reportStaleLifts).
+      this.#serial(() => this.#reportStaleLifts()).catch((error) => {
+        this.logger.error(STALE_LIFT_CHECK_FAILED_LOG_PREFIX, error);
+      });
+      this.#scheduleWithholding();
+
       if (this.refuseUploadsReason) {
         if (this.metrics) {
           this.metrics.recordUnconfiguredInstance();
@@ -583,9 +669,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           hintPath: targetPath,
           name: path.posix.basename(targetPath),
           proceed: async (scanned) => {
-            const url = await this.wrapped.saveRaw(buffer, targetPath);
-            if (scanned) this.#recordCopy(targetPath, buffer);
-            return url;
+            // Asked again: a match can freeze the path while the verdict is out.
+            this.#refuseIfFrozen(targetPath);
+            return this.#writeUpload(targetPath, buffer, scanned);
           },
           onHold: (digest) => this.#registerHold(digest, buffer, targetPath),
         },
@@ -603,12 +689,14 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         // really deleted, and would otherwise pick a new one, so the bytes
         // go to the same key as an ordinary, scanned, overwriting write.
         const targetPath = this.#overwriteKey(file.name, targetDir);
+        // A path owed a takedown takes no new picture, as an ordinary save refuses.
+        this.#refuseIfFrozen(targetPath);
         return this.#scanAndProceed(buffer, {
           hintPath: targetPath,
           name: file.name,
           proceed: async (scanned) => {
-            const url = await this.wrapped.saveRaw(buffer, targetPath);
-            if (scanned) this.#recordCopy(targetPath, buffer);
+            this.#refuseIfFrozen(targetPath);
+            const url = await this.#writeUpload(targetPath, buffer, scanned);
             await this.#writeIconVariants(buffer, targetPath);
             return url;
           },
@@ -650,6 +738,10 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           proceed: async (scanned) => {
             const { fixed, remember } = promised();
             const name = fixed ?? withRandomName(file).name;
+            // A promised name can belong to a family that matched meanwhile.
+            if (fixed !== undefined && targetDir) {
+              this.#refuseIfFrozen(this.#overwriteKey(name, targetDir));
+            }
             // The wrapped adapter copies the file at file.path, so the bytes it
             // is given must be the stored bytes that were checked and recorded,
             // not the bytes as sent (metadata and any extra data included).
@@ -859,12 +951,29 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     async #actOnMatch(digest, hintPath) {
       let record;
       try {
-        record = readRefusal(this.quarantinePath, digest);
+        // A lift that ended since the match was sealed removed a freeze's record.
+        // The match still stands, so the freeze goes on and seals again.
+        record = readRefusal(this.quarantinePath, digest) ?? {
+          tier: 'one',
+          action: 'freeze',
+          classification: null,
+        };
         this.#count('recordMatch', record.tier);
         this.logger.error(
           `${MATCH_LOG_PREFIX} tier=${record.tier} action=${record.action ?? 'seal'} wraps=${this.wrapsName} digest=${digest}`
         );
-        return await this.#freezeCopies(record, digest, hintPath);
+        // The families are marked frozen on disk before the queue is joined, so
+        // a restart while a slow pass is ahead does not lose the takedown, and
+        // a lift waiting in the queue sees that this match came first.
+        const keys = this.#freezeNow(record, digest, hintPath).map((k) => this.#scoped(k));
+        for (const key of keys) bump(waitingMatches, key, 1);
+        return await this.#serial(async () => {
+          try {
+            return await this.#freezeCopies(record, digest, hintPath);
+          } finally {
+            for (const key of keys) bump(waitingMatches, key, -1);
+          }
+        });
       } catch (error) {
         this.logger.error(`${FREEZE_FAILED_LOG_PREFIX} digest=${digest}`, error);
         this.#count('recordFreezeIncomplete');
@@ -879,10 +988,43 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // policy does not call the verdict a match or nothing stored has the digest.
     async applyVerdict(digest, verdict) {
       if (this.policy.decide(verdict) !== 'refuse') return null;
-      const [found] = familiesToFreeze(this.quarantinePath, this.owner, { digest });
-      const copy = found && found.ledger.copies.find((c) => c.digest === digest);
-      if (!copy) return null;
-      const buffer = await this.#bytesOfCopy(copy);
+      const candidates = familiesToFreeze(this.quarantinePath, this.owner, { digest }).flatMap(
+        ({ ledger }) => ledger.copies.filter((c) => c.digest === digest)
+      );
+      // The seal takes the bytes of the first copy that can be read. A copy that
+      // is gone is skipped here, and the freeze counts it as incomplete when it
+      // reaches it, so one missing copy does not stop the others. Only when none
+      // can be read does the verdict's own read error stand.
+      let copy;
+      let buffer;
+      let lastError;
+      for (const candidate of candidates) {
+        let bytes;
+        try {
+          bytes = await this.#bytesOfCopy(candidate);
+        } catch (error) {
+          // Taken down but not yet marked: the sealed bytes stand for it.
+          if (isNotFound(error)) {
+            bytes = await this.#quarantinedCopyBytes(candidate).catch(() => undefined);
+          }
+          if (bytes === undefined) {
+            lastError = error;
+            continue;
+          }
+        }
+        // Other bytes than the ledger names are never sealed under its digest.
+        if (this.computeDigest(bytes) !== digest) {
+          lastError = new Error('the stored bytes are not the digest the copy ledger names');
+          continue;
+        }
+        buffer = bytes;
+        copy = candidate;
+        break;
+      }
+      if (!copy) {
+        if (lastError !== undefined) throw lastError;
+        return null;
+      }
       await sealRefusal(this.quarantinePath, digest, buffer, verdict, this.computeDigest);
       return this.#actOnMatch(digest, copy.path);
     }
@@ -964,30 +1106,231 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // answer 'sealed' and change nothing. Returns 'lifted', 'not-refused',
     // 'sealed', or 'incomplete' when a copy's bytes could not be put back (the
     // freeze then stays in place).
-    async liftFreeze(digest) {
+    liftFreeze(digest) {
+      return this.#serial(() => this.#liftFreeze(digest));
+    }
+
+    // Marks each family as being lifted on disk first, so a pass leaves it
+    // alone from then on. Then every copy whose path is missing or holds the
+    // blank is written back from quarantine, withheld or not; then every path
+    // is read back and must hold its own bytes. Only then is the freeze cleared
+    // and the records removed. Otherwise the answer is 'incomplete': every
+    // record and every quarantined byte stays, the lifting mark comes off, and
+    // no copy counts as withheld, so a pass takes down whatever is served. A
+    // match that arrives meanwhile, or a removal not yet answered, is also
+    // 'incomplete'.
+    async #liftFreeze(digest) {
       const record = readRefusal(this.quarantinePath, digest);
       if (record === null) return 'not-refused';
       const found = familiesToFreeze(this.quarantinePath, this.owner, { digest });
-      const copyDigests = found.flatMap(({ ledger }) => ledger.copies.map((c) => c.digest));
-      const digests = [...new Set([digest, ...copyDigests])];
+      if (found.some(({ ledger }) => ledger.frozen?.tier === TIER_TWO)) return 'sealed';
+      const copies = found.flatMap(({ ledger }) => ledger.copies);
+      const digests = [...new Set([digest, ...copies.map((c) => c.digest)])];
       for (const d of digests) {
         const r = readRefusal(this.quarantinePath, d);
         if (r !== null && r.tier !== 'one') return 'sealed';
       }
-      for (const { ledger } of found) {
-        for (const copy of ledger.copies.filter((c) => c.withheld)) {
-          try {
-            const bytes = await fs.readFile(path.join(this.quarantinePath, copy.digest));
-            await this.wrapped.saveRaw(bytes, copy.path);
-          } catch (error) {
-            this.logger.error(`${LIFT_INCOMPLETE_LOG_PREFIX} path=${copy.path}`, error);
-            return 'incomplete';
-          }
+      const keys = [...digests, ...found.map(({ file }) => file)].map((k) => this.#scoped(k));
+      const overtaken = () => keys.some((key) => waitingMatches.has(key));
+      if (overtaken() || copies.some((c) => this.#isUnsettled('removal', c.path))) {
+        this.logger.error(
+          `${LIFT_INCOMPLETE_LOG_PREFIX} digest=${digest}`,
+          new Error('a match is waiting, or a removal has not answered yet')
+        );
+        return 'incomplete';
+      }
+      const families = [];
+      for (const { file } of found) {
+        const marked = markFamilyLifting(file, true);
+        if (marked !== null) families.push({ file, copies: marked.copies });
+      }
+      const stillStands = () => {
+        if (overtaken() || !families.every(({ file }) => isLifting(file))) {
+          throw new Error('a match arrived while the lift ran');
+        }
+      };
+      try {
+        for (const { file, copies: owed } of families) {
+          for (const copy of owed) await this.#restoreCopy(file, copy, stillStands);
+        }
+        for (const family of families) {
+          for (const copy of family.copies) await this.#expectOwnBytes(copy);
+        }
+        stillStands();
+      } catch (error) {
+        this.logger.error(`${LIFT_INCOMPLETE_LOG_PREFIX} digest=${digest}`, error);
+        for (const family of families) {
+          markFamilyLifting(family.file, false);
+          markCopiesServed(
+            family.file,
+            family.copies.map((c) => c.path)
+          );
+        }
+        return 'incomplete';
+      }
+      for (const family of families) {
+        unfreezeFamily(
+          family.file,
+          family.copies.map((c) => c.path)
+        );
+      }
+      // The named digest goes last: a lift cut short here can be asked again.
+      for (const d of [...digests].reverse()) liftFreeze(this.quarantinePath, d);
+      return 'lifted';
+    }
+
+    // Writes a copy's own bytes back to its path when the path is missing or
+    // holds the blank. Those bytes must be whole in quarantine; a path that
+    // holds other bytes is left for #expectOwnBytes to refuse.
+    // A missing copy of a frozen family can only come from a withholding that died before its
+    // ledger mark: the store never removes a picture at Ghost's request, so it is written back.
+    async #restoreCopy(file, copy, stillStands) {
+      const state = await this.#storedStateOf(copy);
+      if (state.kind === 'bytes') return;
+      const bytes = await this.#quarantinedCopyBytes(copy);
+      stillStands();
+      await this.#tracked('restore', copy.path, async () => {
+        try {
+          await this.wrapped.saveRaw(bytes, copy.path);
+        } finally {
+          // However late this answers, the copy may now be served: its entry is
+          // opened again, so a pass looks at the path.
+          markCopiesServed(file, [copy.path]);
+        }
+      });
+    }
+
+    // Throws unless the copy's path now holds exactly its own bytes.
+    async #expectOwnBytes(copy) {
+      const state = await this.#storedStateOf(copy);
+      if (state.kind !== 'bytes' || this.computeDigest(state.bytes) !== copy.digest) {
+        throw new Error(`path ${copy.path} does not hold its own bytes after the lift`);
+      }
+    }
+
+    // A store call that changes a path, under the write timeout, and counted
+    // as unsettled until the store itself answers.
+    #tracked(kind, storedPath, call) {
+      return withWriteTimeout(this.#watched(kind, storedPath, call), this.writeTimeoutMs);
+    }
+
+    // Counts a store call as unsettled until the store itself answers.
+    #watched(kind, storedPath, call) {
+      const key = this.#scoped(`${kind}\0${storedPath}`);
+      const operation = Promise.resolve(call());
+      const open = { startedAt: Date.now(), expiryLogged: false };
+      const calls = unsettledCalls.get(key) ?? new Set();
+      unsettledCalls.set(key, calls.add(open));
+      const settled = () => {
+        calls.delete(open);
+        if (calls.size === 0) unsettledCalls.delete(key);
+      };
+      operation.then(settled, settled);
+      return operation;
+    }
+
+    // An upload's write and its ledger entry, unsettled as one: a takedown of
+    // the path waits for both. No timeout of its own, because the entry must be
+    // made however late the store answers; the callers bound the request.
+    #writeUpload(targetPath, buffer, scanned) {
+      return this.#watched('upload', this.#relativePath(targetPath), async () => {
+        let url;
+        try {
+          url = await this.wrapped.saveRaw(buffer, targetPath);
+        } catch (error) {
+          await this.#recordIfLanded(targetPath, buffer);
+          throw error;
+        }
+        // An unchecked file has no entry, unless its path froze while it was
+        // written: then it is kept and covered like any other copy.
+        if (scanned || this.#isFrozenPath(targetPath)) this.#recordCopy(targetPath, buffer);
+        return url;
+      });
+    }
+
+    // A write answered with an error can still have landed. On a frozen path
+    // the entry must name what is there, or the takedown never finishes.
+    async #recordIfLanded(targetPath, buffer) {
+      if (!this.#isFrozenPath(targetPath)) return;
+      try {
+        const state = await this.#storedStateOf({ path: targetPath });
+        if (state.kind === 'bytes' && state.bytes.equals(buffer)) {
+          this.#recordCopy(targetPath, buffer);
+        }
+      } catch (error) {
+        this.logger.error(
+          `${COPY_LEDGER_FAILED_LOG_PREFIX} wraps=${this.wrapsName} step=read`,
+          error
+        );
+      }
+    }
+
+    // A stored path without its leading slash or the storage root, so two
+    // spellings of one path are one.
+    #relativePath(storedPath) {
+      const root = String(this.storagePath ?? '').replace(/^\/+|\/+$/g, '');
+      const relative = String(storedPath).replace(/^\/+/, '');
+      return root !== '' && relative.startsWith(`${root}/`)
+        ? relative.slice(root.length + 1)
+        : relative;
+    }
+
+    #isUnsettled(kind, storedPath) {
+      return unsettledCalls.has(this.#scoped(`${kind}\0${storedPath}`));
+    }
+
+    // Whether an open write of this kind still holds the takedown of a path:
+    // only until the oldest of them reaches the ceiling, which is logged once.
+    #writeHoldsTakedown(kind, keyPath, storedPath) {
+      const calls = unsettledCalls.get(this.#scoped(`${kind}\0${keyPath}`));
+      if (calls === undefined) return false;
+      // A Set keeps the order the calls began in.
+      const [oldest] = calls;
+      if (Date.now() - oldest.startedAt < this.openWriteCeilingMs) return true;
+      if (!oldest.expiryLogged) {
+        oldest.expiryLogged = true;
+        this.logger.error(
+          `${FREEZE_INCOMPLETE_LOG_PREFIX} path=${storedPath} step=unsettled-expired`
+        );
+      }
+      return false;
+    }
+
+    // The part of a freeze that needs no queue: each family is marked frozen.
+    // Answers what the match touches, for a lift to look for.
+    #freezeNow(record, digest, hintPath) {
+      const keys = [digest];
+      for (const { file } of this.#familiesOfMatch(digest, hintPath)) {
+        keys.push(file);
+        try {
+          this.#freezeOne(file, record, digest);
+        } catch (error) {
+          // The queued freeze tries this family again.
+          this.logger.error(`${FREEZE_FAILED_LOG_PREFIX} digest=${digest}`, error);
         }
       }
-      for (const { file, ledger } of found) unfreezeFamily(file, ledger);
-      for (const d of digests) liftFreeze(this.quarantinePath, d);
-      return 'lifted';
+      return keys;
+    }
+
+    #familiesOfMatch(digest, hintPath) {
+      const family =
+        typeof hintPath === 'string' ? familyKeyOf(hintPath, this.storagePath) : undefined;
+      return familiesToFreeze(this.quarantinePath, this.owner, { digest, family });
+    }
+
+    // The copies of one match take the matched file's item number, read from
+    // its record already in hand. Without one, each copy claims its own.
+    #freezeOne(file, record, digest) {
+      const frozen = freezeFamily(file, {
+        tier: record.tier,
+        classification: record.classification,
+        matchType: record.matchType,
+        item: record.item,
+      });
+      if (frozen?.liftEnded) {
+        this.logger.error(`${STALE_LIFT_LOG_PREFIX} digest=${digest}`);
+      }
+      return frozen;
     }
 
     // Reaches every copy: the family of every stored path that has this
@@ -997,21 +1340,17 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // and removed. A copy that cannot be read is not removed (the bytes are the
     // only record); one the backend refuses to remove is counted, loudly.
     async #freezeCopies(record, digest, hintPath) {
-      const family =
-        typeof hintPath === 'string' ? familyKeyOf(hintPath, this.storagePath) : undefined;
-      const found = familiesToFreeze(this.quarantinePath, this.owner, { digest, family });
+      const found = this.#familiesOfMatch(digest, hintPath);
       const summary = { families: found.length, copies: 0, withheld: 0, incomplete: 0 };
-      // The copies of this match take the matched file's item number, read from
-      // its record already in hand. Without one, each copy claims its own.
       const item = Number.isInteger(record.item) && record.item >= 1 ? record.item : undefined;
       for (const { file } of found) {
-        const frozen = freezeFamily(file, record.tier, record.classification);
+        const frozen = this.#freezeOne(file, record, digest);
         if (frozen === null) continue;
         const withheld = [];
         for (const copy of frozen.copies) {
           summary.copies += 1;
           if (await this.#withholdCopy(copy, record, item)) {
-            withheld.push(copy.path);
+            withheld.push(copy);
             summary.withheld += 1;
           } else {
             summary.incomplete += 1;
@@ -1025,41 +1364,243 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       return summary;
     }
 
+    // Withholds one copy of a family. The copy's bytes must be the bytes its
+    // ledger digest names; they are sealed, and the sealed file must read back
+    // whole, before anything is deleted or blanked. A copy already gone, or
+    // already holding the blank, whose bytes are whole in quarantine is
+    // finished here with no write. True when the copy is withheld: taken out,
+    // or covered by the blank picture. Never throws.
     async #withholdCopy(copy, record, item) {
-      let bytes;
-      try {
-        bytes = await this.#bytesOfCopy(copy);
-        await sealRefusal(
-          this.quarantinePath,
-          this.computeDigest(bytes),
-          bytes,
-          { classification: record.classification, matchType: record.matchType, source: 'family' },
-          this.computeDigest,
-          { item }
+      const down = await this.#takeDownCopy(copy, record, item);
+      // A lift's write that has not answered can still put the copy back, so
+      // the takedown stays owed until it does.
+      if (down && this.#writeHoldsTakedown('restore', copy.path, copy.path)) {
+        this.logger.error(
+          `${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=unsettled`,
+          new Error('a write back to this path has not answered yet')
         );
+        return false;
+      }
+      return down;
+    }
+
+    async #takeDownCopy(copy, record, item) {
+      // A write still open can land after the copy is read, and the removal
+      // would then hit a picture nobody kept. A later pass reads what landed.
+      if (this.#writeHoldsTakedown('upload', this.#relativePath(copy.path), copy.path)) {
+        this.logger.error(
+          `${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=unsettled`,
+          new Error('a write to this path has not answered yet')
+        );
+        return false;
+      }
+      let state;
+      try {
+        state = copy.withheld ? { kind: 'withheld' } : await this.#storedStateOf(copy);
       } catch (error) {
         this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=keep`, error);
         return false;
       }
-      // Already taken out by an earlier freeze: only the record above moved.
-      if (copy.withheld) return true;
-      try {
-        const { name, dir } = this.#deleteArgsOf(copy.path);
-        await this.wrapped.delete(name, dir);
-      } catch (error) {
-        // A bucket behind the storage gateway refuses every delete: the copy
-        // stays where it is and this adapter can only stop answering for it.
-        this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=remove`, error);
+      if (state.kind === 'bytes' && this.computeDigest(state.bytes) !== copy.digest) {
+        this.logger.error(
+          `${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=check`,
+          new Error('the stored bytes are not the digest the copy ledger names')
+        );
         return false;
       }
+      try {
+        const bytes =
+          state.kind === 'bytes' ? state.bytes : await this.#quarantinedCopyBytes(copy);
+        await this.#sealCopy(copy, record, item, bytes);
+      } catch (error) {
+        this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=keep`, error);
+        return false;
+      }
+      // Withheld already, or gone, or holding the blank: nothing to remove.
+      if (state.kind !== 'bytes') return true;
+      try {
+        const { name, dir } = this.#deleteArgsOf(copy.path);
+        await this.#tracked('removal', copy.path, () => this.wrapped.delete(name, dir));
+      } catch {
+        // A bucket behind the storage gateway refuses every delete: the copy
+        // stays where it is, and the blank picture is written over it so the
+        // path stops answering with the copy. Only that outcome is logged as
+        // covered; a blank that also fails is logged by #writeBlank.
+        const covered = await this.#writeBlank(copy.path);
+        if (covered) {
+          this.#note(
+            `${FREEZE_COVERED_LOG_PREFIX} path=${copy.path} delete refused; blank written`
+          );
+        }
+        return covered;
+      }
       return true;
+    }
+
+    // What is at a copy's path now: its bytes, the blank picture, or nothing.
+    // Only a not-found answer is 'gone'; any other failure is thrown, so the
+    // copy is counted rather than taken for gone.
+    async #storedStateOf(copy) {
+      let bytes;
+      try {
+        bytes = await withWriteTimeout(
+          this.wrapped.read({ path: this.#readPathOf(copy.path) }),
+          this.writeTimeoutMs
+        );
+      } catch (error) {
+        if (isNotFound(error)) return { kind: 'gone' };
+        throw error;
+      }
+      if (Buffer.isBuffer(bytes) && bytes.equals(blankPicture())) return { kind: 'blank' };
+      return { kind: 'bytes', bytes };
+    }
+
+    // The copy's bytes as quarantine holds them, only when they are whole under
+    // the ledger digest. Throws otherwise.
+    async #quarantinedCopyBytes(copy) {
+      const held = await fs.readFile(path.join(this.quarantinePath, copy.digest));
+      if (this.computeDigest(held) !== copy.digest) {
+        throw new Error('the quarantined bytes are not the digest the copy ledger names');
+      }
+      return held;
+    }
+
+    // Seals the copy's bytes under the copy's own digest, at the tier of the
+    // family's match, then reads the sealed file back whole. Throws when it
+    // does not read back.
+    async #sealCopy(copy, record, item, bytes) {
+      await sealRefusal(
+        this.quarantinePath,
+        copy.digest,
+        bytes,
+        { classification: record.classification, matchType: record.matchType, source: 'family' },
+        this.computeDigest,
+        { item, tierOverride: record.tier }
+      );
+      if (!(await quarantinedBytesMatch(this.quarantinePath, copy.digest, this.computeDigest))) {
+        throw new Error('the sealed copy does not read back whole');
+      }
+    }
+
+    // The copy could not be removed, so its path is given the blank picture,
+    // which is not a copy and is not sealed or ledgered. True only when that
+    // write worked; the caller then counts the copy as withheld. A failure is
+    // logged here, once, with its own error.
+    async #writeBlank(storedPath) {
+      try {
+        // The ledger is looked at on disk once more, just before the write: the
+        // family must still be frozen and not being lifted.
+        const state = freezeStateOf(this.quarantinePath, this.owner, this.storagePath, storedPath);
+        if (state === null || !state.frozen || state.lifting) {
+          throw new Error('the family is not frozen, or is being lifted');
+        }
+        await this.#tracked('removal', storedPath, () =>
+          this.wrapped.saveRaw(blankPicture(), storedPath)
+        );
+        return true;
+      } catch (error) {
+        this.logger.error(`${BLANK_FAILED_LOG_PREFIX} path=${storedPath}`, error);
+        return false;
+      }
+    }
+
+    // A note that is not an error where the logger has no info level.
+    #note(message) {
+      (this.logger.info ?? this.logger.error).call(this.logger, message);
     }
 
     // A copy a freeze already withheld is read back from quarantine, where it
     // is kept; any other from the wrapped adapter, where it is still served.
     async #bytesOfCopy(copy) {
       if (copy.withheld) return fs.readFile(path.join(this.quarantinePath, copy.digest));
-      return this.wrapped.read({ path: this.#readPathOf(copy.path) });
+      const bytes = await this.wrapped.read({ path: this.#readPathOf(copy.path) });
+      if (!Buffer.isBuffer(bytes) || !bytes.equals(blankPicture())) return bytes;
+      // The path answers with the blank picture, which a takedown wrote after
+      // the copy was sealed. The copy's own bytes are in quarantine under its
+      // digest; the blank is never read as the copy.
+      return fs.readFile(path.join(this.quarantinePath, copy.digest));
+    }
+
+    // Runs freezes, passes and lifts of this folder and owner through the one
+    // queue for the process (see runQueued).
+    #serial(task) {
+      return runQueued(this.#scoped(''), task);
+    }
+
+    // A name for something of this quarantine folder and owner.
+    #scoped(name) {
+      return `${path.resolve(this.quarantinePath)}\0${this.owner}\0${name}`;
+    }
+
+    // Starts a pass unless one is already queued or running, so passes never
+    // overlap and never stack up behind a slow store. A failed pass is logged;
+    // the timer goes on.
+    #scheduleWithholding() {
+      if (this.#withholdPending) return;
+      this.#withholdPending = true;
+      this.#serial(() => this.#withholdOpenFamilies())
+        .catch((error) => {
+          this.logger.error(`${WITHHOLD_PASS_FAILED_LOG_PREFIX} wraps=${this.wrapsName}`, error);
+        })
+        .finally(() => {
+          this.#withholdPending = false;
+        });
+    }
+
+    // Start-up, queued ahead of the first pass, so no lift of this process is
+    // running. A family still marked as being lifted is a lift that stopped
+    // part way: it is logged once and counted as incomplete. Its copies are
+    // not put back here; a person runs the lift again.
+    #reportStaleLifts() {
+      for (const { ledger } of liftingFamilies(this.quarantinePath, this.owner)) {
+        // The digest to run the lift for again: one that still has a record.
+        const refused = ledger.copies.find(
+          (c) => readRefusal(this.quarantinePath, c.digest) !== null
+        );
+        this.logger.error(
+          `${STALE_LIFT_LOG_PREFIX} copies=${ledger.copies.length} digest=${refused?.digest ?? 'unknown'}`
+        );
+        this.#count('recordFreezeIncomplete');
+      }
+    }
+
+    // Withholds every copy of a frozen family that is still served. Each copy
+    // goes through #withholdCopy, the same seal-then-remove as a freeze, and
+    // is marked withheld as soon as it is down, so a pass that stops part way
+    // does not repeat it. A family lifted since it was listed is left alone.
+    async #withholdOpenFamilies() {
+      this.withholdPasses += 1;
+      const summary = { families: 0, withheld: 0, incomplete: 0 };
+      for (const { file, ledger } of openFrozenFamilies(this.quarantinePath, this.owner)) {
+        summary.families += 1;
+        for (const copy of ledger.copies.filter((c) => !c.withheld)) {
+          if (!stillFrozen(file)) break;
+          const record = this.#recordOfOpenCopy(ledger);
+          const item = Number.isInteger(record.item) && record.item >= 1 ? record.item : undefined;
+          if (await this.#withholdCopy(copy, record, item)) {
+            markCopiesWithheld(file, [copy]);
+            summary.withheld += 1;
+          } else {
+            summary.incomplete += 1;
+            this.#count('recordFreezeIncomplete');
+          }
+        }
+      }
+      return summary;
+    }
+
+    // The record an open copy is sealed under: the family's own match, with its
+    // tier, match type and item. A ledger an older release wrote has the tier
+    // and no match type, and keeps that tier. Only a ledger with no tier at all
+    // is sealed at tier two, because nothing says it was a freeze.
+    #recordOfOpenCopy(ledger) {
+      const frozen = ledger.frozen;
+      return {
+        classification: frozen.classification ?? null,
+        matchType: frozen.matchType ?? undefined,
+        tier: frozen.tier ?? TIER_TWO,
+        item: Number.isInteger(frozen.item) ? frozen.item : undefined,
+      };
     }
 
     // A path under an absolute storage root is read relative to it (Ghost's
@@ -1456,11 +1997,22 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // observes the clean verdict. A refusal after a hold needs no cleanup
     // here: nothing was ever written to undo.
     #buildHoldCallbacks(targetPath) {
+      let reported = false;
       return {
         onAllow: async (heldBuffer) => {
-          await this.wrapped.saveRaw(heldBuffer, targetPath);
-          this.#recordCopy(targetPath, heldBuffer);
+          // A held upload whose path is now frozen is not written and never
+          // takes the path's ledger entry. It stays held, not failed, so a
+          // lift lets it through.
+          if (this.#isFrozenPath(targetPath)) {
+            if (!reported) {
+              this.logger.error(`${HELD_PATH_FROZEN_LOG_PREFIX} path=${targetPath}`);
+              reported = true;
+            }
+            return HOLD_STILL_PENDING;
+          }
+          await this.#writeUpload(targetPath, heldBuffer, true);
           await this.#writeIconVariants(heldBuffer, targetPath);
+          return undefined;
         },
         // Nothing was written for a hold, so there is nothing of its own to
         // undo; but a sibling copy of the same upload may already be served.

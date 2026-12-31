@@ -14,6 +14,7 @@ const {
   releaseBytes,
   sweepReleasing,
   sweepOrphans,
+  digestsBeingLifted,
   HOLDS_SUFFIX,
   SPLIT_ASIDE_NAME,
 } = require('./quarantine');
@@ -62,6 +63,10 @@ const DEFAULT_ORPHAN_SWEEP_INTERVAL_MS = 5 * 60_000;
 const STUCK_LOG_PREFIX = 'ScanningStorageAdapter: hold stuck';
 // Logged when an upload request's own write to the wrapped adapter times out.
 const REQUEST_WRITE_TIMEOUT_LOG_PREFIX = 'ScanningStorageAdapter: request write timed out';
+
+// What an onAllow answers when its target cannot take the upload for now. The
+// upload stays held for that target; it is not a failed retry.
+const HOLD_STILL_PENDING = Symbol('hold-still-pending');
 
 // The errors withWriteTimeout raised, so a caller can tell its timeout from
 // a storage error whose message happens to read the same.
@@ -731,6 +736,8 @@ class HoldRegistry {
         minAgeMs: this.orphanMinAgeMs,
         now: this.now,
         logger: this.logger,
+        // The bytes of a family being lifted are its only record while the lift runs.
+        protect: digestsBeingLifted(this.quarantinePath, this.owner),
       });
     } catch (err) {
       this.logger.error('ScanningStorageAdapter: orphan sweep failed', err);
@@ -830,6 +837,7 @@ class HoldRegistry {
     }
 
     if (decision === 'allow') {
+      const waiting = [];
       for (const hold of entry.holds) {
         // Another owner can seal a refusal while an earlier promotion in
         // this loop is awaiting its backend.
@@ -837,11 +845,20 @@ class HoldRegistry {
           await this.#resolveRefused(digest, entry);
           return;
         }
-        await withWriteTimeout(hold.onAllow(buffer), this.writeTimeoutMs);
+        const answer = await withWriteTimeout(hold.onAllow(buffer), this.writeTimeoutMs);
+        if (answer === HOLD_STILL_PENDING) waiting.push(hold);
       }
-      this.#forget(digest);
-      this.#release(digest, { keepBytes: false });
-      return;
+      if (waiting.length === 0) {
+        this.#forget(digest);
+        this.#release(digest, { keepBytes: false });
+        return;
+      }
+      // Only the targets still waiting stay, here and in the sidecar.
+      entry.holds = waiting;
+      this.#writeOwnTargets(
+        digest,
+        waiting.map((h) => h.targetPath)
+      );
     }
 
     // Still 'hold' (or an out-of-scope 'flag', which this decorator never
@@ -951,6 +968,7 @@ class HoldRegistry {
 module.exports = {
   HoldRegistry,
   HoldCapacityError,
+  HOLD_STILL_PENDING,
   evaluate,
   withWriteTimeout,
   isWriteTimeoutError,
