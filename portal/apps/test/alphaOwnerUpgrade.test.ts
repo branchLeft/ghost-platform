@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { bindTenant } from 'ghost-platform-portal-data/tenant';
 import { createEssentialsRoutes } from '../src/tenant/essentialsRoutes.js';
 import { mayUpgradeDuringAlpha } from '../src/shell/alphaOwner.js';
-import { ESSENTIALS_SEND_PATH } from '../src/tenant/promotionPages.js';
+import { ESSENTIALS_PATH, ESSENTIALS_SEND_PATH } from '../src/tenant/promotionPages.js';
+import { unfilledSlots } from '../src/frontdoor/placeholderGuard.js';
 import { PromotionError } from '../src/tenant/promotionError.js';
 import { parseAlphaOwnerSubject } from '../src/shell/alphaOwner.js';
 import {
@@ -121,5 +122,36 @@ describe('the alpha owner gate on the Essentials upgrade', () => {
     );
     expect(allowed.status).not.toBe(403);
     expect(signUp).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** The one sentence a refused person reads, in full, and nothing else in its place. */
+const REFUSAL_SENTENCE = 'Paid plans are not available until private beta. Reach out for more info.';
+
+describe('what a refused person sees', () => {
+  it('shows a non-owner the refusal sentence on the Essentials page, with no form, reading nothing', async () => {
+    const t = trap();
+    const routes = createEssentialsRoutes(t.settings, t.reader, undefined, OWNER);
+    const page = routes.pages[ESSENTIALS_PATH];
+    if (page === undefined) throw new Error('the Essentials page is missing');
+    const body = await page(bindTenant(TENANT), { subject: OTHER });
+    expect(body).toBe(`<p>${REFUSAL_SENTENCE}</p>`);
+    expect(t.reader.ownTrial).not.toHaveBeenCalled();
+    expect(t.fetch).not.toHaveBeenCalled();
+  });
+
+  it('shows a refused no-trial sign-up the refusal sentence and no placeholder', async () => {
+    const signUp = vi.fn(async () => 'created' as const);
+    const fields = {
+      [SIGNUP_NAME_FIELD]: 'example-site',
+      [SIGNUP_PUBLICATION_NAME_FIELD]: 'Example',
+    };
+    const refused = await handleSignup(
+      { method: 'GET', verifiedSubject: OTHER, verifiedAddress: 'a@example.test', fields },
+      { ports: { signUp }, limit: () => ({ giveBack: () => undefined }), alphaOwnerSubject: OWNER }
+    );
+    expect(refused.status).toBe(403);
+    expect(refused.body).toBe(`<p>${REFUSAL_SENTENCE}</p>`);
+    expect(unfilledSlots(refused.body)).toEqual([]);
   });
 });
