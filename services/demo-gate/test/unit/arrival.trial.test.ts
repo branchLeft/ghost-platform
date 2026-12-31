@@ -4,6 +4,7 @@ import {
   HOST,
   NOW_S,
   startArrivalHarness,
+  TIE_COOKIE,
   type ArrivalHarness,
 } from '../helpers/arrivalHarness.js';
 
@@ -21,27 +22,25 @@ describe('the trial link on an arrival notice', () => {
   it('points an expired link to the configured trial page, as the whole page', async () => {
     h = await startArrivalHarness(undefined, true, undefined, TRIAL);
     const stale = h.mint({ host: HOST, iat: NOW_S - 400, exp: NOW_S - 100 });
-    const reply = await h.exchange(stale);
+    const reply = await h.follow(stale);
     expect(reply.status).toBe(401);
     expect(reply.body).toBe(arrivalNoticePage('DEMO_ARRIVAL_LINK_EXPIRED', TRIAL));
   });
 
   it('points a used link to the configured trial page, as the whole page', async () => {
     h = await startArrivalHarness(undefined, true, undefined, TRIAL);
-    h.proveMail();
     const token = h.mint();
-    expect((await h.exchange(token)).status).toBe(303);
-    const replay = await h.exchange(token);
+    expect((await h.follow(token)).status).toBe(303);
+    const replay = await h.follow(token);
     expect(replay.status).toBe(410);
     expect(replay.body).toBe(arrivalNoticePage('DEMO_ARRIVAL_LINK_USED', TRIAL));
   });
 
   it('shows each notice exactly as before when no address is configured', async () => {
     h = await startArrivalHarness();
-    h.proveMail();
     const token = h.mint();
-    expect((await h.exchange(token)).status).toBe(303);
-    const replay = await h.exchange(token);
+    expect((await h.follow(token)).status).toBe(303);
+    const replay = await h.follow(token);
     expect(replay.body).toBe(arrivalNoticePage('DEMO_ARRIVAL_LINK_USED'));
     expect(replay.body).not.toContain('<a ');
   });
@@ -52,7 +51,12 @@ describe('the trial link on an arrival notice', () => {
     const reply = await h.send(
       'GET',
       `/__gate/enter?t=${encodeURIComponent(stale)}&trial=https%3A%2F%2Fevil.example%2F`,
-      { host: HOST, [SOURCE]: '203.0.113.7', 'x-trial-page': 'https://evil.example/' }
+      {
+        host: HOST,
+        cookie: TIE_COOKIE,
+        [SOURCE]: '203.0.113.7',
+        'x-trial-page': 'https://evil.example/',
+      }
     );
     expect(reply.status).toBe(401);
     expect(reply.body).toBe(arrivalNoticePage('DEMO_ARRIVAL_LINK_EXPIRED', TRIAL));

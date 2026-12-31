@@ -10,14 +10,11 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { createGateHandler } from '../../src/app.js';
 import type { createFileLedger } from '../../src/usedTokens.js';
-import { generateKeyPair, mintInvitation } from '../helpers/invitations.js';
+import { generateKeyPair, mintInvitation, TIE_SECRET } from '../helpers/invitations.js';
 import {
   HOST,
-  LEASE_1,
-  LEASE_2,
   NOW_S,
   OTHER_HOST,
-  SLOT,
   startArrivalHarness,
   type Modules,
 } from '../helpers/arrivalHarness.js';
@@ -54,7 +51,6 @@ async function run<T>(
 ) {
   const h = await startArrivalHarness(mods);
   try {
-    h.proveMail();
     return await scenario(h);
   } finally {
     await h.stop();
@@ -65,8 +61,8 @@ describe('single use', () => {
   const replay = (mods: Modules) =>
     run(mods, async (h) => {
       const token = h.mint();
-      const first = await h.exchange(token);
-      const second = await h.exchange(token);
+      const first = await h.follow(token);
+      const second = await h.follow(token);
       return [first.status, second.status];
     });
 
@@ -91,7 +87,7 @@ describe('single use', () => {
     const race = (mods: Modules) =>
       run(mods, async (h) => {
         const token = h.mint();
-        const replies = await Promise.all(Array.from({ length: 8 }, () => h.exchange(token)));
+        const replies = await Promise.all(Array.from({ length: 8 }, () => h.follow(token)));
         return replies.filter((reply) => reply.status === 303).length;
       });
     // RED
@@ -132,16 +128,7 @@ describe('expiry', () => {
   const stale = (mods: Modules) =>
     run(mods, async (h) => {
       const token = h.mint({ host: HOST, iat: NOW_S - 400, exp: NOW_S - 100 });
-      return (await h.exchange(token)).status;
-    });
-
-  const expiresBetweenPageAndExchange = (mods: Modules) =>
-    run(mods, async (h) => {
-      const token = h.mint({ host: HOST, exp: NOW_S + 120 });
-      const page = await h.follow(token);
-      h.now.ms += 121_000;
-      h.proveMail(SLOT, LEASE_1, NOW_S + 121);
-      return [page.status, (await h.exchange(token)).status];
+      return (await h.follow(token)).status;
     });
 
   const neverExpires = must(
@@ -157,19 +144,11 @@ describe('expiry', () => {
     expect(await stale({})).toBe(401);
   });
 
-  it('without the expiry check a link that lapses before it is used is still admitted; the real gate refuses it', async () => {
-    const mods = await gateWith({ 'invitation.ts': neverExpires });
-    // RED: the page was fine, and so is the lapsed exchange.
-    expect(await expiresBetweenPageAndExchange(mods)).toEqual([200, 303]);
-    // GREEN
-    expect(await expiresBetweenPageAndExchange({})).toEqual([200, 401]);
-  });
-
   it('without the lifetime cap a link good for a year is admitted; the real gate refuses it', async () => {
     const year = (mods: Modules) =>
       run(
         mods,
-        async (h) => (await h.exchange(h.mint({ host: HOST, exp: NOW_S + 365 * 24 * 3600 }))).status
+        async (h) => (await h.follow(h.mint({ host: HOST, exp: NOW_S + 365 * 24 * 3600 }))).status
       );
     const mods = await gateWith({
       'invitation.ts': (source) =>
@@ -193,7 +172,7 @@ describe('expiry', () => {
 describe('who the link is for', () => {
   it('without the host binding a link for one demo opens another; the real gate refuses it', async () => {
     const crossed = (mods: Modules) =>
-      run(mods, async (h) => (await h.exchange(h.mint({ host: OTHER_HOST }), HOST)).status);
+      run(mods, async (h) => (await h.follow(h.mint({ host: OTHER_HOST }), HOST)).status);
     const mods = await gateWith({
       'invitation.ts': must(
         "if (claimedHost.toLowerCase() !== host) return { ok: false, reason: 'host' };",
@@ -210,7 +189,7 @@ describe('who the link is for', () => {
     const forged = (mods: Modules) =>
       run(mods, async (h) => {
         const other = generateKeyPair();
-        return (await h.exchange(mintInvitation(other.privateKey, { host: HOST }, NOW_S))).status;
+        return (await h.follow(mintInvitation(other.privateKey, { host: HOST }, NOW_S))).status;
       });
     const mods = await gateWith({
       'invitation.ts': must(
@@ -225,58 +204,31 @@ describe('who the link is for', () => {
   });
 });
 
-describe('ready only when the mail path is proved', () => {
-  const noProof = (mods: Modules) =>
+describe('the tie to one browser', () => {
+  const stranger = (mods: Modules) =>
     run(mods, async (h) => {
-      const { rmSync } = await import('node:fs');
-      const { join } = await import('node:path');
-      rmSync(join(h.proofDir, `${SLOT}.mail.json`));
-      const page = await h.follow(h.mint());
-      return [page.status, page.body.includes('DEMO_ARRIVAL_READY')];
+      const token = h.mint();
+      const source = { 'x-forwarded-for': '203.0.113.60' };
+      return (await h.follow(token, HOST, source, '')).status;
     });
 
-  it('if the proof were not required the page says ready with a broken mail path; the real gate does not', async () => {
+  it('without the tie a link opens in any browser; the real gate refuses it', async () => {
     const mods = await gateWith({
-      'mailProof.ts': must(
-        'if (proof === null || proof.lease !== current) return false;',
-        'return true;'
-      ),
+      'app.ts': must('if (!tied) {', 'if (false as boolean) {'),
     });
     // RED
-    expect(await noProof(mods)).toEqual([200, true]);
+    expect(await stranger(mods)).toBe(303);
     // GREEN
-    expect(await noProof({})).toEqual([503, false]);
+    expect(await stranger({})).toBe(401);
   });
 
-  it('if the proof were not tied to the lease, the last tenant’s proof makes a recycled slot ready', async () => {
-    const recycled = (mods: Modules) =>
-      run(mods, async (h) => {
-        const current = h.leases.get(SLOT);
-        if (current === undefined) throw new Error('no lease');
-        h.leases.set(SLOT, { lease: LEASE_2, hashId: current.hashId });
-        return (await h.follow(h.mint())).status;
-      });
-    const mods = await gateWith({
-      'mailProof.ts': must('proof.lease !== current', 'false as boolean'),
-    });
-    // RED
-    expect(await recycled(mods)).toBe(200);
-    // GREEN
-    expect(await recycled({})).toBe(503);
-  });
-
-  it('if the proof never went stale, a path that broke an hour ago still counts; the real gate refuses it', async () => {
-    const aged = (mods: Modules) =>
-      run(mods, async (h) => {
-        h.proveMail(SLOT, LEASE_1, NOW_S - 7200);
-        return (await h.follow(h.mint())).status;
-      });
-    const mods = await gateWith({
-      'mailProof.ts': must('return nowSeconds - proof.provedAt <= maxAgeSeconds;', 'return true;'),
-    });
-    // RED
-    expect(await aged(mods)).toBe(200);
-    // GREEN
-    expect(await aged({})).toBe(503);
+  it('keeps the browser that holds the secret', async () => {
+    expect(
+      await run(
+        {},
+        async (h) =>
+          (await h.follow(h.mint(), HOST, undefined, `__Host-bl_demo_tie=${TIE_SECRET}`)).status
+      )
+    ).toBe(303);
   });
 });

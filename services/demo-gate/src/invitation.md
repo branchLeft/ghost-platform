@@ -2,7 +2,7 @@
 
 ## The token
 
-The emailed arrival link carries one token. The portal signs it with an Ed25519
+A sign-in link carries one token. The portal signs it with an Ed25519
 key that never leaves the control estate; the gate holds only the public half.
 
 The envelope is the one the Ghost image's SSO adapter verifies
@@ -25,3 +25,8 @@ more than 60 seconds ahead of the gate's clock is refused.
 It does not know whether a token was used: that is the ledger's answer
 (`usedTokens.ts`). A verdict of `ok` means "genuine, unexpired, for this host",
 never "admit".
+
+## The tie
+
+The `tie` claim is the SHA-256 of a secret that only the browser which asked for the link holds
+(`cookie.ts`). A link copied from a log, or sent to someone else, opens nothing.

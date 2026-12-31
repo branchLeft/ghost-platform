@@ -146,8 +146,8 @@ class GateTests(unittest.TestCase):
 
     def test_exactly_the_login_arrival_and_font_paths_are_the_gates_own(self):
         matchers = [line.strip() for line in block().splitlines() if line.strip().startswith("@gateOwn ")]
-        self.assertEqual(matchers, ["@gateOwn path /__gate/login /__gate/enter /__gate/jost.woff2"])
-        self.assertEqual(rds.GATE_OWN_PATHS, ("/__gate/login", "/__gate/enter", "/__gate/jost.woff2"))
+        self.assertEqual(matchers, ["@gateOwn path /__gate/login /__gate/start /__gate/enter /__gate/jost.woff2"])
+        self.assertEqual(rds.GATE_OWN_PATHS, ("/__gate/login", "/__gate/start", "/__gate/enter", "/__gate/jost.woff2"))
 
     def test_gate_verify_uri(self):
         self.assertIn("uri /__gate/verify", block())
@@ -1036,7 +1036,7 @@ class FederationRefusalTests(unittest.TestCase):
             lines = [line.strip() for line in slot_section(self.text, slot)]
             with self.subTest(slot=slot):
                 self.assertLess(lines.index("handle @federationPaths {"),
-                                lines.index("@gateOwn path /__gate/login /__gate/enter /__gate/jost.woff2"))
+                                lines.index("@gateOwn path /__gate/login /__gate/start /__gate/enter /__gate/jost.woff2"))
 
     def test_no_federation_route_is_served_outside_the_refusal(self):
         for slot in ("0", "1"):

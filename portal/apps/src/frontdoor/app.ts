@@ -211,7 +211,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
         : isTrial
           ? await handleTrial(
               { method, verifiedAddress: session?.address },
-              { ports: options.demo, demoZone: options.demoZone }
+              { ports: options.demo, demoZone: options.demoZone, zone: options.trialSignIn?.zone }
             )
           : isSignup
             ? await handleSignup(

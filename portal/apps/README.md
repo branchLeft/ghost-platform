@@ -1031,3 +1031,22 @@ provider and the mail double are never in the image.
   shows that an unattested image is refused, pulls that exact digest, and checks
   the image holds no test identity provider or credential. Each walk's screenshots
   are the artifact `portal-journey-<directory>`.
+
+## Signing in to a trial site
+
+A running trial's page has one button. It opens the trial's own `/__gate/start`
+(`services/demo-gate/README.md`, "The arrival link"), which sends the browser to
+`GET /trial/open?site=&slot=&tie=`. The front door signs a link only for the signed-in customer's
+own running trial at `site`, and sends the browser back to it. The link lasts 60 seconds, works
+once, and only in the browser whose secret hashes to `tie`. One address may have 20 in ten minutes.
+
+`slot` is taken from the request: the front door's database login cannot read the slot binding.
+That is safe because the trial's Ghost accepts only its own name and its own owner's address, so a
+wrong slot makes a link that opens nothing.
+
+| Variable                           | Notes                                                                             |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `FRONTDOOR_TRIAL_ZONE`             | The zone trial sites sit under. Set with the key, or not at all.                  |
+| `FRONTDOOR_TRIAL_SIGN_IN_KEY_FILE` | The control plane's Ed25519 private key (PEM). Unset: no button, no `/trial/open`. |
+
+This program then holds a key that opens every trial's admin, and no paid site's.

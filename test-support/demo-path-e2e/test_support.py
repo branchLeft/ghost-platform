@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from demo_path_e2e.edge import COOKIE_NAME, LogScan, Recycled, Reply
-from demo_path_e2e.stages import ARRIVAL_PATH, LANDING_PATH
+from demo_path_e2e.stages import ARRIVAL_PATH, LANDING_PATH, START_PATH, TIE_COOKIE_NAME
 
 TRIAL_FORM_URL = "https://trial-form.example.test/start-form"
 
@@ -22,7 +22,7 @@ class FakeEdge:
         mail_kept: bool = False,
         token_reusable: bool = False,
         passphrase_in_url: bool = False,
-        mail_broken: bool = False,
+        untied: bool = False,
     ) -> None:
         self._issued = "first-passphrase"
         self._lease = "LEASE-1"
@@ -37,9 +37,8 @@ class FakeEdge:
         self._mail: dict[str, tuple[str, ...]] = {"LEASE-1": ("unsent.json",)}
         self._token_reusable = token_reusable
         self._passphrase_in_url = passphrase_in_url
-        self._mail_broken = mail_broken
-        self._mail_proved = False
-        self._minted: set[str] = set()
+        self._untied = untied
+        self._minted: dict[str, str] = {}
         self._spent: set[str] = set()
         self._log: list[str] = []
 
@@ -69,40 +68,26 @@ class FakeEdge:
             self._mail.pop(outgoing, None)
         return Recycled(self._issued, self._lease)
 
-    def mint_arrival_link(self) -> str:
+    def mint_arrival_link(self, tie: str) -> str:
         token = f"token-{len(self._minted) + 1}"
-        self._minted.add(token)
+        self._minted[token] = tie
         link = f"{ARRIVAL_PATH}?t={token}"
         if self._passphrase_in_url:
             link += f"&passphrase={self._issued}"
         return link
-
-    def run_mail_probe(self, working: bool) -> None:
-        self._mail_proved = working or self._mail_broken
 
     def scan_edge_log(self, passphrase: str) -> LogScan:
         if any(passphrase in url for url in self._log):
             return LogScan(1, "RED: line 1: a known passphrase appears in the URL")
         return LogScan(0, f"CLEAN: {len(self._log)} entries, no passphrase in a URL")
 
-    def _arrival(self, method: str, path: str, form: Mapping[str, str] | None) -> Reply:
-        if method == "GET":
-            token = path.split("t=", 1)[1].split("&", 1)[0]
-            if token in self._spent:
-                return Reply(410, {}, "")
-            if token not in self._minted:
-                return Reply(401, {}, "")
-            if not self._mail_proved:
-                return Reply(503, {}, "not ready")
-            form_html = f'<form method="post" action="{ARRIVAL_PATH}"><input type="hidden" name="t" value="{token}"></form>'
-            return Reply(200, {"content-type": ("text/html; charset=utf-8",)}, form_html)
-        token = (form or {}).get("t", "")
-        if token not in self._minted:
+    def _arrival(self, path: str, cookie: str) -> Reply:
+        token = path.split("t=", 1)[1].split("&", 1)[0]
+        tie = self._minted.get(token)
+        if tie is None or (not self._untied and cookie != f"{TIE_COOKIE_NAME}={tie}"):
             return Reply(401, {}, "")
         if token in self._spent:
             return Reply(410, {}, "")
-        if not self._mail_proved:
-            return Reply(503, {}, "not ready")
         if not self._token_reusable:
             self._spent.add(token)
         line = f"{COOKIE_NAME}=v1.0.{self._lease}.mac; Path=/; Max-Age=60; HttpOnly; Secure; SameSite=Lax"
@@ -117,8 +102,13 @@ class FakeEdge:
         form: Mapping[str, str] | None = None,
     ) -> Reply:
         self._log.append(path)
-        if path.startswith(ARRIVAL_PATH + "?") or (method == "POST" and path == ARRIVAL_PATH):
-            return self._arrival(method, path, form)
+        if method == "GET" and path == START_PATH:
+            # The fake's hash of a secret is the secret: only equality matters here.
+            line = f"{TIE_COOKIE_NAME}=the-secret; Path=/"
+            to = "https://portal.example.test/trial/open?tie=the-secret"
+            return Reply(303, {"location": (to,), "set-cookie": (line,)}, "")
+        if method == "GET" and path.startswith(ARRIVAL_PATH + "?"):
+            return self._arrival(path, cookie)
         if method == "GET" and path == LANDING_PATH and self._landing_served:
             return Reply(302, {"location": (TRIAL_FORM_URL,)}, "")
         if method == "POST" and path == "/__gate/login":

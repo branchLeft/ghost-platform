@@ -82,40 +82,38 @@ and an unset value refuses to start rather than guessing.
 
 ## The arrival link
 
-The demo owner's way in. The portal mints a single-use link and emails it; the
-link becomes a gate session, and the same token then signs the owner in to
-Ghost admin through the SSO adapter (`adapters/sso/README.md`, "On a demo").
-No password is shown, and no mail is sent at sign-in. The route is on where
-`GATE_INVITE_STATE_DIR` and `GATE_MAIL_PROOF_DIR` are set. Each demo's link is
-checked with that demo's own key: its slots entry's `arrivalPublicKey`, the
-public half of its break-glass key, written by the broker when break-glass is
-enabled. A host whose entry has no key, or an unreadable one, answers `404` for
-the arrival route, as it does when the route is off; its passphrase still works.
+The demo owner's way in. No email carries a sign-in link. The portal's button opens this trial's
+start route, and the portal signs a link that works only in the browser that started it. The link
+becomes a gate session, and the same token then signs the owner in to Ghost admin through the SSO
+adapter (`adapters/sso/README.md`, "On a demo"). No password is shown, and no mail is sent at
+sign-in. The routes are on where `GATE_INVITE_STATE_DIR` and `GATE_PORTAL_SIGN_IN_URL` are set.
+Each demo's link is checked with that demo's own key: its slots entry's `arrivalPublicKey`, the
+public half of its break-glass key, written by the broker when break-glass is enabled. A host
+whose entry has no key, or an unreadable one, answers `404` for both routes, as it does when they
+are off; its passphrase still works.
 
-- `GET`/`HEAD /__gate/enter?t=<token>` verifies the token (signature, lifetime,
-  host, expiry), checks it is unused and that the slot's mail path is proved,
-  then shows a form. It spends nothing, so a mail scanner that fetches the link
-  cannot burn it.
-- `POST /__gate/enter` spends the token (the ledger, below) and sets the gate
-  cookie, then `303`s to `/ghost/?bl_break_glass=<token>`, where the adapter
-  makes the admin session. Both are routed to the gate by the edge directly,
-  like `/__gate/login` (`render_demo_site.py`).
-- Refusals: `401` invalid or expired, `410` already used, `503` not ready
-  (`Retry-After: 30`, the link is not spent), `429` once invalid attempts from a
-  source pass the malformed ceiling.
+- `GET /__gate/start` sets `__Host-bl_demo_tie` (a random secret, `HttpOnly; Secure;
+  SameSite=Lax`, 15 minutes, reused while it lasts) and `303`s to the portal with `site`, `slot`
+  and `tie`, the secret's SHA-256. It needs no passphrase and admits nobody.
+- `GET /__gate/enter?t=<token>` verifies the token (signature, lifetime, host, expiry), checks
+  the browser holds the secret the token's `tie` names, then that it is unused and the slot has a
+  lease. It spends the token (the ledger, below), sets the gate cookie and `303`s to
+  `/ghost/?bl_break_glass=<token>`, where the adapter makes the admin session. A token with no
+  `tie`, or opened in another browser, is refused and not spent. Both routes are sent to the gate
+  by the edge directly, like `/__gate/login` (`render_demo_site.py`).
+- Refusals: `401` invalid, expired or another browser, `410` already used, `429` once invalid
+  attempts from a source pass the malformed ceiling.
 
-| Variable                          | Required         | Default | Notes                                                                                                 |
-| --------------------------------- | ---------------- | ------- | ----------------------------------------------------------------------------------------------------- |
-| `GATE_INVITE_STATE_DIR`           | no               | —       | Where the single-use ledger lives. Must outlive the process. Setting it, or `GATE_MAIL_PROOF_DIR`, enables the route; both are then required. |
-| `GATE_MAIL_PROOF_DIR`             | no               | —       | Where `<slot>.mail.json` proofs are read from. Setting it, or `GATE_INVITE_STATE_DIR`, enables the route; both are then required.           |
-| `GATE_MAIL_PROOF_MAX_AGE_SECONDS` | no               | `3600`  | Bounded `1`–`86400`. A proof older than this stops counting.                                          |
-| `GATE_TRIAL_PAGE_URL`             | no               | —       | The portal's "Your trial" address. An expired or used link's notice links to it. https only, with no user name, password, query or fragment; a bad value stops the gate at start, naming this variable, not its value. Unset, both notices are as before. |
+The gate does not ask whether the trial's mail works: a signed-in link needs no mailed code.
 
-A link lives at most 900 seconds (a longer claim is refused) and is bound to
-the demo's host. Single use is `usedTokens.md`; the readiness proof is
-`mailProof.md`. The gate only reads the proof: whatever proves that a message
-from the slot's Ghost went through writes `<slot>.mail.json`
-(`{slot, lease, provedAt}`), and it counts only for the slot's current lease.
+| Variable                  | Required | Default | Notes |
+| ------------------------- | -------- | ------- | ----- |
+| `GATE_INVITE_STATE_DIR`   | no       | —       | Where the single-use ledger lives. Must outlive the process. Setting it, or `GATE_PORTAL_SIGN_IN_URL`, enables the routes; both are then required. |
+| `GATE_PORTAL_SIGN_IN_URL` | no       | —       | The portal address that signs a link (`<front door>/trial/open`). https only, with no user name, password, query or fragment. |
+| `GATE_TRIAL_PAGE_URL`     | no       | —       | The portal's "Your trial" address. An expired or used link's notice links to it. Same rules; a bad value stops the gate at start, naming the variable, not its value. Unset, both notices are bare. |
+
+A link lives at most 900 seconds (a longer claim is refused) and is bound to the demo's host.
+Single use is `usedTokens.md`.
 
 `test/image/reader-link.image.test.ts` follows a reader's emailed log-in link on a site
 behind the passphrase, before and after the passphrase has been given. Ghost mails a test
@@ -126,10 +124,10 @@ A newsletter's unsubscribe link is behind the passphrase as well: without a gate
 the passphrase page, and a mail program's one-click unsubscribe, which never carries one, gets
 `401`.
 
-`test/image/arrival.image.test.ts` runs the whole arrival against a real Ghost
-from the built image, with a sabotaged ledger and a broken mail path, and scans
-the edge access log with `demo-host/provision/scan_edge_access_log.py`
-(`pnpm run test:image`, `IMAGE` names the Ghost image).
+`test/image/arrival.image.test.ts` runs the whole arrival against a real Ghost from the built
+image, with a sabotaged ledger, and scans the edge access log with
+`demo-host/provision/scan_edge_access_log.py` (`pnpm run test:image`, `IMAGE` names the Ghost
+image).
 
 ## The signing key file
 
