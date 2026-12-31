@@ -195,7 +195,7 @@ export interface TicketText {
 }
 
 /** Held in place of a demo's id for a tenant that came from no trial: the nil UUID, no demo's own. */
-const NO_DEMO_ID = '00000000-0000-0000-0000-000000000000';
+export const NO_DEMO_ID = '00000000-0000-0000-0000-000000000000';
 
 export class ProvisioningStore {
   private readonly tenants = new Map<string, TenantRecord>();
@@ -355,9 +355,17 @@ export class ProvisioningStore {
    * end. The id is the register's and is never made here: with none (null) the record says so,
    * and the tenant has no demo to see or to ask from. A tenant that has a record keeps it; while it
    * is still at the demo tier its trial's id is brought to the register's. Returns whether a record was made.
+   *
+   * A tenant with no trial and no place (`placed`) is a sign-up that asked for Essentials by
+   * signing up, so it is also given its one pending request (`recordSignupRequest`).
    */
-  seedKnownTenant(tenantId: string, demoId: string | null): boolean {
-    const linked = demoId ?? NO_DEMO_ID;
+  seedKnownTenant(tenantId: string, demoId: string | null, placed = true): boolean {
+    const made = this.holdKnownTenant(tenantId, demoId ?? NO_DEMO_ID);
+    if (demoId === null && !placed) this.recordSignupRequest(tenantId);
+    return made;
+  }
+
+  private holdKnownTenant(tenantId: string, linked: string): boolean {
     const held = this.tenants.get(tenantId);
     if (held !== undefined) {
       if (held.tenant.tier === 'demo') held.demo = { ...held.demo, demo_id: linked };
@@ -374,6 +382,39 @@ export class ProvisioningStore {
       demo: { demo_id: linked, address: null, state: 'LIVE', expires_at: null },
     });
     return true;
+  }
+
+  /**
+   * Records the one Essentials request of a sign-up with no trial, once. It names no demo and
+   * holds no consent record: there is no trial whose move the customer could consent to, and the
+   * site is built new. It records no ticket, since nobody sent a contact request. The register
+   * cannot say here whether the sign-up has paid, so the owner console asks the database that
+   * before it shows the request or approves it.
+   */
+  private recordSignupRequest(tenantId: string): void {
+    if (this.tenants.get(tenantId)?.tenant.tier !== 'demo') return;
+    for (const request of this.requests.values()) if (request.tenant_id === tenantId) return;
+    const request: PromotionRequest = {
+      request_id: this.newId(),
+      tenant_id: tenantId,
+      demo_id: NO_DEMO_ID,
+      tier: 'essentials',
+      state: 'pending',
+      requested_at: this.now().toISOString(),
+      approval: null,
+      consent: null,
+      repeat_consents: [],
+      earlier_approvals: [],
+      failure: null,
+      earlier_failures: [],
+    };
+    this.requests.set(request.request_id, request);
+    try {
+      this.persist();
+    } catch (error) {
+      this.requests.delete(request.request_id);
+      throw error;
+    }
   }
 
   /** Whether the owner has approved this tenant's departure. */
@@ -728,15 +769,18 @@ export class ProvisioningStore {
     if (this.refused(existing.tenant_id)) return { kind: 'no-request' };
     if (existing.tier !== 'essentials') return { kind: 'not-approvable' };
     if (existing.state === 'approved') return { kind: 'approved', request: existing };
-    // An essentials request is approved only with the customer's consent on it; none is refused, never assumed.
-    if (existing.consent === null) return { kind: 'consent-missing' };
+    // A sign-up with no trial has nothing to move: no consent to a move to hold it to, and no demo
+    // host to sign for. Its demo id is only ever set from the register, never by a caller.
+    const builtNew = existing.demo_id === NO_DEMO_ID;
+    // Every other essentials request is approved only with the customer's consent on it.
+    if (!builtNew && existing.consent === null) return { kind: 'consent-missing' };
     if (signupAddress === undefined) return { kind: 'signup-address-required' };
 
     const approvalId = this.newId();
     const approvedAt = wholeSecondIso(this.now().getTime());
     // Signed before anything changes: if the signature cannot be made, the approval is not recorded.
     let signature: string | undefined;
-    if (this.approvalSigning !== undefined) {
+    if (this.approvalSigning !== undefined && !builtNew) {
       if (slug === undefined || !isSiteSlug(slug)) return { kind: 'slug-unavailable' };
       if (demoId === undefined || !isDemoId(demoId)) return { kind: 'demo-id-unavailable' };
       try {
