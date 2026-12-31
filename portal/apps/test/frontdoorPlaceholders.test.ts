@@ -58,8 +58,8 @@ async function walk(allow: boolean, lines: string[], logos = false): Promise<Wal
   let signed: FrontDoorSession | undefined;
   const handler = createFrontDoor({
     publicOrigin: 'https://front.example.test',
-    demoZone: 'demo.example.test',
     alphaOwnerSubject: SIGNED_IN.subject,
+    demoZone: 'demo.example.test',
     session: () => Promise.resolve(signed),
     demo,
     acceptsAccount: () => false,
@@ -289,8 +289,8 @@ async function serve(probes: readonly Probe[], allow: boolean): Promise<Served[]
   ) as unknown as FrontDoorOptions['demo'];
   const handler = createFrontDoor({
     publicOrigin: ORIGIN,
-    demoZone: 'demo.example.test',
     alphaOwnerSubject: SIGNED_IN.subject,
+    demoZone: 'demo.example.test',
     session: () => Promise.resolve(signed),
     demo: recording,
     acceptsAccount: () => false,
