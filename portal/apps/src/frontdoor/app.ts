@@ -170,15 +170,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
     const isAccount = path === '/account';
     const isTrial = path === '/trial';
     const isExtension = path === '/extension';
-    if (
-      !isForm &&
-      !isProvision &&
-      !isEnd &&
-      !isSignup &&
-      !isAccount &&
-      !isTrial &&
-      !isExtension
-    ) {
+    if (!isForm && !isProvision && !isEnd && !isSignup && !isAccount && !isTrial && !isExtension) {
       return refuse(response, 404, 'NOT_FOUND');
     }
     if (method === 'POST' && request.headers.origin !== options.publicOrigin) {
@@ -225,48 +217,45 @@ export function createFrontDoor(options: FrontDoorOptions) {
             }
           )
         : isExtension && extension !== undefined
-          ? await handleExtension(
-              { method, verifiedAddress: session?.address, fields },
-              extension
-            )
+          ? await handleExtension({ method, verifiedAddress: session?.address, fields }, extension)
           : isTrial
-          ? await handleTrial(
-              { method, verifiedAddress: session?.address },
-              { ports: options.demo }
-            )
-          : isSignup
-            ? await handleSignup(
-                {
-                  method,
-                  verifiedSubject: session?.subject,
-                  verifiedAddress: session?.address,
-                  fields,
-                },
-                {
-                  ports: options.demo,
-                  limit: (address) => options.limits.signup(request, address, now()),
-                  problemEmail: options.problemEmail,
-                }
+            ? await handleTrial(
+                { method, verifiedAddress: session?.address },
+                { ports: options.demo, extensionMounted: extension !== undefined }
               )
-            : isEnd
-              ? await handleEnd(
-                  { method, verifiedAddress: session?.address },
-                  { ports: options.demo }
+            : isSignup
+              ? await handleSignup(
+                  {
+                    method,
+                    verifiedSubject: session?.subject,
+                    verifiedAddress: session?.address,
+                    fields,
+                  },
+                  {
+                    ports: options.demo,
+                    limit: (address) => options.limits.signup(request, address, now()),
+                    problemEmail: options.problemEmail,
+                  }
                 )
-              : isProvision
-                ? await handleProvision(
+              : isEnd
+                ? await handleEnd(
                     { method, verifiedAddress: session?.address },
                     { ports: options.demo }
                   )
-                : await handleDemoRequest(
-                    {
-                      method,
-                      verifiedSubject: session?.subject,
-                      verifiedAddress: session?.address,
-                      fields,
-                    },
-                    { ports: options.demo, choices: options.choices, logo: options.logo }
-                  );
+                : isProvision
+                  ? await handleProvision(
+                      { method, verifiedAddress: session?.address },
+                      { ports: options.demo }
+                    )
+                  : await handleDemoRequest(
+                      {
+                        method,
+                        verifiedSubject: session?.subject,
+                        verifiedAddress: session?.address,
+                        fields,
+                      },
+                      { ports: options.demo, choices: options.choices, logo: options.logo }
+                    );
       if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
       if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
         response.setHeader('retry-after', String(result.retryAfterSeconds));
