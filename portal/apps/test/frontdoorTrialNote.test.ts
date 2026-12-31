@@ -13,6 +13,8 @@ const SIGNED_IN = {
 function deps(problemEmail?: string | undefined): SignupDeps {
   return {
     problemEmail,
+    // The alpha owner gate refuses a no-trial sign-up for anyone else; this file tests the form.
+    alphaOwnerSubject: SIGNED_IN.verifiedSubject,
     limit: () => ({ giveBack: () => undefined }),
     ports: { signUp: () => Promise.resolve('created') },
   };
