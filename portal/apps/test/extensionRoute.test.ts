@@ -178,15 +178,18 @@ describe('POST /extension', () => {
     const again = await handleExtension(post(address), deps);
     expect(again.status).toBe(409);
     expect(again.body).toContain('EXTENSION_ALREADY_HEADING');
-    expect(await provisioner.extensionRequestsToGrant()).toEqual([demoId]);
+    // The fixture is shared: other tests leave requests behind, so count this demo only.
+    const ours = (await provisioner.extensionRequestsToGrant()).filter((id) => id === demoId);
+    expect(ours).toEqual([demoId]);
   });
 
-  it('records the request but the worker does not grant it while the demo is not running', async () => {
+  it('refuses the request while the demo is not running: nothing is recorded, and the holder is told', async () => {
     const { address, demoId } = await liveDemo();
     await provisioner.transition(demoId, 'FROZEN');
     const response = await handleExtension(post(address), deps);
     expect(response.status).toBe(200);
-    expect(response.body).toContain('EXTENSION_REQUESTED_HEADING');
+    expect(response.body).toContain('EXTENSION_NOT_GIVEN_HEADING');
+    expect(response.body).toContain('EXTENSION_BOOK_CALL_LABEL');
     expect(await provisioner.extensionRequestsToGrant()).not.toContain(demoId);
     expect((await provisioner.currentState(demoId))?.toState).toBe('FROZEN');
   });
