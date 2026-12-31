@@ -47,9 +47,7 @@ export function renderPage(page: Page): string {
       ? `<strong>${escapeHtml(page.title)}</strong>`
       : `<strong class="admin-brand"><span class="mark">${escapeHtml(page.brand.mark)}</span> ${escapeHtml(page.brand.text)}</strong>`;
   const footer =
-    page.version === undefined
-      ? ''
-      : `<footer>Version v${escapeHtml(page.version)}</footer>`;
+    page.version === undefined ? '' : `<footer>Version v${escapeHtml(page.version)}</footer>`;
   return (
     '<!doctype html>' +
     htmlOpen +
