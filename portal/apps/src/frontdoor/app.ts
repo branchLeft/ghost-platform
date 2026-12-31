@@ -31,6 +31,8 @@ export interface FrontDoorSession {
 
 export interface FrontDoorOptions {
   readonly publicOrigin: string;
+  /** The demo zone the site addresses sit under, from `FRONTDOOR_DEMO_ZONE`. */
+  readonly demoZone: string;
   /** Reads the signed-in session from a request; undefined is signed out. A throw is a 503. */
   readonly session: (request: IncomingMessage) => Promise<FrontDoorSession | undefined>;
   readonly demo: DemoRequestPorts &
@@ -209,7 +211,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
         : isTrial
           ? await handleTrial(
               { method, verifiedAddress: session?.address },
-              { ports: options.demo }
+              { ports: options.demo, demoZone: options.demoZone }
             )
           : isSignup
             ? await handleSignup(

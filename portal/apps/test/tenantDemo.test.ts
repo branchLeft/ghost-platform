@@ -120,7 +120,8 @@ describe('See my demo', () => {
     expect(page.body).toContain(`<code>${addressOf(TENANT_A)}</code>`);
     expect(addressOf(TENANT_A)).not.toBe(addressOf(TENANT_B));
     expect(page.body).toContain('DEMO_STATE_LIVE');
-    expect(page.body).toContain(`<time datetime="${EXPIRES_A}">${EXPIRES_A}</time>`);
+    expect(page.body).toContain(`<time datetime="${EXPIRES_A}">15 January 2026</time>`);
+    expect(page.body).not.toContain(`>${EXPIRES_A}<`);
   });
 
   it('shows the other tenant its own demo, and nothing of the first', async () => {

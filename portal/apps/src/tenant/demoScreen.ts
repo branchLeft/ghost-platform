@@ -4,6 +4,7 @@ import {
   type DemoState,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
 import type { TenantScope } from 'ghost-platform-portal-data/tenant';
+import { formatTrialDate } from '../frontdoor/trialPage.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 
@@ -105,7 +106,7 @@ export function renderDemo(reading: DemoReading): string {
   const expires =
     expiry === null
       ? 'NO_EXPIRY_YET'
-      : `<time datetime="${expiry.toISOString()}">${expiry.toISOString()}</time>`;
+      : `<time datetime="${expiry.toISOString()}">${escapeHtml(formatTrialDate(expiry))}</time>`;
   return (
     '<h1>SEE_MY_DEMO_HEADING</h1>' +
     `<dl><dt>DEMO_ADDRESS</dt><dd>${address}</dd>` +

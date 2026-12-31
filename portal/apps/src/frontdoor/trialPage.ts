@@ -8,7 +8,7 @@ import { escapeHtml } from '../shell/html.js';
 
 /** The three facts and the start, as the customer's read supplies them. */
 export interface TrialView {
-  /** The site's label, the address the trial is at. */
+  /** The site's label: the first part of the web address the trial is at. */
   readonly label: string;
   /** When the trial started. */
   readonly startsAt: Date;
@@ -19,6 +19,17 @@ export interface TrialView {
   readonly endsAt: Date | null;
   /** The newest state event's state, as the database stores it. */
   readonly state: string;
+}
+
+/** The answer for a customer whose request has no lease yet: the trial has not started. */
+export const NOT_STARTED = 'NOT_STARTED';
+
+/** What the customer's read gives back: a trial, a request not yet started, or no request. */
+export type TrialReading = TrialView | typeof NOT_STARTED | undefined;
+
+/** The address a trial's site is at: its label under the demo zone, as a web address. */
+export function siteAddress(label: string, demoZone: string): string {
+  return `https://${label}.${demoZone}`;
 }
 
 /** A date as a person writes it, in UK English and UTC, so the page is the same everywhere. */
@@ -55,17 +66,24 @@ export const TRIAL_STATE_UNKNOWN = 'TRIAL_STATE_UNKNOWN';
 export const NO_TRIAL =
   '<h1>NO_TRIAL_HEADING</h1><p>NO_TRIAL_BODY</p>' + '<p><a href="/account">ACCOUNT_LINK</a></p>';
 
+/** The answer to a customer whose request is in but whose site has no lease yet. */
+export const NOT_STARTED_PAGE = '<h1>NOT_STARTED_HEADING</h1><p>NOT_STARTED_BODY</p>';
+
 /**
- * The page for a signed-in customer. With no trial it shows `NO_TRIAL`. With a trial it
- * shows the address, the end date, the state and a bar of the time gone by at `now`.
+ * The page for a signed-in customer. With no trial it shows `NO_TRIAL`; with a request not yet
+ * started, `NOT_STARTED_PAGE`. With a trial it shows the web address of the site under
+ * `demoZone`, the end date, the state and a bar of the time gone by at `now`.
  */
-export function renderTrialPage(trial: TrialView | undefined, now: Date): string {
-  if (trial === undefined) return NO_TRIAL;
+export function renderTrialPage(reading: TrialReading, now: Date, demoZone: string): string {
+  if (reading === undefined) return NO_TRIAL;
+  if (reading === NOT_STARTED) return NOT_STARTED_PAGE;
+  const trial = reading;
+  const address = escapeHtml(siteAddress(trial.label, demoZone));
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
   if (trial.endsAt === null) {
     return (
       '<h1>TRIAL_HEADING</h1>' +
-      `<dl><dt>TRIAL_ADDRESS</dt><dd>${escapeHtml(trial.label)}</dd>` +
+      `<dl><dt>TRIAL_ADDRESS</dt><dd>${address}</dd>` +
       `<dt>TRIAL_ENDS</dt><dd>TRIAL_NO_END_DATE</dd>` +
       `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>`
     );
@@ -74,7 +92,7 @@ export function renderTrialPage(trial: TrialView | undefined, now: Date): string
   const percent = Math.round(share * 100);
   return (
     '<h1>TRIAL_HEADING</h1>' +
-    `<dl><dt>TRIAL_ADDRESS</dt><dd>${escapeHtml(trial.label)}</dd>` +
+    `<dl><dt>TRIAL_ADDRESS</dt><dd>${address}</dd>` +
     `<dt>TRIAL_ENDS</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
     `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
     `<progress value="${percent}" max="100" aria-label="TRIAL_PROGRESS_LABEL">${percent}%</progress>`
