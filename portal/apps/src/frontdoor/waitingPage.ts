@@ -1,3 +1,6 @@
+import { escapeHtml } from '../shell/html.js';
+import { DEMO_EXPLAINER_WORDING } from './demoRequestPage.js';
+
 /**
  * The page a visitor sees while every trial place is taken. It gives their own
  * place in line and one tile per place offered, each with how much of its term
@@ -89,6 +92,8 @@ export function renderWaitingPage(input: WaitingPageInput): string {
   const tiles = tilesFor(input.places, input.now).map(renderTile).join('');
   return (
     '<h1>WAITING_HEADING</h1><p>WAITING_BODY</p>' +
+    // The same trial limit the form and the sign-up pop-up state, said on the way in.
+    `<p>${escapeHtml(DEMO_EXPLAINER_WORDING)}</p>` +
     `<p>WAITING_POSITION_LABEL ${input.position}</p>` +
     `<ul>${tiles}</ul>`
   );

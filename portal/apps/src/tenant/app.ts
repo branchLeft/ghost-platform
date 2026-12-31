@@ -202,6 +202,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     // Without this scope the sign-in service gives no address, and no customer is admitted.
     // The profile scope gives the name the acceptance records (the name of the person accepting).
     extraScopes: ['email', 'profile'],
+    selectAccount: true,
     landing: async (scope) => {
       const own = await options.db.ownRegistration(scope);
       const id = own ? escapeHtml(own.tenantId) : 'none yet';

@@ -32,6 +32,7 @@ import {
   accountRequest,
   demoEndRequest,
   demoExtensionRequest,
+  demoOpenTerm,
   demoRequest,
   demoStateEvent,
   hostnameRegister,
@@ -40,7 +41,8 @@ import {
 export type OwnTrialView = {
   readonly label: string;
   readonly startsAt: Date;
-  readonly endsAt: Date;
+  /** Null when the owner has given the trial no end date (migration 0051). */
+  readonly endsAt: Date | null;
   readonly state: string;
 };
 
@@ -215,10 +217,19 @@ export class ProspectDb {
         .where(eq(hostnameRegister.demoId, request.demoId))
         .limit(1);
       if (label === undefined) return undefined;
+      // The owner's "no end date" (0051) applies only while the trial runs. A customer's own end
+      // (EXPIRING) or the owner's stop (KILLED) ends it whatever the mark says. The front door
+      // reads only this demo's own row (0054).
+      const [openTerm] = await tx
+        .select({ demoId: demoOpenTerm.demoId })
+        .from(demoOpenTerm)
+        .where(eq(demoOpenTerm.demoId, request.demoId))
+        .limit(1);
+      const running = event.toState === 'LIVE' || event.toState === 'EXTENDED';
       return {
         label: label.label,
         startsAt: request.submittedAt,
-        endsAt: event.leaseEndsAt,
+        endsAt: openTerm !== undefined && running ? null : event.leaseEndsAt,
         state: event.toState,
       };
     });

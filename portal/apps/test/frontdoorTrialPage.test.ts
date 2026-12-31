@@ -7,7 +7,7 @@ import {
   type TrialView,
 } from '../src/frontdoor/trialPage.js';
 
-const trial: TrialView = {
+const trial: TrialView & { readonly endsAt: Date } = {
   label: 'example-site',
   startsAt: new Date('2027-01-01T00:00:00Z'),
   endsAt: new Date('2027-01-08T00:00:00Z'),
@@ -21,6 +21,14 @@ describe('the signed-in customer trial page', () => {
     expect(html).toContain('8 January 2027');
     expect(html).toContain('TRIAL_STATE_UNKNOWN');
     expect(html).toContain('<progress value="57" max="100"');
+  });
+
+  it('shows no end date and no progress bar for a trial the owner gave no end date', () => {
+    const html = renderTrialPage({ ...trial, endsAt: null }, new Date('2027-01-05T00:00:00Z'));
+    expect(html).toContain('TRIAL_NO_END_DATE');
+    expect(html).not.toContain('8 January 2027');
+    expect(html).not.toContain('<progress');
+    expect(html).toContain('TRIAL_STATE_UNKNOWN');
   });
 
   it('shows the plain placeholder message for a customer with no trial', () => {
