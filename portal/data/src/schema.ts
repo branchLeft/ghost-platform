@@ -1758,3 +1758,41 @@ export const demoReminder = portal
     ]
   )
   .enableRLS();
+
+/**
+ * One ended-trial mail per demo and end date: the sweep claims a row before it sends, so a
+ * second pass never repeats the mail. A failed send deletes its row, so the next pass retries.
+ */
+export const demoEndedMail = portal
+  .table(
+    'demo_ended_mail',
+    {
+      demoId: uuid('demo_id')
+        .notNull()
+        .references(() => demoRequest.demoId, { onDelete: 'cascade' }),
+      endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+      claimedAt: timestamp('claimed_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      primaryKey({ columns: [table.demoId, table.endsAt] }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+      pgPolicy('provisioner_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalProvisioner,
+        withCheck: sql`true`,
+      }),
+      pgPolicy('provisioner_delete', {
+        as: 'permissive',
+        for: 'delete',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
