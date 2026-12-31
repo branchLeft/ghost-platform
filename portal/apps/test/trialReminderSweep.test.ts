@@ -100,9 +100,7 @@ describe('sweepTrialReminders', () => {
   it('sends one reminder to the customer address of a due trial', async () => {
     const d = deps([trial()]);
     const summary = await d.sweep();
-    expect(d.sent).toEqual([
-      { to: 'customer@example.org', subject: 'Your trial is ending soon' },
-    ]);
+    expect(d.sent).toEqual([{ to: 'customer@example.org', subject: 'Your trial is ending soon' }]);
     expect(summary).toEqual({ sent: 1, skipped: 0, failed: 0 });
   });
 
@@ -140,6 +138,7 @@ describe('sweepTrialReminders', () => {
         trial({ trialId: 'trial-2', customerEmail: 'second@example.org' }),
       ],
       now: () => NOW,
+      firstWordingOpen: true,
       claim: async () => true,
       release: async () => {
         throw new Error('database unavailable');
@@ -207,8 +206,7 @@ describe('reminderMail', () => {
   it('sends the first wording as plain text only, with no HTML part or pictures', () => {
     const mail = reminderMail(trial());
     expect(mail.subject).toBe('Your trial is ending soon');
-    expect(mail.html).toBeUndefined();
-    expect(mail.attachments).toBeUndefined();
+    expect(Object.keys(mail).sort()).toEqual(['subject', 'text']);
   });
 
   it('sends the extended wording to the customer address for a due trial already extended', async () => {

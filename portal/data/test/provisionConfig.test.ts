@@ -711,6 +711,7 @@ describe('the statements the command writes', () => {
       'GRANT SELECT ON TABLE portal.demo_end_request TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.demo_stop_request TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.demo_open_term TO "portal_provisioner"',
+      'GRANT SELECT, INSERT, DELETE ON TABLE portal.demo_reminder TO "portal_provisioner"',
     ]);
     for (const stamp of ['recorded_at', 'allocated_at', 'retired_at']) {
       // No INSERT names a stamp; the worker's SELECT of the marks' time is a read.
@@ -745,6 +746,7 @@ describe('the statements the command writes', () => {
       'GRANT DELETE, INSERT, SELECT ON TABLE portal.custom_domain_request TO "portal_tenant"',
       'GRANT DELETE, INSERT, SELECT ON TABLE portal.connected_domain TO "portal_tenant"',
       'GRANT DELETE ON TABLE portal.demo_slot_binding TO "portal_provisioner"',
+      'GRANT SELECT, INSERT, DELETE ON TABLE portal.demo_reminder TO "portal_provisioner"',
     ]);
     expect(all.filter((s) => s.includes('UPDATE'))).toEqual([
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.health_reading TO "portal_owner"',
