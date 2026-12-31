@@ -340,8 +340,7 @@ export function createRequestsScreen(
 
   /**
    * Whether a rule stops this tenant's approval now, as the page to send the owner to; undefined
-   * when none does. With a `reference` the payment rule is met by marking the tenant paid, and
-   * only after every other rule has passed, so a refused click changes nothing.
+   * when none does. Only reads: nothing is written here, so a refused click changes nothing.
    */
   async function stoppedBy(
     { tenant_id: tenantId, demo_id: demoId }: PromotionRequest,
@@ -356,11 +355,23 @@ export function createRequestsScreen(
         : readiness.blockers.filter((blocker) => blocker !== 'not-paid');
     const [first] = blockers;
     if (first !== undefined) return blockedPath(first);
+    return undefined;
+  }
+
+  /**
+   * Marks the tenant paid with the owner's reference when the payment rule is what is unmet. Call
+   * only after `stoppedBy` has passed and the address is on record.
+   */
+  async function markPaidIfDue(
+    { tenant_id: tenantId, demo_id: demoId }: PromotionRequest,
+    reference?: string
+  ): Promise<void> {
+    if (checks === undefined || reference === undefined) return;
+    const readiness = await checks.readinessOf(tenantId, trialNamedBy(demoId));
     // One database write, the same values again if the click is repeated.
-    if (reference !== undefined && readiness.blockers.includes('not-paid')) {
+    if (readiness?.blockers.includes('not-paid')) {
       await checks.markPaid(tenantId, reference);
     }
-    return undefined;
   }
 
   /** The path to send the owner to once an approval has been tried. */
@@ -379,19 +390,19 @@ export function createRequestsScreen(
     ) {
       return SIGNUP_LAPSED_PATH;
     }
-    // The address is read before any rule can record a payment: a sign-up with none on record is
-    // refused here, so no payment is marked and then the approval fails.
     let body: { signup_address: string } | undefined;
     if (waiting?.tier === 'essentials') {
+      // The same rules the database holds, before the API is asked, so the API's ledger never
+      // holds an approval the database refused. A blocked request goes to its blocked page first,
+      // whatever address it has on record.
+      const stopped = await stoppedBy(waiting, reference);
+      if (stopped !== undefined) return stopped;
+      // The address is read before any payment is marked: a sign-up with none on record is
+      // refused here, so no payment is marked and then the approval fails.
       const address = await signupAddressOf(waiting.demo_id, waiting.tenant_id);
       if (address === undefined) throw new ProvisioningError('signup-address');
       body = { signup_address: address };
-    }
-    // The same rules the database holds, before the API is asked, so the API's ledger never
-    // holds an approval the database refused. A request already approved is only recorded again.
-    if (waiting?.tier === 'essentials') {
-      const stopped = await stoppedBy(waiting, reference);
-      if (stopped !== undefined) return stopped;
+      await markPaidIfDue(waiting, reference);
     }
     const result = await approvePromotionRequest({
       ...call(),
