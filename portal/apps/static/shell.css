@@ -1001,3 +1001,7 @@ html[data-theme='dark'] header > strong.admin-brand .mark {
 table.keep-heads th {
   white-space: nowrap;
 }
+
+footer {
+  padding: 1rem var(--edge-r) 1rem var(--edge-l);
+}
