@@ -43,7 +43,8 @@ async function essentialsPage(state: string | null): Promise<string> {
 describe('Ask for Essentials: a trial already on the plan', () => {
   it('shows no form to a trial whose demo is PROMOTED', async () => {
     const body = await essentialsPage('PROMOTED');
-    expect(body).toContain('ESSENTIALS_ON_PLAN');
+    expect(body).toContain('You are already on Essentials.');
+    expect(body).toContain('There is nothing more to ask for here. Your site is on the plan.');
     expect(body).not.toContain('action="/essentials/request"');
   });
 
