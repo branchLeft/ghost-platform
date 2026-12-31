@@ -91,6 +91,7 @@ async function main(): Promise<number> {
       createTrialArrivalSender({
         mailer: ownerMailer,
         demoZone: estate.zones.demoZone,
+        trialPageUrl: config.trialPageUrl ?? '',
       }),
     );
     const sendArrival = createSendArrival({
