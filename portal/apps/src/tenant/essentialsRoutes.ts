@@ -12,11 +12,13 @@ import {
   ESSENTIALS_SEND_PATH,
   ESSENTIALS_UNAVAILABLE_PATH,
   renderEssentialsForm,
+  renderEssentialsOnPlan,
   renderEssentialsOtherRequestOpen,
   renderEssentialsSent,
   renderEssentialsUnavailable,
   renderNotForThisTenant,
 } from './promotionPages.js';
+import { readOwnDemo } from './demoScreen.js';
 import { requestPromotion, type PromotionOutcome } from './promotionRequest.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 import type { ThirdPartyOff } from './thirdPartyOff.js';
@@ -117,6 +119,19 @@ async function hasTrial(reader: TrialReader, scope: TenantScope): Promise<boolea
 }
 
 /**
+ * Whether the bound tenant's demo is PROMOTED, read from the provisioning API the same way the
+ * demo screen reads it. A failed read answers false: the form is offered as it was before this
+ * check, and the request itself is still refused by the API if the trial is no longer open.
+ */
+async function isPromoted(settings: ProvisioningSettings, scope: TenantScope): Promise<boolean> {
+  try {
+    return (await readOwnDemo(settings, scope))?.state === 'PROMOTED';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The Essentials request. The page is a form with no field; the action asks
  * the provisioning API, through the generated client, to record one request
  * for the tenant bound at sign-in. The tenant is read from the scope and from
@@ -133,10 +148,12 @@ export function createEssentialsRoutes(
 ): RouteSet {
   if (settings === undefined) return NO_ROUTES;
   const pages: Record<string, PromotionPage> = {
-    [ESSENTIALS_PATH]: async (scope) =>
-      (await hasTrial(reader, scope))
-        ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
-        : renderNotForThisTenant(),
+    [ESSENTIALS_PATH]: async (scope) => {
+      if (!(await hasTrial(reader, scope))) return renderNotForThisTenant();
+      // A trial already promoted is on the plan: no second request is offered.
+      if (await isPromoted(settings, scope)) return renderEssentialsOnPlan();
+      return renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine());
+    },
     [ESSENTIALS_SENT_PATH]: async () => renderEssentialsSent(),
     [ESSENTIALS_OPEN_PATH]: async () => renderEssentialsOtherRequestOpen(),
     [ESSENTIALS_UNAVAILABLE_PATH]: async () => renderEssentialsUnavailable(),
