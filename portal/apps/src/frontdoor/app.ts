@@ -85,7 +85,11 @@ function send(
   type = 'text/html; charset=utf-8',
   policy: string = PORTAL_CONTENT_SECURITY_POLICY
 ): void {
-  response.writeHead(status, { ...HEADERS, 'content-security-policy': policy, 'content-type': type });
+  response.writeHead(status, {
+    ...HEADERS,
+    'content-security-policy': policy,
+    'content-type': type,
+  });
   response.end(body);
 }
 

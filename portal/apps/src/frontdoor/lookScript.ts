@@ -15,6 +15,7 @@ export function drawLook(): void {
   const DEFAULT_COLOUR = '#3255a4';
   const form = document.querySelector<HTMLFormElement>('form[action="/request"]');
   const site = document.getElementById('look-site');
+  const shown = document.getElementById('look-shown');
   if (form === null || site === null) return;
 
   type Answer = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -99,6 +100,8 @@ export function drawLook(): void {
     field(name)?.addEventListener('change', draw);
   }
   draw();
+  // Shown only now that the script has drawn it: with scripts off the sketch stays hidden.
+  if (shown !== null) shown.hidden = false;
 }
 
 export const LOOK_SCRIPT: string = `(${drawLook.toString()})();`;
