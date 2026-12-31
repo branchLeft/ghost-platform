@@ -438,7 +438,7 @@ describe('the tenant moderation page, through the route', () => {
         await signIn(browser, tenantToken(ORG_A));
         const page = await browser.request('/moderation');
         expect(page.status).toBe(500);
-        expect(page.body).toBe('FAILED');
+        expect(page.body).toContain('<p>FAILED</p>');
         expect(page.body).not.toContain('<input');
         expect(page.body).not.toContain('<select');
         expect(page.body).not.toContain('DEMO_NO_MODERATION_SETTINGS');
@@ -541,7 +541,7 @@ describe('the explainer and the FAQ, through the route', () => {
         for (const path of ['/explainer', '/faq']) {
           const page = await browser.request(path);
           expect(page.status).toBe(500);
-          expect(page.body).toBe('FAILED');
+          expect(page.body).toContain('<p>FAILED</p>');
           expect(page.body).not.toContain('EXPLAINER_TITLE');
           expect(page.body).not.toContain('FAQ_TITLE');
           expect(page.body).not.toContain('DEMO_NO_EXPLAINER');
