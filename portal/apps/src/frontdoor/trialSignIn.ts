@@ -91,8 +91,8 @@ const SIGN_IN_REQUIRED =
 
 /** One page for every refusal, so it never says whose a trial is or whether it exists. */
 export const TRIAL_OPEN_REFUSED =
-  '<h1>TRIAL_OPEN_REFUSED_HEADING</h1><p>TRIAL_OPEN_REFUSED_BODY</p>' +
-  '<p><a href="/trial">TRIAL_PAGE_LINK</a></p>';
+  '<h1>We could not open your site.</h1><p>Go back to your trial page and try again.</p>' +
+  '<p><a href="/trial">Your trial</a></p>';
 
 const refused: TrialOpenResponse = { status: 403, body: TRIAL_OPEN_REFUSED };
 
