@@ -9,6 +9,46 @@
       "expires": "2027-01-06"
     },
     {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libcrypto3",
+      "image": "ghcr.io/branchleft/demo-edge",
+      "reason": "Version 3.5.10-r0. No fix in Alpine 3.24, and Alpine 3.25 carries the same version. Scanned on 2026-12-31 for ghcr.io/branchleft/demo-edge. Reachability is not verified. Unchecked: whether any TLS path in the demo-edge image calls this library. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-31",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libssl3",
+      "image": "ghcr.io/branchleft/demo-edge",
+      "reason": "Version 3.5.10-r0. No fix in Alpine 3.24, and Alpine 3.25 carries the same version. Scanned on 2026-12-31 for ghcr.io/branchleft/demo-edge. Reachability is not verified. Unchecked: whether any TLS path in the demo-edge image calls this library. Revisit when Alpine ships a fix.",
+      "granted": "2026-12-31",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox",
+      "image": "ghcr.io/branchleft/demo-edge",
+      "reason": "Version 1.37.0-r35. The only fix is Alpine 3.25 (1.38.0-r13), which is not scanned here; the caddy base is Alpine 3.24 and no caddy Alpine tag is on 3.25, so the base move is the owner's call. Scanned on 2026-12-31 for ghcr.io/branchleft/demo-edge. Reachability is not verified. Unchecked: whether any busybox TLS helper runs in this image. Revisit when the base moves to Alpine 3.25 or Alpine ships a 3.24 fix.",
+      "granted": "2026-12-31",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox-binsh",
+      "image": "ghcr.io/branchleft/demo-edge",
+      "reason": "Version 1.37.0-r35. The only fix is Alpine 3.25 (1.38.0-r13), which is not scanned here; the caddy base is Alpine 3.24 and no caddy Alpine tag is on 3.25, so the base move is the owner's call. Scanned on 2026-12-31 for ghcr.io/branchleft/demo-edge. Reachability is not verified. Unchecked: whether any busybox TLS helper runs in this image. Revisit when the base moves to Alpine 3.25 or Alpine ships a 3.24 fix.",
+      "granted": "2026-12-31",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "ssl_client",
+      "image": "ghcr.io/branchleft/demo-edge",
+      "reason": "Version 1.37.0-r35. The only fix is Alpine 3.25 (1.38.0-r13), which is not scanned here; the caddy base is Alpine 3.24 and no caddy Alpine tag is on 3.25, so the base move is the owner's call. Scanned on 2026-12-31 for ghcr.io/branchleft/demo-edge. Reachability is not verified. Unchecked: whether any busybox TLS helper runs in this image. Revisit when the base moves to Alpine 3.25 or Alpine ships a 3.24 fix.",
+      "granted": "2026-12-31",
+      "expires": "2027-01-20"
+    },
+    {
       "vulnerability": "CVE-2026-76641",
       "package": "expat",
       "image": "ghcr.io/branchleft/percona-server",
