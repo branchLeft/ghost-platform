@@ -252,6 +252,8 @@ const DEMO_OPEN_TERM = '0051_demo_open_term';
 const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
 /** The customer's page reads the "no end date" of its own trial (0054). */
 const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
+/** The trial reminder's claim table (0055), and the provisioner's read of move_approval.state for it. */
+const DEMO_REMINDER = '0055_demo_reminder';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -1018,6 +1020,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
           columns: ['approval_id', 'request_id', 'tenant_id', 'state'],
         },
         { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['state'] },
+      ],
+      added: [
+        {
+          since: DEMO_REMINDER,
+          grants: [{ grantee: 'provisionerRole', privileges: ['SELECT'], columns: ['state'] }],
+        },
       ],
     },
     // TenantDb.ownSupportAccess reads; OwnerDb.recordSupportAccess inserts and,
