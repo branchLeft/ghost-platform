@@ -7,7 +7,7 @@ const STYLESHEET = fileURLToPath(new URL('../static/shell.css', import.meta.url)
 /** The declarations of the first rule whose selector list includes `selector`. */
 function ruleBody(css: string, selector: string): string {
   const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  const hit = blocks.find(([, sel]) =>
+  const hit = blocks.find(([, sel = '']) =>
     sel
       .split(',')
       .map((s) => s.trim())
