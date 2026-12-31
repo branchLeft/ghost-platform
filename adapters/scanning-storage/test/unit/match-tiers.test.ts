@@ -2055,6 +2055,32 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
     expect(servedAt(second.adapter.wrapped, PROCESSED.key, PROCESSED.bytes)).toBe(false);
   });
 
+  it('a start-up leaves a family that a stopped lift is still taking down as it is', async () => {
+    const first = build({ refuseDelete: true });
+    await storeAll(first.adapter, PROCESSED);
+    await sealRefusal(quarantinePath, digestBytes(PROCESSED.bytes), PROCESSED.bytes, NEAR_CSAM, digestBytes);
+    const { markFamilyLifting } = require('../../src/quarantine.js');
+    markFamilyLifting(ledgerFiles()[0], true);
+    const second = build({ refuseDelete: true });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+    await pause(50);
+
+    expect(readOnlyLedger().frozen).toBeUndefined();
+  });
+
+  it('a restart after a match that froze its family leaves the frozen family as it is', async () => {
+    const first = build({ refuseDelete: true });
+    await storeAll(first.adapter, PROCESSED, ORIGINAL);
+    await first.adapter.applyVerdict(digestBytes(PROCESSED.bytes), NEAR_CSAM);
+    await waitUntil(() => openFrozenFamilies(quarantinePath, first.adapter.owner).length === 0);
+    const second = build({ refuseDelete: true });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+    await pause(50);
+
+    expect(servedAt(second.adapter.wrapped, ORIGINAL.key, ORIGINAL.bytes)).toBe(false);
+    expect(readRefusal(quarantinePath, digestBytes(PROCESSED.bytes))).toMatchObject({ tier: 'one' });
+  });
+
   it('a clean picture left unanswered beside an exact match is not refused for good', async () => {
     const first = build({ refuseDelete: true, writeTimeoutMs: 20 });
     await storeAll(first.adapter, PROCESSED, ORIGINAL);
