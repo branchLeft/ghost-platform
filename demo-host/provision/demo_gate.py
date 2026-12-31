@@ -27,6 +27,9 @@ GATE_IMAGE_NAME = "branchleft/demo-gate"
 IMAGE_ENV_PATH = "/etc/branchleft/demo-gate.image.env"
 IMAGE_VARIABLE = "DEMO_GATE_IMAGE"
 IMAGE_PATTERN = re.compile(rf"\A{re.escape(GATE_IMAGE_NAME)}@sha256:[0-9a-f]{{64}}\Z")
+# Optional. Passed to the gate only when set and non-empty; the gate itself
+# validates the value and refuses to start on a bad one.
+TRIAL_PAGE_VARIABLE = "GATE_TRIAL_PAGE_URL"
 
 DOCKER = "/usr/bin/docker"
 CONTAINER_NAME = "branchleft-demo-gate"
@@ -147,19 +150,26 @@ def broker_gid(lookup: Callable[[str], grp.struct_group] = grp.getgrnam) -> int:
 
 
 def run_arguments(
-    *, image: str, group: int, sign_in: str | None = None, docker: str = DOCKER
+    *,
+    image: str,
+    group: int,
+    sign_in: str | None = None,
+    docker: str = DOCKER,
+    trial_page_url: str | None = None,
 ) -> list[str]:
     """The whole `docker run`, as an argument list that never meets a shell.
     Foreground and `--rm`: systemd supervises the client, and the container
     goes with it. Mounted: the slots directory and the lease directory
     read-only, the counter directory read-write, the key file read-only;
     nothing else of the host. With `sign_in`, the folder of spent links is
-    mounted read-write and both sign-in settings are passed."""
+    mounted read-write and both sign-in settings are passed. The trial page
+    address is passed only when given."""
     signing_in = [] if sign_in is None else [
         "--mount", f"type=bind,src={INVITE_STATE_DIR},dst={INVITE_STATE_DIR}",
         "-e", f"GATE_INVITE_STATE_DIR={INVITE_STATE_DIR}",
         "-e", f"{SIGN_IN_VARIABLE}={sign_in}",
     ]  # fmt: skip
+    trial_page = ["-e", f"{TRIAL_PAGE_VARIABLE}={trial_page_url}"] if trial_page_url else []
     return [
         docker, "run", "--rm",
         "--name", CONTAINER_NAME,
@@ -184,6 +194,7 @@ def run_arguments(
         "-e", f"GATE_LEASE_DIR={LEASE_DIR}",
         "-e", f"GATE_TRAFFIC_COUNTER_DIR={TRAFFIC_COUNTER_DIR}",
         *signing_in,
+        *trial_page,
         image,
     ]  # fmt: skip
 
@@ -199,7 +210,12 @@ def checked_arguments(
     verify_signing_key(lstat)
     verify_traffic_counter_dir(lstat)
     sign_in = sign_in_url(environ, lstat)
-    return run_arguments(image=image, group=broker_gid(lookup), sign_in=sign_in)
+    return run_arguments(
+        image=image,
+        group=broker_gid(lookup),
+        sign_in=sign_in,
+        trial_page_url=environ.get(TRIAL_PAGE_VARIABLE) or None,
+    )
 
 
 def main(
