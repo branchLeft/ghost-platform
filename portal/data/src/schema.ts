@@ -1216,10 +1216,7 @@ export const demoRequest = portal
         'demo_request_description_length',
         sql`${table.description} IS NULL OR char_length(${table.description}) BETWEEN 1 AND ${sql.raw(String(DESCRIPTION_MAX))}`
       ),
-      check(
-        'demo_request_mail_trust',
-        sql`${table.mailTrust} IN ('trusted', 'untrusted')`
-      ),
+      check('demo_request_mail_trust', sql`${table.mailTrust} IN ('trusted', 'untrusted')`),
       check(
         'demo_request_colour_shape',
         sql`${table.accentColour} IS NULL OR ${table.accentColour} ~ ${sql.raw(`'${COLOUR_PATTERN}'`)}`

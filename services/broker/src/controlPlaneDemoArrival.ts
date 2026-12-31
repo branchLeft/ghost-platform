@@ -67,9 +67,7 @@ export interface SendArrivalDeps {
 
 /** Thrown, with a fixed message, when an arrival is refused before anything is sent. */
 export class ArrivalRefusedError extends Error {
-  constructor(
-    readonly reason: 'address' | 'no-real-mailer' | 'not-accepted' | 'untrusted-trial'
-  ) {
+  constructor(readonly reason: 'address' | 'no-real-mailer' | 'not-accepted' | 'untrusted-trial') {
     super(
       reason === 'address'
         ? 'arrival refused: the address is not one plain address'

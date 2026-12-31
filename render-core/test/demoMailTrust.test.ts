@@ -46,8 +46,8 @@ describe('trial mail trust', () => {
     expect(() => validate(withTrust(entryTenantDescriptor(), 'trusted'), TEST_ZONES)).toThrow(
       /mail\.trust/
     );
-    expect(() =>
-      validate(withTrust(demoDescriptor(), 'open' as MailTrust), TEST_ZONES)
-    ).toThrow(/mail\.trust/);
+    expect(() => validate(withTrust(demoDescriptor(), 'open' as MailTrust), TEST_ZONES)).toThrow(
+      /mail\.trust/
+    );
   });
 });

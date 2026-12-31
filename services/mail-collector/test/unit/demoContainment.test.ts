@@ -83,7 +83,11 @@ describe('the demo containment verdict', () => {
     const c = ceilings();
     const slot = { ...target(), ...patch } as DrainTarget;
     expect(
-      createDemoContainment({ trustedCeiling: 30, recipients: descriptorOwnerRecipients, ceilings: c }).admit(slot, {
+      createDemoContainment({
+        trustedCeiling: 30,
+        recipients: descriptorOwnerRecipients,
+        ceilings: c,
+      }).admit(slot, {
         id: 'm1',
         emailId: null,
         to: 'prospect@example.com',

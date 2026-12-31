@@ -55,7 +55,8 @@ if (!config.demoMailDomain) {
 // The demo mail containment: the slot's own sender, the verified recipient
 // record, and the two ceilings. Enforced here, on the draining side, because a
 // compromised demo host must not be able to lift its own ceiling.
-const demoContainment = createDemoContainment({ trustedCeiling: config.demoCeilings.trustedCeiling,
+const demoContainment = createDemoContainment({
+  trustedCeiling: config.demoCeilings.trustedCeiling,
   recipients: descriptorOwnerRecipients,
   ceilings: createDemoCeilings({
     estateCeiling: config.demoCeilings.estateCeiling,

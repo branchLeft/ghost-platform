@@ -291,7 +291,9 @@ describe('the production sendArrival', () => {
 describe('an untrusted trial sends nothing to a real prospect', () => {
   it('refuses with the untrusted reason before the owner copy: nothing is sent or held', async () => {
     const { send, sink, order, ownerMail, realMail, logs } = rig();
-    await expect(send({ ...PROSPECT_ARRIVAL, trust: 'untrusted' })).rejects.toMatchObject({ reason: 'untrusted-trial' });
+    await expect(send({ ...PROSPECT_ARRIVAL, trust: 'untrusted' })).rejects.toMatchObject({
+      reason: 'untrusted-trial',
+    });
     expect(order).toEqual([]);
     expect(ownerMail).toEqual([]);
     expect(realMail).toEqual([]);

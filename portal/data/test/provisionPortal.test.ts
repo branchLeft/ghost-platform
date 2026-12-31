@@ -271,7 +271,13 @@ describe('the provisioning lifecycle', () => {
     expect(await privilege('portal_prospect', 'portal.demo_request', 'INSERT')).toBe(true);
     // It reads five columns of the table, not the table: the address is the customer's own read (0049).
     expect(await privilege('portal_prospect', 'portal.demo_request', 'SELECT')).toBe(false);
-    for (const column of ['demo_id', 'publication_name', 'submitted_at', 'verified_address', 'mail_trust']) {
+    for (const column of [
+      'demo_id',
+      'publication_name',
+      'submitted_at',
+      'verified_address',
+      'mail_trust',
+    ]) {
       expect(await columnPrivilege('portal_prospect', column)).toBe(true);
     }
     for (const column of ['verified_subject', 'consent_wording']) {

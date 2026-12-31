@@ -221,7 +221,9 @@ describe('a prospect on an untrusted trial is refused', () => {
   it('GREEN: with the real module, an untrusted trial sends nothing and the owner is not copied', async () => {
     const { deps, realMail, ownerMail } = rig();
     const send = real.createSendArrival(deps);
-    await expect(send({ ...PROSPECT_ARRIVAL, trust: 'untrusted' })).rejects.toBeInstanceOf(real.ArrivalRefusedError);
+    await expect(send({ ...PROSPECT_ARRIVAL, trust: 'untrusted' })).rejects.toBeInstanceOf(
+      real.ArrivalRefusedError
+    );
     expect(realMail).toEqual([]);
     expect(ownerMail).toEqual([]);
   });
