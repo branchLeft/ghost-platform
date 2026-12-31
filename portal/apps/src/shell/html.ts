@@ -42,7 +42,7 @@ export function renderPage(page: Page): string {
     page.theme === 'dark' ? '<html lang="en" data-theme="dark">' : '<html lang="en">';
   const brand =
     page.brand === undefined
-      ? `<strong>${escapeHtml(page.title)}</strong>`
+      ? `<img src="/wordmark.svg" alt="${escapeHtml(page.title)}" width="218" height="44">`
       : `<strong class="admin-brand"><span class="mark">${escapeHtml(page.brand.mark)}</span> ${escapeHtml(page.brand.text)}</strong>`;
   return (
     '<!doctype html>' +
