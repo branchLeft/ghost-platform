@@ -8,14 +8,14 @@ describe('ensureOrg', () => {
     const createOrg = vi.fn(async () => ({ id: 'org-new' }));
     const actions: Action[] = [];
 
-    const org = await ensureOrg(
-      { findOrg, createOrg },
-      'Owner Org',
-      (action) => actions.push(action)
+    const org = await ensureOrg({ findOrg, createOrg }, 'Owner Org', (action) =>
+      actions.push(action),
     );
 
     expect(org).toEqual({ id: 'org-existing' });
     expect(createOrg).not.toHaveBeenCalled();
-    expect(actions).toEqual([{ kind: 'organisation', name: 'Owner Org', status: 'unchanged' }]);
+    expect(actions).toEqual([
+      { kind: 'organisation', name: 'Owner Org', status: 'unchanged' },
+    ]);
   });
 });
