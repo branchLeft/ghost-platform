@@ -170,7 +170,9 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
               // database refused: the notice counts both, and clears when it is written.
               const waiting = outcome === undefined ? 0 : outcome.failed + outcome.missing;
               const unrecorded =
-                waiting > 0 ? `<p>Approvals not yet recorded, being tried again: ${String(waiting)}</p>` : '';
+                waiting > 0
+                  ? `<p>Approvals not yet recorded, being tried again: ${String(waiting)}</p>`
+                  : '';
               const held = WAITING_STEPS.flatMap((step) => {
                 const count = outcome?.waiting?.[step] ?? 0;
                 return count > 0 ? [`<p>${WAITING_NOTICE[step]} ${String(count)}</p>`] : [];

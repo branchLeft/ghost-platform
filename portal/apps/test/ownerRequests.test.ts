@@ -195,7 +195,10 @@ describe('the owner console request queue', () => {
         .replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, ' ');
       // Pages B and C carry the owner's approved English words, so the check is that no
       // placeholder of the approved screens is left on them (APPROVE_BLOCKED_SIGN_IN has no approved words yet).
-      const leftovers = text.match(/\b(REQUESTS?|APPROVALS?|APPROVE|PAYMENT|SIGN_IN|PLACE|TIER|NAV|TRIAL|HOLDS)_[A-Z_]+\b/g) ?? [];
+      const leftovers =
+        text.match(
+          /\b(REQUESTS?|APPROVALS?|APPROVE|PAYMENT|SIGN_IN|PLACE|TIER|NAV|TRIAL|HOLDS)_[A-Z_]+\b/g
+        ) ?? [];
       expect(leftovers.filter((word) => word !== 'APPROVE_BLOCKED_SIGN_IN')).toEqual([]);
     }
   });
