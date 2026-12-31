@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { FileMailSink } from 'ghost-platform-broker/mail-sink-files';
 import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createPortalPool } from '../shell/pool.js';
 import { LIFECYCLE_VARIABLES, LifecycleConfigError, loadLifecycleConfig } from './config.js';
 import { EstateFileError, parseEstate } from './estate.js';
 import { createOwnerMailer } from './ownerMailer.js';
+import { createReminderSend } from './reminderSend.js';
 import { sweepTrialReminders, type ReminderTrial } from './trialReminderSweep.js';
 
 // One pass of the trial reminder sweep, then exit: a systemd timer runs it again.
@@ -78,9 +80,12 @@ async function main(): Promise<number> {
       firstWordingOpen: REMINDER_FIRST_WORDING_OPEN,
       claim: (trialId, endsAt) => db.claimReminder(trialId, endsAt),
       release: (trialId, endsAt) => db.releaseReminder(trialId, endsAt),
-      send: async (to, mail) => {
-        await mailer.send({ to, subject: mail.subject, text: mail.text });
-      },
+      send: createReminderSend({
+        sink: new FileMailSink(config.sinkDir, Date.now),
+        mailer,
+        accepts: config.arrivalAccepts,
+        log: writeLine,
+      }),
       log: writeLine,
     });
     return 0;
