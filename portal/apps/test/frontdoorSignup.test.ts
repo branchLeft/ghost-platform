@@ -269,10 +269,11 @@ describe('sabotage: the sign-up route', () => {
       SOURCE
     );
     const d = deps();
+    // The configured owner is signed in, so the owner gate passes and the removed check is what is tested.
     const response = await mutant.handleSignup(
       {
         method: 'POST',
-        verifiedSubject: undefined,
+        verifiedSubject: SUBJECT,
         verifiedAddress: undefined,
         fields: { name: 'nice-name' },
       },
