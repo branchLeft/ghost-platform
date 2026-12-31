@@ -21,6 +21,7 @@ afterAll(() => {
 });
 
 const BASE = {
+  trust: 'trusted' as const,
   hostname: 'k7m-vale-bright.demo-domain.example.test',
   slot: '3' as SlotName,
   passphrase: 'plum-river-ladder-47',
@@ -65,7 +66,6 @@ function rig(withRealMailer = true) {
             realMail.push(arrival);
           },
           acceptsProspect: () => true,
-          trustOf: () => 'trusted',
         }
       : {}),
     log: () => undefined,
@@ -209,26 +209,26 @@ describe('a prospect on an untrusted trial is refused', () => {
   it('RED: with the trust refusal removed, an untrusted trial mails a real prospect', async () => {
     const sabotaged = await importSabotaged<typeof real>('controlPlaneDemoArrival.ts', (src) =>
       src.replace(
-        "if (kind === 'real' && deps.trustOf?.(arrival.hostname) !== 'trusted') {",
+        "if (kind === 'real' && arrival.trust !== 'trusted') {",
         'if (false as boolean) {'
       )
     );
     const { deps, realMail } = rig();
-    await sabotaged.createSendArrival({ ...deps, trustOf: () => 'untrusted' })(PROSPECT_ARRIVAL);
-    expect(realMail).toEqual([PROSPECT_ARRIVAL]);
+    await sabotaged.createSendArrival(deps)({ ...PROSPECT_ARRIVAL, trust: 'untrusted' });
+    expect(realMail).toEqual([{ ...PROSPECT_ARRIVAL, trust: 'untrusted' }]);
   });
 
   it('GREEN: with the real module, an untrusted trial sends nothing and the owner is not copied', async () => {
     const { deps, realMail, ownerMail } = rig();
-    const send = real.createSendArrival({ ...deps, trustOf: () => 'untrusted' });
-    await expect(send(PROSPECT_ARRIVAL)).rejects.toBeInstanceOf(real.ArrivalRefusedError);
+    const send = real.createSendArrival(deps);
+    await expect(send({ ...PROSPECT_ARRIVAL, trust: 'untrusted' })).rejects.toBeInstanceOf(real.ArrivalRefusedError);
     expect(realMail).toEqual([]);
     expect(ownerMail).toEqual([]);
   });
 
   it('GREEN: a trusted trial still sends to the prospect', async () => {
     const { deps, realMail } = rig();
-    await real.createSendArrival({ ...deps, trustOf: () => 'trusted' })(PROSPECT_ARRIVAL);
+    await real.createSendArrival(deps)(PROSPECT_ARRIVAL);
     expect(realMail).toEqual([PROSPECT_ARRIVAL]);
   });
 });

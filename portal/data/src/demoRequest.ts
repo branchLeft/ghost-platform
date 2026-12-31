@@ -91,6 +91,8 @@ export interface DemoRequestView {
   consentWording: string | null;
   explainerWording: string;
   submittedAt: Date;
+  /** Whether the trial may send mail to a real address; `untrusted` refuses it. */
+  mailTrust: 'trusted' | 'untrusted';
 }
 
 /**
@@ -132,6 +134,7 @@ export function deriveRequestView(row: typeof demoRequest.$inferSelect): DemoReq
     consentWording: row.consentWording,
     explainerWording: row.explainerWording,
     submittedAt: row.submittedAt,
+    mailTrust: row.mailTrust === 'untrusted' ? 'untrusted' : 'trusted',
   };
 }
 

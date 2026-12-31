@@ -154,7 +154,7 @@ export function memoryWorkerStore(
     async request(demoId) {
       const failure = store.requestFails.get(demoId);
       if (failure !== undefined) throw failure;
-      return { verifiedAddress: `${demoId}@example.invalid` };
+      return { verifiedAddress: `${demoId}@example.invalid`, mailTrust: 'trusted' };
     },
     async hostname(demoId) {
       return labels.get(demoId) ?? null;

@@ -12,6 +12,7 @@ import { TestMailSink, type MailSinkStore, type PutResult } from '../../src/test
 const OWNER = 'owner-review@example.invalid' as EmailAddress;
 const NOW = () => Date.parse('2026-12-07T00:00:00.000Z');
 const BASE = {
+  trust: 'trusted' as const,
   hostname: 'k7m-vale-bright.demo-domain.example.test',
   slot: '3' as SlotName,
   passphrase: 'plum-river-ladder-47',
@@ -26,7 +27,6 @@ function rig(
     ownerFails?: boolean;
     realFails?: boolean;
     acceptsProspect?: ((address: string) => boolean) | undefined;
-    trustOf?: ((hostname: string) => 'trusted' | 'untrusted' | undefined) | undefined;
   } = {}
 ) {
   const {
@@ -34,7 +34,6 @@ function rig(
     ownerFails = false,
     realFails = false,
     acceptsProspect = () => true,
-    trustOf = () => 'trusted',
   } = options;
   const order: string[] = [];
   const ownerMail: { to: string; text: string }[] = [];
@@ -62,7 +61,6 @@ function rig(
             realMail.push(arrival);
           },
           acceptsProspect,
-          trustOf,
         }
       : {}),
     log: (line) => logs.push(line),
@@ -292,8 +290,8 @@ describe('the production sendArrival', () => {
 
 describe('an untrusted trial sends nothing to a real prospect', () => {
   it('refuses with the untrusted reason before the owner copy: nothing is sent or held', async () => {
-    const { send, sink, order, ownerMail, realMail, logs } = rig({ trustOf: () => 'untrusted' });
-    await expect(send(PROSPECT_ARRIVAL)).rejects.toMatchObject({ reason: 'untrusted-trial' });
+    const { send, sink, order, ownerMail, realMail, logs } = rig();
+    await expect(send({ ...PROSPECT_ARRIVAL, trust: 'untrusted' })).rejects.toMatchObject({ reason: 'untrusted-trial' });
     expect(order).toEqual([]);
     expect(ownerMail).toEqual([]);
     expect(realMail).toEqual([]);

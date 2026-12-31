@@ -61,11 +61,6 @@ export interface SendArrivalDeps {
    * trimmed and in lower case.
    */
   readonly acceptsProspect?: (address: string) => boolean;
-  /**
-   * The trust of the trial that owns the arrival's hostname. Missing, or a
-   * hostname it does not know, means untrusted: a real address is refused.
-   */
-  readonly trustOf?: (hostname: string) => TrialTrust | undefined;
   /** Reason codes only: never an address or a passphrase. */
   readonly log: (line: string) => void;
 }
@@ -149,7 +144,7 @@ export function createSendArrival(deps: SendArrivalDeps): (arrival: Arrival) => 
       deps.log('arrival: prospect address not accepted, nothing sent');
       throw new ArrivalRefusedError('not-accepted');
     }
-    if (kind === 'real' && deps.trustOf?.(arrival.hostname) !== 'trusted') {
+    if (kind === 'real' && arrival.trust !== 'trusted') {
       deps.log('arrival: trial is untrusted, nothing sent');
       throw new ArrivalRefusedError('untrusted-trial');
     }

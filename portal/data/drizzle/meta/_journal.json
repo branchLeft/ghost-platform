@@ -372,6 +372,13 @@
       "when": 1798309000000,
       "tag": "0053_demo_one_active_per_account",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798310000000,
+      "tag": "0054_demo_mail_trust",
+      "breakpoints": true
     }
   ]
 }

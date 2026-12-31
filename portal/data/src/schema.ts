@@ -1192,6 +1192,9 @@ export const demoRequest = portal
       // True while the request's demo has not FAILED: the lifecycle worker clears it
       // in the transaction that records FAILED. One open request per address.
       claimOpen: boolean('claim_open').notNull().default(true),
+      // Whether the trial may send mail to a real address. Trusted by default; an
+      // untrusted trial's transactional mail is refused, and the reason is shown.
+      mailTrust: text('mail_trust').notNull().default('trusted'),
     },
     (table) => [
       uniqueIndex('demo_request_one_open_claim_per_address')
@@ -1212,6 +1215,10 @@ export const demoRequest = portal
       check(
         'demo_request_description_length',
         sql`${table.description} IS NULL OR char_length(${table.description}) BETWEEN 1 AND ${sql.raw(String(DESCRIPTION_MAX))}`
+      ),
+      check(
+        'demo_request_mail_trust',
+        sql`${table.mailTrust} IN ('trusted', 'untrusted')`
       ),
       check(
         'demo_request_colour_shape',
