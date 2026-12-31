@@ -608,7 +608,9 @@ describe('kept JPEG and GIF blocks: identity and length are checked', () => {
       Buffer.from('NETSCAPE2.0', 'latin1'),
       Buffer.from([4, 1, 0, 0, 0xaa, 0]),
     ]);
-    expect(storedPictureBytes(Buffer.concat([gifHeader(), netscape, gifImage(), TRAILER]))).not.toEqual({
+    expect(
+      storedPictureBytes(Buffer.concat([gifHeader(), netscape, gifImage(), TRAILER]))
+    ).not.toEqual({
       refused: true,
     });
     expect(storedPictureBytes(Buffer.concat([gifHeader(), padded, gifImage(), TRAILER]))).toEqual({
@@ -627,12 +629,20 @@ describe('HEIF top-level boxes: only the picture boxes are kept', () => {
   const ftyp = box('ftyp', Buffer.concat([Buffer.from('heic', 'latin1'), Buffer.alloc(4)]));
 
   it('keeps a file made of ftyp, meta and mdat boxes', () => {
-    const h = Buffer.concat([ftyp, box('meta', Buffer.alloc(4)), box('mdat', Buffer.from('pixels'))]);
+    const h = Buffer.concat([
+      ftyp,
+      box('meta', Buffer.alloc(4)),
+      box('mdat', Buffer.from('pixels')),
+    ]);
     expect(storedPictureBytes(h).bytes.equals(h)).toBe(true);
   });
 
   it('refuses a file with an extra free box that could carry data', () => {
-    const h = Buffer.concat([ftyp, box('mdat', Buffer.from('pixels')), box('free', Buffer.from('payload'))]);
+    const h = Buffer.concat([
+      ftyp,
+      box('mdat', Buffer.from('pixels')),
+      box('free', Buffer.from('payload')),
+    ]);
     expect(storedPictureBytes(h)).toEqual({ refused: true });
   });
 });
