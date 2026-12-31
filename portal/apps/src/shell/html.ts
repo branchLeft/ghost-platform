@@ -31,7 +31,7 @@ export interface Page {
   readonly theme?: PageTheme;
   /** Given, the header shows this mark and these words instead of the title. */
   readonly brand?: PageBrand;
-  /** The build the page came from; when set, a footer shows it. */
+  /** The semantic version of the build (e.g. 1.2.3); when set, a footer shows it as "Version v1.2.3". */
   readonly version?: string;
 }
 
@@ -49,7 +49,7 @@ export function renderPage(page: Page): string {
   const footer =
     page.version === undefined
       ? ''
-      : `<footer>PORTAL_VERSION_LABEL ${escapeHtml(page.version)}</footer>`;
+      : `<footer>Version v${escapeHtml(page.version)}</footer>`;
   return (
     '<!doctype html>' +
     htmlOpen +
