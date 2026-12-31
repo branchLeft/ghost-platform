@@ -27,6 +27,7 @@ const read = (path: string): string => {
 const BASE = {
   FRONTDOOR_OUTPUTS_FILE: '/outputs.json',
   FRONTDOOR_PUBLIC_ORIGIN: 'https://signup.example.test',
+  FRONTDOOR_DEMO_ZONE: 'demo.example.test',
   FRONTDOOR_ISSUER_URL: 'https://id.example.test',
   FRONTDOOR_DATABASE_URL_FILE: '/db-url',
   FRONTDOOR_TRUSTED_PROXIES: '10.0.0.0/8',
@@ -36,6 +37,7 @@ describe('the front door configuration', () => {
   it('is built from its own variables, using only the prospect client and organisation', () => {
     expect(loadFrontDoorConfig(BASE, read)).toEqual({
       publicOrigin: 'https://signup.example.test',
+      demoZone: 'demo.example.test',
       secureCookies: true,
       issuer: 'https://id.example.test',
       clientId: 'client-prospect',
@@ -78,6 +80,12 @@ describe('the front door configuration', () => {
   it('takes its port from PORT, and refuses one that is not a port', () => {
     expect(loadFrontDoorConfig({ ...BASE, PORT: '9100' }, read).port).toBe(9100);
     expect(() => loadFrontDoorConfig({ ...BASE, PORT: '0' }, read)).toThrow(ConfigError);
+  });
+
+  it('reads the demo zone the site addresses sit under, and refuses to start without it', () => {
+    expect(loadFrontDoorConfig(BASE, read).demoZone).toBe('demo.example.test');
+    const { FRONTDOOR_DEMO_ZONE: _zone, ...withoutZone } = BASE;
+    expect(() => loadFrontDoorConfig(withoutZone, read)).toThrow(ConfigError);
   });
 
   it('marks cookies Secure for https, and not for a loopback origin over plain HTTP', () => {
