@@ -23,9 +23,10 @@ REFUSED_WITHOUT_COOKIE = ("/", "/ghost/", "/ghost/api/admin/", "/ghost/api/admin
 # cookie is served, and it redirects to the trial form.
 LANDING_PATH = "/start"
 
-# The arrival link's page and its form, and the Ghost admin entry the gate sends the owner to.
+# Where a sign-in begins, where its link is opened, and the Ghost admin entry the gate sends the owner to.
+START_PATH = "/__gate/start"
 ARRIVAL_PATH = "/__gate/enter"
-ARRIVAL_FORM = 'name="t"'
+TIE_COOKIE_NAME = "__Host-bl_demo_tie"
 ADMIN_ENTRY = "/ghost/"
 
 
@@ -125,24 +126,24 @@ def _header(reply: Reply, name: str) -> str:
 
 
 def arrival(edge: Edge, checks: Checks) -> None:
-    """The emailed link is single use, is refused with the mail path down, and becomes a gate session."""
-    link = edge.mint_arrival_link()
+    """The portal's link opens only in the browser that asked, once, and becomes a gate session."""
+    begun = edge.request("GET", START_PATH)
+    checks.equal(f"GET {START_PATH} with no cookie", 303, begun.status)
+    tie = parse_qs(urlsplit(_header(begun, "location")).query).get("tie", [""])[0]
+    checks.true("the start route sends the browser away with its secret's hash", tie != "")
+    held = begun.cookie(TIE_COOKIE_NAME)
+    checks.true("the start route gives the browser a secret", held != "")
+
+    link = edge.mint_arrival_link(tie)
     token = parse_qs(urlsplit(link).query).get("t", [""])[0]
     checks.true("the arrival link carries a token", token != "")
 
-    # The readiness proof is written only by a working mail path. Down, the page must not say ready.
-    edge.run_mail_probe(working=False)
-    down = edge.request("GET", link)
-    checks.equal("the arrival link with the mail path down", 503, down.status)
-    checks.true("the arrival page with the mail path down has no form", ARRIVAL_FORM not in down.body)
+    stranger = edge.request("GET", link)
+    checks.equal("the arrival link in another browser", 401, stranger.status)
+    checks.equal("another browser gets no session", "", stranger.cookie())
 
-    edge.run_mail_probe(working=True)
-    ready = edge.request("GET", link)
-    checks.equal("the arrival link with the mail path proved", 200, ready.status)
-    checks.true("the arrival page with the mail path proved shows its form", ARRIVAL_FORM in ready.body)
-
-    arrived = edge.request("POST", ARRIVAL_PATH, form={"t": token})
-    checks.equal("the arrival form", 303, arrived.status)
+    arrived = edge.request("GET", link, cookie=held)
+    checks.equal("the arrival link in the browser that asked", 303, arrived.status)
     location = urlsplit(_header(arrived, "location"))
     checks.equal("the arrival redirects to the admin entry", ADMIN_ENTRY, location.path)
     checks.equal("the redirect carries only the spent link's token", {"bl_break_glass"}, set(parse_qs(location.query)))
@@ -154,10 +155,9 @@ def arrival(edge: Edge, checks: Checks) -> None:
         edge.request("GET", ADMIN_ENTRY, cookie=arrived.cookie()).status,
     )
 
-    again = edge.request("POST", ARRIVAL_PATH, form={"t": token})
-    checks.equal("a replayed arrival form", 410, again.status)
+    again = edge.request("GET", link, cookie=held)
+    checks.equal("a replayed arrival link", 410, again.status)
     checks.equal("a replayed arrival sets no cookie", "", again.cookie())
-    checks.equal("a used arrival link's page", 410, edge.request("GET", link).status)
 
     scan = edge.scan_edge_log(edge.passphrase)
     checks.true(

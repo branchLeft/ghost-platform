@@ -58,7 +58,7 @@ LINK_LIFETIME_SECONDS = 300
 # Where the edge writes its access log, inside the run's own directory.
 EDGE_LOG_NAME = "access.log"
 GATE_INVITE_STATE = "/run/demo-invite-state"
-GATE_MAIL_PROOFS = "/run/demo-mail"
+GATE_PORTAL_SIGN_IN_URL = "https://portal.example.test/trial/open"
 SCANNER = Path(__file__).resolve().parents[3] / "demo-host" / "provision" / "scan_edge_access_log.py"
 
 # Node, run in the gate's own image: an Ed25519 key pair for the arrival link, as the gate reads it.
@@ -186,12 +186,12 @@ class Environment:
             raise StartError("the environment is not started")
         self._sent += 1
         reply = self._visitor.request(method, path, cookie=cookie, form=form)
-        if self._fault is Fault.TOKEN_REUSABLE and method == "POST" and path == ARRIVAL_PATH and reply.status == 303:
+        if self._fault is Fault.TOKEN_REUSABLE and path.startswith(ARRIVAL_PATH) and reply.status == 303:
             self._forget_spent_links()
         return reply
 
-    def mint_arrival_link(self) -> str:
-        """The arrival link as the owner's email carries it: a single-use token, and in the sabotaged edge the passphrase too."""
+    def mint_arrival_link(self, tie: str) -> str:
+        """The link as the portal signs it: a single-use token tied to one browser, and in the sabotaged edge the passphrase too."""
         now = int(time.time())
         claims = {
             "sub": OWNER_EMAIL,
@@ -200,21 +200,13 @@ class Environment:
             "iat": now,
             "exp": now + LINK_LIFETIME_SECONDS,
             "jti": secrets.token_urlsafe(24),
+            "tie": tie,
         }
         token = self._sign(claims)
         link = f"{ARRIVAL_PATH}?t={quote(token, safe='')}"
         if self._fault is Fault.PASSPHRASE_IN_URL:
             link += f"&passphrase={quote(self._passphrase, safe='')}"
         return link
-
-    def run_mail_probe(self, working: bool) -> None:
-        """The readiness prover: it writes the slot's proof for the current lease when mail arrives, and withdraws it when not."""
-        proof = self._work / "mail" / f"{SLOT}.mail.json"
-        if working or self._fault is Fault.MAIL_BROKEN:
-            body = {"slot": SLOT, "lease": self._lease, "provedAt": int(time.time())}
-            self._write(f"mail/{SLOT}.mail.json", json.dumps(body))
-        else:
-            proof.unlink(missing_ok=True)
 
     def scan_edge_log(self, passphrase: str) -> LogScan:
         """The access log, read once every request sent so far is in it, scanned for `passphrase` by the scanner itself."""
@@ -385,7 +377,7 @@ class Environment:
         # The arrival link's key pair: the public half is the gate's, the private half signs the links.
         public, self._private_key = self._keypair()
         self._arrival_public_key = public  # carried in each slot's entry, see _write_slot
-        for directory in ("invite-state", "mail", "edge-log"):
+        for directory in ("invite-state", "edge-log"):
             (self._work / directory).mkdir(mode=0o777)
             os.chmod(self._work / directory, 0o777)
 
@@ -420,9 +412,8 @@ class Environment:
             "-e", "GATE_SLOTS_FILE=/etc/demo-gate/slots.json",
             "-e", "GATE_LEASE_DIR=/run/demo-leases",
             "-e", f"GATE_INVITE_STATE_DIR={GATE_INVITE_STATE}",
-            "-e", f"GATE_MAIL_PROOF_DIR={GATE_MAIL_PROOFS}",
+            "-e", f"GATE_PORTAL_SIGN_IN_URL={GATE_PORTAL_SIGN_IN_URL}",
             "-v", f"{self._work / 'invite-state'}:{GATE_INVITE_STATE}",
-            "-v", f"{self._work / 'mail'}:{GATE_MAIL_PROOFS}:ro",
             "--env-file", str(self._work / "gate.env"),
             self._gate_image,
         )  # fmt: skip

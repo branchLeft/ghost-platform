@@ -316,5 +316,30 @@ class DriftGuardTests(unittest.TestCase):
         self.assertIn(f"\nGroup={dg.BROKER_GROUP}\n", unit)
 
 
+class PortalSignInTests(unittest.TestCase):
+    URL = "https://portal.example.test/trial/open"
+
+    def _lstat(self, mode: int = 0o700):
+        return lambda _path: _stat(stat.S_IFDIR | mode, dg.GATE_UID)
+
+    def test_unset_passes_no_sign_in_setting(self) -> None:
+        self.assertIsNone(dg.sign_in_url({}, self._lstat()))
+        arguments = dg.run_arguments(image=IMAGE, group=1)
+        self.assertFalse([a for a in arguments if "INVITE" in a or "SIGN_IN" in a])
+
+    def test_set_mounts_the_folder_and_passes_both_settings(self) -> None:
+        url = dg.sign_in_url({dg.SIGN_IN_VARIABLE: self.URL}, self._lstat())
+        arguments = dg.run_arguments(image=IMAGE, group=1, sign_in=url)
+        self.assertIn(f"{dg.SIGN_IN_VARIABLE}={self.URL}", arguments)
+        self.assertIn(f"GATE_INVITE_STATE_DIR={dg.INVITE_STATE_DIR}", arguments)
+        self.assertIn(f"type=bind,src={dg.INVITE_STATE_DIR},dst={dg.INVITE_STATE_DIR}", arguments)
+        self.assertEqual(arguments[-1], IMAGE)
+
+    def test_a_bad_address_or_an_open_folder_starts_nothing(self) -> None:
+        for url, mode in (("http://portal.example.test", 0o700), (self.URL + "?a=1", 0o700), (self.URL, 0o755)):
+            with self.subTest(url=url, mode=mode), self.assertRaises(dg.GateError):
+                dg.sign_in_url({dg.SIGN_IN_VARIABLE: url}, self._lstat(mode))
+
+
 if __name__ == "__main__":
     unittest.main()

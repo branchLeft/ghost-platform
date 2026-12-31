@@ -1,5 +1,6 @@
-import { renderTrialPage, type TrialReading } from './trialPage.js';
+import { NOT_STARTED, renderTrialPage, type TrialReading } from './trialPage.js';
 import { SIGNED_OUT_LINKS } from './accountPage.js';
+import { isRunning, trialStartUrl } from './trialSignIn.js';
 
 /**
  * The front door's trial route: `GET /trial` shows the signed-in prospect their own trial, its
@@ -37,6 +38,8 @@ export interface TrialDeps {
   readonly now?: () => Date;
   /** The demo zone the site addresses sit under, from `FRONTDOOR_DEMO_ZONE`. */
   readonly demoZone: string;
+  /** The zone trial sites sit under; absent leaves the button out. */
+  readonly zone?: string | undefined;
 }
 
 const SIGN_IN_REQUIRED =
@@ -48,5 +51,9 @@ export async function handleTrial(request: TrialRequest, deps: TrialDeps): Promi
   if (request.method !== 'GET') return { status: 405, body: '' };
   const trial = await deps.ports.ownTrial(request.verifiedAddress);
   const now = deps.now ?? (() => new Date());
-  return { status: 200, body: renderTrialPage(trial, now(), deps.demoZone) };
+  const openUrl =
+    deps.zone !== undefined && trial !== undefined && trial !== NOT_STARTED && isRunning(trial.state)
+      ? trialStartUrl(trial.label, deps.zone)
+      : undefined;
+  return { status: 200, body: renderTrialPage(trial, now(), deps.demoZone, openUrl) };
 }

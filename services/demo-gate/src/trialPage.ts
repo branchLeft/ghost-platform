@@ -2,18 +2,14 @@
 export const TRIAL_PAGE_SETTING = 'GATE_TRIAL_PAGE_URL';
 
 /**
- * Parses the address an expired or used arrival link points to. Unset or
- * empty means no link: both notices then render exactly as before the
- * setting existed. A present value must be an https address with no user
- * name, password, query or fragment, and no space or control character.
- * The error names the setting and never its value, so a bad address does not
- * reach a log.
+ * An address on the portal, from configuration: https, with no user name, password, query or
+ * fragment, and no space or control character. The error names the setting and never its value,
+ * so a bad address does not reach a log.
  */
-export function parseTrialPageUrl(raw: string | undefined): string | undefined {
-  if (raw === undefined || raw === '') return undefined;
+export function parsePortalUrl(raw: string, setting: string): string {
   const refuse = (): never => {
     throw new Error(
-      `${TRIAL_PAGE_SETTING} must be an https address with no user name, password, query or fragment`
+      `${setting} must be an https address with no user name, password, query or fragment`
     );
   };
   if ([...raw].some((char) => char.charCodeAt(0) <= 0x20 || char.charCodeAt(0) === 0x7f)) {
@@ -28,4 +24,12 @@ export function parseTrialPageUrl(raw: string | undefined): string | undefined {
   }
   if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') return refuse();
   return url.href;
+}
+
+/**
+ * The address an expired or used link's notice points to. Unset or empty means no link.
+ */
+export function parseTrialPageUrl(raw: string | undefined): string | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  return parsePortalUrl(raw, TRIAL_PAGE_SETTING);
 }

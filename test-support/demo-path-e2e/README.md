@@ -43,8 +43,7 @@ that runs it. Nothing here reaches a public slot, a host or a credential.
 Until the broker's reconcile and the lifecycle worker run inside it, the
 environment plays the broker's two writes: the slot's passphrase hash and its
 lease record. It also plays the portal's arrival key pair (the gate gets the
-public half; the private half signs each arrival link, in the gate's image) and
-the mail path's readiness proof, written only when the mail probe works. The
+public half; the private half signs each arrival link, in the gate's image). The
 edge writes its access log to the run's own directory, which the scanner reads.
 
 ## The stages
@@ -54,7 +53,7 @@ edge writes its access log to the run's own directory, which the scanner reads.
 | `landing`       | built     | a stranger with no cookie is served the start page, which links to the form |
 | `front-door`    | pending   | no form takes a stranger's details yet                                    |
 | `provisioning`  | pending   | the lifecycle worker that runs a claim to a live slot is not built        |
-| `arrival`       | built     | the emailed link is single use, refused while the mail path is down, and becomes a gate session; the edge log holds no passphrase |
+| `arrival`       | built     | the portal's link opens only in the browser that asked, once, and becomes a gate session; the edge log holds no passphrase |
 | `admin-sign-in` | pending   | the environment has no real Ghost behind the gate (its colours are stand-ins), so no owner signs in here |
 | `gated-read`    | built     | a stranger is refused everywhere; the right passphrase reads the slot     |
 | `extension`     | pending   | no extension request exists yet                                           |
@@ -80,8 +79,7 @@ before it passed, it failed, and every built stage after it was not run.
 | `recycle:residue`             | a recycle leaves one file of the previous tenancy in a colour's volume |
 | `recycle:mail-kept`           | a recycle does not purge the outgoing lease's unsent mail |
 | `arrival:token-reusable`      | the spent link's ledger record is dropped, so the link is admitted again |
-| `arrival:passphrase-in-url`   | the emailed arrival link carries the passphrase as a query parameter |
-| `arrival:mail-broken`         | the mail path is down, yet the readiness proof is still written and the page says ready |
+| `arrival:passphrase-in-url`   | the sign-in link carries the passphrase as a query parameter |
 
 The recycle's residue and mail checks are stand-ins at the seam, not the
 production effects. The environment plants the first tenancy's footprint (a site

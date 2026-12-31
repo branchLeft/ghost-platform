@@ -88,20 +88,29 @@ export const NOT_STARTED_PAGE =
 /**
  * The page for a signed-in customer. With no trial it shows `NO_TRIAL`; with a request not yet
  * started, `NOT_STARTED_PAGE`. With a trial it shows the web address of the site under
- * `demoZone`, the end date, the state and a bar of the time gone by at `now`.
+ * `demoZone`, the end date, the state and a bar of the time gone by at `now`. With `openUrl`, the
+ * way into the site's admin is offered too.
  */
-export function renderTrialPage(reading: TrialReading, now: Date, demoZone: string): string {
+export function renderTrialPage(
+  reading: TrialReading,
+  now: Date,
+  demoZone: string,
+  openUrl?: string,
+): string {
   if (reading === undefined) return NO_TRIAL;
   if (reading === NOT_STARTED) return NOT_STARTED_PAGE;
   const trial = reading;
   const address = escapeHtml(siteAddress(trial.label, demoZone));
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
+  const openButton =
+    openUrl === undefined ? '' : `<p><a href="${escapeHtml(openUrl)}">Open your site</a></p>`;
   if (trial.endsAt === null) {
     return (
       '<h1>Your trial</h1>' +
       `<dl><dt>Address</dt><dd>${address}</dd>` +
       `<dt>Ends</dt><dd>No end date</dd>` +
-      `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>`
+      `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
+      openButton
     );
   }
   const share = elapsedShare({ startsAt: trial.startsAt, endsAt: trial.endsAt }, now);
@@ -111,6 +120,7 @@ export function renderTrialPage(reading: TrialReading, now: Date, demoZone: stri
     `<dl><dt>Address</dt><dd>${address}</dd>` +
     `<dt>Ends</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
     `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
-    `<progress value="${percent}" max="100" aria-label="Time used">${percent}%</progress>`
+    `<progress value="${percent}" max="100" aria-label="Time used">${percent}%</progress>` +
+    openButton
   );
 }
