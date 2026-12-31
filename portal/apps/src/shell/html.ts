@@ -28,9 +28,7 @@ export function renderPage(page: Page): string {
     .map((item) => `<a href="${escapeHtml(item.href)}">${escapeHtml(item.label)}</a>`)
     .join('');
   const footer =
-    page.version === undefined
-      ? ''
-      : `<footer>Version v${escapeHtml(page.version)}</footer>`;
+    page.version === undefined ? '' : `<footer>Version v${escapeHtml(page.version)}</footer>`;
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
