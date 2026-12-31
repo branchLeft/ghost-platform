@@ -253,7 +253,7 @@ const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
 /** The customer's page reads the "no end date" of its own trial (0054). */
 const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
 /** The trial reminder's claim table (0055), and the provisioner's read of move_approval.state for it. */
-const DEMO_REMINDER = '0055_demo_reminder';
+const DEMO_REMINDER = '0056_demo_reminder';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -1408,6 +1408,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
         },
       ],
     },
+    // The trial reminder sweep's claim: the worker inserts a row before it sends, and deletes it
+    // when the send fails. Only the worker's role touches it.
+    {
+      kind: 'table',
+      identity: 'portal.demo_reminder',
+      since: DEMO_REMINDER,
+      grants: [{ grantee: 'provisionerRole', privileges: ['SELECT', 'INSERT', 'DELETE'] }],
+    },
     // ProspectDb.requestAccount inserts and can read nothing back, so the front
     // door cannot be made to say who has asked. No other role holds anything on it.
     {
@@ -1493,6 +1501,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.demo_end_request': { enabled: true, forced: false },
   'portal.demo_stop_request': { enabled: true, forced: false },
   'portal.demo_open_term': { enabled: true, forced: false },
+  'portal.demo_reminder': { enabled: true, forced: false },
   // One role may insert and none may read: there is no row to keep from anyone.
   'portal.account_request': { enabled: false, forced: false },
   'portal.erasure_owed': { enabled: false, forced: false },
@@ -2393,6 +2402,9 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null',
     'prospectRole'
   ),
+  policy('portal.demo_reminder', 'provisioner_read', DEMO_REMINDER, 'r', 'true', 'null', 'provisionerRole'),
+  policy('portal.demo_reminder', 'provisioner_insert', DEMO_REMINDER, 'a', 'null', 'true', 'provisionerRole'),
+  policy('portal.demo_reminder', 'provisioner_delete', DEMO_REMINDER, 'd', 'true', 'null', 'provisionerRole'),
   // The provisioner (no bypass) keeps the reads and inserts it had, admitted by policy (0049).
   policy(
     'portal.demo_state_event',
@@ -3534,6 +3546,20 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_open_term_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_open_term_pkey CREATE UNIQUE INDEX demo_open_term_pkey ON ' +
         'portal.demo_open_term USING btree (demo_id)',
+    ],
+  },
+  'portal.demo_reminder': {
+    since: DEMO_REMINDER,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column ends_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column claimed_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default claimed_at now()',
+      'constraint demo_reminder_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id) ON DELETE CASCADE',
+      'constraint demo_reminder_demo_id_ends_at_pk PRIMARY KEY (demo_id, ends_at)',
+      'index portal.demo_reminder_demo_id_ends_at_pk CREATE UNIQUE INDEX demo_reminder_demo_id_ends_at_pk ON ' +
+        'portal.demo_reminder USING btree (demo_id, ends_at)',
     ],
   },
   'portal.demo_stop_request': {
