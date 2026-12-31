@@ -5,7 +5,11 @@ import {
   ROLE_OWNER,
 } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
-import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
+import {
+  OwnerDb,
+  parseAdminTheme,
+  type EstateSettings,
+} from 'ghost-platform-portal-data/owner';
 import { renderErasureQueue, renderErasuresWaiting } from '../shell/erasureHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
@@ -28,7 +32,11 @@ import {
 } from './requestsScreen.js';
 import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
+import { safeReturnPath } from './returnPath.js';
 import { createTrialsScreen } from './trialsScreen.js';
+
+/** The signed-in action that saves the admin's colour theme. */
+const THEME_PATH = '/theme';
 
 /** The line under a list for approvals the API has and the database is holding back, by reason. */
 const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
@@ -218,6 +226,9 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     },
     formLimits: documents.formLimits,
     signOutLabel: 'SIGN_OUT',
+    // The admin's own colour theme, kept per account across browsers (migration 0057).
+    themeOf: (identity) => options.db.adminThemeOf(identity.subject),
+    theme: { action: THEME_PATH, labels: { light: 'THEME_LIGHT', dark: 'THEME_DARK' } },
     clock: options.clock,
     fetch: options.fetch,
     sessionSeconds: options.sessionSeconds,
@@ -259,6 +270,12 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       '/support-requests/dealt-with': async (_bound, _identity, form) => {
         await options.db.markSupportRequestDealtWith(form.get('tenant') ?? '');
         return '/';
+      },
+      // Saves the admin's own theme and returns to the page it was chosen on. The theme is
+      // checked by the data layer; the return path is kept only when it is a path on this site.
+      [THEME_PATH]: async (_bound, identity, form) => {
+        await options.db.setAdminTheme(identity.subject, parseAdminTheme(form.get('theme')));
+        return safeReturnPath(form.get('next'));
       },
     },
   });

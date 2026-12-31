@@ -911,3 +911,55 @@ form:not(:has([data-own-words]:checked)) .own-words {
     animation: none !important;
   }
 }
+
+/* ---------- The dark theme ----------
+   Chosen by a signed-in admin and kept per account; the page carries data-theme="dark" only then.
+   The same page with its colours swapped: the tokens above are redefined, and the few fixed greys
+   and rules are repeated here. Light (no attribute) is unchanged. */
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --blue: #8fb0ff;
+  --strong-blue: #b8ccff;
+  --pink: #ff7cc6;
+  --yellow: #ffe800;
+  --ink: #ececf0;
+  --paper: #17171c;
+}
+
+html[data-theme='dark'] body {
+  background-image: radial-gradient(rgba(143, 176, 255, 0.08) 1px, transparent 1.2px);
+}
+
+html[data-theme='dark'] textarea::placeholder,
+html[data-theme='dark'] input::placeholder {
+  color: #a9a9b3;
+}
+
+html[data-theme='dark'] li[data-step='DONE'],
+html[data-theme='dark'] li[data-step='TODO'] {
+  color: #b9b9c2;
+}
+
+html[data-theme='dark'] li[data-step='TODO']::before {
+  color: #b9b9c2;
+}
+
+html[data-theme='dark'] main ul > li {
+  border-bottom-color: rgba(255, 255, 255, 0.16);
+}
+
+html[data-theme='dark'] .required {
+  color: #ff8a9a;
+}
+
+html[data-theme='dark'] header > form > button,
+html[data-theme='dark'] header > nav > a {
+  border-color: #5a5a66;
+}
+
+@media (max-width: 59.99rem) {
+  html[data-theme='dark'] header > nav:not(:empty) {
+    border-top-color: rgba(255, 255, 255, 0.2);
+  }
+}

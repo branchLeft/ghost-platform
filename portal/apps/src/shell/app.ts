@@ -4,7 +4,7 @@ import type { TokenVerifier } from 'ghost-platform-identity/dist/index.js';
 import { createClientLimit, type ClientLimitOptions } from './clientLimit.js';
 import { assertCookiePrefix, cookieName, parseCookies, setCookie } from './cookies.js';
 import { portalErrorLine, signInRefusedLine, type PortalErrorStep } from './errorLine.js';
-import { escapeHtml, renderPage, type NavItem } from './html.js';
+import { escapeHtml, renderPage, type NavItem, type PageTheme } from './html.js';
 import { STATIC_FILES } from './staticFiles.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
 import {
@@ -84,6 +84,19 @@ export interface ShellOptions<S> extends OidcClient {
   readonly rebindEachRequest?: boolean;
   /** Renders the landing area from the session alone; the request is not an argument. */
   readonly landing: (bound: S, identity: Signed) => Promise<string>;
+  /**
+   * The colour theme this signed-in person chose, read on each page. Absent, every page is light and
+   * the header offers no switch. Given with `theme`, the header offers the switch.
+   */
+  readonly themeOf?: (identity: Signed) => Promise<PageTheme>;
+  /**
+   * The signed-in action that saves a theme choice, and the two button labels. The action takes the
+   * fields `theme` and `next` (the page to return to) and returns to `next`.
+   */
+  readonly theme?: {
+    readonly action: string;
+    readonly labels: Readonly<Record<PageTheme, string>>;
+  };
   /**
    * Further signed-in pages by path, rendered like the landing area from the
    * session alone, with the request's query parameters as the third argument
@@ -338,17 +351,19 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
   ): Promise<void> {
     const session = await sessionFor(request, response);
     if (session === null) return;
+    const identity = identityOf(session);
+    const requested = new URL(request.url ?? '/', options.publicOrigin);
     let body: string;
+    let theme: PageTheme | undefined;
     try {
-      body = await render(
-        session.bound,
-        identityOf(session),
-        new URL(request.url ?? '/', options.publicOrigin).searchParams
-      );
+      body = await render(session.bound, identity, requested.searchParams);
+      theme = options.themeOf === undefined ? undefined : await options.themeOf(identity);
     } catch (error) {
       report('landing', error);
       return refuse(response, 500, 'FAILED');
     }
+    const switchTo: PageTheme | undefined =
+      theme === undefined ? undefined : theme === 'dark' ? 'light' : 'dark';
     send(
       response,
       200,
@@ -358,6 +373,16 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
         nav: options.navFor === undefined ? options.nav : await options.navFor(session.bound),
         signOutLabel: options.signOutLabel,
         body,
+        theme,
+        themeToggle:
+          options.theme === undefined || switchTo === undefined
+            ? undefined
+            : {
+                next: switchTo,
+                action: options.theme.action,
+                returnTo: requested.pathname + requested.search,
+                label: options.theme.labels[switchTo],
+              },
       })
     );
   }
