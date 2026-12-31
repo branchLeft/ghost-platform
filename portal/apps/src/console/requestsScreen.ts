@@ -447,9 +447,7 @@ export function createRequestsScreen(
       )
     );
     const columns =
-      checks === undefined
-        ? ''
-        : '<th>Payment</th><th>Log-in</th><th>Server place</th>';
+      checks === undefined ? '' : '<th>Payment</th><th>Log-in</th><th>Server place</th>';
     const nameColumn = namesOf === undefined ? '' : '<th>Names</th>';
     const waiting =
       pending.length === 0
@@ -574,7 +572,7 @@ function blockedLine(blocker: ApprovalBlocker | 'not-registered'): string {
     case 'no-trial':
       return 'There is no trial to move.';
     case 'other-trial':
-      return 'The request is for someone else\'s trial.';
+      return "The request is for someone else's trial.";
     case 'no-open-hold':
       return 'The upgrade request is no longer open.';
     case 'not-paid':
@@ -623,9 +621,7 @@ export function namesHtml(
 ): string {
   const line = (label: string, value: string | null | undefined) => {
     const shown =
-      value === undefined || value === null || value === ''
-        ? 'Not given'
-        : escapeHtml(value);
+      value === undefined || value === null || value === '' ? 'Not given' : escapeHtml(value);
     return `<span>${label} ${shown}</span>`;
   };
   // The address the site will have: its name under the sites parent. Shown only when a name is held.

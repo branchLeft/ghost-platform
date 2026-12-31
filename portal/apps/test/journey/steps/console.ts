@@ -32,11 +32,6 @@ export const approved: JourneyStep = {
     await pages.owner.getByRole('button', { name: 'Approve', exact: true }).click();
     await pages.owner.waitForURL(/\/requests$/);
   },
-  expect: [
-    'Waiting for your approval.',
-    'Nothing is waiting.',
-    'Approved.',
-    'approved',
-  ],
+  expect: ['Waiting for your approval.', 'Nothing is waiting.', 'Approved.', 'approved'],
   forbid: ['REQUEST_NOT_FOUND', 'REQUEST_NOT_APPROVABLE'],
 };

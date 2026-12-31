@@ -208,7 +208,12 @@ export const approveRefused: JourneyStep = {
     await pages.owner.getByRole('button', { name: 'Approve', exact: true }).click();
     await pages.owner.waitForURL(/\/requests\/documents-not-accepted\/terms-usage$/);
   },
-  expect: ['Not approved. They have not yet accepted:', 'KIND_TERMS', 'KIND_USAGE', 'Back to approvals'],
+  expect: [
+    'Not approved. They have not yet accepted:',
+    'KIND_TERMS',
+    'KIND_USAGE',
+    'Back to approvals',
+  ],
   forbid: ['REQUEST_NOT_FOUND', 'REQUEST_NOT_APPROVABLE'],
 };
 

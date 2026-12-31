@@ -312,7 +312,11 @@ describe('the API has the approval and the database holds it back', () => {
       'Approved. It goes ahead by itself once a server place is free.'
     ));
   it('says the customer has not paid and that the approval is tried again', () =>
-    lands(new TenantNotPaidError(), '/requests/waiting/not-paid', 'Approved. It goes ahead by itself once they have paid.'));
+    lands(
+      new TenantNotPaidError(),
+      '/requests/waiting/not-paid',
+      'Approved. It goes ahead by itself once they have paid.'
+    ));
   it('says the tenant has no name and that the approval is tried again', () =>
     lands(
       new TenantNameMissingError(),
