@@ -254,6 +254,8 @@ const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
 const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
 /** The trial reminder's claim table (0055), and the provisioner's read of move_approval.state for it. */
 const DEMO_REMINDER = '0055_demo_reminder';
+/** The ended-trial sweep's claim table (0056). */
+const DEMO_ENDED_MAIL = '0056_demo_ended_mail';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -1398,6 +1400,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: DEMO_REMINDER,
       grants: [{ grantee: 'provisionerRole', privileges: ['SELECT', 'INSERT', 'DELETE'] }],
     },
+    // The ended-trial sweep's claim: the worker inserts a row before it sends, and deletes it
+    // when the send fails. Only the worker's role touches it.
+    {
+      kind: 'table',
+      identity: 'portal.demo_ended_mail',
+      since: DEMO_ENDED_MAIL,
+      grants: [{ grantee: 'provisionerRole', privileges: ['SELECT', 'INSERT', 'DELETE'] }],
+    },
     // ProspectDb.requestAccount inserts and can read nothing back, so the front
     // door cannot be made to say who has asked. No other role holds anything on it.
     {
@@ -1484,6 +1494,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.demo_stop_request': { enabled: true, forced: false },
   'portal.demo_open_term': { enabled: true, forced: false },
   'portal.demo_reminder': { enabled: true, forced: false },
+  'portal.demo_ended_mail': { enabled: true, forced: false },
   // One role may insert and none may read: there is no row to keep from anyone.
   'portal.account_request': { enabled: false, forced: false },
   'portal.erasure_owed': { enabled: false, forced: false },
@@ -2382,6 +2393,33 @@ export const POLICIES: readonly PolicyEntry[] = [
     'portal.demo_reminder',
     'provisioner_delete',
     DEMO_REMINDER,
+    'd',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_ended_mail',
+    'provisioner_read',
+    DEMO_ENDED_MAIL,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_ended_mail',
+    'provisioner_insert',
+    DEMO_ENDED_MAIL,
+    'a',
+    'null',
+    'true',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_ended_mail',
+    'provisioner_delete',
+    DEMO_ENDED_MAIL,
     'd',
     'true',
     'null',
@@ -3542,6 +3580,20 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_reminder_demo_id_ends_at_pk PRIMARY KEY (demo_id, ends_at)',
       'index portal.demo_reminder_demo_id_ends_at_pk CREATE UNIQUE INDEX demo_reminder_demo_id_ends_at_pk ON ' +
         'portal.demo_reminder USING btree (demo_id, ends_at)',
+    ],
+  },
+  'portal.demo_ended_mail': {
+    since: DEMO_ENDED_MAIL,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column ends_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column claimed_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default claimed_at now()',
+      'constraint demo_ended_mail_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id) ON DELETE CASCADE',
+      'constraint demo_ended_mail_demo_id_ends_at_pk PRIMARY KEY (demo_id, ends_at)',
+      'index portal.demo_ended_mail_demo_id_ends_at_pk CREATE UNIQUE INDEX demo_ended_mail_demo_id_ends_at_pk ON ' +
+        'portal.demo_ended_mail USING btree (demo_id, ends_at)',
     ],
   },
   'portal.demo_stop_request': {
