@@ -4,13 +4,7 @@ import type { TokenVerifier } from 'ghost-platform-identity/dist/index.js';
 import { createClientLimit, type ClientLimitOptions } from './clientLimit.js';
 import { assertCookiePrefix, cookieName, parseCookies, setCookie } from './cookies.js';
 import { portalErrorLine, signInRefusedLine, type PortalErrorStep } from './errorLine.js';
-import {
-  escapeHtml,
-  renderPage,
-  type NavItem,
-  type PageBrand,
-  type PageTheme,
-} from './html.js';
+import { escapeHtml, renderPage, type NavItem, type PageBrand, type PageTheme } from './html.js';
 import { STATIC_FILES } from './staticFiles.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
 import {

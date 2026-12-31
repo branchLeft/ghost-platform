@@ -210,7 +210,9 @@ describe('the owner console', () => {
         const demoId = randomUUID();
         await provisioner.beginDemo(demoId);
         await provisioner.transition(demoId, 'WAITING');
-        expect((await browser.request('/')).body).toContain(`Trials waiting for a place: ${expected}`);
+        expect((await browser.request('/')).body).toContain(
+          `Trials waiting for a place: ${expected}`
+        );
       }
       // A demo that is served leaves the count.
       const [first] = await provisioner.run((tx) =>

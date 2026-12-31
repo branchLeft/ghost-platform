@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 // The dark theme must keep every text-on-yellow pair readable. Yellow stays yellow in
 // both themes, so the text on it must be a fixed dark colour, never the light --ink.
-const css = readFileSync(new URL('../static/shell.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = readFileSync(new URL('../static/shell.css', import.meta.url), 'utf8').replace(
+  /\/\*[\s\S]*?\*\//g,
+  ''
+);
 const YELLOW = '#ffe800';
 const PAPER = '#000000';
 const INK = '#ececf0';
@@ -11,10 +14,10 @@ const MIN_RATIO = 4.5;
 
 // Selectors (as written in shell.css) whose background is yellow in the dark theme.
 const YELLOW_TEXT_SELECTORS = [
-  "a:hover",
-  "a:focus-visible",
-  "code",
-  "h1 + p + p > a:only-child",
+  'a:hover',
+  'a:focus-visible',
+  'code',
+  'h1 + p + p > a:only-child',
   "li[data-step='ACTIVE']",
   "header > nav:not(:empty) > a:not([href='/essentials']):hover",
   "header > nav:not(:empty) > a:not([href='/essentials']):focus-visible",
@@ -24,8 +27,8 @@ const YELLOW_TEXT_SELECTORS = [
 
 // Hover and focus on the lone link: its background is the dark paper, so its text must be light.
 const PAPER_TEXT_SELECTORS = [
-  "h1 + p + p > a:only-child:hover",
-  "h1 + p + p > a:only-child:focus-visible",
+  'h1 + p + p > a:only-child:hover',
+  'h1 + p + p > a:only-child:focus-visible',
 ];
 
 function luminance(hex: string): number {
