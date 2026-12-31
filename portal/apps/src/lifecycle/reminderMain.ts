@@ -15,6 +15,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_DAYS = 2;
 const MAX_DAYS = 366;
 
+// Held until self-serve extension is mounted: frontdoor/main.ts passes no `extension`, so the
+// first wording's "extend it once yourself" line would point at a page that is not there.
+const REMINDER_FIRST_WORDING_OPEN = false;
+
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
 
 const nameOf = (error: unknown): string => (error instanceof Error ? error.name : 'non-error');
@@ -71,6 +75,7 @@ async function main(): Promise<number> {
         return trials;
       },
       now: () => new Date(),
+      firstWordingOpen: REMINDER_FIRST_WORDING_OPEN,
       claim: (trialId, endsAt) => db.claimReminder(trialId, endsAt),
       release: (trialId, endsAt) => db.releaseReminder(trialId, endsAt),
       send: async (to, mail) => {
