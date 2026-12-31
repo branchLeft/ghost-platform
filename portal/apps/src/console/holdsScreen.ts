@@ -1,6 +1,7 @@
 import type { OpenHold, OwnerDb } from 'ghost-platform-portal-data/owner';
 import type { Signed } from '../shell/app.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
+import { dayText, machineTime } from './dayText.js';
 
 type Page = (bound: true, identity: Signed, query: URLSearchParams) => Promise<string>;
 
@@ -30,7 +31,7 @@ export function createHoldsScreen(
         const days = Math.floor((now().getTime() - hold.askedAt.getTime()) / DAY_MS);
         const customer = hold.customer === null ? 'HOLDS_NO_NAME' : escapeHtml(hold.customer);
         const slot = hold.slot === null ? 'HOLDS_NO_SLOT' : String(hold.slot);
-        return `<tr><td>${customer}</td><td>${slot}</td><td>${escapeHtml(hold.askedAt.toISOString())}</td><td>HOLDS_OPEN_FOR_DAYS ${String(days)}</td></tr>`;
+        return `<tr><td>${customer}</td><td>${slot}</td><td><time datetime="${escapeHtml(machineTime(hold.askedAt))}">${escapeHtml(dayText(hold.askedAt))}</time></td><td>${String(days)} HOLDS_OPEN_FOR_DAYS</td></tr>`;
       })
       .join('');
     return (

@@ -24,6 +24,7 @@ import {
 import type { Signed } from '../shell/app.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
 import { referenceIsAcceptable } from './billingScreen.js';
+import { dayText, machineTime } from './dayText.js';
 import { KIND_LABEL } from './documentsScreen.js';
 import type { SignupLock } from './signupLock.js';
 import { moveOf, type ApprovedMove } from './moveRecord.js';
@@ -652,7 +653,7 @@ function waitingLine(step: WaitingStep): string {
  * The names a waiting or approved row shows, each escaped; a name not given says so. The tenant id
  * sits beside them, so a name the customer chose cannot be taken for another customer's.
  */
-function namesHtml(
+export function namesHtml(
   tenantId: string,
   names: { siteName: string | null; publicationName: string | null } | undefined
 ): string {
@@ -663,7 +664,8 @@ function namesHtml(
         : escapeHtml(value);
     return `<span>${label} ${shown}</span>`;
   };
-  return `${line('REQUEST_PUBLICATION_NAME', names?.publicationName)} ${line('REQUEST_SITE_NAME', names?.siteName)} <span>REQUEST_TENANT_ID <code>${escapeHtml(tenantId)}</code></span>`;
+  // One name to a line, so the publication, the site and the tenant do not run together.
+  return `${line('REQUEST_PUBLICATION_NAME', names?.publicationName)}<br>${line('REQUEST_SITE_NAME', names?.siteName)}<br><span>REQUEST_TENANT_ID <code>${escapeHtml(tenantId)}</code></span>`;
 }
 
 /**
@@ -720,14 +722,14 @@ function pendingRow(
   } else if (readiness !== undefined) {
     cells = '<td></td><td></td><td></td>';
   }
-  return `<tr><td><code>${id}</code></td>${names ?? ''}<td>${TIER_LABEL[request.tier]}</td><td>${escapeHtml(request.requested_at)}</td>${cells}<td>${action}</td></tr>`;
+  return `<tr><td><code>${id}</code></td>${names ?? ''}<td>${TIER_LABEL[request.tier]}</td><td><time datetime="${escapeHtml(machineTime(request.requested_at))}">${escapeHtml(dayText(request.requested_at))}</time></td>${cells}<td>${action}</td></tr>`;
 }
 
 function approvedItem(
   request: PromotionRequest,
   names?: { siteName: string | null; publicationName: string | null }
 ): string {
-  const at = request.approval === null ? '' : escapeHtml(request.approval.approved_at);
+  const at = request.approval === null ? '' : escapeHtml(dayText(request.approval.approved_at));
   const who = names === undefined ? '' : ` ${namesHtml(request.tenant_id, names)}`;
   return `<li><code>${escapeHtml(request.request_id)}</code>${who} ${TIER_LABEL[request.tier]} REQUEST_APPROVED_AT ${at}</li>`;
 }
