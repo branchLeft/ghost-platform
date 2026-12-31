@@ -109,10 +109,14 @@ describe('Ask for Essentials: the page', () => {
     expect((await browser.request('/')).body).toContain('>Essentials</a>');
   });
 
-  it.each([
-    ['a customer with no trial', ORG_A],
-    ['a demo slot', DEMO_ORG],
-  ])('shows %s a placeholder and no form', async (_who, org) => {
+  it('shows a paid sign-up with no trial the form', async () => {
+    const browser = await signedIn(app.origin, ORG_A);
+    const page = await browser.request('/essentials');
+    expect(page.status).toBe(200);
+    expect(page.body).toContain('<form method="post" action="/essentials/request"');
+  });
+
+  it.each([['a demo slot', DEMO_ORG]])('shows %s a placeholder and no form', async (_who, org) => {
     const browser = await signedIn(app.origin, org);
     const page = await browser.request('/essentials');
     expect(page.status).toBe(200);
@@ -161,11 +165,8 @@ describe('Ask for Essentials: the request', () => {
     expect(requests()).toHaveLength(1);
   });
 
-  it.each([
-    ['a customer with no trial', ORG_A],
-    ['a demo slot', DEMO_ORG],
-  ])('refuses %s, and the API is never asked', async (_who, org) => {
-    const browser = await signedIn(app.origin, org);
+  it('refuses a demo slot, and the API is never asked', async () => {
+    const browser = await signedIn(app.origin, DEMO_ORG);
     const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
     expect(reply.body).toBe('REFUSED');

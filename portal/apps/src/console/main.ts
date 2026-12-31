@@ -1,6 +1,8 @@
 import { createServer } from 'node:http';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import { createPortalPool } from '../shell/pool.js';
+import { createOwnerMailer } from '../lifecycle/ownerMailer.js';
+import { createApprovalMailSender } from './approvalMail.js';
 import { createApprovalReconciler } from './approvalReconcile.js';
 import { approvalRecorder } from './requestsScreen.js';
 import { createSignupExpiry } from './signupExpiry.js';
@@ -23,11 +25,20 @@ const config = loadConsoleConfig(process.env);
 const pool = createPortalPool({ connectionString: config.databaseUrl, onError: writeLine });
 const db = new OwnerDb(pool);
 const signupLock = createSignupLock();
+const { approvalMail: approvalMailOptions, ...consoleConfig } = config;
 const console_ = createOwnerConsole({
-  ...config,
+  ...consoleConfig,
   db,
   signupLock,
   onError: writeLine,
+  ...(approvalMailOptions === undefined
+    ? {}
+    : {
+        approvalMail: createApprovalMailSender({
+          mailer: createOwnerMailer(approvalMailOptions),
+          log: writeLine,
+        }),
+      }),
 });
 // Needs no approval API: who became a customer is in this database, written as they signed up.
 const eraseTrials = (): void => void eraseEndedTrials(db, writeLine);

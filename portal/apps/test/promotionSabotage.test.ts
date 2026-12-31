@@ -3,6 +3,7 @@ import { bindTenant } from 'ghost-platform-portal-data/tenant';
 import { TENANT_A, TENANT_B } from '../../data/test/helpers.js';
 import {
   createEssentialsRoutes,
+  type KindReader,
   type RouteSet,
   type TrialReader,
   type UpgradeHolds,
@@ -14,7 +15,7 @@ import { clearMutants, importSabotaged } from './sourceSabotage.js';
 interface EssentialsModule {
   readonly createEssentialsRoutes: (
     settings: ProvisioningSettings | undefined,
-    reader: TrialReader & UpgradeHolds
+    reader: TrialReader & KindReader & UpgradeHolds
   ) => RouteSet;
 }
 type CreateRoutes = EssentialsModule['createEssentialsRoutes'];
@@ -41,11 +42,17 @@ const holds: UpgradeHolds = {
   holdForUpgrade: async () => ({ holdId: '88888888-8888-4888-8888-888888888888', created: true }),
   releaseHold: async () => undefined,
 };
-const fromTrial: TrialReader & UpgradeHolds = {
+const fromTrial: TrialReader & KindReader & UpgradeHolds = {
   ownTrial: async () => '77777777-7777-4777-8777-777777777777',
+  ownKind: async () => 'REAL',
   ...holds,
 };
-const noTrial: TrialReader & UpgradeHolds = { ownTrial: async () => null, ...holds };
+// A demo slot: no trial, and not a real tenant, so it is refused.
+const noTrial: TrialReader & KindReader & UpgradeHolds = {
+  ownTrial: async () => null,
+  ownKind: async () => 'DEMO',
+  ...holds,
+};
 
 /**
  * Tenant B signs in and its form carries tenant A's id in every field a
@@ -118,7 +125,7 @@ describe('sabotage: the trial check is what keeps a tenant with none out of the 
   it('RED: without the check, a tenant with no trial asks to be promoted and the API records it', async () => {
     const broken = await importSabotaged<EssentialsModule>(
       'no-trial-check',
-      'if (!(await hasTrial(reader, scope))) throw',
+      'if (!(await mayAsk(reader, scope))) throw',
       'if (false) throw',
       FILE
     );

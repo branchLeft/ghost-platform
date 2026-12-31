@@ -6,6 +6,7 @@ import {
 } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
+import type { ApprovalMailSender } from './approvalMail.js';
 import { renderErasureQueue, renderErasuresWaiting } from '../shell/erasureHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
@@ -74,6 +75,8 @@ export interface OwnerConsoleOptions {
    * is deciding what lapsed. Absent, the console keeps one of its own.
    */
   readonly signupLock?: SignupLock;
+  /** Mails the customer when an Essentials request is approved. Absent, no approval mail is sent. */
+  readonly approvalMail?: ApprovalMailSender;
 }
 
 /**
@@ -112,7 +115,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
     checks,
-    (tenantIds) => options.db.namesOf(tenantIds)
+    (tenantIds) => options.db.namesOf(tenantIds),
+    options.approvalMail
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(

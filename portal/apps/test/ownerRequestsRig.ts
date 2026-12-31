@@ -71,6 +71,8 @@ export interface RigOptions {
   readonly consoleCredential?: string;
   /** Left out, the console is built with no provisioning configuration. */
   readonly provisioned?: boolean;
+  /** Receives each approval mail the console sends: the address only. Left out, none is sent. */
+  readonly approvalMail?: (to: string) => Promise<void>;
   /** Replaces the console builder, for a sabotaged copy of it. */
   readonly build?: typeof createOwnerConsole;
   /** The API origin the console is given, when it should point somewhere else. */
@@ -278,6 +280,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
       fetchKeys: async () => jwks,
       onError: (line) => errors.push(line),
       ...(options.signupLock === undefined ? {} : { signupLock: options.signupLock }),
+      ...(options.approvalMail === undefined ? {} : { approvalMail: options.approvalMail }),
       ...(options.provisioned === false
         ? {}
         : {
