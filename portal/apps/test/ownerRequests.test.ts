@@ -193,10 +193,10 @@ describe('the owner console request queue', () => {
       const text = (await browser.request(path)).body
         .replace(/<[^>]*>/g, ' ')
         .replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, ' ');
-      // The console's approved page-B words (the menu and the header) are plain; the rest are placeholders.
-      const approved = new Set(['Owner', 'console', 'ADMIN', 'CONSOLE', '⁋', 'Log', 'out', 'Approvals', 'Trials', 'Upgrade', 'requests', 'Home']);
-      const words = text.split(/\s+/).filter((word) => word !== '' && !approved.has(word));
-      expect(words.filter((word) => !/^[A-Z][A-Z0-9_]*$/.test(word))).toEqual([]);
+      // Pages B and C carry the owner's approved English words, so the check is that no
+      // placeholder of the approved screens is left on them (APPROVE_BLOCKED_SIGN_IN has no approved words yet).
+      const leftovers = text.match(/\b(REQUESTS?|APPROVALS?|APPROVE|PAYMENT|SIGN_IN|PLACE|TIER|NAV|TRIAL|HOLDS)_[A-Z_]+\b/g) ?? [];
+      expect(leftovers.filter((word) => word !== 'APPROVE_BLOCKED_SIGN_IN')).toEqual([]);
     }
   });
 });
