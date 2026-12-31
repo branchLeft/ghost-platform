@@ -45,8 +45,9 @@ unless they help the open-source community. A reader pulls it by digest after
 
 The pins live in the `Dockerfile` and nowhere else: Caddy `2.11.9` (builder tag,
 `xcaddy build` argument and final tag), both base image digests, the Hetzner
-module `v2.0.1`, two `--replace` module versions (`golang.org/x/net` v0.64.0,
-`github.com/klauspost/compress` v1.20.2) and the Alpine `zlib` 1.4-r0 package. The Alpine OpenSSL and BusyBox packages are upgraded to
+module `v2.0.1`, three `--replace` module versions (`golang.org/x/net` v0.64.0,
+`github.com/klauspost/compress` v1.20.2, `github.com/smallstep/certificates` v0.31.0,
+which drops `go-jose/v3` from the binary) and the Alpine `zlib` 1.4-r0 package. The Alpine OpenSSL and BusyBox packages are upgraded to
 the current 3.24 release at build, which the scan of the built image checks.
 `test_demo_edge_base_pin.py` holds the digests and these pins to the values the
 image scan was run against. `workflow-demo-edge-image.test.js` fails when a digest or the
