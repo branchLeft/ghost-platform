@@ -327,8 +327,9 @@ export class ProspectDb {
    * through the one function the database gives this role (`portal.accept_signup`).
    * The subject is the identity service's, from the session; the name is the
    * visitor's, normalised here and held to the same rules by the function. The words
-   * for the site are the visitor's too, kept as typed (`siteWords.ts`). Nothing
-   * else is sent, so nothing else can be set: the record is a real tenant with no
+   * for the site are the visitor's too, kept as typed (`siteWords.ts`). The address
+   * is the one the identity service verified, kept so an approval can name the new
+   * site's owner. Nothing else is sent, so nothing else can be set: the record is a real tenant with no
    * place, no tier and a placeholder for its identity organisation. The same
    * sign-up again is answered `repeat` and writes nothing. A refusal says which
    * rule and never carries a name, and leaves no row.
@@ -345,18 +346,23 @@ export class ProspectDb {
   async signUp(
     verifiedSubject: string,
     name: string,
-    site?: SiteWordsInput
+    site?: SiteWordsInput,
+    verifiedAddress?: string
   ): Promise<SignupOutcome> {
     const subject = parseSignupSubject(verifiedSubject);
     const tenantName = parseSignupName(name);
     const words = site === undefined ? undefined : parseSiteWords(site);
     const publicationName = words?.publicationName ?? null;
     const tagline = words?.tagline ?? null;
+    const address =
+      verifiedAddress === undefined ? undefined : parseVerifiedAddress(verifiedAddress);
+    const call =
+      address === undefined
+        ? sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text) AS outcome`
+        : sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text, ${address}::text) AS outcome`;
     try {
       return await this.run(async (tx) => {
-        const result = await tx.execute(
-          sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text) AS outcome`
-        );
+        const result = await tx.execute(call);
         const outcome = result.rows[0]?.['outcome'];
         if (outcome !== 'created' && outcome !== 'repeat') {
           throw new Error('the sign-up answered with no outcome');
