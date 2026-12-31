@@ -63,7 +63,16 @@ describe('buildDemoDescriptor', () => {
     expect(descriptor.backup).toEqual({ kind: 'none' });
     expect(descriptor.codeInjection).toEqual({ kind: 'blocked' });
     expect(descriptor.breakGlass).toEqual({ kind: 'disabled' });
-    expect(descriptor.safety).toEqual({ near: true, exact: true });
+    expect(descriptor.safety).toEqual({
+      near: true,
+      exact: true,
+      verdictSource: 'trusted-pictures',
+    });
+  });
+
+  it('renders the trusted-pictures verdict source, so the picture switch is on for a trial site', () => {
+    const descriptor = build();
+    expect(descriptor.safety.verdictSource).toBe('trusted-pictures');
   });
 
   it('is deterministic: the same inputs hash the same, so a resend is the same request', () => {
