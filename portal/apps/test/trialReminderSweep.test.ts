@@ -130,6 +130,30 @@ describe('sweepTrialReminders', () => {
     expect(d.sent).toHaveLength(1);
   });
 
+  it('keeps going when releasing a failed claim also fails, and sends the next trial', async () => {
+    const sent: string[] = [];
+    let sends = 0;
+    const summary = await sweepTrialReminders({
+      trials: async () => [
+        trial({ trialId: 'trial-1' }),
+        trial({ trialId: 'trial-2', customerEmail: 'second@example.org' }),
+      ],
+      now: () => NOW,
+      claim: async () => true,
+      release: async () => {
+        throw new Error('database unavailable');
+      },
+      send: async (to) => {
+        sends += 1;
+        if (sends === 1) throw new Error('smtp refused');
+        sent.push(to);
+      },
+      log: () => undefined,
+    });
+    expect(sent).toEqual(['second@example.org']);
+    expect(summary).toEqual({ sent: 1, skipped: 0, failed: 1 });
+  });
+
   it('logs counts only, never an address or an id', async () => {
     const d = deps([trial()]);
     await d.sweep();
