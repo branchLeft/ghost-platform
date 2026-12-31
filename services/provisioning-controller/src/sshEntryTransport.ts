@@ -21,6 +21,8 @@ export const SSH_ENTRY_VERBS = [
   'owner',
   'prefetch',
   'await-import',
+  // A move's site only: turns its held mail transport to SMTP (workspace#5366, as ENTRY_VERBS).
+  'restack',
 ] as const;
 
 /** The verbs the tenant host's promotion import adds (shared-infra#1661). `import` takes a header line then the bundle. */
