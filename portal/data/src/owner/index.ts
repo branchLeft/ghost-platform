@@ -115,11 +115,6 @@ import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
 import { recordSafetyReportIn, type SafetyReportInput } from './safetyReport.js';
-import {
-  adminThemeOfIn,
-  setAdminThemeIn,
-  type AdminTheme,
-} from './adminTheme.js';
 import { lockDemoHold, openHoldId, UpgradeHoldRefusedError } from '../upgradeHold.js';
 import {
   EntryRefusedError,
@@ -292,12 +287,6 @@ export {
   type PaymentState,
 } from '../billing.js';
 export { SAFETY_REPORT_OUTCOMES } from '../schema.js';
-export {
-  DEFAULT_ADMIN_THEME,
-  InvalidAdminThemeError,
-  parseAdminTheme,
-  type AdminTheme,
-} from './adminTheme.js';
 export { InvalidSafetyReportError, type SafetyReportInput } from './safetyReport.js';
 export { TenantNotRegisteredError } from '../tenant/session.js';
 export { UpgradeHoldRefusedError } from '../upgradeHold.js';
@@ -443,16 +432,6 @@ export class OwnerDb {
   /** The owner records a sealed item as dealt with for a site: one new row, never an update. */
   recordSafetyReport(input: SafetyReportInput): Promise<void> {
     return this.run((tx) => recordSafetyReportIn(tx, input));
-  }
-
-  /** The colour theme this admin account chose for the owner console, or the default. */
-  adminThemeOf(subject: string): Promise<AdminTheme> {
-    return this.run((tx) => adminThemeOfIn(tx, subject));
-  }
-
-  /** Saves this admin account's colour theme for the owner console. */
-  setAdminTheme(subject: string, theme: AdminTheme): Promise<void> {
-    return this.run((tx) => setAdminThemeIn(tx, subject, theme));
   }
 
   /** An approval ends. Refuses one that is not live. */
