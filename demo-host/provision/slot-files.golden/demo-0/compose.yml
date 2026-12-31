@@ -43,6 +43,8 @@ services:
       - '127.0.0.1:9300:2368'
     environment:
       url: 'https://k7mvalebrightq2w3e4r5.trypublicpress.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/demo-0/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'
@@ -71,11 +73,15 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      hostSettings__settingsOverrides__portal_signup_terms_html: 'Only you can log in to your trial site. It sends email to your address and no other, so nobody else can sign up or log in. The site sits behind a passphrase, and anyone you give that to can still read it.'
+      hostSettings__settingsOverrides__portal_signup_checkbox_required: false
+      BRANCHLEFT_DEMO_SLUG: 'demo-0'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
       privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       mail__options__auth__pass: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-0.env}'
       bulkEmail__mailgun__apiKey: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-0.env}'
@@ -131,6 +137,8 @@ services:
       - '127.0.0.1:9301:2368'
     environment:
       url: 'https://k7mvalebrightq2w3e4r5.trypublicpress.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/demo-0/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'
@@ -159,11 +167,15 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      hostSettings__settingsOverrides__portal_signup_terms_html: 'Only you can log in to your trial site. It sends email to your address and no other, so nobody else can sign up or log in. The site sits behind a passphrase, and anyone you give that to can still read it.'
+      hostSettings__settingsOverrides__portal_signup_checkbox_required: false
+      BRANCHLEFT_DEMO_SLUG: 'demo-0'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
       privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       mail__options__auth__pass: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-0.env}'
       bulkEmail__mailgun__apiKey: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-0.env}'

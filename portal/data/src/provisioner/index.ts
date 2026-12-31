@@ -51,6 +51,8 @@ import {
 import {
   claimedDemoIdsOldestFirst,
   waitingDemoIdsOldestFirst,
+  unadmittedRequestsOldestFirst,
+  type UnadmittedRequest,
   countDemosIn,
   countFailedHoldingSlot,
   dueSlotHolder,
@@ -634,6 +636,14 @@ export class ProvisionerDb {
    */
   claimedDemoIds(): Promise<string[]> {
     return this.run((tx) => claimedDemoIdsOldestFirst(tx));
+  }
+
+  /**
+   * The open requests still to be admitted, oldest first. Read only: the
+   * lifecycle worker begins and admits each one in its own step.
+   */
+  unadmittedRequests(): Promise<UnadmittedRequest[]> {
+    return this.run((tx) => unadmittedRequestsOldestFirst(tx));
   }
 
   /**

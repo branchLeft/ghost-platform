@@ -44,16 +44,18 @@ describe('a check-only run says what a run would do, and does it never', () => {
     expect(snapshot(fake)).toBe(before);
   });
 
-  it('says every object would be created except the three that differ, in this order, on an empty instance, writes nothing, and exits 3', async () => {
+  it('says every object would be created except the four that differ, in this order, on an empty instance, writes nothing, and exits 3', async () => {
     const fake = new FakeZitadel();
     const report = await committed.checkReconcile(fake, desired(), {}, ASSETS);
     expect(report.code).toBe(3);
-    // The three that differ already exist on an empty instance (the login policy,
-    // the restriction and the label policy), so a write there is an update. The
-    // sign-up settings come first, the branding last, as the run orders them.
+    // The four that differ already exist on an empty instance (the login policy,
+    // the password complexity, the restriction and the label policy), so a write
+    // there is an update. The sign-up settings come first, the branding last, as
+    // the run orders them.
     expect(report.text).toBe(
       [
         'differs policy default-login',
+        'differs policy password-complexity',
         'differs restriction public-org-registration',
         'would-create organisation branchleft-owner',
         'would-create project portal',
@@ -75,7 +77,7 @@ describe('a check-only run says what a run would do, and does it never', () => {
         'would-create text password_change',
         'would-create text login',
         'differs branding login',
-        'summary 0 as-wanted, 19 would-create, 3 differs',
+        'summary 0 as-wanted, 19 would-create, 4 differs',
       ].join('\n') + '\n'
     );
     expect(fake.writes).toBe(0);

@@ -801,7 +801,7 @@ changed, so the stored end stays as it was issued.
 is not LIVE or EXTENDED (`TrialNotRunningError`).
 
 The front door (`portal_prospect`) reads the demo id of such a row, and only for
-its own demo: migration `0056_open_term_front_door_read` adds a column grant and
+its own demo: migration `0054_open_term_front_door_read` adds a column grant and
 an own-row policy, the same condition as the request's own-row policy. The
 customer's trial page then shows no end date while the trial is LIVE or EXTENDED
 (`ProspectDb.ownTrial`). Once it is EXPIRING or KILLED the stored end is shown.

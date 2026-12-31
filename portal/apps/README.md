@@ -525,9 +525,9 @@ imported by tests only), never a hand-rolled fetch.
 
 `FRONTDOOR_AUDIENCE` sets who may reach the front door at all. Unset or `listed`:
 every route, `/account` included, answers a bare 404 unless the caller is signed in
-with a verified address that `FRONTDOOR_ACCOUNTS` accepts. `/healthz` and the
-sign-in start and return paths always answer. `public` serves the front door to
-anybody, as before. Any other value stops the process at start. The gate is
+with a verified address that `FRONTDOOR_ACCOUNTS` accepts. `/healthz`, the
+sign-in start and return paths, sign-out, and the shell's stylesheet and fonts
+always answer. `public` serves the front door to anybody, as before. Any other value stops the process at start. The gate is
 `createRouter`'s `admits` option, set in `src/frontdoor/main.ts`; its test is
 `test/frontdoorAudienceRoutes.test.ts`, and `test/frontdoorAudienceSabotage.test.ts`
 removes the gate to show that test goes red.
@@ -715,6 +715,10 @@ In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit
   try when its request could not be stored, because no link will come of it.
 - **The `429` page here is not the sign-in's.** That one says to wait a few minutes; this one
   says 24 hours, the longest wait there can be. The `retry-after` header has the seconds left.
+
+`FRONTDOOR_PROBLEM_EMAIL` is optional: one e-mail address where a person reports a problem.
+The sign-up form shows it beside the trial note. Unset, the line does not render; set to
+anything that is not one plain address, the process stops at start.
 
 `FRONTDOOR_TRUSTED_PROXIES` is required: the address the edge connects from, with the
 meaning `PORTAL_TRUSTED_PROXIES` has below. The front door's sign-in is limited by it too.

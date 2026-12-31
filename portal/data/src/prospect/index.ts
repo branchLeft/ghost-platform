@@ -219,7 +219,7 @@ export class ProspectDb {
       if (label === undefined) return undefined;
       // The owner's "no end date" (0051) applies only while the trial runs. A customer's own end
       // (EXPIRING) or the owner's stop (KILLED) ends it whatever the mark says. The front door
-      // reads only this demo's own row (0056).
+      // reads only this demo's own row (0054).
       const [openTerm] = await tx
         .select({ demoId: demoOpenTerm.demoId })
         .from(demoOpenTerm)

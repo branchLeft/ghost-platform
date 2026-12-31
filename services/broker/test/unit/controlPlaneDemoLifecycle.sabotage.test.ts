@@ -200,3 +200,23 @@ describe("a demo's thrown error reaches the log by name only", () => {
     expect(rig.logs.join('\n')).not.toContain('prospect@example.com');
   });
 });
+
+describe('a saved request is started by the pass', () => {
+  it('RED: with the admission call removed, the request is never started', async () => {
+    const mod = await sabotaged(
+      "if ((await store.admit(demoId)).state !== 'HELD_BACK') admitted += 1;",
+      ''
+    );
+    const rig = lifecycleRig([D1]);
+    rig.store.states.set(D1, 'REQUESTED');
+    await mod.runLifecyclePass(rig.deps);
+    expect(rig.store.states.get(D1)).toBe('VERIFIED');
+  });
+
+  it('GREEN: the real pass begins, admits and provisions it', async () => {
+    const rig = lifecycleRig([D1]);
+    rig.store.states.set(D1, 'REQUESTED');
+    await real.runLifecyclePass(rig.deps);
+    expect(rig.store.states.get(D1)).toBe('LIVE');
+  });
+});

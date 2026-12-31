@@ -54,6 +54,8 @@ export interface FrontDoorOptions {
    * with an unfilled placeholder is never sent: it is refused, and the slot names are logged once.
    */
   readonly allowPlaceholderCopy?: boolean;
+  /** Where a person reports a problem on the sign-up form; undefined leaves the line out. */
+  readonly problemEmail?: string | undefined;
   /** Receives one line per swallowed error: the step and the error's name only. */
   readonly onError?: (line: string) => void;
 }
@@ -220,6 +222,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
                 {
                   ports: options.demo,
                   limit: (address) => options.limits.signup(request, address, now()),
+                  problemEmail: options.problemEmail,
                 }
               )
             : isEnd

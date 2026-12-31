@@ -248,8 +248,10 @@ const DEMO_END = '0027_demo_end_request';
 const DEMO_STOP = '0043_demo_stop_request';
 /** The owner's "no end date" for one trial: the reaper leaves such a trial. */
 const DEMO_OPEN_TERM = '0051_demo_open_term';
-/** The customer's page reads the "no end date" of its own trial (0056). */
-const OPEN_TERM_FRONT_DOOR = '0056_open_term_front_door_read';
+/** An account holds at most one active demo: the register's BEFORE trigger and its function (0053). */
+const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
+/** The customer's page reads the "no end date" of its own trial (0054). */
+const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -494,6 +496,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.refuse_safety_report_change()',
       since: SAFETY_REPORT,
+      grants: [],
+    },
+    // The register's one-active-demo trigger calls this; it reads every register row as its
+    // definer, and PUBLIC's default EXECUTE is revoked when it is created.
+    {
+      kind: 'function',
+      identity: 'portal.refuse_second_active_demo()',
+      since: ONE_ACTIVE_DEMO,
       grants: [],
     },
     // The erasure step's one exception to the history's append-only rule. Only the
@@ -1613,6 +1623,13 @@ export const FUNCTIONS: Record<
       'src=0b5cf011a720bc96e6624363e79835b03ba87c67d91a3d91f42addb8deb36c23 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=search_path=pg_catalog, pg_temp',
   },
+  'portal.refuse_second_active_demo()': {
+    since: ONE_ACTIVE_DEMO,
+    definer: true,
+    fingerprint:
+      'src=0f7fd5fffb95a1df77c916d73212f82fa674dcf706dcdb8daa95038e5d0c39ca lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.erase_tenant_history(pg_catalog.uuid)': {
     since: ERASURE_HISTORY,
     definer: true,
@@ -1819,6 +1836,11 @@ export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   { identity: 'portal.demo_request:demo_request_erased_mark', since: TRIAL_ERASURE },
   // Writes every settings and placement change to the history, in the same transaction.
   { identity: 'portal.tenant_register:tenant_register_history', since: HISTORY_TRIGGER },
+  // Refuses a second active demo on one account, read from the register's own rows (0053).
+  {
+    identity: 'portal.tenant_register:tenant_register_one_active_demo_per_account',
+    since: ONE_ACTIVE_DEMO,
+  },
   // Refuse every UPDATE, DELETE and TRUNCATE of a recorded approval, to the table's owner too.
   { identity: 'portal.approval:approval_append_only', since: FACTS_TRIGGERS },
   { identity: 'portal.approval:approval_no_truncate', since: FACTS_TRIGGERS },
@@ -2562,6 +2584,16 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'trigger tenant_register_history CREATE TRIGGER tenant_register_history AFTER INSERT ' +
             'OR UPDATE ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION ' +
             'portal.record_tenant_register_history()',
+        ],
+      },
+      // One active demo per account: the BEFORE trigger that refuses a second (0053).
+      {
+        since: ONE_ACTIVE_DEMO,
+        lines: [
+          'trigger tenant_register_one_active_demo_per_account CREATE TRIGGER ' +
+            'tenant_register_one_active_demo_per_account BEFORE INSERT OR UPDATE OF kind, account_id, ' +
+            'demo_id ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION ' +
+            'portal.refuse_second_active_demo()',
         ],
       },
       // The controller's plan inputs: unset until the owner sets them, and each shape pinned.

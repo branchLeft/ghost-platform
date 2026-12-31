@@ -7,7 +7,7 @@ import {
   type TrialView,
 } from '../src/frontdoor/trialPage.js';
 
-const trial: TrialView = {
+const trial: TrialView & { readonly endsAt: Date } = {
   label: 'example-site',
   startsAt: new Date('2027-01-01T00:00:00Z'),
   endsAt: new Date('2027-01-08T00:00:00Z'),
