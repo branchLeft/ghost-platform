@@ -28,6 +28,23 @@ describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
     expect(page('NOT_FOUND')).not.toContain('WRONG_LOGIN_BODY');
   });
 
+  it('console and tenant refusals print no bare code above the words', () => {
+    const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
+    expect(page('SIGN_IN_REFUSED')).not.toContain('<p>SIGN_IN_REFUSED</p>');
+    expect(page('NOT_FOUND')).not.toContain('NOT_FOUND');
+  });
+
+  it('a front door refusal has no sign-out button, since it may reach someone not signed in', () => {
+    expect(refusalPage('FAILED')).not.toContain('<form');
+    expect(refusalPage('SIGN_IN_REFUSED')).not.toContain('<form');
+  });
+
+  it('a front door refusal keeps its links out of the address style for a ready site', () => {
+    // shell.css styles `h1 + p + p > a:only-child`; the refusal's links must not be direct paragraphs after its heading.
+    expect(refusalPage('NOT_FOUND')).toMatch(/<h1>[^<]*<\/h1><div class="refusal"><p>/);
+    expect(refusalPage('NOT_FOUND')).not.toMatch(/<\/h1><p>/);
+  });
+
   it('a holder with no site left is told so, under NO_SITE_FOR_LOGIN_BODY', () => {
     const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
     expect(page('NO_SITE_FOR_LOGIN')).toContain('<p>NO_SITE_FOR_LOGIN_BODY</p>');
