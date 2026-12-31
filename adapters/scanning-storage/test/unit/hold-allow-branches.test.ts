@@ -53,7 +53,10 @@ function build() {
   return registry;
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
+// The retry runs on real timers, so a test waits on what the retry has done
+// (vi.waitFor polls until the state is reached), never on a fixed sleep that a
+// loaded CI runner can outlast.
+const WAIT = { timeout: 5000, interval: 5 };
 
 describe('an allow verdict that leaves some promotions waiting', () => {
   it('keeps only the still-waiting hold, and does not ask the finished one again', async () => {
@@ -73,12 +76,12 @@ describe('an allow verdict that leaves some promotions waiting', () => {
       onAllow: finishedOnAllow,
       onRefuse: () => {},
     });
-    await settle();
+    // Wait until the retry has asked the waiting hold more than once.
+    await vi.waitFor(() => expect(waitingOnAllow.mock.calls.length).toBeGreaterThan(1), WAIT);
 
     expect(waitingOnAllow).toHaveBeenCalled();
     expect(finishedOnAllow).toHaveBeenCalledTimes(1);
     expect(registry.isPending(digest)).toBe(true);
-    expect(waitingOnAllow.mock.calls.length).toBeGreaterThan(1);
   });
 });
 
@@ -105,12 +108,13 @@ describe('a refusal sealed by another owner while promotions run', () => {
       onAllow: secondOnAllow,
       onRefuse: secondOnRefuse,
     });
-    await settle();
+    // The hold is forgotten only after its refusals have run, so this is the
+    // point the retry has finished.
+    await vi.waitFor(() => expect(registry.isPending(digest)).toBe(false), WAIT);
 
     expect(secondOnAllow).not.toHaveBeenCalled();
     expect(firstOnRefuse).toHaveBeenCalledTimes(1);
     expect(secondOnRefuse).toHaveBeenCalledTimes(1);
-    expect(registry.isPending(digest)).toBe(false);
   });
 });
 
@@ -122,10 +126,9 @@ describe('the retry’s own outcomes', () => {
     const onAllow = vi.fn(async () => undefined);
 
     await registry.hold(digest, bytes, { targetPath: 'done.png', onAllow, onRefuse: () => {} });
-    await settle();
+    await vi.waitFor(() => expect(registry.isPending(digest)).toBe(false), WAIT);
 
     expect(onAllow).toHaveBeenCalledTimes(1);
-    expect(registry.isPending(digest)).toBe(false);
   });
 
   it('backs off and retries when the verdict is still a hold, then allows', async () => {
@@ -155,10 +158,9 @@ describe('the retry’s own outcomes', () => {
     const onAllow = vi.fn(async () => undefined);
 
     await registry.hold(digest, bytes, { targetPath: 'later.png', onAllow, onRefuse: () => {} });
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await vi.waitFor(() => expect(registry.isPending(digest)).toBe(false), WAIT);
 
     expect(decide.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(onAllow).toHaveBeenCalledTimes(1);
-    expect(registry.isPending(digest)).toBe(false);
   });
 });
