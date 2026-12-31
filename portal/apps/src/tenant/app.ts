@@ -9,6 +9,7 @@ import {
   type TenantScope,
 } from 'ghost-platform-portal-data/tenant';
 import { renderDocuments } from '../shell/documentsHtml.js';
+import { renderBilling } from '../shell/billingHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { CONFIRM_PATH, renderErasure, renderErasureConfirm } from '../shell/erasureHtml.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
@@ -156,6 +157,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     { label: 'Documents', href: '/documents' },
     { label: 'Moderation', href: '/moderation' },
     { label: 'Fediverse', href: '/federation' },
+    { label: 'BILLING_NAV_LABEL', href: '/billing' },
     { label: 'Support access', href: '/site-access' },
     { label: 'Erase your site', href: '/erasure' },
     ...navTail,
@@ -257,6 +259,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
         ]);
         return renderSupportAccess(access, request);
       },
+      '/billing': async (scope) => renderBilling(await options.db.ownBilling(scope)),
       '/erasure': async (scope) => renderErasure(await options.db.ownErasure(scope)),
       // What the first press opens. Only the button on it records a request.
       [CONFIRM_PATH]: async (scope) => renderErasureConfirm(await options.db.ownErasure(scope)),
