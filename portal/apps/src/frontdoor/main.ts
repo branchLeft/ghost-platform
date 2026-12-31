@@ -45,6 +45,9 @@ const frontDoor = createFrontDoor({
   acceptsAccount: config.acceptsAccount,
   allowPlaceholderCopy: config.allowPlaceholderCopy,
   problemEmail: config.problemEmail,
+  ...(config.alphaOwnerSubject === undefined
+    ? {}
+    : { alphaOwnerSubject: config.alphaOwnerSubject }),
   choices: {
     themes: CURATED_THEMES,
     fonts: CURATED_FONTS,

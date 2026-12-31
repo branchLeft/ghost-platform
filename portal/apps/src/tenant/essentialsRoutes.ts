@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { currentConsentWording, CONSENT_WORDING_VERSION } from './consentWording.js';
 import { readEssentialsChoices } from './essentialsChoices.js';
 import { PromotionError } from './promotionError.js';
+import { mayUpgradeDuringAlpha } from '../shell/alphaOwner.js';
 import { UpgradeHoldRefusedError } from 'ghost-platform-portal-data/tenant';
 import {
   ESSENTIALS_OPEN_PATH,
@@ -57,19 +58,6 @@ export interface RouteSet {
 
 export const NO_ROUTES: RouteSet = { nav: [], pages: {}, actions: {} };
 
-/**
- * Whether the signed-in subject may upgrade a trial to Essentials during the alpha. Default
- * refusing: with no owner configured nobody may, and otherwise only the configured owner's
- * subject. The owner is read from configuration, never from a name in this code.
- */
-export function mayUpgradeDuringAlpha(
-  alphaOwnerSubject: string | undefined,
-  subject: string
-): boolean {
-  return (
-    alphaOwnerSubject !== undefined && alphaOwnerSubject !== '' && subject === alphaOwnerSubject
-  );
-}
 
 /** Where each answer of the contract lands. A closed table: nothing from the request picks it. */
 const LANDING: Readonly<Record<PromotionOutcome, string>> = {
