@@ -252,7 +252,7 @@ describe('payment', () => {
     const approval = approvalFor(tenantId);
     const placed = await owner.approveAndPlace(approval, settings);
     await owner.setPaymentState(tenantId, 'overdue');
-    expect(await owner.approveAndPlace(approval, settings)).toEqual(placed);
+    expect(await owner.approveAndPlace(approval, settings)).toEqual({ ...placed, inserted: false });
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
   });
 
@@ -344,7 +344,7 @@ describe('with no estate settings: the file decides only whether a place is give
     const approval = approvalFor(tenantId);
     const first = await owner.approveAndPlace(approval);
     expect(first.placement?.host).toBeNull();
-    expect(await owner.approveAndPlace(approval)).toEqual(first);
+    expect(await owner.approveAndPlace(approval)).toEqual({ ...first, inserted: false });
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
     expect((await owner.settingsOf(tenantId))?.placement.host).toBeNull();
   });

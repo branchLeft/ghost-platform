@@ -101,8 +101,12 @@ describe('a customer who signed up from a trial', () => {
     expect(await movesOf(tenantId)).toMatchObject([
       { approvalId: approval.approvalId, requestId: move.requestId, demoId, state: 'live' },
     ]);
-    // The same click again changes nothing.
-    expect(await owner.approveAndPlace(approval, ESTATE, move)).toEqual(result);
+    expect(result.inserted).toBe(true);
+    // The same click again changes nothing, and writes no row.
+    expect(await owner.approveAndPlace(approval, ESTATE, move)).toEqual({
+      ...result,
+      inserted: false,
+    });
     expect(await movesOf(tenantId)).toHaveLength(1);
   });
 

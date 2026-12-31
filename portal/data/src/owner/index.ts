@@ -344,7 +344,16 @@ export interface ApprovedAndPlaced {
   readonly approval: RecordedApproval;
   readonly placement: TenantPlacement | null;
   readonly facts: ProvisioningFacts | null;
+  /**
+   * True only for the call that wrote the approval's row. A replay of one already recorded, by
+   * any caller at any time, is false, so a side effect tied to the first write (the approval mail)
+   * happens once per approval, not once per call.
+   */
+  readonly inserted: boolean;
 }
+
+/** The part of `ApprovedAndPlaced` the transaction builds; `inserted` is read after it commits. */
+type PlacedOutcome = Omit<ApprovedAndPlaced, 'inserted'>;
 
 /** One open upgrade hold, as the owner's list shows it. */
 export interface OpenHold {
@@ -843,10 +852,13 @@ export class OwnerDb {
     ) {
       throw new InvalidApprovalError('the move given with the approval');
     }
+    // Set inside the transaction by the one `recordApprovalIn` call it makes, and read only after it commits.
+    let insertedNow = false;
     try {
-      return await this.run(async (tx) => {
+      const outcome = await this.run(async (tx): Promise<PlacedOutcome> => {
         if (departing) {
-          const { approval: recorded } = await recordApprovalIn(tx, wanted);
+          const { approval: recorded, inserted: fresh } = await recordApprovalIn(tx, wanted);
+          insertedNow = fresh;
           return { approval: recorded, placement: null, facts: null };
         }
         // A move's demo lock comes before the register row is locked below: a hold and an erasure
@@ -856,6 +868,7 @@ export class OwnerDb {
         // what is counted and numbered below is what the next caller will see.
         await tx.execute(sql`SELECT pg_advisory_xact_lock(${PLACEMENT_LOCK_KEY}::bigint)`);
         const { approval: recorded, inserted } = await recordApprovalIn(tx, wanted);
+        insertedNow = inserted;
         const [row] = await tx
           .select()
           .from(tenantRegister)
@@ -916,6 +929,7 @@ export class OwnerDb {
         if (placed === undefined) throw new SettingTenantNotRegisteredError();
         return placedView(recorded, placed);
       });
+      return { ...outcome, inserted: insertedNow };
     } catch (error) {
       const refused = readDatabaseError(error);
       if (refused?.code === UNIQUE_VIOLATION) {
@@ -1869,7 +1883,7 @@ async function hasLeft(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise
 function placedView(
   recorded: RecordedApproval,
   row: typeof tenantRegister.$inferSelect
-): ApprovedAndPlaced {
+): PlacedOutcome {
   return {
     approval: recorded,
     placement: deriveSettingsView(row).placement,

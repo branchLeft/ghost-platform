@@ -118,7 +118,8 @@ function holdingFirst(write: RecordApproval): {
 // given back as the owner entry's class, the one the console tells apart.
 const realWrite: RecordApproval = async (approval) => {
   try {
-    return await seedApproval(owner, approval);
+    await seedApproval(owner, approval);
+    return { inserted: true };
   } catch (error) {
     if (error instanceof Error && error.name === 'TenantNotRegisteredError') {
       throw new TenantNotRegisteredError();

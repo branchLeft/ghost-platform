@@ -2,13 +2,7 @@ import { describe, expect, it, afterEach } from 'vitest';
 import type { OwnerMailer, OwnerMail } from '../src/lifecycle/ownerMailer.js';
 import { createApprovalMailSender } from '../src/console/approvalMail.js';
 import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
-import {
-  requestId,
-  signupAddressFor,
-  startRig,
-  TENANT_TWO,
-  type Rig,
-} from './ownerRequestsRig.js';
+import { requestId, signupAddressFor, startRig, TENANT_TWO, type Rig } from './ownerRequestsRig.js';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -58,7 +52,9 @@ describe('the approval mail sender', () => {
         mails.push(mail);
       },
     };
-    await createApprovalMailSender({ mailer: ok, log: (l) => lines.push(l) })('reader@example.test');
+    await createApprovalMailSender({ mailer: ok, log: (l) => lines.push(l) })(
+      'reader@example.test'
+    );
     expect(mails).toHaveLength(1);
     expect(mails[0]?.to).toBe('reader@example.test');
     expect(mails[0]?.subject).toBe('ESSENTIALS_APPROVED_SUBJECT');

@@ -26,19 +26,17 @@ const pool = createPortalPool({ connectionString: config.databaseUrl, onError: w
 const db = new OwnerDb(pool);
 const signupLock = createSignupLock();
 const { approvalMail: approvalMailOptions, ...consoleConfig } = config;
+// One sender for both the Approve click and the reconcile, so the approval mail is the same either way.
+const approvalMail =
+  approvalMailOptions === undefined
+    ? undefined
+    : createApprovalMailSender({ mailer: createOwnerMailer(approvalMailOptions), log: writeLine });
 const console_ = createOwnerConsole({
   ...consoleConfig,
   db,
   signupLock,
   onError: writeLine,
-  ...(approvalMailOptions === undefined
-    ? {}
-    : {
-        approvalMail: createApprovalMailSender({
-          mailer: createOwnerMailer(approvalMailOptions),
-          log: writeLine,
-        }),
-      }),
+  ...(approvalMail === undefined ? {} : { approvalMail }),
 });
 // Needs no approval API: who became a customer is in this database, written as they signed up.
 const eraseTrials = (): void => void eraseEndedTrials(db, writeLine);
@@ -48,7 +46,13 @@ if (config.provisioning !== undefined) {
   const reconciler = createApprovalReconciler(
     config.provisioning,
     approvalRecorder(db, config.estate),
-    writeLine
+    writeLine,
+    approvalMail === undefined
+      ? undefined
+      : {
+          send: approvalMail,
+          addressOf: async (demoId) => (await db.demoRequest(demoId))?.verifiedAddress,
+        }
   );
   const timer = setInterval(() => {
     reconciler

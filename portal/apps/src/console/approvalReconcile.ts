@@ -4,6 +4,7 @@ import {
   type Approval,
   type PromotionRequest,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
+import type { ApprovalMailSender } from './approvalMail.js';
 import {
   ProvisioningError,
   recordApprovalOf,
@@ -12,6 +13,7 @@ import {
   waitingStepOf,
   type ProvisioningOptions,
   type RecordApproval,
+  type SignupAddressOf,
   type WaitingStep,
 } from './requestsScreen.js';
 
@@ -38,6 +40,11 @@ import {
  * It runs when the owner opens either list and on a timer in the process (`main.ts`), so a lost
  * write heals without the owner having to find it. It only ever writes what the API returned,
  * under the API's own id, through the same recorder the Approve action uses.
+ *
+ * The approval mail to an Essentials customer goes out when this pass is the one that adds the
+ * approval's row, which the database reports (`RecordOutcome.inserted`). So a lost click is
+ * mailed by the pass that heals it, and a restart, which forgets `written`, mails nothing again:
+ * the row is already there.
  */
 
 /** What one pass did. `failed` approvals are tried again at the next pass. */
@@ -91,10 +98,17 @@ export interface ApprovalReconciler {
 
 const CALL_TIMEOUT_MS = 5000;
 
+/** Mails an Essentials customer whose approval this pass wrote: the sender, and the trial's sign-up address. */
+export interface ApprovalMailing {
+  readonly send: ApprovalMailSender;
+  readonly addressOf: SignupAddressOf;
+}
+
 export function createApprovalReconciler(
   provisioning: ProvisioningOptions,
   record: RecordApproval,
-  onFault: (line: string) => void = () => undefined
+  onFault: (line: string) => void = () => undefined,
+  mailing?: ApprovalMailing
 ): ApprovalReconciler {
   // Approvals this process has already seen written. The table is append-only, so one that was
   // written stays written; a later pass need not ask again.
@@ -138,6 +152,28 @@ export function createApprovalReconciler(
     onFault(`ApprovalReconcile fault: approval ${approvalId} ${what}`);
   }
 
+  /** Sends the approval mail for an approval this pass wrote. Never throws: a fault is named by its error. */
+  async function mailApproval(
+    approvalId: string,
+    request: PromotionRequest,
+    sending: ApprovalMailing
+  ): Promise<void> {
+    try {
+      const address = await sending.addressOf(request.demo_id);
+      if (address === undefined) {
+        onFault(
+          `ApprovalReconcile fault: approval ${approvalId} is written but not mailed: no sign-up address`
+        );
+        return;
+      }
+      await sending.send(address);
+    } catch (error) {
+      onFault(
+        `ApprovalReconcile fault: approval ${approvalId} is written but not mailed: ${error instanceof Error ? error.name : 'Error'}`
+      );
+    }
+  }
+
   async function pass(): Promise<ReconcileOutcome> {
     const all = await approved();
     let recorded = 0;
@@ -147,11 +183,15 @@ export function createApprovalReconciler(
     for (const { approval, request } of all) {
       if (written.has(approval.approval_id) || refusedIds.has(approval.approval_id)) continue;
       try {
-        await recordApprovalOf(record, approval, request);
+        const inserted = await recordApprovalOf(record, approval, request);
         written.add(approval.approval_id);
         recorded += 1;
         if (reported.delete(approval.approval_id)) {
           onFault(`ApprovalReconcile recovered: approval ${approval.approval_id} is written`);
+        }
+        // Only the write that added the row mails; the send is not awaited, and it never throws.
+        if (inserted && request?.tier === 'essentials' && mailing !== undefined) {
+          void mailApproval(approval.approval_id, request, mailing);
         }
       } catch (error) {
         const step = waitingStepOf(error);

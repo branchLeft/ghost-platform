@@ -68,7 +68,16 @@ export type RecordApproval = (approval: {
   readonly approvedAt: string;
   readonly scopes: readonly string[];
   readonly move?: ApprovedMove;
-}) => Promise<unknown>;
+}) => Promise<RecordOutcome>;
+
+/**
+ * What the database says of one recorded approval. `inserted` is true only for the write that
+ * added its row: a replay of an approval already recorded, by any caller, is false. The approval
+ * mail is sent on the first write only, so it goes out once however many paths reach the approval.
+ */
+export interface RecordOutcome {
+  readonly inserted: boolean;
+}
 
 /**
  * What the console reads and writes before it asks the provisioning API to approve: the same
@@ -90,7 +99,7 @@ export interface ApprovalWriter {
     approval: Omit<Parameters<RecordApproval>[0], 'move'>,
     estate: EstateSettings | undefined,
     move: ApprovedMove | undefined
-  ) => Promise<unknown>;
+  ) => Promise<RecordOutcome>;
 }
 
 /**
@@ -110,8 +119,9 @@ export function approvalRecorder(
 
 /**
  * Writes the approval the API returned, or does nothing when there is none or
- * no recorder is wired. A failure is the one named step `record-approval`, never
- * the database's message: the approval is already with the API, and the queue
+ * no recorder is wired. Resolves true only when this call wrote the approval's
+ * row (see `RecordOutcome`). A failure is the one named step `record-approval`,
+ * never the database's message: the approval is already with the API, and the queue
  * then lists the request as approved with no control to repeat the click, so
  * `approvalReconcile.ts` writes it again from the API's own list. That includes
  * an estate with no free host: nothing was allocated or recorded, and the next
@@ -122,17 +132,18 @@ export async function recordApprovalOf(
   record: RecordApproval | undefined,
   approval: Approval | null,
   request?: PromotionRequest
-): Promise<void> {
-  if (record === undefined || approval === null) return;
+): Promise<boolean> {
+  if (record === undefined || approval === null) return false;
   const move = request === undefined ? undefined : moveOf(request, approval);
   try {
-    await record({
+    const outcome = await record({
       approvalId: approval.approval_id,
       tenantId: approval.tenant_id,
       approvedAt: approval.approved_at,
       scopes: approval.scopes,
       ...(move === undefined ? {} : { move }),
     });
+    return outcome.inserted;
   } catch (error) {
     throw new ProvisioningError(stepOf(error));
   }
@@ -391,8 +402,9 @@ export function createRequestsScreen(
       ...(body === undefined ? {} : { body }),
     });
     if (result.data !== undefined) {
+      let inserted = false;
       try {
-        await recordApprovalOf(recordApproval, result.data.approval, result.data);
+        inserted = await recordApprovalOf(recordApproval, result.data.approval, result.data);
       } catch (error) {
         // The API has it and the database is holding it back: say so, and that it is retried.
         const step = waitingStepOf(error);
@@ -401,9 +413,15 @@ export function createRequestsScreen(
         if (refused !== undefined) return refused;
         throw error;
       }
-      // Only the click that found the request pending mails the customer, so a repeated click
-      // for an approved request sends nothing. The send is not awaited: the sender never throws.
-      if (waiting?.tier === 'essentials' && body !== undefined && approvalMail !== undefined) {
+      // Only the write that adds the approval's row mails the customer, so a repeated click, or a
+      // reconcile that wrote the row first, sends nothing more. The send is not awaited: the sender
+      // never throws.
+      if (
+        inserted &&
+        waiting?.tier === 'essentials' &&
+        body !== undefined &&
+        approvalMail !== undefined
+      ) {
         void approvalMail(body.signup_address);
       }
       return QUEUE_PATH;
