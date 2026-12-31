@@ -65,8 +65,6 @@ export function renderTrialPage(trial: TrialView | undefined, now: Date, openUrl
     `<dt>TRIAL_ENDS</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
     `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
     `<progress value="${percent}" max="100" aria-label="TRIAL_PROGRESS_LABEL">${percent}%</progress>` +
-    (openUrl === undefined
-      ? ''
-      : `<p><a href="${escapeHtml(openUrl)}">Open your site</a></p>`)
+    (openUrl === undefined ? '' : `<p><a href="${escapeHtml(openUrl)}">Open your site</a></p>`)
   );
 }
