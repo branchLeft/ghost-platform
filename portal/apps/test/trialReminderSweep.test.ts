@@ -99,9 +99,7 @@ describe('sweepTrialReminders', () => {
   it('sends one reminder to the customer address of a due trial', async () => {
     const d = deps([trial()]);
     const summary = await d.sweep();
-    expect(d.sent).toEqual([
-      { to: 'customer@example.org', subject: 'Your trial is ending soon' },
-    ]);
+    expect(d.sent).toEqual([{ to: 'customer@example.org', subject: 'Your trial is ending soon' }]);
     expect(summary).toEqual({ sent: 1, skipped: 0, failed: 0 });
   });
 

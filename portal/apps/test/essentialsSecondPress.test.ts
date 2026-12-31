@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TenantScope } from 'ghost-platform-portal-data/tenant';
 import { createEssentialsRoutes, type UpgradeHolds } from '../src/tenant/essentialsRoutes.js';
-import {
-  ESSENTIALS_SEND_PATH,
-  ESSENTIALS_SENT_PATH,
-} from '../src/tenant/promotionPages.js';
+import { ESSENTIALS_SEND_PATH, ESSENTIALS_SENT_PATH } from '../src/tenant/promotionPages.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 
 // The provisioning API is replaced: a second press must never reach it.
@@ -56,6 +53,8 @@ describe('a second press of Keep my site while a request is open', () => {
     const landing = await press(holdsAnswering(true));
     expect(landing).toBe(ESSENTIALS_SENT_PATH);
     expect(requestPromotion).toHaveBeenCalledTimes(1);
-    expect(requestPromotion.mock.calls[0]?.[3]).toMatchObject({ wording_version: expect.any(String) });
+    expect(requestPromotion.mock.calls[0]?.[3]).toMatchObject({
+      wording_version: expect.any(String),
+    });
   });
 });

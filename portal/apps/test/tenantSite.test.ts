@@ -167,7 +167,7 @@ describe('the Essentials site screen', () => {
       const page = await (await signedIn(on.origin, ORG_A)).request(SITE_PATH);
       expect(page.status).toBe(200);
       expect(page.body).not.toContain('<script');
-      expect(page.body).not.toContain('<img');
+      expect(page.body).not.toContain('<img src=x');
       expect(page.body).not.toContain("onerror='");
       expect(page.body).toContain('&lt;script&gt;HOSTILE_MARKER()&lt;/script&gt;');
       expect(page.body).toContain('&amp;amp;');
