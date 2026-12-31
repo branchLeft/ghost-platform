@@ -75,6 +75,12 @@ export const TRIAL_STATE_WORDS: Readonly<Record<string, string>> = {
 /** The words for a state the page has no words for. */
 export const TRIAL_STATE_UNKNOWN = 'Unknown';
 
+/** The states the trial holder may extend once from (see `assertExtensionAllowed`). */
+const EXTENDABLE_STATES: readonly string[] = ['LIVE', 'EXPIRING'];
+
+/** The link to the one self-service extension, shown only in a state that may be extended. */
+const EXTENSION_LINK = '<p><a href="/extension">EXTENSION_LINK_LABEL</a></p>';
+
 /** The answer to a customer with no trial: a plain message, not an error. */
 export const NO_TRIAL =
   '<h1>No trial yet.</h1><p>There is no trial on this log-in.</p>' +
