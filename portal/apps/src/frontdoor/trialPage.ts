@@ -65,10 +65,16 @@ export const NO_TRIAL =
  * The page for a signed-in customer. With no trial it shows `NO_TRIAL`. With a trial it
  * shows the address, the end date, the state and a bar of the time gone by at `now`.
  */
-export function renderTrialPage(trial: TrialView | undefined, now: Date): string {
+export function renderTrialPage(
+  trial: TrialView | undefined,
+  now: Date,
+  extensionMounted = false
+): string {
   if (trial === undefined) return NO_TRIAL;
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
-  const extendLink = EXTENDABLE_STATES.includes(trial.state) ? EXTENSION_LINK : '';
+  // The link is shown only where the route is mounted: unmounted, /extension answers 404.
+  const extendLink =
+    extensionMounted && EXTENDABLE_STATES.includes(trial.state) ? EXTENSION_LINK : '';
   if (trial.endsAt === null) {
     return (
       '<h1>TRIAL_HEADING</h1>' +
@@ -86,6 +92,6 @@ export function renderTrialPage(trial: TrialView | undefined, now: Date): string
     `<dt>TRIAL_ENDS</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
     `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
     `<progress value="${percent}" max="100" aria-label="TRIAL_PROGRESS_LABEL">${percent}%</progress>` +
-      extendLink
+    extendLink
   );
 }
