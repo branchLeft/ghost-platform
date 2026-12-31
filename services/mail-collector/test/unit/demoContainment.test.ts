@@ -204,7 +204,13 @@ describe('trial mail trust', () => {
       ceilings: ceilings(100, 1),
       trustedCeiling: 3,
     });
-  const invite = (id: string) => ({ id, emailId: null, to: 'invitee@example.org' });
+  const invite = (id: string) => ({
+    id,
+    emailId: null,
+    to: 'invitee@example.org',
+    smtp: true,
+  });
+  const testSend = { id: 't1', emailId: null, to: 'invitee@example.org' };
   const newsletter = { id: 'n1', emailId: 'e1', to: 'invitee@example.org' };
 
   it("sends a trusted trial's invite to another address, past the slot ceiling", () => {
@@ -217,20 +223,23 @@ describe('trial mail trust', () => {
     });
   });
 
-  it("refuses an untrusted trial's sign-up and log-in mail, the owner's included", () => {
-    for (const to of ['invitee@example.org', 'prospect@example.com']) {
-      expect(
-        gate().admit(target({ mailTrust: 'untrusted' }), { id: 'm1', emailId: null, to })
-      ).toMatchObject({ ok: false, reason: 'untrusted-trial' });
-    }
+  it("refuses an untrusted trial's invite and still serves its owner", () => {
+    const untrusted = target({ mailTrust: 'untrusted' });
+    expect(gate().admit(untrusted, invite('m1'))).toMatchObject({
+      ok: false,
+      reason: 'untrusted-trial',
+    });
+    expect(gate().admit(untrusted, { ...invite('m2'), to: 'prospect@example.com' })).toMatchObject({
+      ok: true,
+    });
   });
 
   it.each(['trusted', 'untrusted'] as const)(
-    'keeps newsletters creator-only on a %s trial',
+    'keeps newsletters and test sends creator-only on a %s trial',
     (mailTrust) => {
-      expect(gate().admit(target({ mailTrust }), newsletter)).toMatchObject({
-        reason: 'recipient-not-verified',
-      });
+      for (const message of [newsletter, testSend]) {
+        expect(gate().admit(target({ mailTrust }), message)).toMatchObject({ ok: false });
+      }
       expect(
         gate().admit(target({ mailTrust }), { ...newsletter, to: 'prospect@example.com' })
       ).toMatchObject({ ok: true });

@@ -13,7 +13,6 @@ import type { DemoBroker, ResetReply } from './controlPlaneDemoBroker.js';
 import { buildDemoDescriptor, type DemoEstate } from './controlPlaneDemoDescriptor.js';
 import type { GateIssuer } from './controlPlaneDemoGate.js';
 import type { Colour } from './literals.js';
-import type { TrialTrust } from './controlPlaneDemoArrival.js';
 
 /** The demo states this step reads or writes: a closed subset of the lifecycle's. */
 export type ProvisionState = 'CLAIMED' | 'PROVISIONING' | 'LIVE' | 'FAILED';
@@ -32,9 +31,7 @@ export interface StoredEvent {
  */
 export interface LifecycleStore {
   currentState(demoId: string): Promise<StoredEvent | undefined>;
-  request(
-    demoId: string
-  ): Promise<{ readonly verifiedAddress: string; readonly mailTrust: TrialTrust } | undefined>;
+  request(demoId: string): Promise<{ readonly verifiedAddress: string } | undefined>;
   hostname(demoId: string): Promise<string | null>;
   allocateHostname(demoId: string): Promise<string>;
   transition(demoId: string, to: ProvisionState): Promise<StoredEvent>;
@@ -55,8 +52,6 @@ export interface Arrival {
   readonly passphrase: string;
   /** The end of the term. */
   readonly expiresAt: Date;
-  /** Whether the trial may send mail to a real address; untrusted refuses it. */
-  readonly trust: TrialTrust;
 }
 
 export interface ProvisionDeps {
@@ -173,8 +168,7 @@ async function attemptOnce(
   slot: SlotName,
   label: string,
   ownerEmail: string,
-  expiresAt: Date,
-  trust: TrialTrust
+  expiresAt: Date
 ): Promise<AttemptResult> {
   let descriptor: TenantDescriptor;
   let passphrase: string;
@@ -238,14 +232,7 @@ async function attemptOnce(
   // The mail goes before LIVE is recorded: the passphrase is held nowhere
   // else, so a LIVE demo whose mail never went would have an unrecoverable gate.
   try {
-    await deps.sendArrival({
-      address: ownerEmail,
-      hostname: label,
-      slot,
-      passphrase,
-      expiresAt,
-      trust,
-    });
+    await deps.sendArrival({ address: ownerEmail, hostname: label, slot, passphrase, expiresAt });
   } catch (error) {
     deps.log(`provision slot ${slot}: arrival mail not sent (${(error as Error).name})`);
     return { ok: false, reason: 'mail', retryable: true, ours: true };
@@ -325,7 +312,6 @@ export async function provisionDemo(
       label,
       request.verifiedAddress,
       entered.leaseEndsAt,
-      request.mailTrust,
       progress
     );
   } catch (error) {
@@ -376,11 +362,10 @@ async function runAttempts(
   label: string,
   ownerEmail: string,
   expiresAt: Date,
-  trust: TrialTrust,
   progress: { attempts: 1 | 2 }
 ): Promise<ProvisionOutcome> {
   const { store } = deps;
-  let result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt, trust);
+  let result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt);
   let slotNeedsAttention = false;
 
   if (!result.ok && result.retryable) {
@@ -391,7 +376,7 @@ async function runAttempts(
     );
     if ((await resetSlot(deps, slot)) === 'free') {
       progress.attempts = 2;
-      result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt, trust);
+      result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt);
     } else {
       result = { ok: false, reason: 'reset-failed', retryable: false, ours: true };
       slotNeedsAttention = true;

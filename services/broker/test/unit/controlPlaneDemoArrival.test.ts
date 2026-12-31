@@ -12,7 +12,6 @@ import { TestMailSink, type MailSinkStore, type PutResult } from '../../src/test
 const OWNER = 'owner-review@example.invalid' as EmailAddress;
 const NOW = () => Date.parse('2026-12-07T00:00:00.000Z');
 const BASE = {
-  trust: 'trusted' as const,
   hostname: 'k7m-vale-bright.demo-domain.example.test',
   slot: '3' as SlotName,
   passphrase: 'plum-river-ladder-47',
@@ -285,19 +284,5 @@ describe('the production sendArrival', () => {
       expect(line).not.toContain('example.invalid');
       expect(line).not.toContain('example.com');
     }
-  });
-});
-
-describe('an untrusted trial sends nothing to a real prospect', () => {
-  it('refuses with the untrusted reason before the owner copy: nothing is sent or held', async () => {
-    const { send, sink, order, ownerMail, realMail, logs } = rig();
-    await expect(send({ ...PROSPECT_ARRIVAL, trust: 'untrusted' })).rejects.toMatchObject({
-      reason: 'untrusted-trial',
-    });
-    expect(order).toEqual([]);
-    expect(ownerMail).toEqual([]);
-    expect(realMail).toEqual([]);
-    expect(sink.take(PROSPECT_ARRIVAL.address)).toEqual([]);
-    expect(logs.some((line) => line.includes('untrusted'))).toBe(true);
   });
 });

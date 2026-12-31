@@ -106,6 +106,17 @@ describe('what a demo descriptor tells the collector about its own slot', () => 
     expect(target).not.toHaveProperty('ownerEmail');
   });
 
+  it.each([
+    ['trusted', 'trusted'],
+    ['untrusted', 'untrusted'],
+    ['open', 'untrusted'],
+    [true, 'untrusted'],
+    [undefined, undefined],
+  ])('reads the mail trust %s as %s', async (trust, expected) => {
+    const target = await targetOf({ kind: 'demo', mail: { identity: DEMO_IDENTITY, trust } });
+    expect(target?.mailTrust).toBe(expected);
+  });
+
   it("never reads these from a tenant's descriptor", async () => {
     const target = await targetOf({
       kind: 'tenant',

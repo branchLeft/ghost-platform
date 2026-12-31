@@ -123,6 +123,6 @@ No provider is named anywhere in the key names, the rendered config or the code.
 ## Trial mail trust
 
 `mail.trust` is set for demos only. `trusted`: sign-up and log-in mail goes to
-any address, under a raised daily ceiling. `untrusted`: that mail is refused.
-Newsletters go to the owner's address alone on both. Absent: all mail goes to
-the owner's address alone.
+any address, under a raised daily ceiling. `untrusted`: that mail is refused to
+every address but the owner's. Newsletters go to the owner's address alone on
+both. Absent: all mail goes to the owner's address alone.

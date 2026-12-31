@@ -195,11 +195,13 @@ the header From check and before any target sees it:
    written before places had a class is counted against both classes until it
    leaves the window.
 
-**Trial mail trust** (the descriptor's `mail.trust`). `trusted`: sign-up and
-log-in mail goes to any one address, under the trusted ceiling in place of the
-slot's. `untrusted`: that mail is refused (`untrusted-trial`) and reported as a
-temporary failure. Newsletters go to the owner's address alone on both. Absent:
-all mail goes to the owner's address alone.
+**Trial mail trust** (the descriptor's `mail.trust`). `trusted`: a message the
+spool took over SMTP (sign-up, log-in and staff mail) goes to any one address,
+under the trusted ceiling in place of the slot's. `untrusted`: transactional
+mail to any address but the owner's is refused (`untrusted-trial`) and reported
+as a temporary failure. The owner's own address is always served, or a staff
+sign-in code would lock them out. Newsletters and test sends go through the
+mailgun API, so they go to the owner's address alone on both.
 
 A demo's mail is held, never sent, when the loop is built without the
 containment. Logs name a reason and a message id only: no address, subject or

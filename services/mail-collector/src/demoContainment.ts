@@ -66,7 +66,10 @@ export interface DemoContainment {
    * ceilings of the message's class (sign-in or newsletter, from `emailId`);
    * safe to call again for the same message id (a re-offer).
    */
-  admit(target: DrainTarget, message: Pick<WireMessage, 'id' | 'to' | 'emailId'>): DemoVerdict;
+  admit(
+    target: DrainTarget,
+    message: Pick<WireMessage, 'id' | 'to' | 'emailId' | 'smtp'>
+  ): DemoVerdict;
   /** Gives back the place of a message whose `admit` said `tookPlace`. Call it only then. */
   releasePlace?(target: DrainTarget, message: Pick<WireMessage, 'id' | 'emailId'>): void;
 }
@@ -97,10 +100,9 @@ const CEILING_REACHED: DropDetail = {
  * What a drained demo message must satisfy before any target sees it, whatever
  * its Ghost asked for (the visitor is an administrator there):
  *
- * 0. an untrusted trial's sign-up and log-in mail is refused;
  * 1. the slot has a sender identity: its own local part, on the demo domain;
- * 2. the recipient is in the verified-address record, except sign-up and log-in
- *    mail of a trusted trial, which may go to any one address;
+ * 2. the recipient is in the verified-address record, except a trusted trial's
+ *    SMTP mail, which may go to any one address;
  * 3. the slot is under its own ceiling and every demo slot together are under
  *    the estate ceiling, each counted for the message's own class.
  *
@@ -117,23 +119,23 @@ export function createDemoContainment(options: DemoContainmentOptions): DemoCont
         return { ok: false, action: 'hold', reason: 'identity-unknown' };
       }
       const mailClass = mailClassOf(message.emailId);
-      const transactional = mailClass === 'transactional';
-      if (transactional && target.mailTrust === 'untrusted') {
-        return {
-          ok: false,
-          action: 'refuse',
-          reason: 'untrusted-trial',
-          detail: UNTRUSTED_REFUSED,
-        };
-      }
-      // Newsletters are creator-only whatever the trust: only sign-up and log-in
-      // mail of a trusted trial may go to another address, and only one at a time.
-      const trusted = transactional && target.mailTrust === 'trusted';
+      // Only sign-up and log-in mail of a trusted trial may go to another
+      // address. A newsletter, a test send included, arrives over the mailgun
+      // API, so it is never marked `smtp` and stays creator-only.
+      const trusted = target.mailTrust === 'trusted' && message.smtp === true;
       if (
         trusted
           ? normalizeRecipient(message.to) === null
           : !options.recipients.isVerified(target, message.to)
       ) {
+        if (target.mailTrust === 'untrusted' && mailClass === 'transactional') {
+          return {
+            ok: false,
+            action: 'refuse',
+            reason: 'untrusted-trial',
+            detail: UNTRUSTED_REFUSED,
+          };
+        }
         return {
           ok: false,
           action: 'refuse',
