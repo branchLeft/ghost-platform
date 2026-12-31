@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       digest:
-        description: "The pushed demo-gate image digest, sha256:<64 hex>"
+        description: 'The pushed demo-gate image digest, sha256:<64 hex>'
         required: true
         type: string
 
