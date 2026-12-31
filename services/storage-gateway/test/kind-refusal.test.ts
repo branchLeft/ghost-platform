@@ -131,6 +131,12 @@ describe('kindRefusal with the picture check off (svgOnly)', () => {
     ).toBeUndefined();
   });
 
+  it('refuses a gzip-compressed svg named as an image, by its inner bytes (alpha path)', async () => {
+    expect(
+      await kindRefusal(gzipSync(SVG), true, { name: 'x.png', ...SVG_ONLY })
+    ).toBe('svgz');
+  });
+
   it('refuses an svg hidden behind a huge comment under an image name', async () => {
     const head = Buffer.from(`<!--${'x'.repeat(KIND_SNIFF_BYTES * 2)}--><svg/>`);
     const bounded = head.subarray(0, KIND_SNIFF_BYTES);
