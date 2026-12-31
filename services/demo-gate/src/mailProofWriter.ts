@@ -54,6 +54,6 @@ export async function withdrawMailProof(dir: string, slot: SlotName): Promise<vo
   try {
     await unlink(join(dir, mailProofFileName(slot)));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if ((error as { code?: unknown }).code !== 'ENOENT') throw error;
   }
 }

@@ -42,7 +42,11 @@ describe('the signed-in customer trial page', () => {
   });
 
   it('shows no end date and no progress bar for a trial the owner gave no end date', () => {
-    const html = renderTrialPage({ ...trial, endsAt: null }, new Date('2027-01-05T00:00:00Z'), ZONE);
+    const html = renderTrialPage(
+      { ...trial, endsAt: null },
+      new Date('2027-01-05T00:00:00Z'),
+      ZONE
+    );
     expect(html).toContain('TRIAL_NO_END_DATE');
     expect(html).not.toContain('8 January 2027');
     expect(html).not.toContain('<progress');
@@ -55,7 +59,11 @@ describe('the signed-in customer trial page', () => {
   });
 
   it('escapes the label so the page never carries markup from the database', () => {
-    const html = renderTrialPage({ ...trial, label: '<b>x</b>' }, new Date('2027-01-05T00:00:00Z'), ZONE);
+    const html = renderTrialPage(
+      { ...trial, label: '<b>x</b>' },
+      new Date('2027-01-05T00:00:00Z'),
+      ZONE
+    );
     expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
     expect(html).not.toContain('<b>x</b>');
   });

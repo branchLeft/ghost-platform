@@ -132,7 +132,11 @@ describe('FileTenantEntryInputs: what it reads', () => {
     const stack = await inputs.stack(request('render-compose-file'), claim);
     expect(stack.environment['sendWelcomeEmail']).toBe(false);
     await work.json('stack.json', {
-      [SLOT]: { size: 'small', mail: false, environment: { url: 'https://x.test', sendWelcomeEmail: true } },
+      [SLOT]: {
+        size: 'small',
+        mail: false,
+        environment: { url: 'https://x.test', sendWelcomeEmail: true },
+      },
     });
     await expect(inputs.stack(request(), claim)).rejects.toThrow(/platform/);
   });
