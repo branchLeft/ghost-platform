@@ -66,12 +66,15 @@ record), after the sealed-digest refusal has run. Not-a-picture bytes, a
 picture with a video or sound track, and a theme tree keep their existing path.
 Media and files never receive the value, so they keep refusing every upload.
 
-What it does not check. A picture is recognised by its leading bytes only. A
-truncated or corrupt file that starts like a PNG, JPEG or other picture is
-stored. In this mode the picture check's own refusals no longer apply: the
-size limit (64 MiB), the pixel limit (100 million), the animated or
-multi-page refusal, and the refusal of an unreadable file. Upload limits
-outside that check are not changed.
+What it still checks. The size limit (64 MiB), the pixel limit (100 million)
+and an unreadable header are enforced here by `pictureExceedsLimits`
+(`pdq.js`). A picture over either limit, or whose header cannot be read, is
+declined with the same typed 415 as a picture the check cannot judge, and
+nothing is stored. It fails closed.
+
+What it does not check. The animated or multi-page refusal does not apply in
+this mode: such a picture is stored. A picture is otherwise recognised by its
+leading bytes only. Upload limits outside that check are not changed.
 
 Nothing in this repository sets it yet. Who may have it is decided where the
 descriptor is written, not here; until that is wired no host renders it.
