@@ -2006,6 +2006,16 @@ def _is_support_email(value: str) -> bool:
         for ch in value
     )
 
+# The one trusted-pictures key render-core writes when a descriptor names
+# `safety.verdictSource: "trusted-pictures"` (workspace#6248): the images
+# feature only, never media or files, and exactly this value. Accepted on top
+# of the 0.13.0 shape and nothing else; any other value, or the key on any
+# other shape, is refused by the exact-document comparison in
+# `check_slot_compose`. Duplicated like every literal here, and pinned to
+# render-core's own name by the test that reads its source.
+TRUSTED_PICTURES_KEY = "storage__images__verdictSource"
+TRUSTED_PICTURES_VALUE = "trusted-pictures"
+
 
 def _expected_compose(
     slot: str,
@@ -2015,14 +2025,15 @@ def _expected_compose(
     capped: bool = True,
     added: tuple[str, ...] = (),
     break_glass: tuple[str, str, str] | None = None,
+    trusted_pictures: bool = False,
 ) -> dict[str, object]:
     """The document render-core writes for demo `slot`, with the two per-lease
     values (`url`, the content slug) passed in. Every other field is derived
     from the slot exactly as render-core derives it. `capped=False` is the
     estate with no member or staff cap: `hostLimitsEnvironment` then writes
     neither key, so both are absent. `added` names the keys of
-    `_render_core_0_13_keys` and `_DEMO_SIGN_UP_KEYS` to include. No other
-    shape is accepted."""
+    `_render_core_0_13_keys` and `_DEMO_SIGN_UP_KEYS` to include. `trusted_pictures` adds the one
+    images-only key, `TRUSTED_PICTURES_KEY`. No other shape is accepted."""
     uid = _slot_uid(slot)
     name = f"demo-{slot}"
     data_dir = f"/data/{name}"
@@ -2074,6 +2085,8 @@ def _expected_compose(
     environment.update({key: new_keys[key] for key in added})
     if break_glass is not None:
         environment.update(zip(_BREAK_GLASS_KEYS, (_BREAK_GLASS_ACTIVE, *break_glass)))
+    if trusted_pictures:
+        environment[TRUSTED_PICTURES_KEY] = TRUSTED_PICTURES_VALUE
     if capped:
         environment["hostSettings__limits__members__max"] = 50
         environment["hostSettings__limits__staff__max"] = 1
@@ -2136,6 +2149,7 @@ def _expected_slot_zero_compose(
     *,
     added: tuple[str, ...] = (),
     break_glass: tuple[str, str, str] | None = None,
+    trusted_pictures: bool = False,
 ) -> dict[str, object]:
     """The one document render-core writes for the owner's first lease
     (`renderSlot0Descriptor`): mail is off, so there is no mail-spool network,
@@ -2176,6 +2190,8 @@ def _expected_slot_zero_compose(
     environment.update({key: new_keys[key] for key in added})
     if break_glass is not None:
         environment.update(zip(_BREAK_GLASS_KEYS, (_BREAK_GLASS_ACTIVE, *break_glass)))
+    if trusted_pictures:
+        environment[TRUSTED_PICTURES_KEY] = TRUSTED_PICTURES_VALUE
 
     def service(colour_index: int) -> dict[str, object]:
         port = 9300 + 2 * int(SLOT_ZERO) + colour_index
@@ -2310,6 +2326,14 @@ def check_slot_compose(text: str, slot: str) -> str:
             )
         if slot == SLOT_ZERO:
             accepted.append(_expected_slot_zero_compose(url, slug, added=added, break_glass=break_glass))
+    # The 0.13.0 shape plus the images-only trusted-pictures key, for a trial
+    # whose owner is on the sealed approved list. Its own shape, not a widening.
+    accepted.append(_expected_compose(slot, url, slug, capped=True, added=_ALL_NEW_KEYS, trusted_pictures=True))
+    accepted.append(_expected_compose(slot, url, slug, capped=False, added=_ALL_NEW_KEYS, trusted_pictures=True))
+    if slot == SLOT_ZERO:
+        accepted.append(
+            _expected_slot_zero_compose(url, slug, added=_ALL_NEW_KEYS, trusted_pictures=True)
+        )
     for expected in accepted:
         if doc == expected:
             return yaml.safe_dump(expected, default_flow_style=False, sort_keys=True)
