@@ -28,17 +28,20 @@ const {
   buildUncheckableError,
   buildVideoAudioRefusedError,
   buildNotImageRefusedError,
+  buildPictureRefusedError,
+  buildHoldFullError,
   buildCannotJudgeRefusedError,
   buildResizeDeclinedError,
   buildNamesFullError,
   buildNameLapsedError,
 } = require('./refusal-error');
 const { detectVideoAudioFamily, namesPictureBrand } = require('./media-kind');
-const { isRecognisedImage, isUnreadPicture } = require('./image-kind');
+const { isRecognisedImage, isUnreadPicture, storedPictureBytes } = require('./image-kind');
 const { stampImageContentType } = require('./content-type');
 const { HOLD_OR_FLAG_NOT_IMPLEMENTED } = require('./policy');
 const {
   HoldRegistry,
+  HoldCapacityError,
   evaluate,
   withWriteTimeout,
   isWriteTimeoutError,
@@ -513,6 +516,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         retryIntervalMs: config.holdRetryMs,
         maxRetryIntervalMs: config.holdMaxRetryMs,
         maxConsecutiveFailures: config.holdMaxFailures,
+        maxHeldBytes: config.holdMaxBytes,
+        maxHeldFiles: config.holdMaxFiles,
         writeTimeoutMs: config.writeTimeoutMs,
         orphanMinAgeMs: Number(config.holdOrphanMinAgeMs),
         orphanSweepIntervalMs: Number(config.holdOrphanSweepIntervalMs),
@@ -560,8 +565,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // The wrapped adapter must still implement saveRaw: Ghost's on-demand
     // resize middleware feature-detects it with a plain `typeof` check and
     // silently disables responsive images for every tenant if it is missing.
-    async saveRaw(buffer, targetPath) {
+    async saveRaw(sent, targetPath) {
       this.#refuseIfNoVerdictSource();
+      const buffer = this.#storedBytes(sent);
       // A copy of an upload that matched is not made, whatever asks for it: a
       // responsive derivative generated now would be a new copy of withheld
       // material.
@@ -588,7 +594,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
 
     async save(file, targetDir) {
       this.#refuseIfNoVerdictSource();
-      const buffer = await fs.readFile(file.path);
+      const sentBytes = await fs.readFile(file.path);
+      const buffer = this.#storedBytes(sentBytes);
       if (this.#takePendingOverwrite(file && file.name, targetDir)) {
         // The caller removed this name a moment ago and is replacing it.
         // wrapped.save() would see a free name only on a backend that
@@ -642,6 +649,12 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           proceed: async (scanned) => {
             const { fixed, remember } = promised();
             const name = fixed ?? withRandomName(file).name;
+            // The wrapped adapter copies the file at file.path, so the bytes it
+            // is given must be the stored bytes that were checked and recorded,
+            // not the bytes as sent (metadata and any extra data included).
+            if (!buffer.equals(sentBytes)) {
+              await fs.writeFile(file.path, buffer);
+            }
             const url = await this.wrapped.save({ ...file, name }, targetDir);
             if (remember) {
               rememberStoredName(this.storedNames, storedBasename(url, name));
@@ -1398,8 +1411,38 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // state a restart could lose.
     async #registerHold(digest, buffer, targetPath) {
       const url = this.#urlForTargetPath(targetPath);
-      await this.hold.hold(digest, buffer, { targetPath, ...this.#buildHoldCallbacks(targetPath) });
+      try {
+        await this.hold.hold(digest, buffer, {
+          targetPath,
+          ...this.#buildHoldCallbacks(targetPath),
+        });
+      } catch (err) {
+        if (err instanceof HoldCapacityError) {
+          this.logger.error(
+            `ScanningStorageAdapter: UPLOAD_REFUSED_HOLD_FULL wraps=${this.wrapsName}`
+          );
+          throw buildHoldFullError(GhostErrors);
+        }
+        throw err;
+      }
       return url;
+    }
+
+    // The bytes that are stored for an upload: a picture has its metadata
+    // removed, and a picture with bytes after its end is refused before anything
+    // is hashed, quarantined or written. Video and audio, and anything not a
+    // picture, come back as sent: their own paths decide them.
+    #storedBytes(sent) {
+      if (detectVideoAudioFamily(sent) !== null) return sent;
+      const stored = storedPictureBytes(sent);
+      if (stored.refused) {
+        if (this.metrics) {
+          this.metrics.recordRefusal('not-image');
+        }
+        this.logger.error(`ScanningStorageAdapter: UPLOAD_REFUSED_PICTURE wraps=${this.wrapsName}`);
+        throw buildPictureRefusedError(GhostErrors);
+      }
+      return stored.bytes;
     }
 
     // Shared by a fresh hold and a resumed one (HoldRegistry.resumeFromQuarantine)

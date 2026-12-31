@@ -84,3 +84,20 @@ failure as `failed` for that one file and goes on.
 the video and audio test and before any digest is computed. A file it refuses
 goes to `isUnreadPicture` with its name, and a refusal there is the same 415 on
 every tier. Theme trees are not media uploads and do not reach either.
+
+## Stored bytes (5930)
+
+A picture is stored as its own bytes with the metadata removed, never re-encoded.
+JPEG, PNG, GIF and WebP are shaped: EXIF other than orientation, XMP, comments and
+text or application blocks are removed; the orientation (kept as a minimal EXIF
+block), colour profile, animation and pixel chunks stay. A picture with bytes
+after its own end is refused on every tier. A structure that cannot be walked to
+its end is refused on every tier, as is any block the walk keeps only by its
+identity and length failing: a JPEG APP0 that is not a JFIF header, an APP14
+that is not exactly 12 bytes, a GIF graphic control block that is not 4 bytes, a
+GIF loop extension that is not its standard 3-byte sub-block, and a HEIF top-level
+box other than ftyp, meta, mdat or moov.
+
+Gaps: TIFF is not shaped and is stored as sent (metadata kept, no trailing-bytes
+check). Refusing it is an owner decision, since it changes what every tier accepts.
+HEIF has a trailing-bytes check but its metadata is not removed.
