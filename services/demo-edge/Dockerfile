@@ -30,6 +30,12 @@ RUN apk add --no-cache zlib=1.4-r0
 # packages are raised; the scan decides whether anything else needs it.
 RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
+# The base ships curl 8.23.0-r0 (15 High findings, and Alpine 3.24 has no
+# later curl). Nothing in this image or its callers runs it: the HEALTHCHECK
+# uses nc, the Caddyfile is rendered by demo-host, and the probes use docker
+# exec with nc. So it is removed with its library, not patched.
+RUN apk del --no-cache curl libcurl
+
 # Its own RUN so the build fails when the module is missing from the binary.
 RUN caddy list-modules | grep -qx 'dns.providers.hetzner'
 
