@@ -20,6 +20,8 @@ import { readSmtpPassword } from './smtp.js';
  * an `smtp` block, `ZITADEL_SMTP_PASSWORD_FILE` names the file holding the
  * mail password, read the same way; with no `smtp` block that variable must be
  * unset, so a password is never silently ignored.
+ * `ZITADEL_OWNER_LOGIN` names an existing, verified person of the owner
+ * organisation to hold the owner role; unset or empty, nothing is granted.
  * `--check` reads the instance and says, per object, whether it is as wanted,
  * would be created, or differs; it changes nothing in Zitadel, writes no
  * identifiers file (an outputs path is refused) and no password file, and prints
@@ -109,13 +111,16 @@ async function main(argv: readonly string[]): Promise<number> {
   const secrets = {
     ...(smtpPasswordFile ? { smtpPassword: readSmtpPassword(smtpPasswordFile) } : {}),
   };
+  // The owner's login is an input, not a secret: empty or unset grants nothing.
+  const ownerLogin = (process.env['ZITADEL_OWNER_LOGIN'] ?? '').trim();
+  const inputs = ownerLogin === '' ? {} : { ownerLogin };
   if (check) {
-    const report = await checkReconcile(client, desired, secrets, assets);
+    const report = await checkReconcile(client, desired, secrets, assets, inputs);
     process.stdout.write(report.text);
     if (report.problem !== undefined) process.stderr.write(`${report.problem}\n`);
     return report.code;
   }
-  const result = await reconcile(client, desired, secrets, assets);
+  const result = await reconcile(client, desired, secrets, assets, inputs);
   // Invitations go only to the owner's listed addresses, and only when the front door
   // is set to `listed`; the list is read here, never printed.
   const invites = await ensureProspectLogins(

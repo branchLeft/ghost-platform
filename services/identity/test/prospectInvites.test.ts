@@ -55,6 +55,7 @@ class FakeInviteClient implements InviteClient {
       isHuman: found.isHuman ?? true,
       state: found.state,
       email: found.email,
+      emailVerified: true,
       givenName: 'Prospect',
       familyName: 'Visitor',
     };
