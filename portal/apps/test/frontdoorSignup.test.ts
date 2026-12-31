@@ -42,6 +42,7 @@ function deps(outcome: 'created' | 'repeat' | Error = 'created'): SignupDeps & {
   const asked: Asked[] = [];
   return {
     asked,
+    alphaOwnerSubject: SUBJECT,
     limit: () => ({ giveBack: () => undefined }),
     ports: {
       signUp: (subject, name, site) => {
