@@ -29,6 +29,7 @@ const ENDS = new Date('2026-12-14T00:00:00.000Z');
 /** What the prospect is meant to receive: the merged email, filled with this arrival's values. */
 const MEANT = trialReadyEmail({
   siteUrl: SITE,
+  trialPageUrl: TRIAL_PAGE,
   passphrase: PASSPHRASE,
   endsAt: ENDS,
 });
