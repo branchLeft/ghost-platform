@@ -93,7 +93,11 @@ describe('FileTenantEntryInputs: what it reads', () => {
     expect(await inputs.stack(request('render-compose-file'), claim)).toEqual({
       size: 'small',
       mail: false,
-      environment: { database__password: { secret: 'DB_PASSWORD' }, url: 'https://x.test' },
+      environment: {
+        database__password: { secret: 'DB_PASSWORD' },
+        url: 'https://x.test',
+        sendWelcomeEmail: false,
+      },
     });
     expect(await inputs.deployKey(request('create-app-host-slot'))).toBe(
       await slotKeys.publicKey(SLOT)
@@ -118,6 +122,19 @@ describe('FileTenantEntryInputs: what it reads', () => {
     await expect(
       inputs.stack(request(), { uid: 1, portA: 1, portB: 2, portHealth: 3 })
     ).rejects.toThrow(/bad key \(image\)/);
+  });
+
+  it('holds the welcome mail off for every file-built tenant, and refuses a stack file that sets it', async () => {
+    const slotKeys = keys();
+    await slotKeys.ensure(SLOT);
+    const inputs = new FileTenantEntryInputs(await files(), slotKeys);
+    const claim = { uid: 20001, portA: 1, portB: 2, portHealth: 3 };
+    const stack = await inputs.stack(request('render-compose-file'), claim);
+    expect(stack.environment['sendWelcomeEmail']).toBe(false);
+    await work.json('stack.json', {
+      [SLOT]: { size: 'small', mail: false, environment: { url: 'https://x.test', sendWelcomeEmail: true } },
+    });
+    await expect(inputs.stack(request(), claim)).rejects.toThrow(/platform/);
   });
 });
 
