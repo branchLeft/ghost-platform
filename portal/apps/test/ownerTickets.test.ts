@@ -40,12 +40,11 @@ const move = (r: Rig, id: string, state: string, from = '/tickets') =>
     .then((browser) => r.post(browser, '/tickets/move', { ticket_id: id, state, from }));
 
 describe('the owner console ticket list', () => {
-  it('shows an empty-state placeholder when there are none, and a nav entry', async () => {
+  it('shows an empty-state placeholder when there are none', async () => {
     const r = await up();
     const page = await (await r.ownerBrowser()).request('/tickets');
     expect(page.status).toBe(200);
     expect(page.body).toContain('TICKETS_EMPTY');
-    expect(page.body).toContain('NAV_TICKETS');
     expect(page.body).not.toContain('<table');
   });
 
@@ -181,9 +180,9 @@ describe('the owner console ticket list', () => {
     expect(reply.status).toBe(404);
   });
 
-  it('with it, the nav entry is on the landing page', async () => {
+  it('with it, the landing page has no tickets entry (no approved words)', async () => {
     const r = await up();
-    expect((await (await r.ownerBrowser()).request('/')).body).toContain('NAV_TICKETS');
+    expect((await (await r.ownerBrowser()).request('/')).body).not.toContain('NAV_TICKETS');
   });
 
   it('an API that is down answers a fixed error, not a hang or a detail', async () => {
