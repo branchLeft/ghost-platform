@@ -63,9 +63,7 @@ describe('page B: the Trials screen', () => {
     expect(page).toContain(
       '<p>Stopping a trial deletes its site and everything on it. You are asked to confirm first.</p>'
     );
-    expect(page).toContain(
-      '<th>Reference</th><th>Address</th><th>Status</th><th>Ends</th>'
-    );
+    expect(page).toContain('<th>Reference</th><th>Address</th><th>Status</th><th>Ends</th>');
   });
 
   it('keeps the column names from wrapping', async () => {
@@ -145,9 +143,7 @@ describe('page B: the Upgrade requests screen', () => {
 
   it('gives the reading line above the list, the four column names and the counts', async () => {
     const page = await holdsPage([alpha, { ...alpha, customer: null, slot: null }]);
-    expect(page).toContain(
-      '<p>This list is for reading. You approve requests on Approvals.</p>'
-    );
+    expect(page).toContain('<p>This list is for reading. You approve requests on Approvals.</p>');
     expect(page).toContain(
       '<th>Publication</th><th>Trial place</th><th>Asked</th><th>Waiting</th>'
     );

@@ -125,8 +125,7 @@ export function createTrialsScreen(
     requireOwner(identity);
     const demoId = query.get('demo_id') ?? '';
     const back = `<p><a href="${TRIALS_PATH}">Back to trials</a></p>`;
-    if (!UUID.test(demoId))
-      return `<h1>Remove the end date?</h1><p>TRIAL_NOT_FOUND</p>${back}`;
+    if (!UUID.test(demoId)) return `<h1>Remove the end date?</h1><p>TRIAL_NOT_FOUND</p>${back}`;
     if (!(await stoppable(demoId))) {
       return `<h1>Remove the end date?</h1><p>TRIAL_NOT_STOPPABLE</p>${back}`;
     }
@@ -171,9 +170,7 @@ export function createTrialsScreen(
 
 function trialRow(trial: RunningTrial, canStop: boolean, noEndDate: boolean): string {
   const hostname =
-    trial.hostname === null
-      ? '<em>None yet</em>'
-      : `<code>${escapeHtml(trial.hostname)}</code>`;
+    trial.hostname === null ? '<em>None yet</em>' : `<code>${escapeHtml(trial.hostname)}</code>`;
   const ends = noEndDate
     ? '<em>No end date</em>'
     : trial.leaseEndsAt === null

@@ -24,8 +24,7 @@ export function createHoldsScreen(
 ): HoldsScreen {
   const list: Page = async () => {
     const holds: readonly OpenHold[] = await db.openHolds();
-    if (holds.length === 0)
-      return `<h1>Upgrade requests.</h1><p>No upgrade requests are open.</p>`;
+    if (holds.length === 0) return `<h1>Upgrade requests.</h1><p>No upgrade requests are open.</p>`;
     const rows = holds
       .map((hold) => {
         const days = Math.floor((now().getTime() - hold.askedAt.getTime()) / DAY_MS);
