@@ -47,6 +47,8 @@ describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
 
   it('a holder with no site left is told so, under the approved no-site words', () => {
     const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
-    expect(page('NO_SITE_FOR_LOGIN')).toContain('<p>There is no site on this log-in now. If you think that is wrong, email us at contact@branchleft.co.uk.</p>');
+    expect(page('NO_SITE_FOR_LOGIN')).toContain(
+      '<p>There is no site on this log-in now. If you think that is wrong, email us at contact@branchleft.co.uk.</p>',
+    );
   });
 });
