@@ -52,10 +52,10 @@ until the next release. See `naming.md`.
 
 Each fails loudly rather than silently when it has not been done:
 
-1. **The database.** `provision_tenant_db.py <slug>` on `db1`, as root. It
-   prints the tenant's DB password once; that value is the component's
-   `secrets.databasePassword` input and belongs in the tenant stack's own encrypted
-   config, never in a plain config value.
+1. **The database.** Created by the provisioning controller on `db-t1`; no person
+   runs a command for it. The password the controller generates is the
+   component's `secrets.databasePassword` input and belongs in the tenant stack's
+   own encrypted config, never in a plain config value.
 2. **The volumes.** `provision_tenant_volume.py --uid <uid> <slug>` on the app
    host, as root. `--list-claims` reports which UIDs that host has already
    handed out. The rendered stack declares both volumes `external`, so a tenant
