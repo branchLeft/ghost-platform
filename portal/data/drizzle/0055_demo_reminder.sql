@@ -12,4 +12,6 @@ ALTER TABLE "portal"."demo_reminder" ADD CONSTRAINT "demo_reminder_demo_id_demo_
 CREATE POLICY "provisioner_read" ON "portal"."demo_reminder" AS PERMISSIVE FOR SELECT TO "portal_provisioner" USING (true);--> statement-breakpoint
 CREATE POLICY "provisioner_insert" ON "portal"."demo_reminder" AS PERMISSIVE FOR INSERT TO "portal_provisioner" WITH CHECK (true);--> statement-breakpoint
 CREATE POLICY "provisioner_delete" ON "portal"."demo_reminder" AS PERMISSIVE FOR DELETE TO "portal_provisioner" USING (true);--> statement-breakpoint
-GRANT SELECT, INSERT, DELETE ON "portal"."demo_reminder" TO portal_provisioner;
+GRANT SELECT, INSERT, DELETE ON "portal"."demo_reminder" TO portal_provisioner;--> statement-breakpoint
+-- The reminder sweep's candidate read tests move_approval.state (0032 grants the provisioner request_id and demo_id only).
+GRANT SELECT ("state") ON "portal"."move_approval" TO portal_provisioner;
