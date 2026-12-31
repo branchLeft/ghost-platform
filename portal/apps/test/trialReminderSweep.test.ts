@@ -18,6 +18,7 @@ function trial(overrides: Partial<ReminderTrial> = {}): ReminderTrial {
     askedToEnd: false,
     movingToPlan: false,
     noEndDate: false,
+    extended: false,
     siteUrl: 'https://site.example.org',
     portalUrl: 'https://portal.example.org',
     totalDays: 14,
@@ -99,7 +100,7 @@ describe('sweepTrialReminders', () => {
     const d = deps([trial()]);
     const summary = await d.sweep();
     expect(d.sent).toEqual([
-      { to: 'customer@example.org', subject: 'REMINDER_SUBJECT_PLACEHOLDER' },
+      { to: 'customer@example.org', subject: 'Your trial is ending soon' },
     ]);
     expect(summary).toEqual({ sent: 1, skipped: 0, failed: 0 });
   });
@@ -139,12 +140,20 @@ describe('sweepTrialReminders', () => {
 });
 
 describe('reminderMail', () => {
-  it('carries the site address and the end date, with ALL_CAPS placeholder words', () => {
+  it('uses the approved reminder words', () => {
     const mail = reminderMail(trial());
-    expect(mail.subject).toBe('REMINDER_SUBJECT_PLACEHOLDER');
-    expect(mail.text).toContain('https://site.example.org');
-    expect(mail.text).toContain('2027-01-12');
-    expect(mail.text).toContain('REMINDER_BODY_PLACEHOLDER');
-    expect(mail.text).not.toMatch(/[a-z]{4,} [a-z]{4,} [a-z]{4,}/);
+    expect(mail.subject).toBe('Your trial is ending soon');
+    expect(mail.text).toBe(
+      'Your PublicPress trial site is about to end. You can extend it once yourself from your trial page. To keep it after that, email us at contact@branchleft.co.uk.'
+    );
+  });
+
+  it('uses the approved extended wording for a trial already extended once', () => {
+    const mail = reminderMail(trial({ extended: true }));
+    expect(mail.subject).toBe('Your extended trial is ending soon');
+    expect(mail.text).toBe(
+      'Your PublicPress trial site is about to end, and you have used your one extension. To keep it, email us at contact@branchleft.co.uk.'
+    );
+    expect(mail.text).not.toContain('PLACEHOLDER');
   });
 });

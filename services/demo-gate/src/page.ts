@@ -91,14 +91,20 @@ export const ARRIVAL_NOTICE_TEXT = {
 
 export type ArrivalNotice = keyof typeof ARRIVAL_NOTICE_TEXT;
 
-function arrivalShell(body: string): string {
+/** The approved top of a trial site's lock screen, above every notice. */
+const LOCK_WORDS = {
+  heading: 'A PublicPress trial site',
+  line: 'We could not open your site.',
+} as const;
+
+function arrivalShell(heading: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title>${STYLE_ELEMENT}</head>
 <body>
 <main>
-<h1>DEMO_ARRIVAL_HEADING</h1>
+<h1>${heading}</h1>
 ${body}
 </main>
 </body>
@@ -112,15 +118,18 @@ ${body}
  * following it must not use it up. The token is spent by the form's POST.
  */
 export function arrivalPage(token: string): string {
-  return arrivalShell(`<p>DEMO_ARRIVAL_READY</p>
+  return arrivalShell(
+    'DEMO_ARRIVAL_HEADING',
+    `<p>DEMO_ARRIVAL_READY</p>
 <form method="post" action="${ENTER_PATH}">
 <input type="hidden" name="t" value="${escapeHtml(token)}">
 <button type="submit">DEMO_ARRIVAL_SUBMIT</button>
-</form>`);
+</form>`
+  );
 }
 
 /** The words on the link to the portal's "Your trial" page; the owner writes them. */
-export const TRIAL_LINK_WORDS = 'DEMO_TRIAL_LINK_TEXT';
+export const TRIAL_LINK_WORDS = 'Your trial';
 
 /** The two notices a trial page can fix: an expired link and a used one. */
 const TRIAL_NOTICES: ReadonlySet<ArrivalNotice> = new Set<ArrivalNotice>([
@@ -138,5 +147,9 @@ export function arrivalNoticePage(notice: ArrivalNotice, trialPageUrl?: string):
     trialPageUrl !== undefined && TRIAL_NOTICES.has(notice)
       ? `\n<p><a href="${escapeHtml(trialPageUrl)}">${TRIAL_LINK_WORDS}</a></p>`
       : '';
-  return arrivalShell(`<p role="alert">${escapeHtml(ARRIVAL_NOTICE_TEXT[notice])}</p>${link}`);
+  return arrivalShell(
+    LOCK_WORDS.heading,
+    `<p>${LOCK_WORDS.line}</p>
+<p role="alert">${escapeHtml(ARRIVAL_NOTICE_TEXT[notice])}</p>${link}`
+  );
 }

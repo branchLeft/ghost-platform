@@ -157,6 +157,15 @@ const errors: string[] = [];
 /** What happens after the API has approved and before the console writes: nothing, unless a test says so. */
 let beforeWrite: () => Promise<unknown>;
 
+/**
+ * The customer's own pending request. The owner's queue also holds a request for every real tenant
+ * with no trial, such as the one registered by hand in this fixture, so the first pending request
+ * is not necessarily this test's customer.
+ */
+function requestOf(tenantId: string) {
+  return api.service.store.listRequests('pending').find((r) => r.tenant_id === tenantId);
+}
+
 beforeEach(async () => {
   beforeWrite = () => Promise.resolve();
   fx = await createFixture();
@@ -216,15 +225,15 @@ describe('a customer who signed up from a trial', () => {
       expect((await customer.request('/essentials')).body).toContain('Keep my site');
       // Before approval there is no site to show, only the way to ask for one.
       const before = (await customer.request('/site')).body;
-      expect(before).toContain('SITE_NOT_PROMOTED');
-      expect(before).not.toContain('SITE_HOSTNAMES_LABEL');
+      expect(before).toContain('This is still a trial site.');
+      expect(before).not.toContain('Addresses');
       const asked = await postForm(customer, portal.origin, '/essentials/request', {
         consent: 'yes',
         period: 'monthly',
         mail: 'ours',
       });
       expect(asked.location).toBe('/essentials/sent');
-      const [request] = api.service.store.listRequests('pending');
+      const request = requestOf(tenantId);
       expect(request).toMatchObject({ tenant_id: tenantId, demo_id: demoId });
       await owner.markPaid(tenantId, 'INV-1');
 
@@ -276,7 +285,7 @@ describe('a customer who signed up from a trial', () => {
       period: 'monthly',
       mail: 'ours',
     });
-    const [request] = api.service.store.listRequests('pending');
+    const request = requestOf(tenantId);
     const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {
       request_id: request?.request_id ?? '',
     });
@@ -294,7 +303,7 @@ describe('a customer who signed up from a trial', () => {
       period: 'monthly',
       mail: 'ours',
     });
-    const [request] = api.service.store.listRequests('pending');
+    const request = requestOf(tenantId);
     await owner.markPaid(tenantId, 'INV-2');
     const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {
       request_id: request?.request_id ?? '',
@@ -328,7 +337,7 @@ describe('a customer who asks for erasure between the approval and its record', 
       mail: 'ours',
     });
     await owner.markPaid(tenantId, 'INV-1');
-    const [request] = api.service.store.listRequests('pending');
+    const request = requestOf(tenantId);
     beforeWrite = () => tenant.requestOwnErasure(bindTenant(tenantId));
     const browser = await console_.ownerBrowser();
     const reply = await console_.post(browser, '/requests/approve', {
