@@ -184,6 +184,15 @@ class RunArgumentsTests(unittest.TestCase):
             },
         )
 
+    def test_the_trial_page_address_is_passed_through_when_given(self):
+        trial = "https://portal.example/trial"
+        args = dg.run_arguments(image=IMAGE, group=997, trial_page_url=trial)
+        self.assertIn(f"GATE_TRIAL_PAGE_URL={trial}", args)
+        self.assertEqual(args[-1], IMAGE)
+
+    def test_the_trial_page_address_is_absent_when_not_given(self):
+        self.assertFalse(any(a.startswith("GATE_TRIAL_PAGE_URL=") for a in self.ARGS))
+
     def test_the_container_name_is_the_one_the_unit_removes(self):
         self.assertEqual(self._option("--name"), [dg.CONTAINER_NAME])
         self.assertIn(f"ExecStartPre=-/usr/bin/docker rm -f {dg.CONTAINER_NAME}\n", UNIT)
@@ -211,6 +220,21 @@ class MainTests(unittest.TestCase):
         code, calls = self._main({dg.IMAGE_VARIABLE: IMAGE})
         self.assertEqual(code, 0)
         self.assertEqual(calls, [(dg.DOCKER, dg.run_arguments(image=IMAGE, group=997))])
+
+    def test_the_trial_page_address_comes_from_the_launchers_environment(self):
+        trial = "https://portal.example/trial"
+        _, calls = self._main({dg.IMAGE_VARIABLE: IMAGE, "GATE_TRIAL_PAGE_URL": trial})
+        self.assertIn(f"GATE_TRIAL_PAGE_URL={trial}", calls[0][1])
+
+    def test_an_empty_or_unset_trial_page_address_is_not_passed(self):
+        cases = (
+            {dg.IMAGE_VARIABLE: IMAGE},
+            {dg.IMAGE_VARIABLE: IMAGE, "GATE_TRIAL_PAGE_URL": ""},
+        )
+        for environ in cases:
+            with self.subTest(environ=sorted(environ)):
+                _, calls = self._main(environ)
+                self.assertFalse(any(a.startswith("GATE_TRIAL_PAGE_URL=") for a in calls[0][1]))
 
     def test_a_refusal_exits_1_and_execs_nothing(self):
         for name, environ, host, lookup in (

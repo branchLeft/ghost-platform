@@ -27,6 +27,9 @@ GATE_IMAGE_NAME = "branchleft/demo-gate"
 IMAGE_ENV_PATH = "/etc/branchleft/demo-gate.image.env"
 IMAGE_VARIABLE = "DEMO_GATE_IMAGE"
 IMAGE_PATTERN = re.compile(rf"\A{re.escape(GATE_IMAGE_NAME)}@sha256:[0-9a-f]{{64}}\Z")
+# Optional. Passed to the gate only when set and non-empty; the gate itself
+# validates the value and refuses to start on a bad one.
+TRIAL_PAGE_VARIABLE = "GATE_TRIAL_PAGE_URL"
 
 DOCKER = "/usr/bin/docker"
 CONTAINER_NAME = "branchleft-demo-gate"
@@ -127,12 +130,15 @@ def broker_gid(lookup: Callable[[str], grp.struct_group] = grp.getgrnam) -> int:
         raise GateError(f"group {BROKER_GROUP!r} does not exist on this host") from exc
 
 
-def run_arguments(*, image: str, group: int, docker: str = DOCKER) -> list[str]:
+def run_arguments(
+    *, image: str, group: int, docker: str = DOCKER, trial_page_url: str | None = None
+) -> list[str]:
     """The whole `docker run`, as an argument list that never meets a shell.
     Foreground and `--rm`: systemd supervises the client, and the container
     goes with it. Mounted: the slots directory and the lease directory
     read-only, the counter directory read-write, the key file read-only;
-    nothing else of the host."""
+    nothing else of the host. The trial page address is passed only when given."""
+    trial_page = ["-e", f"{TRIAL_PAGE_VARIABLE}={trial_page_url}"] if trial_page_url else []
     return [
         docker, "run", "--rm",
         "--name", CONTAINER_NAME,
@@ -156,6 +162,7 @@ def run_arguments(*, image: str, group: int, docker: str = DOCKER) -> list[str]:
         "-e", f"GATE_SLOTS_FILE={SLOTS_FILE}",
         "-e", f"GATE_LEASE_DIR={LEASE_DIR}",
         "-e", f"GATE_TRAFFIC_COUNTER_DIR={TRAFFIC_COUNTER_DIR}",
+        *trial_page,
         image,
     ]  # fmt: skip
 
@@ -170,7 +177,11 @@ def checked_arguments(
     image = validate_image(environ.get(IMAGE_VARIABLE))
     verify_signing_key(lstat)
     verify_traffic_counter_dir(lstat)
-    return run_arguments(image=image, group=broker_gid(lookup))
+    return run_arguments(
+        image=image,
+        group=broker_gid(lookup),
+        trial_page_url=environ.get(TRIAL_PAGE_VARIABLE) or None,
+    )
 
 
 def main(
