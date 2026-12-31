@@ -18,6 +18,7 @@ function trial(overrides: Partial<ReminderTrial> = {}): ReminderTrial {
     askedToEnd: false,
     movingToPlan: false,
     noEndDate: false,
+    extended: false,
     siteUrl: 'https://site.example.org',
     portalUrl: 'https://portal.example.org',
     totalDays: 14,
@@ -99,7 +100,7 @@ describe('sweepTrialReminders', () => {
     const d = deps([trial()]);
     const summary = await d.sweep();
     expect(d.sent).toEqual([
-      { to: 'customer@example.org', subject: 'REMINDER_SUBJECT_PLACEHOLDER' },
+      { to: 'customer@example.org', subject: 'Two days left on your trial site' },
     ]);
     expect(summary).toEqual({ sent: 1, skipped: 0, failed: 0 });
   });
@@ -139,12 +140,22 @@ describe('sweepTrialReminders', () => {
 });
 
 describe('reminderMail', () => {
-  it('carries the site address and the end date, with ALL_CAPS placeholder words', () => {
+  it('uses the approved reminder words, with the site address and the end date', () => {
     const mail = reminderMail(trial());
-    expect(mail.subject).toBe('REMINDER_SUBJECT_PLACEHOLDER');
+    expect(mail.subject).toBe('Two days left on your trial site');
+    expect(mail.text).toContain('Your trial site is yours for two more days. After that it is deleted.');
+    expect(mail.text).toContain('Address: https://site.example.org');
+    expect(mail.text).toContain('Yours until: Tuesday 12 January 2027');
+    expect(mail.text).toContain('Your portal: https://portal.example.org');
+    expect(mail.text).not.toContain('PLACEHOLDER');
+  });
+
+  it('uses the ALL_CAPS placeholder words for a trial already extended once', () => {
+    const mail = reminderMail(trial({ extended: true }));
+    expect(mail.subject).toBe('EXTENDED_REMINDER_SUBJECT_PLACEHOLDER');
+    expect(mail.text).toContain('EXTENDED_REMINDER_BODY_PLACEHOLDER');
     expect(mail.text).toContain('https://site.example.org');
     expect(mail.text).toContain('2027-01-12');
-    expect(mail.text).toContain('REMINDER_BODY_PLACEHOLDER');
-    expect(mail.text).not.toMatch(/[a-z]{4,} [a-z]{4,} [a-z]{4,}/);
+    expect(mail.text).not.toContain('Two days left');
   });
 });
