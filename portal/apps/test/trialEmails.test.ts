@@ -27,7 +27,7 @@ const READY_TEXT = [
   'Yours until: Tuesday 29 December 2026',
   '',
   'After that date the site is deleted.',
-  `TRIAL_PAGE_LINK_TEXT: ${TRIAL_PAGE}`,
+  `Manage your trial \u2192 ${TRIAL_PAGE}`,
   '',
   'PublicPress, operated by BRANCHLEFT LTD',
 ].join('\n');
@@ -79,6 +79,15 @@ describe('the trial emails carry the approved words', () => {
     const email = ready();
     expect(email.subject).toBe('Your trial site is ready');
     expect(email.text).toBe(READY_TEXT);
+  });
+
+  it('the ready email links the trial page with the approved words and a real arrow', () => {
+    const email = ready();
+    expect(email.text).toContain(`Manage your trial \u2192 ${TRIAL_PAGE}`);
+    expect(email.html).toContain('>Manage your trial \u2192</a>');
+    expect(email.text).not.toContain('TRIAL_PAGE_LINK_TEXT');
+    expect(email.html).not.toContain('TRIAL_PAGE_LINK_TEXT');
+    expect(email.text).not.toContain('->');
   });
 
   it('the reminder has the subject and the exact plain text', () => {
@@ -211,6 +220,8 @@ describe('the trial emails go out through the owner mailer', () => {
     expect(raw).toContain('text/plain');
     expect(raw).toContain('text/html');
     expect(raw).toMatch(/content-id: <publicpress-wordmark>/i);
+    // The arrow travels as UTF-8 (E2 86 92) in quoted-printable, in both parts.
+    expect(raw.match(/Manage your trial =E2=86=92/g)).toHaveLength(2);
     expect(raw).toContain('image/png');
   });
 });
