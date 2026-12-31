@@ -1265,4 +1265,18 @@ describe('HoldRegistry per-site limits', () => {
     expect(registry.maxHeldFiles).toBe(1000);
     expect(registry.maxHeldBytes).toBe(256 * 1024 * 1024);
   });
+
+  it('a limit of zero refuses every new hold, and an infinite limit falls back to the default', async () => {
+    const closed = await makeRegistry('LocalImagesStorage:/cap-test', { maxHeldFiles: 0 });
+    const one = Buffer.from('zero');
+    await expect(closed.registry.hold(digestBytes(one), one, target)).rejects.toBeInstanceOf(
+      HoldCapacityError
+    );
+    const open = await makeRegistry('LocalImagesStorage:/cap-test', {
+      maxHeldFiles: Infinity,
+      maxHeldBytes: Number.NaN,
+    });
+    expect(open.registry.maxHeldFiles).toBe(1000);
+    expect(open.registry.maxHeldBytes).toBe(256 * 1024 * 1024);
+  });
 });
