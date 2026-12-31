@@ -252,6 +252,8 @@ const DEMO_OPEN_TERM = '0051_demo_open_term';
 const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
 /** The customer's page reads the "no end date" of its own trial (0054). */
 const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
+/** The front door reads its own request's queue place and the five places' taken flags (0055). */
+const OWN_REQUEST_QUEUE = '0055_own_request_queue';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -608,6 +610,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.demo_request_erased_mark()',
       since: TRIAL_ERASURE,
       grants: [],
+    },
+    // The request's own queue place and the five places' taken flags, for the signed-in address
+    // only: the front door's one read of the queue (0055). Its row is the request's own.
+    {
+      kind: 'function',
+      identity: 'portal.own_request_queue(pg_catalog.uuid)',
+      since: OWN_REQUEST_QUEUE,
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
     {
       kind: 'schema',
@@ -1777,6 +1787,13 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=c006fda608ea6b6d1341bb229c6dc25645d3b83ca6918a3423c5612a5b67a886 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.own_request_queue(pg_catalog.uuid)': {
+    since: OWN_REQUEST_QUEUE,
+    definer: true,
+    fingerprint:
+      'src=bc788a91abe38451c54ef28d4f23a888fd09381b0eb8d13bd3f33096901b9294 lang=sql ' +
+      'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
     since: STATUS_READ,
