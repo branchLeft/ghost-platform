@@ -243,3 +243,29 @@ export function trialReminderEmail(input: TrialReminderInput): TrialEmail {
     attachments: [wordmark()],
   };
 }
+
+const CONTACT_ADDRESS = 'contact@branchleft.co.uk';
+
+/**
+ * The email sent when a trial has ended. It has no site, date or passphrase, so it takes no input.
+ * The contact address is the text of a mailto link.
+ */
+export function trialEndedEmail(): TrialEmail {
+  const subject = 'Your trial site has ended';
+  const text = [
+    'Your trial has ended.',
+    '',
+    'Thank you for trying PublicPress. Your trial site is being deleted.',
+    `If you would like a paid site, we would love to hear from you: ${CONTACT_ADDRESS}`,
+    '',
+    FOOTER,
+  ].join('\n');
+  const inner = [
+    logo(),
+    `<h1 class="pp-title" style="${H1}">Your trial has ended.</h1>`,
+    `<p style="${P}">Thank you for trying PublicPress. Your trial site is being deleted.</p>`,
+    `<p style="${P}">If you would like a paid site, we would love to hear from you: <a href="mailto:${CONTACT_ADDRESS}" style="${LINK}">${CONTACT_ADDRESS}</a></p>`,
+    `<p style="${SMALL}">${FOOTER}</p>`,
+  ].join('\n');
+  return { subject, text, html: page(subject, inner), attachments: [wordmark()] };
+}
