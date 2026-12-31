@@ -120,7 +120,8 @@ describe('Approve sends the verified sign-up address with the call', () => {
       request_id: requestId(1),
       reference: 'INV-2026-0099',
     });
-    expect(reply.status).toBe(400);
+    expect(reply.status).toBe(303);
+    expect(reply.location).toBe('/requests/signup-address-missing');
     expect(rig.paid).toEqual([]);
     expect(rig.approveCalls).toEqual([]);
     expect(rig.mock.store.listRequests('approved')).toEqual([]);
