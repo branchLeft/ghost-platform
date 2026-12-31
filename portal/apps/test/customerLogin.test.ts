@@ -179,14 +179,15 @@ describe('a customer whose tenant is erased while they are signed in', () => {
     expect((await first.request('/')).body).toContain(tenant);
     await markErased(fixture, tenant);
     const page = await first.request('/');
-    expect(page.status).toBe(302);
-    expect(page.location).toBe('/login');
+    expect(page.status).toBe(403);
+    expect(page.body).toContain('<p>NO_SITE_FOR_LOGIN</p>');
     const form = await second.request('/moderation/save', {
       method: 'POST',
       headers: { origin: app.origin, 'content-type': 'application/x-www-form-urlencoded' },
       body: '',
     });
-    expect(form.location).toBe('/login');
+    expect(form.status).toBe(403);
+    expect(form.body).toContain('<p>NO_SITE_FOR_LOGIN</p>');
     await refused(customer(leaver));
   });
 

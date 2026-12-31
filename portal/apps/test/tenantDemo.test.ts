@@ -259,7 +259,7 @@ describe('See my demo when the API cannot answer', () => {
       (await signedIn(own, ORG_A)).request('/demo')
     );
     expect(page.status).toBe(500);
-    expect(page.body).toBe('FAILED');
+    expect(page.body).toContain('<p>FAILED</p>');
     expect(lines).toEqual([
       JSON.stringify({ event: 'portal.error', step: 'landing', error: 'DemoReadError' }),
     ]);
@@ -273,7 +273,7 @@ describe('See my demo when the API cannot answer', () => {
       (await signedIn(own, ORG_A)).request('/demo')
     );
     expect(page.status).toBe(500);
-    expect(page.body).toBe('FAILED');
+    expect(page.body).toContain('<p>FAILED</p>');
     expect(lines).toEqual([
       JSON.stringify({ event: 'portal.error', step: 'landing', error: 'DemoReadError' }),
     ]);
@@ -307,7 +307,7 @@ describe('See my demo when the API cannot answer', () => {
         (await signedIn(own, ORG_A)).request('/demo')
       );
       expect(page.status).toBe(500);
-      expect(page.body).toBe('FAILED');
+      expect(page.body).toContain('<p>FAILED</p>');
       expect(lines).toHaveLength(1);
     }
   });
@@ -319,7 +319,7 @@ describe('See my demo without a provisioning API', () => {
       const browser = await signedIn(own, ORG_A);
       const page = await browser.request('/demo');
       expect(page.status).toBe(404);
-      expect(page.body).toBe('NOT_FOUND');
+      expect(page.body).toContain('<p>NOT_FOUND</p>');
       const landing = await browser.request('/');
       expect(landing.body).not.toContain('>Your trial</a>');
       expect(landing.body).not.toContain('/demo');
