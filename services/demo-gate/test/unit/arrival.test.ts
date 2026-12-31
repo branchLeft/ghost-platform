@@ -157,7 +157,7 @@ describe('the arrival link', () => {
       const reply = await follow(token, HOST, { 'x-forwarded-for': `203.0.113.${20 + index}` });
       expect(reply.status).toBe(401);
       expect(reply.body).toContain(
-        'That link did not work. Part of it may be missing: open it again from our email.'
+        'That link did not work. Go to your trial page and open your site again.'
       );
       expect(reply.headers['set-cookie']).toBeUndefined();
     }

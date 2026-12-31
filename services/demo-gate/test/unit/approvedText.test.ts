@@ -15,12 +15,12 @@ const GATE = {
 
 const ARRIVAL_TEXT: Record<ArrivalNotice, string> = {
   DEMO_ARRIVAL_LINK_INVALID:
-    'That link did not work. Part of it may be missing: open it again from our email.',
+    'That link did not work. Go to your trial page and open your site again.',
   DEMO_ARRIVAL_LINK_EXPIRED:
     'That link has expired. A link to your site lasts a short time and works once.',
   DEMO_ARRIVAL_LINK_USED: 'That link has already been used. A link works once.',
   DEMO_ARRIVAL_TOO_MANY_ATTEMPTS:
-    'Too many tries. Wait a while, then open the link from our email again.',
+    'Too many tries. Wait a while, then open your site from your trial page.',
 };
 
 const STYLE_ELEMENT = `<style>${GATE_STYLESHEET}</style>`;
