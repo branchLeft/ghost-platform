@@ -619,7 +619,8 @@ describe('a verdict when the first copy its ledger lists is gone', () => {
 
     const summary = await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
 
-    expect(summary).toEqual({ families: 1, copies: 2, withheld: 1, incomplete: 1 });
+    // The gone copy's bytes are the sealed ones, so nothing of it is left to withhold.
+    expect(summary).toEqual({ families: 1, copies: 2, withheld: 2, incomplete: 0 });
     expect(await quarantined()).toContain(digestBytes(PROCESSED.bytes));
     expect(readRefusal(quarantinePath, digestBytes(PROCESSED.bytes))).not.toBeNull();
   });
