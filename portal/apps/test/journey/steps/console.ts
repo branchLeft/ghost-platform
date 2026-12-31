@@ -17,7 +17,7 @@ export const approvalQueue: JourneyStep = {
   go: async ({ pages, consoleOrigin }) => {
     await pages.owner.getByRole('button', { name: 'SIGN_IN_AS_OWNER' }).click();
     await pages.owner.waitForURL(`${consoleOrigin}/`);
-    await pages.owner.getByRole('link', { name: 'NAV_REQUESTS', exact: true }).click();
+    await pages.owner.getByRole('link', { name: 'Approvals', exact: true }).click();
     await pages.owner.waitForURL(/\/requests$/);
   },
   expect: ['REQUESTS_HEADING', 'REQUEST_ID', 'TIER_ESSENTIALS', 'APPROVE'],

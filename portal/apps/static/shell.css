@@ -911,3 +911,94 @@ form:not(:has([data-own-words]:checked)) .own-words {
     animation: none !important;
   }
 }
+
+/* ---------- The dark theme ----------
+   Only the owner console carries data-theme="dark": it is black, always, and has no switch.
+   The same page with its colours swapped: the tokens above are redefined, and the few fixed greys
+   and rules are repeated here. Light (no attribute) is unchanged. */
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --blue: #8fb0ff;
+  --strong-blue: #b8ccff;
+  --pink: #ff7cc6;
+  --yellow: #ffe800;
+  --ink: #ececf0;
+  --paper: #000000;
+}
+
+html[data-theme='dark'] body {
+  background-image: radial-gradient(rgba(143, 176, 255, 0.08) 1px, transparent 1.2px);
+}
+
+/* Text that sits on yellow stays black in both themes: the light --ink would be near-white on yellow. */
+html[data-theme='dark'] a:hover,
+html[data-theme='dark'] a:focus-visible,
+html[data-theme='dark'] code,
+html[data-theme='dark'] h1 + p + p > a:only-child,
+html[data-theme='dark'] li[data-step='ACTIVE'],
+html[data-theme='dark'] header > nav:not(:empty) > a:not([href='/essentials']):hover,
+html[data-theme='dark'] header > nav:not(:empty) > a:not([href='/essentials']):focus-visible,
+html[data-theme='dark'] header > nav > a[href='/essentials'] {
+  color: #000000;
+}
+
+/* Hover and focus on the lone link turn its background to the dark paper: its text must go light. */
+html[data-theme='dark'] h1 + p + p > a:only-child:hover,
+html[data-theme='dark'] h1 + p + p > a:only-child:focus-visible {
+  color: #ececf0;
+}
+
+html[data-theme='dark'] header > nav > a[href='/essentials'][aria-current='page'] {
+  background: var(--yellow);
+  color: #000000;
+}
+
+html[data-theme='dark'] textarea::placeholder,
+html[data-theme='dark'] input::placeholder {
+  color: #a9a9b3;
+}
+
+html[data-theme='dark'] li[data-step='DONE'],
+html[data-theme='dark'] li[data-step='TODO'] {
+  color: #b9b9c2;
+}
+
+html[data-theme='dark'] li[data-step='TODO']::before {
+  color: #b9b9c2;
+}
+
+html[data-theme='dark'] main ul > li {
+  border-bottom-color: rgba(255, 255, 255, 0.16);
+}
+
+html[data-theme='dark'] .required {
+  color: #ff8a9a;
+}
+
+html[data-theme='dark'] header > form > button,
+html[data-theme='dark'] header > nav > a {
+  border-color: #5a5a66;
+}
+
+@media (max-width: 59.99rem) {
+  html[data-theme='dark'] header > nav:not(:empty) {
+    border-top-color: rgba(255, 255, 255, 0.2);
+  }
+}
+
+/* The owner console's header mark: monospace, with the reverse pilcrow in neon green. */
+html[data-theme='dark'] header > strong.admin-brand {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.04em;
+}
+
+html[data-theme='dark'] header > strong.admin-brand .mark {
+  color: #39ff14;
+}
+
+/* The trials list's column names stay on one line. */
+table.keep-heads th {
+  white-space: nowrap;
+}
+

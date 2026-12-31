@@ -140,7 +140,7 @@ export const consoleHome: JourneyStep = {
     await pages.owner.getByRole('button', { name: 'SIGN_IN_AS_OWNER' }).click();
     await pages.owner.waitForURL(`${consoleOrigin}/`);
   },
-  expect: ['LANDING_PLACEHOLDER', 'NAV_DOCUMENTS'],
+  expect: ['Home.', 'NAV_DOCUMENTS'],
 };
 
 /** The console's document form, from the navigation. */
