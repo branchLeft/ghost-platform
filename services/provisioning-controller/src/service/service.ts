@@ -292,7 +292,15 @@ export function createService(options: ServiceOptions): Service {
       return;
     }
     scope.run(snapshot, () => {
-      for (const row of servedRows()) store.seedKnownTenant(row.tenantId, row.demoId);
+      for (const row of servedRows()) {
+        try {
+          store.seedKnownTenant(row.tenantId, row.demoId, row.placed);
+        } catch {
+          // The sign-up's request could not be written down: it is not held, and the next call
+          // tries again. Every other call is still answered.
+          report('signup-request-not-written');
+        }
+      }
       contract(request, response);
     });
   };

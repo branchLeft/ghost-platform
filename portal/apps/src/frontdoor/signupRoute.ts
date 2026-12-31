@@ -40,7 +40,12 @@ export const PROBLEM_REPORT_LEAD = 'If something goes wrong, email us at';
  */
 export interface SignupPorts {
   /** Records the sign-up under the session's subject; the data layer holds every rule. */
-  signUp(verifiedSubject: string, name: string, site: SiteWordsInput): Promise<SignupOutcome>;
+  signUp(
+    verifiedSubject: string,
+    name: string,
+    site: SiteWordsInput,
+    verifiedAddress: string
+  ): Promise<SignupOutcome>;
 }
 
 export interface SignupRequest {
@@ -160,7 +165,7 @@ export async function handleSignup(
   if ('retryAfterSeconds' in counted) return { status: 429, body: '', ...counted };
   let created = false;
   try {
-    const outcome = await deps.ports.signUp(verifiedSubject, name, site);
+    const outcome = await deps.ports.signUp(verifiedSubject, name, site, verifiedAddress);
     created = outcome === 'created';
   } catch (error) {
     if (error instanceof InvalidTenantNameError) {
