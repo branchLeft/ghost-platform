@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { bindTenant } from 'ghost-platform-portal-data/tenant';
-import { createEssentialsRoutes, type TrialReader, type UpgradeHolds } from '../src/tenant/essentialsRoutes.js';
+import {
+  createEssentialsRoutes,
+  type TrialReader,
+  type UpgradeHolds,
+} from '../src/tenant/essentialsRoutes.js';
 import { ESSENTIALS_PATH } from '../src/tenant/promotionPages.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 
