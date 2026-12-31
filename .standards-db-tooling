@@ -267,3 +267,8 @@ analytics-store/test_erase_site.py
 # the register refuses a second active demo; the statements are the thing being proven, never the ORM.
 portal/data/test/oneActiveDemo.test.ts
 portal/data/test/sql/one_active_demo_per_account.sql
+=======
+# Test of the sign-up address: as an administrator it seeds and reads the register and the address
+# with raw statements, and as the front door's login it attempts the reads and writes the grants
+# must refuse, then lets the lapsed sign-up's erasure run. Every statement is the thing being proven.
+portal/data/test/signupAddress.test.ts
