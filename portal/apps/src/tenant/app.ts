@@ -83,6 +83,8 @@ export interface TenantPortalOptions {
    * Absent, the page says the edge record is not set up and makes up no address.
    */
   readonly customDomainEdge?: EdgeTarget;
+  /** The one subject who may upgrade a trial to Essentials during the alpha; absent, nobody may. */
+  readonly alphaOwnerSubject?: string;
 }
 
 /**
@@ -137,7 +139,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
     options.db,
     thirdPartyOff,
     options.onError,
-    recorder
+    recorder,
+    options.alphaOwnerSubject
   );
   const content = options.moderationContent;
   const moderationOn = options.moderationOn !== false;
