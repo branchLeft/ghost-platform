@@ -379,6 +379,13 @@
       "when": 1798312000000,
       "tag": "0054_open_term_front_door_read",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798309000000,
+      "tag": "0053_signup_address",
+      "breakpoints": true
     }
   ]
 }

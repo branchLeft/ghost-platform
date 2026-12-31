@@ -262,6 +262,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
           stops.push(demoId);
           return Promise.resolve();
         },
+        signupAddressOf: (tenantId: string) => Promise.resolve(signupAddressFor(tenantId)),
         demoRequest:
           options.demoRequest ??
           ((demoId: string) =>
