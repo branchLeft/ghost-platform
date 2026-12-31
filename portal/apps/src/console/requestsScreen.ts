@@ -41,10 +41,17 @@ export interface ProvisioningOptions {
 }
 
 /**
- * The verified sign-up address of the demo request a promotion request was
- * raised from, read with the owner role; undefined when there is none.
+ * The verified sign-up address behind a promotion request, read with the owner
+ * role: the trial's, or for a sign-up with no trial the one it was made with.
+ * Undefined when there is none.
  */
-export type SignupAddressOf = (demoId: string) => Promise<string | undefined>;
+export type SignupAddressOf = (demoId: string, tenantId: string) => Promise<string | undefined>;
+
+/**
+ * The demo id of the request the provisioning API makes for a sign-up with no
+ * trial: the nil UUID, no demo's own. Such a site is built new.
+ */
+export const NO_TRIAL_DEMO_ID = '00000000-0000-0000-0000-000000000000';
 
 /** Which of these tenant ids the register still holds: a sign-up that lapsed is no longer there. */
 export type RegisteredAmong = (tenantIds: readonly string[]) => Promise<ReadonlySet<string>>;
@@ -77,7 +84,7 @@ export type RecordApproval = (approval: {
  */
 export interface ApprovalChecks {
   /** `demoId` is the trial the request names, held against the one the tenant came from. */
-  readinessOf(tenantId: string, demoId: string): Promise<ApprovalReadiness | null>;
+  readinessOf(tenantId: string, demoId: string | undefined): Promise<ApprovalReadiness | null>;
   markPaid(tenantId: string, reference: string): Promise<unknown>;
   /** Writes the invoice reference, leaving the payment state as it is or unpaid. */
   recordReference(tenantId: string, reference: string): Promise<unknown>;
@@ -242,6 +249,7 @@ const blockedPath = (blocker: ApprovalBlocker | 'not-registered'): string =>
   `${BLOCKED_PATH}/${blocker}`;
 const BLOCKERS: readonly (ApprovalBlocker | 'not-registered')[] = [
   'no-trial',
+  'trial-not-ended',
   'other-trial',
   'no-open-hold',
   'not-paid',
@@ -340,7 +348,7 @@ export function createRequestsScreen(
     reference?: string
   ): Promise<string | undefined> {
     if (checks === undefined) return undefined;
-    const readiness = await checks.readinessOf(tenantId, demoId);
+    const readiness = await checks.readinessOf(tenantId, trialNamedBy(demoId));
     if (readiness === null) return blockedPath('not-registered');
     const blockers =
       reference === undefined
@@ -371,17 +379,19 @@ export function createRequestsScreen(
     ) {
       return SIGNUP_LAPSED_PATH;
     }
+    // The address is read before any rule can record a payment: a sign-up with none on record is
+    // refused here, so no payment is marked and then the approval fails.
+    let body: { signup_address: string } | undefined;
+    if (waiting?.tier === 'essentials') {
+      const address = await signupAddressOf(waiting.demo_id, waiting.tenant_id);
+      if (address === undefined) throw new ProvisioningError('signup-address');
+      body = { signup_address: address };
+    }
     // The same rules the database holds, before the API is asked, so the API's ledger never
     // holds an approval the database refused. A request already approved is only recorded again.
     if (waiting?.tier === 'essentials') {
       const stopped = await stoppedBy(waiting, reference);
       if (stopped !== undefined) return stopped;
-    }
-    let body: { signup_address: string } | undefined;
-    if (waiting?.tier === 'essentials') {
-      const address = await signupAddressOf(waiting.demo_id);
-      if (address === undefined) throw new ProvisioningError('signup-address');
-      body = { signup_address: address };
     }
     const result = await approvePromotionRequest({
       ...call(),
@@ -426,12 +436,28 @@ export function createRequestsScreen(
       registeredAmong === undefined
         ? undefined
         : await registeredAmong(listed.map((request) => request.tenant_id));
-    const pending =
+    const registered =
       held === undefined ? listed : listed.filter((request) => held.has(request.tenant_id));
     const lapsed =
-      listed.length > pending.length
-        ? `<p>REQUESTS_LAPSED ${listed.length - pending.length}</p>`
+      listed.length > registered.length
+        ? `<p>REQUESTS_LAPSED ${listed.length - registered.length}</p>`
         : '';
+    const checked = await Promise.all(
+      registered.map(async (request) => ({
+        request,
+        readiness:
+          checks === undefined || request.tier !== 'essentials'
+            ? undefined
+            : await checks.readinessOf(request.tenant_id, trialNamedBy(request.demo_id)),
+      }))
+    );
+    // The API cannot tell a sign-up from any other tenant with no trial, so the database does:
+    // one the rules say can never be approved without a trial asked for nothing and is not listed.
+    const offered = checked.filter(
+      ({ request, readiness }) =>
+        request.demo_id !== NO_TRIAL_DEMO_ID || readiness?.blockers.includes('no-trial') !== true
+    );
+    const pending = offered.map(({ request }) => request);
     const names =
       namesOf === undefined
         ? new Map<string, { siteName: string | null; publicationName: string | null }>()
@@ -439,13 +465,7 @@ export function createRequestsScreen(
             ...pending.map((request) => request.tenant_id),
             ...approved.map((request) => request.tenant_id),
           ]);
-    const readiness = await Promise.all(
-      pending.map((request) =>
-        checks === undefined || request.tier !== 'essentials'
-          ? Promise.resolve(undefined)
-          : checks.readinessOf(request.tenant_id, request.demo_id)
-      )
-    );
+    const readiness = offered.map((one) => one.readiness);
     const columns =
       checks === undefined
         ? ''
@@ -568,11 +588,18 @@ const PLACE_LABEL: Readonly<Record<ApprovalReadiness['place'], string>> = {
   'not-allocated': 'PLACE_NOT_ALLOCATED',
 };
 
+/** The trial a request names; undefined for a sign-up with none. */
+function trialNamedBy(demoId: string): string | undefined {
+  return demoId === NO_TRIAL_DEMO_ID ? undefined : demoId;
+}
+
 /** Why Approve is off, in the page's placeholder words, for each rule. */
 function blockedLine(blocker: ApprovalBlocker | 'not-registered'): string {
   switch (blocker) {
     case 'no-trial':
       return 'APPROVE_BLOCKED_NO_TRIAL';
+    case 'trial-not-ended':
+      return 'APPROVE_BLOCKED_TRIAL_NOT_ENDED';
     case 'other-trial':
       return 'APPROVE_BLOCKED_OTHER_TRIAL';
     case 'no-open-hold':
