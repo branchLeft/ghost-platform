@@ -227,6 +227,49 @@ class RenderCore015ShapeTests(unittest.TestCase):
             del service["environment"]["sendWelcomeEmail"]
         self.assertRefused(yaml.safe_dump(doc))
 
+    def test_accepts_the_trusted_pictures_key_on_the_0_15_shape(self) -> None:
+        text = bs.check_slot_compose(_with_trusted_pictures(CURRENT_COMPOSE), "0")
+        self.assertIn("storage__images__verdictSource: trusted-pictures", text)
+
+    def test_accepts_the_trusted_pictures_key_on_the_slot_zero_shape(self) -> None:
+        text = bs.check_slot_compose(_with_trusted_pictures(CURRENT_SLOT_ZERO_COMPOSE), "0")
+        self.assertIn("storage__images__verdictSource: trusted-pictures", text)
+
+    def test_accepts_the_trusted_pictures_key_on_the_uncapped_shape(self) -> None:
+        text = bs.check_slot_compose(_with_trusted_pictures(CURRENT_UNCAPPED_COMPOSE), "1")
+        self.assertIn("storage__images__verdictSource: trusted-pictures", text)
+
+    def test_refuses_another_value_of_the_images_verdict_key(self) -> None:
+        self.assertRefused(
+            _replace_once(
+                _with_trusted_pictures(CURRENT_COMPOSE),
+                "storage__images__verdictSource: trusted-pictures",
+                "storage__images__verdictSource: production",
+            )
+        )
+
+    def test_refuses_the_verdict_key_on_media_or_files(self) -> None:
+        doc = bs._parse_slot_compose(_with_trusted_pictures(CURRENT_COMPOSE))
+        for service in doc["services"].values():
+            service["environment"]["storage__media__verdictSource"] = "trusted-pictures"
+        self.assertRefused(yaml.safe_dump(doc))
+
+    def test_refuses_the_trusted_pictures_key_without_the_sign_up_keys(self) -> None:
+        doc = bs._parse_slot_compose(_render_core_0_13(GOLDEN_COMPOSE, "demo-0"))
+        for service in doc["services"].values():
+            service["environment"]["storage__images__verdictSource"] = "trusted-pictures"
+        self.assertRefused(yaml.safe_dump(doc))
+
+
+def _with_trusted_pictures(text: str) -> str:
+    """The same document with only `storage__images__verdictSource` added to
+    each service: the one key render-core 0.16.0 writes for a trusted-pictures
+    demo, beside the 0.15.0 set."""
+    doc = bs._parse_slot_compose(text)
+    for service in doc["services"].values():
+        service["environment"]["storage__images__verdictSource"] = "trusted-pictures"
+    return yaml.safe_dump(doc, default_flow_style=False, sort_keys=True)
+
 
 class RefusedComposeTests(unittest.TestCase):
     def assertRefusedCompose(self, text: str, slot: str = "0") -> None:

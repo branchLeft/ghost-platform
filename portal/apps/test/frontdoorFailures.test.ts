@@ -49,6 +49,7 @@ async function start(overrides: {
   const record = (line: string): void => void lines.push(line);
   handler = createFrontDoor({
     publicOrigin: origin,
+    demoZone: 'demo.example.test',
     allowPlaceholderCopy: true,
     session: overrides.session ?? (() => Promise.resolve(SIGNED_IN)),
     demo: {

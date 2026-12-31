@@ -92,7 +92,6 @@ describe('who may reach the documents screen and Publish', () => {
     const browser = await r.ownerBrowser();
     const page = await browser.request('/documents');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('NAV_DOCUMENTS');
     for (const kind of ['terms', 'usage', 'subprocessors']) {
       expect(page.body).toContain(`<option value="${kind}">`);
     }

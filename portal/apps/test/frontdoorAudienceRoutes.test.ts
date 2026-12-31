@@ -35,6 +35,7 @@ async function serve(options: {
   const errors: string[] = [];
   const frontDoor = createFrontDoor({
     publicOrigin: PUBLIC_ORIGIN,
+    demoZone: 'demo.example.test',
     session: options.session,
     // This file asserts routing by audience, not copy: the copy gate is open here, so `/request`
     // (closed while its result page is unfilled) is reached the way every other route is.

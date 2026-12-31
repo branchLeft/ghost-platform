@@ -111,9 +111,12 @@ describe('kindRefusal with the picture check off (svgOnly)', () => {
   const SVG_ONLY = { svgOnly: true };
 
   it('refuses an svg hidden under an image name, by its bytes', async () => {
-    expect(await kindRefusal(Buffer.from(SVG), true, { name: 'photo.jpg', ...SVG_ONLY })).toBe(
-      'svg'
-    );
+    expect(
+      await kindRefusal(Buffer.from(SVG), true, {
+        name: 'photo.jpg',
+        ...SVG_ONLY,
+      })
+    ).toBe('svg');
   });
 
   it('refuses an icon header under an image name', async () => {
@@ -129,6 +132,10 @@ describe('kindRefusal with the picture check off (svgOnly)', () => {
     expect(
       await kindRefusal(gzipSync('abc'), true, { name: 'x.png', ...SVG_ONLY })
     ).toBeUndefined();
+  });
+
+  it('refuses a gzip-compressed svg named as an image, by its inner bytes (alpha path)', async () => {
+    expect(await kindRefusal(gzipSync(SVG), true, { name: 'x.png', ...SVG_ONLY })).toBe('svgz');
   });
 
   it('refuses an svg hidden behind a huge comment under an image name', async () => {

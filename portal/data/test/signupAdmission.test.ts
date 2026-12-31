@@ -70,7 +70,7 @@ describe('an organisation id that spells out a sign-up’s mark', () => {
   it('red: without the colon rule it is given that customer’s tenant', async () => {
     const mutant = await importSabotaged<typeof sessionModule>(
       'tenant/session.ts',
-      "if (zitadelOrgId.includes(':')) return null;",
+      "if (zitadelOrgId.includes(':')) return [];",
       ''
     );
     const scope = await new mutant.TenantDb(fx.tenant).scopeForOrganisation(

@@ -13,6 +13,8 @@ import { parseAudience, type Audience } from './audience.js';
 
 export interface FrontDoorConfig {
   readonly publicOrigin: string;
+  /** The demo zone the site addresses sit under, from `FRONTDOOR_DEMO_ZONE`. */
+  readonly demoZone: string;
   readonly secureCookies: boolean;
   /** The sign-in service, as the reconciler's issuer. */
   readonly issuer: string;
@@ -117,6 +119,7 @@ export function loadFrontDoorConfig(
   }
   return {
     publicOrigin: origin.origin,
+    demoZone: requireEnv(env, 'FRONTDOOR_DEMO_ZONE'),
     secureCookies: origin.secureCookies,
     issuer: requireEnv(env, 'FRONTDOOR_ISSUER_URL'),
     clientId: outputs.prospectClientId,

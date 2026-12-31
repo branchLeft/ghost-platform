@@ -37,17 +37,17 @@ describe('the console shows an approval refused for documents not accepted', () 
     expect(reply.location).toBe('/requests/documents-not-accepted/terms-usage');
     const page = await browser.request(reply.location ?? '');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('DOCUMENTS_NOT_ACCEPTED');
+    expect(page.body).toContain('Not approved. They have not yet accepted:');
     expect(page.body).toContain('KIND_TERMS');
     expect(page.body).toContain('KIND_USAGE');
-    expect(page.body).toContain('BACK_TO_REQUESTS');
+    expect(page.body).toContain('Back to approvals');
     // Nothing was approved: the controller never reached the store, and the request is in the queue.
     expect(rig.approveCalls).toEqual([]);
     expect(rig.mock.store.getTenant(TENANT_TWO)?.tier).toBe('demo');
     const queue = await browser.request('/requests');
     expect(queue.body).toContain(requestId(1));
-    expect(queue.body).toContain('<button type="submit">APPROVE</button>');
-    expect(queue.body).not.toContain('REQUESTS_APPROVED_HEADING');
+    expect(queue.body).toContain('<button type="submit">Approve</button>');
+    expect(queue.body).not.toContain('<h2>Approved.</h2>');
   });
 
   it('names a deployment that has no documents gate configured, and the request still waits', async () => {
@@ -61,7 +61,7 @@ describe('the console shows an approval refused for documents not accepted', () 
     expect(page.status).toBe(200);
     expect(page.body).toContain('DOCUMENTS_GATE_NOT_CONFIGURED');
     expect(page.body).not.toContain('REQUEST_NOT_APPROVABLE');
-    expect(page.body).toContain('BACK_TO_REQUESTS');
+    expect(page.body).toContain('Back to approvals');
     expect(rig.approveCalls).toEqual([]);
     expect(rig.mock.store.getTenant(TENANT_TWO)?.tier).toBe('demo');
     const queue = await browser.request('/requests');
@@ -114,7 +114,7 @@ describe('the console shows an approval refused for documents not accepted', () 
     ]) {
       const page = await browser.request(path);
       expect([path, page.status]).toEqual([path, 200]);
-      expect(page.body).toContain('DOCUMENTS_NOT_ACCEPTED');
+      expect(page.body).toContain('Not approved. They have not yet accepted:');
     }
     const none = await browser.request('/requests/documents-not-accepted');
     expect(none.body).not.toContain('KIND_');

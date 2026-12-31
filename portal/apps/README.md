@@ -442,7 +442,7 @@ Each state in the contract's `DemoState` has its own placeholder
 (`DEMO_STATE_LIVE`, `DEMO_STATE_EXPIRING` and so on, one per state in
 `portal/data/src/demoStates.ts`); a state the screen does not know renders
 `DEMO_STATE_UNKNOWN`, never a blank page. An address or expiry the API has not
-set yet renders `NO_ADDRESS_YET` or `NO_EXPIRY_YET`; a tenant the API says has
+set yet renders `None yet` or `No end date`; a tenant the API says has
 no demo renders `NO_DEMO_FOUND`. When the API is unreachable, refuses the call,
 redirects, times out (5 seconds) or answers something that is not a demo, the
 page answers 500 `FAILED` and logs one line with the step and the error name

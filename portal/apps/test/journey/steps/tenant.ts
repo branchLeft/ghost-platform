@@ -8,8 +8,8 @@ export const seeMyDemo: JourneyStep = {
     await pages.tenant.getByRole('link', { name: 'Your trial', exact: true }).click();
     await pages.tenant.waitForURL(/\/demo$/);
   },
-  expect: ['SEE_MY_DEMO_HEADING', 'DEMO_ADDRESS', 'DEMO_STATE_LIVE', 'DEMO_EXPIRES'],
-  forbid: ['NO_DEMO_FOUND', 'NO_ADDRESS_YET', 'NO_EXPIRY_YET'],
+  expect: ['Your trial', 'Address', 'DEMO_STATE_LIVE', 'Ends'],
+  forbid: ['NO_DEMO_FOUND', 'None yet', 'No end date'],
 };
 
 /** Screen 3: Ask for Essentials, the form with its one button. */
