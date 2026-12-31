@@ -38,7 +38,11 @@ export type PromotionTargetField = (typeof PROMOTION_TARGET_FIELDS)[number];
 export type PromotionTargets = Readonly<Partial<Record<PromotionTargetField, unknown>>>;
 
 /** What `commitSwap` records: the caller's targets and the folder this module minted. */
-export type PromotionSwap = PromotionTargets & { readonly mediaFolder: string };
+export type PromotionSwap = PromotionTargets & {
+  readonly mediaFolder: string;
+  /** The trial form's publication name, copied as typed: the paid site's title. */
+  readonly publicationName: string;
+};
 
 /** A recorded fact the promotion rests on: what it is and when it was recorded. */
 export interface PromotionEvidence {
@@ -119,6 +123,8 @@ export interface PromotionRequest {
   exportDone: ExportEvidence | null;
   /** The tenant's slug. The gateway folder must be an opaque prefix, never this value. */
   tenantSlug: string;
+  /** The publication name the customer gave on the trial form, carried as typed. */
+  publicationName: string;
   targets: PromotionTargets;
 }
 
@@ -202,6 +208,9 @@ async function assertPreconditions(
   if (request.consent === null) {
     throw new PromotionRefusedError('consent', 'no recorded consent');
   }
+  if (request.publicationName.trim() === '') {
+    throw new PromotionRefusedError('targets', 'the trial publication name is missing');
+  }
   const missing = missingTargets(request.targets);
   if (missing.length > 0) throw new PromotionTargetMissingError(missing);
   if (Object.hasOwn(request.targets, 'mediaFolder')) {
@@ -238,7 +247,11 @@ async function withMintedFolder(
   const acceptable = (folder: string): boolean =>
     !taken.has(folder) && !folder.toLowerCase().includes(slug);
   try {
-    return { ...request.targets, mediaFolder: mintMediaFolder(acceptable, random) };
+    return {
+      ...request.targets,
+      mediaFolder: mintMediaFolder(acceptable, random),
+      publicationName: request.publicationName,
+    };
   } catch (error) {
     if (error instanceof MediaFolderUnavailableError) {
       throw new PromotionRefusedError('targets', 'no media folder could be minted');
