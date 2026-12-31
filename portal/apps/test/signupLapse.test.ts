@@ -373,7 +373,7 @@ describe('the approval screen never offers a sign-up that lapsed', () => {
     const queue = await browser.request('/requests');
     expect(queue.body).toContain(kept);
     expect(queue.body).not.toContain(lapsed);
-    expect(queue.body).toContain('REQUESTS_LAPSED 1');
+    expect(queue.body).toContain('Left off because the sign-up lapsed: 1');
     const reply = await rig.post(browser, '/requests/approve', { request_id: lapsed });
     expect(reply.location).toBe(SIGNUP_LAPSED_PATH);
     expect(rig.approveCalls).toEqual([]);

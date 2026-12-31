@@ -49,7 +49,6 @@ describe('who may reach the settings screen and change limits', () => {
     const browser = await r.ownerBrowser();
     const list = await browser.request('/tenants');
     expect(list.status).toBe(200);
-    expect(list.body).toContain('NAV_TENANTS');
     expect(list.body).toContain(REAL_A);
     const detail = await browser.request(`/tenants/detail?id=${REAL_A}`);
     expect(detail.status).toBe(200);

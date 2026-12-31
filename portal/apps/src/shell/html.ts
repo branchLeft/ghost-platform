@@ -12,6 +12,15 @@ export interface NavItem {
   readonly href: string;
 }
 
+/** A colour theme a page may be shown in. Absent, the page is light. */
+export type PageTheme = 'dark';
+
+/** The mark at the head of the header, in place of the title: a symbol, then the words. */
+export interface PageBrand {
+  readonly mark: string;
+  readonly text: string;
+}
+
 export interface Page {
   readonly title: string;
   readonly nav: readonly NavItem[];
@@ -20,6 +29,10 @@ export interface Page {
   readonly body: string;
   /** The semantic version of the build (e.g. 1.2.3); when set, a footer shows it as "Version v1.2.3". */
   readonly version?: string;
+  /** Given, every page is drawn in this theme. Absent, the page is light. */
+  readonly theme?: PageTheme;
+  /** Given, the header shows this mark and these words instead of the title. */
+  readonly brand?: PageBrand;
 }
 
 /** The shell both applications render: navigation, a landing area and sign-out. */
@@ -29,11 +42,19 @@ export function renderPage(page: Page): string {
     .join('');
   const footer =
     page.version === undefined ? '' : `<footer>Version v${escapeHtml(page.version)}</footer>`;
+  const htmlOpen =
+    page.theme === 'dark' ? '<html lang="en" data-theme="dark">' : '<html lang="en">';
+  const brand =
+    page.brand === undefined
+      ? `<strong>${escapeHtml(page.title)}</strong>`
+      : `<strong class="admin-brand"><span class="mark">${escapeHtml(page.brand.mark)}</span> ${escapeHtml(page.brand.text)}</strong>`;
   return (
-    '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    '<!doctype html>' +
+    htmlOpen +
+    '<head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<title>${escapeHtml(page.title)}</title><link rel="stylesheet" href="/shell.css"></head><body>` +
-    `<header><strong>${escapeHtml(page.title)}</strong><nav>${nav}</nav>` +
+    `<header>${brand}<nav>${nav}</nav>` +
     `<form method="post" action="/logout"><button type="submit">${escapeHtml(page.signOutLabel)}</button></form></header>` +
     `<main>${page.body}</main>${footer}</body></html>`
   );
