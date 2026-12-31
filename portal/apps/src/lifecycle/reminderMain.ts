@@ -8,7 +8,8 @@ import { createOwnerMailer } from './ownerMailer.js';
 import { createReminderSend } from './reminderSend.js';
 import { sweepTrialReminders, type ReminderTrial } from './trialReminderSweep.js';
 
-// One pass of the trial reminder sweep, then exit: a systemd timer runs it again.
+// One pass of the trial reminder sweep, then exit. Nothing in this repo schedules it: the
+// timer that runs it again lives outside this repo and is not yet added.
 // Exit 0 when the pass reached its end; 2 when the configuration or the estate is
 // unusable; 1 when the pass itself failed. Every line carries a name or a code, never
 // a value: not an address, a hostname, a passphrase or a database URL.
