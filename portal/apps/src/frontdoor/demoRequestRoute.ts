@@ -74,8 +74,9 @@ export const REQUEST_RECEIVED =
   (shownSentences(RECEIVED_SENTENCES).length === 0
     ? ''
     : `<p>${shownSentences(RECEIVED_SENTENCES).join(' ')}</p>`);
+// The heading links to GET /trial, the signed-in prospect's own trial page. No new words: the link wraps the approved heading.
 const REQUEST_EXISTS =
-  '<h1>You already have a trial.</h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';
+  '<h1><a href="/trial">You already have a trial.</a></h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';
 const ERASURE_OWED =
   '<h1>You asked us to erase your data.</h1>' +
   '<p>We have not finished yet. Until we have, you cannot start a trial with this log-in.</p>';
