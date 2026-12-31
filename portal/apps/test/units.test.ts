@@ -73,6 +73,7 @@ describe('configuration', () => {
       {
         CONSOLE_OUTPUTS_FILE: '/outputs.json',
         CONSOLE_PUBLIC_ORIGIN: 'http://127.0.0.1:3000',
+        CONSOLE_CUSTOMER_PORTAL_ORIGIN: 'https://portal.example.test',
         CONSOLE_ISSUER_URL: 'https://id.example.test',
         CONSOLE_DATABASE_URL_FILE: '/db-url',
       },
@@ -94,6 +95,7 @@ describe('configuration', () => {
     const consoleEnv = {
       CONSOLE_OUTPUTS_FILE: '/outputs.json',
       CONSOLE_PUBLIC_ORIGIN: 'https://console.example.test',
+      CONSOLE_CUSTOMER_PORTAL_ORIGIN: 'https://portal.example.test',
       CONSOLE_ISSUER_URL: 'https://id.example.test',
       CONSOLE_DATABASE_URL_FILE: '/db-url',
     };

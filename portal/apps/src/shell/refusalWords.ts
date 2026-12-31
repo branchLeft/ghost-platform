@@ -1,7 +1,11 @@
 import { escapeHtml, renderPage } from './html.js';
 
-/** Which signed-in surface a refusal is shown on. Only the console names itself. */
-export type RefusalSurface = 'portal' | 'console';
+/**
+ * Which signed-in surface a refusal is shown on. The customer portal never names the admin console;
+ * the admin console links to the customer portal.
+ */
+export type RefusalSurface =
+  { readonly kind: 'portal' } | { readonly kind: 'console'; readonly customerPortalUrl: string };
 
 /** A heading, then the line under it where there is one. Codes with no entry show as they are. */
 const REFUSALS: Readonly<Record<string, readonly [heading: string, next?: string]>> = {
@@ -32,20 +36,28 @@ const REFUSALS: Readonly<Record<string, readonly [heading: string, next?: string
   FAILED: ['Something went wrong on our side.', 'Try again in a few minutes.'],
 };
 
-/** The console's own line under a turned-away log-in. Shown on the admin console only. */
-const CONSOLE_SIGN_IN_LINE =
-  'The admin console takes only your admin log-in. A log-in made for a trial or a site does not work here.';
+/** The portal's line under a turned-away log-in, as recorded on workspace#3806. */
+const PORTAL_SIGN_IN_LINE =
+  'This portal is for the log-in that holds your PublicPress site. On a free trial, go to your trial page at start.publicpress.co.uk.';
+
+/** The console's line under a turned-away log-in, as recorded on workspace#3806. Admin console only. */
+function consoleSignInLine(customerPortalUrl: string): string {
+  const url = escapeHtml(customerPortalUrl);
+  return `We're not sure why you ended up here, but this is the log-in for the PublicPress administration portal. You probably want to try to log in to our customer portal: <a href="${url}">${url}</a>`;
+}
 
 /**
  * The whole page for a refusal on the customer portal or the admin console, with the approved words.
- * The customer portal never names the admin console: prospects with a trial use it too.
  */
 export function portalRefusalPage(code: string, surface: RefusalSurface): string {
   const [heading, next] = REFUSALS[code] ?? [code];
-  const consoleLine =
-    surface === 'console' && code === 'SIGN_IN_REFUSED'
-      ? `<p>${escapeHtml(CONSOLE_SIGN_IN_LINE)}</p>`
-      : '';
+  let signInLine = '';
+  if (code === 'SIGN_IN_REFUSED') {
+    signInLine =
+      surface.kind === 'console'
+        ? `<p>${consoleSignInLine(surface.customerPortalUrl)}</p>`
+        : `<p>${escapeHtml(PORTAL_SIGN_IN_LINE)}</p>`;
+  }
   return renderPage({
     title: 'PublicPress',
     nav: [],
@@ -53,7 +65,7 @@ export function portalRefusalPage(code: string, surface: RefusalSurface): string
     body:
       `<h1>${escapeHtml(heading)}</h1>` +
       (next === undefined ? '' : `<p>${escapeHtml(next)}</p>`) +
-      consoleLine +
+      signInLine +
       '<p><a href="/logout">Log out and try another log-in</a></p>',
   });
 }

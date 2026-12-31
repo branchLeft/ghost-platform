@@ -185,7 +185,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     projectId: options.projectId,
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
-    refusalPage: (code) => portalRefusalPage(code, 'portal'),
+    refusalPage: (code) => portalRefusalPage(code, { kind: 'portal' }),
     cookiePrefix: 'portal',
     verifier,
     secureCookies: options.secureCookies,

@@ -45,6 +45,8 @@ export interface OwnerConsoleOptions {
   readonly clientId: string;
   readonly projectId: string;
   readonly publicOrigin: string;
+  /** The customer portal's address, linked from the console's refusal page. */
+  readonly customerPortalOrigin: string;
   /** The owner's own organisation, and no other. */
   readonly ownerOrgId: string;
   readonly db: OwnerDb;
@@ -186,7 +188,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     projectId: options.projectId,
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
-    refusalPage: (code) => portalRefusalPage(code, 'console'),
+    refusalPage: (code) =>
+      portalRefusalPage(code, { kind: 'console', customerPortalUrl: options.customerPortalOrigin }),
     cookiePrefix: 'console',
     // The sign-in service reuses a browser's single open session without asking, whatever
     // organisation it belongs to. Naming the owner's organisation makes it pass over every other
