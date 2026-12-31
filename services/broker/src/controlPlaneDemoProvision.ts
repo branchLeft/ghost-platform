@@ -10,7 +10,11 @@
  */
 import type { SlotName, TenantDescriptor } from '@branchleft/ghost-platform-render-core';
 import type { DemoBroker, ResetReply } from './controlPlaneDemoBroker.js';
-import { buildDemoDescriptor, type DemoEstate } from './controlPlaneDemoDescriptor.js';
+import {
+  buildDemoDescriptor,
+  type DemoDescriptorInput,
+  type DemoEstate,
+} from './controlPlaneDemoDescriptor.js';
 import type { GateIssuer } from './controlPlaneDemoGate.js';
 import type { Colour } from './literals.js';
 
@@ -31,7 +35,11 @@ export interface StoredEvent {
  */
 export interface LifecycleStore {
   currentState(demoId: string): Promise<StoredEvent | undefined>;
-  request(demoId: string): Promise<{ readonly verifiedAddress: string } | undefined>;
+  request(
+    demoId: string
+  ): Promise<
+    { readonly verifiedAddress: string; readonly mailTrust?: 'trusted' | 'untrusted' } | undefined
+  >;
   hostname(demoId: string): Promise<string | null>;
   allocateHostname(demoId: string): Promise<string>;
   transition(demoId: string, to: ProvisionState): Promise<StoredEvent>;
@@ -168,7 +176,8 @@ async function attemptOnce(
   slot: SlotName,
   label: string,
   ownerEmail: string,
-  expiresAt: Date
+  expiresAt: Date,
+  mailTrust: DemoDescriptorInput['mailTrust']
 ): Promise<AttemptResult> {
   let descriptor: TenantDescriptor;
   let passphrase: string;
@@ -176,7 +185,7 @@ async function attemptOnce(
     const issued = await deps.gate.issue();
     passphrase = issued.passphrase;
     descriptor = buildDemoDescriptor(
-      { slot, label, ownerEmail, expiresAt, argon2idHash: issued.argon2idHash },
+      { slot, label, ownerEmail, expiresAt, argon2idHash: issued.argon2idHash, mailTrust },
       deps.estate
     );
   } catch (error) {
@@ -312,6 +321,7 @@ export async function provisionDemo(
       label,
       request.verifiedAddress,
       entered.leaseEndsAt,
+      request.mailTrust,
       progress
     );
   } catch (error) {
@@ -362,10 +372,11 @@ async function runAttempts(
   label: string,
   ownerEmail: string,
   expiresAt: Date,
+  mailTrust: DemoDescriptorInput['mailTrust'],
   progress: { attempts: 1 | 2 }
 ): Promise<ProvisionOutcome> {
   const { store } = deps;
-  let result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt);
+  let result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt, mailTrust);
   let slotNeedsAttention = false;
 
   if (!result.ok && result.retryable) {
@@ -376,7 +387,7 @@ async function runAttempts(
     );
     if ((await resetSlot(deps, slot)) === 'free') {
       progress.attempts = 2;
-      result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt);
+      result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt, mailTrust);
     } else {
       result = { ok: false, reason: 'reset-failed', retryable: false, ours: true };
       slotNeedsAttention = true;

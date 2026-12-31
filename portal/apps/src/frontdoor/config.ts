@@ -43,6 +43,8 @@ export interface FrontDoorConfig {
    * storage gateway reads. Off: a logo is let through unchecked. On: it is checked.
    */
   readonly pictureCheck: boolean;
+  /** The mail trust a new trial gets, from `FRONTDOOR_TRIAL_MAIL_TRUST`. */
+  readonly trialMailTrust: 'trusted' | 'untrusted';
 }
 
 /**
@@ -53,6 +55,28 @@ export function parsePictureCheck(value: string | undefined): boolean {
   if (value === undefined || value === 'false') return false;
   if (value === 'true') return true;
   throw new ConfigError('STORAGE_GATEWAY_PICTURE_CHECK must be true or false');
+}
+
+/**
+ * The mail trust a new trial gets, from `FRONTDOOR_TRIAL_MAIL_TRUST`. Unset or empty is
+ * `trusted` (the owner's default), or `untrusted` while sign-up is open to anyone. A trusted
+ * trial may mail anyone, so `trusted` with open sign-up, or any other value, stops the process.
+ */
+export function parseTrialMailTrust(
+  value: string | undefined,
+  openSignUp: boolean
+): 'trusted' | 'untrusted' {
+  if (value === undefined || value === '') return openSignUp ? 'untrusted' : 'trusted';
+  if (value === 'untrusted') return 'untrusted';
+  if (value !== 'trusted') {
+    throw new ConfigError('FRONTDOOR_TRIAL_MAIL_TRUST must be trusted or untrusted');
+  }
+  if (openSignUp) {
+    throw new ConfigError(
+      'FRONTDOOR_TRIAL_MAIL_TRUST=trusted is refused while sign-up is open to anyone'
+    );
+  }
+  return value;
 }
 
 /** Off unless the variable is exactly `1`; `0`, empty and unset are off, anything else stops the process. */
@@ -117,6 +141,10 @@ export function loadFrontDoorConfig(
         'FRONTDOOR_ACCOUNTS=everyone and FRONTDOOR_AUDIENCE=public are refused until the check is on'
     );
   }
+  const trialMailTrust = parseTrialMailTrust(
+    env['FRONTDOOR_TRIAL_MAIL_TRUST'],
+    accountsEveryone || audience === 'public'
+  );
   return {
     publicOrigin: origin.origin,
     demoZone: requireEnv(env, 'FRONTDOOR_DEMO_ZONE'),
@@ -133,6 +161,7 @@ export function loadFrontDoorConfig(
     port: parsePort(env['PORT'], 8082),
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
     pictureCheck,
+    trialMailTrust,
     problemEmail: parseProblemEmail(env['FRONTDOOR_PROBLEM_EMAIL']),
   };
 }

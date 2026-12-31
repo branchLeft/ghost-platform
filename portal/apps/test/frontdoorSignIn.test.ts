@@ -41,6 +41,7 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
         allowPlaceholderCopy: true,
         port: 0,
         pictureCheck: false,
+        trialMailTrust: 'untrusted',
         problemEmail: undefined,
         demoZone: 'demo.example.test',
       },

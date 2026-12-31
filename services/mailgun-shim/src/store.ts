@@ -115,6 +115,8 @@ export interface QueueBatchPayload {
   text: string;
   headers: Record<string, string>;
   recipientVariables: Record<string, Record<string, string>>;
+  /** Set only by the SMTP front door. See smtpFrontDoor.md#the-smtp-mark. */
+  smtp?: true;
 }
 
 export interface EnqueueBatchParams {

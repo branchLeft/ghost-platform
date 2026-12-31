@@ -37,7 +37,11 @@ export const descriptorOwnerRecipients: VerifiedRecipients = {
  * yet, so the message waits (it is nothing the message did).
  */
 export type DemoRefusalReason =
-  'identity-unknown' | 'recipient-not-verified' | 'slot-ceiling' | 'estate-ceiling';
+  | 'identity-unknown'
+  | 'untrusted-trial'
+  | 'recipient-not-verified'
+  | 'slot-ceiling'
+  | 'estate-ceiling';
 
 export type DemoVerdict =
   | {
@@ -62,7 +66,10 @@ export interface DemoContainment {
    * ceilings of the message's class (sign-in or newsletter, from `emailId`);
    * safe to call again for the same message id (a re-offer).
    */
-  admit(target: DrainTarget, message: Pick<WireMessage, 'id' | 'to' | 'emailId'>): DemoVerdict;
+  admit(
+    target: DrainTarget,
+    message: Pick<WireMessage, 'id' | 'to' | 'emailId' | 'smtp'>
+  ): DemoVerdict;
   /** Gives back the place of a message whose `admit` said `tookPlace`. Call it only then. */
   releasePlace?(target: DrainTarget, message: Pick<WireMessage, 'id' | 'emailId'>): void;
 }
@@ -70,8 +77,15 @@ export interface DemoContainment {
 export interface DemoContainmentOptions {
   recipients: VerifiedRecipients;
   ceilings: DemoCeilings;
+  /** A trusted trial's own daily ceiling for sign-up and log-in mail. */
+  trustedCeiling: number;
 }
 
+// Temporary, so no address is suppressed for a refusal that is the trial's own.
+const UNTRUSTED_REFUSED: DropDetail = {
+  severity: 'temporary',
+  message: 'Not sent: this is an untrusted trial, so it emails only its owner.',
+};
 const RECIPIENT_REFUSED: DropDetail = {
   severity: 'permanent',
   message: 'Demo mail goes only to the demo owner',
@@ -87,7 +101,8 @@ const CEILING_REACHED: DropDetail = {
  * its Ghost asked for (the visitor is an administrator there):
  *
  * 1. the slot has a sender identity: its own local part, on the demo domain;
- * 2. the recipient is in the verified-address record;
+ * 2. the recipient is in the verified-address record, except a trusted trial's
+ *    SMTP mail, which may go to any one address;
  * 3. the slot is under its own ceiling and every demo slot together are under
  *    the estate ceiling, each counted for the message's own class.
  *
@@ -103,7 +118,24 @@ export function createDemoContainment(options: DemoContainmentOptions): DemoCont
       if (target.senderLocalPart === undefined || domain === null) {
         return { ok: false, action: 'hold', reason: 'identity-unknown' };
       }
-      if (!options.recipients.isVerified(target, message.to)) {
+      const mailClass = mailClassOf(message.emailId);
+      // Only sign-up and log-in mail of a trusted trial may go to another
+      // address. A newsletter, a test send included, arrives over the mailgun
+      // API, so it is never marked `smtp` and stays creator-only.
+      const trusted = target.mailTrust === 'trusted' && message.smtp === true;
+      if (
+        trusted
+          ? normalizeRecipient(message.to) === null
+          : !options.recipients.isVerified(target, message.to)
+      ) {
+        if (target.mailTrust === 'untrusted' && mailClass === 'transactional') {
+          return {
+            ok: false,
+            action: 'refuse',
+            reason: 'untrusted-trial',
+            detail: UNTRUSTED_REFUSED,
+          };
+        }
         return {
           ok: false,
           action: 'refuse',
@@ -111,9 +143,13 @@ export function createDemoContainment(options: DemoContainmentOptions): DemoCont
           detail: RECIPIENT_REFUSED,
         };
       }
-      const mailClass = mailClassOf(message.emailId);
       const held = options.ceilings.holds(target.id, message.id, mailClass);
-      const place = options.ceilings.reserve(target.id, message.id, mailClass, target.mailCeiling);
+      const place = options.ceilings.reserve(
+        target.id,
+        message.id,
+        mailClass,
+        trusted ? options.trustedCeiling : target.mailCeiling
+      );
       if (place !== 'ok') {
         return {
           ok: false,

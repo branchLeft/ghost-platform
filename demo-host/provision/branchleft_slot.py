@@ -1966,6 +1966,28 @@ _DEMO_SIGN_UP_KEYS: dict[str, object] = {
 }
 
 
+# What a demo's `mail.trust` changes in the sign-up keys (render-core's
+# `demoMailTrustEnvironment`): a trusted trial is pinned to invite-only sign-up
+# with its own words, an untrusted one says why its mail is not sent. Accepted
+# only beside the whole 0.15.0 set; no trust in the descriptor changes nothing.
+_TERMS_KEY = "hostSettings__settingsOverrides__portal_signup_terms_html"
+_MAIL_TRUST_KEYS: tuple[dict[str, object], ...] = (
+    {
+        "hostSettings__settingsOverrides__members_signup_access": "invite",
+        _TERMS_KEY: (
+            "This is a trial site. It sends sign-up and sign-in emails; "
+            "newsletters go only to the site's owner."
+        ),
+    },
+    {
+        _TERMS_KEY: (
+            "This trial site only emails its owner, so you will not get a sign-up email. "
+            "This is on purpose, not a fault."
+        ),
+    },
+)
+
+
 # render-core 0.11.0 writes only the Gravatar key of the 0.13.0 set.
 _GRAVATAR_ONLY = ("privacy__useGravatar",)
 _ALL_NEW_KEYS = tuple(_render_core_0_13_keys(""))
@@ -2019,6 +2041,7 @@ def _expected_compose(
     *,
     capped: bool = True,
     added: tuple[str, ...] = (),
+    trust: dict[str, object] | None = None,
     break_glass: tuple[str, str, str] | None = None,
     trusted_pictures: bool = False,
 ) -> dict[str, object]:
@@ -2080,6 +2103,7 @@ def _expected_compose(
     environment.update({key: new_keys[key] for key in added})
     if trusted_pictures:
         environment[_TRUSTED_PICTURES_KEY] = _TRUSTED_PICTURES_VALUE
+    environment.update(trust or {})
     if break_glass is not None:
         environment.update(zip(_BREAK_GLASS_KEYS, (_BREAK_GLASS_ACTIVE, *break_glass)))
     if capped:
@@ -2143,6 +2167,7 @@ def _expected_slot_zero_compose(
     content_slug: str,
     *,
     added: tuple[str, ...] = (),
+    trust: dict[str, object] | None = None,
     break_glass: tuple[str, str, str] | None = None,
     trusted_pictures: bool = False,
 ) -> dict[str, object]:
@@ -2185,6 +2210,7 @@ def _expected_slot_zero_compose(
     environment.update({key: new_keys[key] for key in added})
     if trusted_pictures:
         environment[_TRUSTED_PICTURES_KEY] = _TRUSTED_PICTURES_VALUE
+    environment.update(trust or {})
     if break_glass is not None:
         environment.update(zip(_BREAK_GLASS_KEYS, (_BREAK_GLASS_ACTIVE, *break_glass)))
 
@@ -2313,22 +2339,25 @@ def check_slot_compose(text: str, slot: str) -> str:
         if break_glass is None
         else (_ALL_NEW_KEYS, _ALL_0_15_KEYS)
     )
+    variants: list[tuple[tuple[str, ...], dict[str, object] | None]] = [(added, None) for added in shapes]
+    variants += [(_ALL_0_15_KEYS, trust) for trust in _MAIL_TRUST_KEYS]
     accepted: list[dict[str, object]] = []
-    for added in shapes:
+    for added, trust in variants:
         # The images-only verdict key is written only beside the 0.15.0 set.
         pictures_options = (False, True) if added == _ALL_0_15_KEYS else (False,)
         for pictures in pictures_options:
             for capped in (True, False):
                 accepted.append(
                     _expected_compose(
-                        slot, url, slug, capped=capped, added=added,
+                        slot, url, slug, capped=capped, added=added, trust=trust,
                         break_glass=break_glass, trusted_pictures=pictures,
                     )
                 )
             if slot == SLOT_ZERO:
                 accepted.append(
                     _expected_slot_zero_compose(
-                        url, slug, added=added, break_glass=break_glass, trusted_pictures=pictures,
+                        url, slug, added=added, trust=trust, break_glass=break_glass,
+                        trusted_pictures=pictures,
                     )
                 )
     for expected in accepted:
