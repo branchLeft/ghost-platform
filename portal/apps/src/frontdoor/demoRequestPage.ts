@@ -10,7 +10,7 @@ const HOW_IT_LOOKS_STEP = 3;
  * without script; the form's choices still work.
  */
 const LOOK_SKETCH =
-  '<figure class="shown"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>your trial site</span></div>' +
+  '<figure class="shown" id="look-shown" hidden><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>your trial site</span></div>' +
   '<div class="site" id="look-site" aria-hidden="true"></div></div>' +
   '<figcaption>How your front page could look, with your first stories in it.</figcaption></figure>';
 
