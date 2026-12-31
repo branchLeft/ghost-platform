@@ -62,6 +62,11 @@ export interface ReminderSweepDeps {
   readonly claim: (trialId: string, endsAt: Date) => Promise<boolean>;
   /** Undoes a claim after a failed send, so the next sweep retries it. */
   readonly release: (trialId: string, endsAt: Date) => Promise<void>;
+  /**
+   * Whether the first wording may be sent. False holds every trial that is not yet extended:
+   * the approved card says it goes only once self-serve extension works. Extended trials are not held.
+   */
+  readonly firstWordingOpen: boolean;
   readonly send: (to: string, mail: ReminderMail) => Promise<void>;
   /** One line of JSON per event. Counts only: never an address or an id. */
   readonly log: (line: string) => void;
@@ -81,6 +86,10 @@ export async function sweepTrialReminders(deps: ReminderSweepDeps): Promise<Remi
   let failed = 0;
   for (const trial of await deps.trials()) {
     if (!isReminderDue(trial, now) || trial.customerEmail === null) {
+      skipped += 1;
+      continue;
+    }
+    if (!trial.extended && !deps.firstWordingOpen) {
       skipped += 1;
       continue;
     }
