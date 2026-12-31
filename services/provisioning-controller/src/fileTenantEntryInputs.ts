@@ -184,7 +184,12 @@ export class FileTenantEntryInputs implements TenantEntryInputs {
       const literal = ['string', 'number', 'boolean'].includes(typeof value);
       if (!reference && !literal) throw problem('environment value');
     }
-    return { size: size as StackSize, mail, environment } as StackParameters;
+    // Ghost's set-up route sends its own welcome email unless this is false, and the platform sets
+    // the owner's password. Held here for every file-built tenant, as stackFromRow holds it for the
+    // database source, so a stack file cannot switch the welcome mail back on.
+    if ('sendWelcomeEmail' in environment) throw problem('environment (sendWelcomeEmail is the platform’s)');
+    const held = { ...environment, sendWelcomeEmail: false };
+    return { size: size as StackSize, mail, environment: held } as StackParameters;
   }
 
   async owner(request: StepRequest): Promise<OwnerParameters> {
