@@ -93,6 +93,7 @@ export {
   signupKeyFor,
 } from '../signup.js';
 export {
+  BYLINE_MAX,
   InvalidSiteWordsError,
   PUBLICATION_NAME_MAX,
   TAGLINE_MAX,
@@ -352,10 +353,11 @@ export class ProspectDb {
     const words = site === undefined ? undefined : parseSiteWords(site);
     const publicationName = words?.publicationName ?? null;
     const tagline = words?.tagline ?? null;
+    const byline = words?.byline ?? null;
     try {
       return await this.run(async (tx) => {
         const result = await tx.execute(
-          sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text) AS outcome`
+          sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text, ${byline}::text) AS outcome`
         );
         const outcome = result.rows[0]?.['outcome'];
         if (outcome !== 'created' && outcome !== 'repeat') {
