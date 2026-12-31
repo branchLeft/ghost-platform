@@ -61,7 +61,6 @@ export interface RouteSet {
 
 export const NO_ROUTES: RouteSet = { nav: [], pages: {}, actions: {} };
 
-
 /** Where each answer of the contract lands. A closed table: nothing from the request picks it. */
 const LANDING: Readonly<Record<PromotionOutcome, string>> = {
   REQUESTED: ESSENTIALS_SENT_PATH,
@@ -144,8 +143,8 @@ export function createEssentialsRoutes(
       !mayUpgradeDuringAlpha(alphaOwnerSubject, identity.subject)
         ? `<p>${ALPHA_REFUSAL_SENTENCE}</p>`
         : (await hasTrial(reader, scope))
-        ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
-        : renderNotForThisTenant(),
+          ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
+          : renderNotForThisTenant(),
     [ESSENTIALS_SENT_PATH]: async () => renderEssentialsSent(),
     [ESSENTIALS_OPEN_PATH]: async () => renderEssentialsOtherRequestOpen(),
     [ESSENTIALS_UNAVAILABLE_PATH]: async () => renderEssentialsUnavailable(),
