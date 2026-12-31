@@ -299,7 +299,7 @@ const SITE_WORDS = '0036_signup_site_words';
 /** The name and the confirmed address the sign-in gave an acceptance: two nullable columns and their checks. */
 const DOCUMENT_ACCEPTANCE_IDENTITY = '0042_document_acceptance_identity';
 /** The verified address a sign-up was made with, and the sign-up that keeps it. */
-const SIGNUP_ADDRESS = '0053_signup_address';
+const SIGNUP_ADDRESS = '0055_signup_address';
 const ACCEPT_SIGNUP_WITH_ADDRESS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 const ACCEPT_SIGNUP_WITH_WORDS =
