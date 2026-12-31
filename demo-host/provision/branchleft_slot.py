@@ -1966,6 +1966,32 @@ _DEMO_SIGN_UP_KEYS: dict[str, object] = {
 }
 
 
+# The 0.16.0 trust pop-ups: a trusted trial's pop-up is the owner's line alone
+# (with invite-only sign-up pinned by render-core), an untrusted trial's is its
+# notice. Each is accepted beside the 0.15.0 set, and must equal render-core's text.
+_TRUSTED_SIGN_UP_TERMS = (
+    "This is a trial site. It sends sign-up and sign-in emails; "
+    "newsletters go only to the site's owner."
+)
+_UNTRUSTED_MAIL_NOTICE = (
+    "This trial site only emails its owner, so you will not get a sign-up email. "
+    "This is on purpose, not a fault."
+)
+
+
+def _render_core_0_16_extras() -> tuple[dict[str, object], ...]:
+    """The environment overrides render-core 0.16.0 writes beside the 0.15.0 set,
+    by the descriptor's mail trust: a trusted trial's pop-up words with invite-only
+    sign-up, or an untrusted trial's notice in place of the pop-up."""
+    return (
+        {
+            "hostSettings__settingsOverrides__members_signup_access": "invite",
+            "hostSettings__settingsOverrides__portal_signup_terms_html": _TRUSTED_SIGN_UP_TERMS,
+        },
+        {"hostSettings__settingsOverrides__portal_signup_terms_html": _UNTRUSTED_MAIL_NOTICE},
+    )
+
+
 # render-core 0.11.0 writes only the Gravatar key of the 0.13.0 set.
 _GRAVATAR_ONLY = ("privacy__useGravatar",)
 _ALL_NEW_KEYS = tuple(_render_core_0_13_keys(""))
@@ -2019,6 +2045,7 @@ def _expected_compose(
     *,
     capped: bool = True,
     added: tuple[str, ...] = (),
+    extra: dict[str, object] | None = None,
     break_glass: tuple[str, str, str] | None = None,
     trusted_pictures: bool = False,
 ) -> dict[str, object]:
@@ -2080,6 +2107,7 @@ def _expected_compose(
     environment.update({key: new_keys[key] for key in added})
     if trusted_pictures:
         environment[_TRUSTED_PICTURES_KEY] = _TRUSTED_PICTURES_VALUE
+    environment.update(extra or {})
     if break_glass is not None:
         environment.update(zip(_BREAK_GLASS_KEYS, (_BREAK_GLASS_ACTIVE, *break_glass)))
     if capped:
@@ -2143,6 +2171,7 @@ def _expected_slot_zero_compose(
     content_slug: str,
     *,
     added: tuple[str, ...] = (),
+    extra: dict[str, object] | None = None,
     break_glass: tuple[str, str, str] | None = None,
     trusted_pictures: bool = False,
 ) -> dict[str, object]:
@@ -2185,6 +2214,7 @@ def _expected_slot_zero_compose(
     environment.update({key: new_keys[key] for key in added})
     if trusted_pictures:
         environment[_TRUSTED_PICTURES_KEY] = _TRUSTED_PICTURES_VALUE
+    environment.update(extra or {})
     if break_glass is not None:
         environment.update(zip(_BREAK_GLASS_KEYS, (_BREAK_GLASS_ACTIVE, *break_glass)))
 
@@ -2331,6 +2361,20 @@ def check_slot_compose(text: str, slot: str) -> str:
                         url, slug, added=added, break_glass=break_glass, trusted_pictures=pictures,
                     )
                 )
+    for extra in _render_core_0_16_extras():
+        for capped in (True, False):
+            accepted.append(
+                _expected_compose(
+                    slot, url, slug, capped=capped, added=_ALL_0_15_KEYS, extra=extra,
+                    break_glass=break_glass,
+                )
+            )
+        if slot == SLOT_ZERO:
+            accepted.append(
+                _expected_slot_zero_compose(
+                    url, slug, added=_ALL_0_15_KEYS, extra=extra, break_glass=break_glass,
+                )
+            )
     for expected in accepted:
         if doc == expected:
             return yaml.safe_dump(expected, default_flow_style=False, sort_keys=True)

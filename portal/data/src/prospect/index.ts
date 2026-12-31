@@ -176,6 +176,7 @@ export class ProspectDb {
           demoId: demoRequest.demoId,
           publicationName: demoRequest.publicationName,
           submittedAt: demoRequest.submittedAt,
+          mailTrust: demoRequest.mailTrust,
         })
         .from(demoRequest)
         .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))

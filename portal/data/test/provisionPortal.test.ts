@@ -147,6 +147,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0052_safety_report_owner_read',
       'applied migration 0053_demo_one_active_per_account',
       'applied migration 0054_open_term_front_door_read',
+      'applied migration 0055_demo_mail_trust',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
@@ -270,9 +271,15 @@ describe('the provisioning lifecycle', () => {
     // lifecycle worker and the owner console read what it wrote and write
     // nothing to it.
     expect(await privilege('portal_prospect', 'portal.demo_request', 'INSERT')).toBe(true);
-    // It reads four columns of the table, not the table: the address is the customer's own read (0049).
+    // It reads five columns of the table, not the table: the address is the customer's own read (0049).
     expect(await privilege('portal_prospect', 'portal.demo_request', 'SELECT')).toBe(false);
-    for (const column of ['demo_id', 'publication_name', 'submitted_at', 'verified_address']) {
+    for (const column of [
+      'demo_id',
+      'publication_name',
+      'submitted_at',
+      'verified_address',
+      'mail_trust',
+    ]) {
       expect(await columnPrivilege('portal_prospect', column)).toBe(true);
     }
     for (const column of ['verified_subject', 'consent_wording']) {
