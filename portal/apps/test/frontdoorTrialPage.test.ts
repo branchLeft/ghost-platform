@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   NO_TRIAL,
+  NOT_STARTED,
+  NOT_STARTED_PAGE,
   elapsedShare,
   formatTrialDate,
   renderTrialPage,
+  siteAddress,
   type TrialView,
 } from '../src/frontdoor/trialPage.js';
+
+const ZONE = 'demo.example.test';
 
 const trial: TrialView & { readonly endsAt: Date } = {
   label: 'example-site',
@@ -16,15 +21,28 @@ const trial: TrialView & { readonly endsAt: Date } = {
 
 describe('the signed-in customer trial page', () => {
   it('shows the address, the end date, the state and the progress of a trial', () => {
-    const html = renderTrialPage(trial, new Date('2027-01-05T00:00:00Z'));
-    expect(html).toContain('example-site');
+    const html = renderTrialPage(trial, new Date('2027-01-05T00:00:00Z'), ZONE);
+    expect(html).toContain('https://example-site.demo.example.test');
     expect(html).toContain('8 January 2027');
     expect(html).toContain('TRIAL_STATE_UNKNOWN');
     expect(html).toContain('<progress value="57" max="100"');
   });
 
+  it('shows the site as a web address under the demo zone, not the bare label', () => {
+    const html = renderTrialPage(trial, new Date('2027-01-05T00:00:00Z'), ZONE);
+    expect(html).toContain('<dd>https://example-site.demo.example.test</dd>');
+    expect(siteAddress('example-site', ZONE)).toBe('https://example-site.demo.example.test');
+  });
+
+  it('shows the not-started message for a request whose site has no lease yet', () => {
+    expect(renderTrialPage(NOT_STARTED, new Date('2027-01-05T00:00:00Z'), ZONE)).toBe(
+      NOT_STARTED_PAGE
+    );
+    expect(renderTrialPage(NOT_STARTED, new Date(), ZONE)).not.toContain('NO_TRIAL');
+  });
+
   it('shows no end date and no progress bar for a trial the owner gave no end date', () => {
-    const html = renderTrialPage({ ...trial, endsAt: null }, new Date('2027-01-05T00:00:00Z'));
+    const html = renderTrialPage({ ...trial, endsAt: null }, new Date('2027-01-05T00:00:00Z'), ZONE);
     expect(html).toContain('TRIAL_NO_END_DATE');
     expect(html).not.toContain('8 January 2027');
     expect(html).not.toContain('<progress');
@@ -32,12 +50,12 @@ describe('the signed-in customer trial page', () => {
   });
 
   it('shows the plain placeholder message for a customer with no trial', () => {
-    expect(renderTrialPage(undefined, new Date('2027-01-05T00:00:00Z'))).toBe(NO_TRIAL);
+    expect(renderTrialPage(undefined, new Date('2027-01-05T00:00:00Z'), ZONE)).toBe(NO_TRIAL);
     expect(NO_TRIAL).toContain('NO_TRIAL_BODY');
   });
 
   it('escapes the label so the page never carries markup from the database', () => {
-    const html = renderTrialPage({ ...trial, label: '<b>x</b>' }, new Date('2027-01-05T00:00:00Z'));
+    const html = renderTrialPage({ ...trial, label: '<b>x</b>' }, new Date('2027-01-05T00:00:00Z'), ZONE);
     expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
     expect(html).not.toContain('<b>x</b>');
   });
