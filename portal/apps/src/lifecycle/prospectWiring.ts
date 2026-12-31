@@ -7,7 +7,7 @@
 export function prospectWiring<S>(
   arrivalAccepts: ((address: string) => boolean) | undefined,
   makeSender: () => S,
-): { sendToProspect: S; acceptsProspect: (address: string) => boolean } | Record<never, never> {
+): { sendToProspect?: S; acceptsProspect?: (address: string) => boolean } {
   if (arrivalAccepts === undefined) return {};
   return { sendToProspect: makeSender(), acceptsProspect: arrivalAccepts };
 }

@@ -192,7 +192,7 @@ describe('the owner console ticket list', () => {
     await r.api.close();
     const page = await browser.request('/tickets');
     expect(page.status).toBe(500);
-    expect(page.body).toBe('FAILED');
+    expect(page.body).toContain('<p>FAILED</p>');
     expect(r.errors.some((line) => line.includes('ProvisioningError'))).toBe(true);
   });
 
@@ -206,7 +206,7 @@ describe('the owner console ticket list', () => {
       state: 'open',
     });
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<p>REFUSED</p>');
     expect(r.mock.store.listTickets(undefined, undefined)[0]?.state).toBe('new');
     expect(r.errors.every((line) => !line.includes('TEST_WRONG_CREDENTIAL'))).toBe(true);
   });
