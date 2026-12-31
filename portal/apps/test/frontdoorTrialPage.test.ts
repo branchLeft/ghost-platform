@@ -66,7 +66,7 @@ describe('the signed-in customer trial page', () => {
     expect(renderTrialPage(undefined, new Date('2027-01-05T00:00:00Z'), ZONE)).toBe(NO_TRIAL);
     expect(NO_TRIAL).toContain('<h1>No trial yet.</h1>');
     expect(NO_TRIAL).toContain('There is no trial on this log-in.');
-    expect(NO_TRIAL).toContain('Make your log-in');
+    expect(NO_TRIAL).toContain('ACCOUNT_LINK');
   });
 
   it('escapes the label so the page never carries markup from the database', () => {
