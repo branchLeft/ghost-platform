@@ -387,7 +387,7 @@ describe('the words the owner approved', () => {
     expect(sent.body).toContain(`<h1>${approved['sent-thanks.1']}</h1>`);
     const again = setup({ submit: () => Promise.reject(new DemoRequestExistsError()) });
     expect((await handleDemoRequest(again.signedIn(FORM), again.deps)).body).toBe(
-      `<h1>${approved['sent-exists.1']}</h1><p>${approved['sent-exists.2']}</p>`
+      `<h1><a href="/trial">${approved['sent-exists.1']}</a></h1><p>${approved['sent-exists.2']}</p>`
     );
   });
 
