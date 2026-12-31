@@ -236,6 +236,8 @@ export const RETURN_REFUSED_PATH = '/requests/return-refused';
 export const ERASURE_REQUESTED_PATH = '/requests/erasure-requested';
 /** Where an approval lands when a rule stops it before the API is asked: nothing was sent. */
 export const BLOCKED_PATH = '/requests/blocked';
+/** Where an approval lands when the sign-up has no address on record: nothing was sent, and the page says why. */
+export const SIGNUP_ADDRESS_MISSING_PATH = '/requests/signup-address-missing';
 /** Where an approval lands when the API took it and the database is holding it back for now. */
 export const WAITING_PATH = '/requests/waiting';
 const blockedPath = (blocker: ApprovalBlocker | 'not-registered'): string =>
@@ -380,7 +382,7 @@ export function createRequestsScreen(
     let body: { signup_address: string } | undefined;
     if (waiting?.tier === 'essentials') {
       const address = await signupAddressOf(waiting.demo_id);
-      if (address === undefined) throw new ProvisioningError('signup-address');
+      if (address === undefined) return SIGNUP_ADDRESS_MISSING_PATH;
       body = { signup_address: address };
     }
     const result = await approvePromotionRequest({
@@ -525,6 +527,7 @@ export function createRequestsScreen(
       [NOT_FOUND_PATH]: outcome('REQUEST_NOT_FOUND'),
       [NOT_APPROVABLE_PATH]: outcome('REQUEST_NOT_APPROVABLE'),
       [SIGNUP_LAPSED_PATH]: outcome('REQUEST_SIGNUP_LAPSED'),
+      [SIGNUP_ADDRESS_MISSING_PATH]: outcome('REQUEST_SIGNUP_ADDRESS_MISSING'),
       [REFERENCE_REFUSED_PATH]: outcome('REQUEST_REFERENCE_REFUSED'),
       [INVOICE_RECORDED_PATH]: outcome('Invoice recorded.'),
       [RETURN_REFUSED_PATH]: outcome('APPROVAL_RETURN_REFUSED'),
