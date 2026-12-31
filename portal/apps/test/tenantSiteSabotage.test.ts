@@ -98,7 +98,7 @@ describe('before approval the site screen shows the way to ask and nothing of a 
       SOURCE
     );
     const page = await pageOf(mutant);
-    expect(page).toContain('SITE_STATE_LABEL');
+    expect(page).toContain('Status');
     expect(page).not.toContain(real.ESSENTIALS_REQUEST_PATH);
   });
 });
