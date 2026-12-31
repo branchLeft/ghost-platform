@@ -140,8 +140,7 @@ describe('the front door pages say what the owner approved', () => {
   it('the paid sign-up', async () => {
     const form = seen(await signUp('GET'));
     const start = said('paid-form.1', 'paid-form.2', 'paid-form.note');
-    // The byline label is set in signupRoute.ts and is not yet in the approved fixtures.
-    const byline = 'Your byline';
+    const byline = words['paid-byline.label'];
     const [name, publication, tagline, send] = [
       words['paid-form.3'],
       formWords['form-about.1'],
