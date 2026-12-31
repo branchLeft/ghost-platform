@@ -59,6 +59,7 @@ async function walk(allow: boolean, lines: string[], logos = false): Promise<Wal
   const handler = createFrontDoor({
     publicOrigin: 'https://front.example.test',
     demoZone: 'demo.example.test',
+    alphaOwnerSubject: SIGNED_IN.subject,
     session: () => Promise.resolve(signed),
     demo,
     acceptsAccount: () => false,
@@ -289,6 +290,7 @@ async function serve(probes: readonly Probe[], allow: boolean): Promise<Served[]
   const handler = createFrontDoor({
     publicOrigin: ORIGIN,
     demoZone: 'demo.example.test',
+    alphaOwnerSubject: SIGNED_IN.subject,
     session: () => Promise.resolve(signed),
     demo: recording,
     acceptsAccount: () => false,
@@ -421,7 +423,7 @@ describe('handleSignup answers each state with its own copy', () => {
     expect(Object.values(words).some((approved) => approved.includes(marker))).toBe(true);
     const result = await handleSignup(request, {
       ports: { signUp: () => failWith(cls, extra) },
-      limit: LIMIT,
+      limit: LIMIT, alphaOwnerSubject: SIGNED_IN.subject,
     });
     expect(result.status).toBe(status);
     expect(result.body).toContain(marker);
@@ -430,11 +432,15 @@ describe('handleSignup answers each state with its own copy', () => {
   it('shows the form on GET, and the received page on success', async () => {
     const form = await handleSignup(
       { ...request, method: 'GET' },
-      { ports: { signUp: never }, limit: LIMIT }
+      { ports: { signUp: never }, limit: LIMIT, alphaOwnerSubject: SIGNED_IN.subject }
     );
     expect(form.status).toBe(200);
     expect(form.body).toContain('Name your site.');
-    const received = await handleSignup(request, { ports: { signUp: never }, limit: LIMIT });
+    const received = await handleSignup(request, {
+      ports: { signUp: never },
+      limit: LIMIT,
+      alphaOwnerSubject: SIGNED_IN.subject,
+    });
     expect(received.status).toBe(200);
     expect(received.body).toContain('Thank you. Your name is reserved.');
   });
@@ -447,16 +453,22 @@ describe('handleSignup answers each state with its own copy', () => {
         return never();
       },
     };
-    const missing = await handleSignup({ ...request, fields: {} }, { ports, limit: LIMIT });
+    const missing = await handleSignup(
+      { ...request, fields: {} },
+      { ports, limit: LIMIT, alphaOwnerSubject: SIGNED_IN.subject }
+    );
     expect(missing.status).toBe(422);
     expect(missing.body).toContain("That name won't work.");
     const out = await handleSignup(
       { ...request, verifiedSubject: undefined },
-      { ports, limit: LIMIT }
+      { ports, limit: LIMIT, alphaOwnerSubject: SIGNED_IN.subject }
     );
     expect(out.status).toBe(401);
     expect(out.body).toContain('Log in first.');
-    const put = await handleSignup({ ...request, method: 'PUT' }, { ports, limit: LIMIT });
+    const put = await handleSignup(
+      { ...request, method: 'PUT' },
+      { ports, limit: LIMIT, alphaOwnerSubject: SIGNED_IN.subject }
+    );
     expect(put.status).toBe(405);
     expect(calls).toBe(0);
   });
