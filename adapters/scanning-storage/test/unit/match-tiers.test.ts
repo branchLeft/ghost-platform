@@ -2068,6 +2068,19 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
     expect(readOnlyLedger().frozen).toBeUndefined();
   });
 
+  it('a start-up passes over an unreadable record and an unreadable ledger, and still freezes what it can', async () => {
+    const first = build({ refuseDelete: true });
+    await storeAll(first.adapter, PROCESSED, ORIGINAL);
+    await sealRefusal(quarantinePath, digestBytes(PROCESSED.bytes), PROCESSED.bytes, NEAR_CSAM, digestBytes);
+    await fs.writeFile(path.join(quarantinePath, `${digestBytes(OTHER.bytes)}${REFUSED_SUFFIX}`), '{not json');
+    await fs.writeFile(path.join(quarantinePath, `garbage${COPIES_SUFFIX}`), '{not json');
+    const second = build({ refuseDelete: true });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+    await pause(100);
+
+    expect(servedAt(second.adapter.wrapped, ORIGINAL.key, ORIGINAL.bytes)).toBe(false);
+  });
+
   it('a restart after a match that froze its family leaves the frozen family as it is', async () => {
     const first = build({ refuseDelete: true });
     await storeAll(first.adapter, PROCESSED, ORIGINAL);
@@ -2079,6 +2092,21 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
 
     expect(servedAt(second.adapter.wrapped, ORIGINAL.key, ORIGINAL.bytes)).toBe(false);
     expect(readRefusal(quarantinePath, digestBytes(PROCESSED.bytes))).toMatchObject({ tier: 'one' });
+  });
+
+  it('an upload still open beside an exact match, not yet landed, is kept and not refused', async () => {
+    const first = build({ refuseDelete: true, writeTimeoutMs: 20 });
+    await storeAll(first.adapter, PROCESSED, ORIGINAL);
+    // The write is open and never lands: its bytes are kept beside the copy, not sealed.
+    await uploadNeverAnswered(first.adapter, ORIGINAL.key, new Promise(() => undefined));
+    const second = build({ refuseDelete: true, openWriteCeilingMs: 10 });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+
+    await second.adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+
+    expect(await quarantined()).toContain(digestBytes(clean));
+    expect(isRefused(quarantinePath, digestBytes(clean))).toBe(false);
+    expect(servedAt(first.adapter.wrapped, ORIGINAL.key, ORIGINAL.bytes)).toBe(false);
   });
 
   it('a clean picture left unanswered beside an exact match is not refused for good', async () => {
