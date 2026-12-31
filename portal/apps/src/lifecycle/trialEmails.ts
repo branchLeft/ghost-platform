@@ -36,6 +36,12 @@ export class TrialEmailError extends Error {
 export const WORDMARK_CONTENT_ID = 'publicpress-wordmark';
 
 const FOOTER = 'PublicPress, operated by BRANCHLEFT LTD';
+
+/** The owner-approved reminder words: the subject and the plain-text body. */
+export const REMINDER_SUBJECT = 'Your trial is ending soon';
+export const REMINDER_BODY =
+  'Your PublicPress trial site is about to end. You can extend it once yourself from your trial page. To keep it after that, email us at contact@branchleft.co.uk.';
+
 const DATE_FORMAT = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/London',
   weekday: 'long',
@@ -167,17 +173,15 @@ function dayBlocks(totalDays: number): string {
 function reminderHtml(site: string, portal: string, date: string, totalDays: number): string {
   return [
     logo(),
-    `<h1 class="pp-title" style="${H1}">Two days left on your trial site.</h1>`,
+    `<h1 class="pp-title" style="${H1}">${REMINDER_SUBJECT}</h1>`,
     '<div style="max-width:416px;margin:0 auto 20px;">',
     `<p style="${P}margin-bottom:10px;">Yours until <b>${escapeHtml(date)}</b></p>`,
     dayBlocks(totalDays),
     '</div>',
-    `<p style="${P}">Your trial site is yours for two more days. After that it is deleted.</p>`,
-    `<p style="${P}">Keep it on our Essentials plan from your portal before that date.</p>`,
+    `<p style="${P}">${REMINDER_BODY}</p>`,
     `<a href="${escapeHtml(portal)}" style="${BUTTON}">Open your portal</a>`,
     `<p style="${ADDRESS}">${escapeHtml(portal)}</p>`,
     `<p style="${P}">Your site: <a href="${escapeHtml(site)}" style="${LINK}">${escapeHtml(site)}</a></p>`,
-    `<p style="${P}">If you don't need it any more, there is nothing to do.</p>`,
     `<p style="${SMALL}">${FOOTER}</p>`,
   ].join('\n');
 }
@@ -224,20 +228,8 @@ export function trialReminderEmail(input: TrialReminderInput): TrialEmail {
   const portal = httpsBase(input.portalUrl);
   const date = londonDate(input.endsAt);
   checkDays(input.totalDays);
-  const subject = 'Two days left on your trial site';
-  const text = [
-    'Your trial site is yours for two more days. After that it is deleted.',
-    '',
-    `Address: ${site}`,
-    `Yours until: ${date}`,
-    '',
-    'Keep it on our Essentials plan from your portal before that date.',
-    `Your portal: ${portal}`,
-    '',
-    "If you don't need it any more, there is nothing to do.",
-    '',
-    FOOTER,
-  ].join('\n');
+  const subject = REMINDER_SUBJECT;
+  const text = REMINDER_BODY;
   return {
     subject,
     text,
