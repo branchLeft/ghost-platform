@@ -14,6 +14,7 @@ const {
   sealRefusal,
   quarantinedBytesMatch,
   listSealedItems,
+  refusedRecordsOf,
   recordCopy,
   listCopiesToRecheck,
   markCopyAsked,
@@ -30,6 +31,7 @@ const {
   stillFrozen,
   isLifting,
   openFrozenFamilies,
+  quarantineBytes,
 } = require('./quarantine');
 const { blankPicture } = require('./blank-picture');
 const {
@@ -627,6 +629,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       // its family is left alone by every pass (see #reportStaleLifts).
       this.#serial(() => this.#reportStaleLifts()).catch((error) => {
         this.logger.error(STALE_LIFT_CHECK_FAILED_LOG_PREFIX, error);
+      });
+      this.#serial(() => this.#freezeUnfrozenRecords()).catch((error) => {
+        this.logger.error(FREEZE_FAILED_LOG_PREFIX, error);
       });
       this.#scheduleWithholding();
 
@@ -1479,10 +1484,12 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       // from now on. No new one starts: the path is frozen.
       const openUploads = this.#openUploadsOf(copy.path);
       let state;
+      let landedUnjudged = false;
       try {
         state = copy.withheld ? { kind: 'withheld' } : await this.#storedStateOf(copy);
         if (state.kind === 'bytes' && openUploads.some((bytes) => bytes.equals(state.bytes))) {
           // It landed, whether or not the store ever says so.
+          landedUnjudged = this.computeDigest(state.bytes) !== copy.digest;
           copy = this.#entryOfLanded(copy, state.bytes);
         }
       } catch (error) {
@@ -1498,7 +1505,12 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       }
       try {
         const bytes = state.kind === 'bytes' ? state.bytes : await this.#quarantinedCopyBytes(copy);
-        await this.#sealCopy(copy, record, item, bytes);
+        // Nothing judged these bytes, so beside a sealed family they are kept, not sealed.
+        if (landedUnjudged && record.tier === TIER_TWO) {
+          await this.#keepUnjudged(copy.path, copy.digest, bytes);
+        } else {
+          await this.#sealCopy(copy, record, item, bytes);
+        }
         // The removal below may take out one of these instead of what was read.
         if (state.kind === 'bytes') {
           for (const open of openUploads) await this.#sealBeside(copy, record, item, open);
@@ -1546,8 +1558,26 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     async #sealBeside(copy, record, item, bytes) {
       const digest = this.computeDigest(bytes);
       if (digest === copy.digest) return;
+      if (record.tier === TIER_TWO) {
+        // Unjudged bytes beside a seal: kept under their digest, and the entry names them.
+        await this.#keepUnjudged(copy.path, digest, bytes);
+        keepWithCopy(this.quarantinePath, this.owner, this.storagePath, copy.path, digest);
+        return;
+      }
       keepWithCopy(this.quarantinePath, this.owner, this.storagePath, copy.path, digest);
       await this.#sealCopy({ ...copy, digest }, record, item, bytes);
+    }
+
+    // Writes unjudged bytes into quarantine under their digest, without a refusal
+    // record, and reads them back whole. The ledger keeps them (see
+    // digestsKeptByLedgers), so the orphan sweep leaves them.
+    async #keepUnjudged(storedPath, digest, bytes) {
+      if (!(await quarantinedBytesMatch(this.quarantinePath, digest, this.computeDigest))) {
+        await quarantineBytes(this.quarantinePath, digest, bytes);
+      }
+      if (!(await quarantinedBytesMatch(this.quarantinePath, digest, this.computeDigest))) {
+        throw new Error(`the kept copy at ${storedPath} does not read back whole`);
+      }
     }
 
     // What is at a copy's path now: its bytes, the blank picture, or nothing.
@@ -1682,6 +1712,22 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           `${STALE_LIFT_LOG_PREFIX} copies=${ledger.copies.length} digest=${refused?.digest ?? 'unknown'}`
         );
         this.#count('recordFreezeIncomplete');
+      }
+    }
+
+    // Start-up only, queued ahead of the first pass. A match whose record is on
+    // disk but whose families were never marked frozen (the process stopped
+    // between the two) has those families frozen now, so the pass takes their
+    // copies down. A family being lifted is left to the stale-lift report.
+    #freezeUnfrozenRecords() {
+      for (const { digest, record } of refusedRecordsOf(this.quarantinePath)) {
+        for (const { file, ledger } of familiesToFreeze(this.quarantinePath, this.owner, {
+          digest,
+        })) {
+          if (ledger.frozen || ledger.lifting) continue;
+          this.logger.error(`${FREEZE_FAILED_LOG_PREFIX} digest=${digest} step=reconcile`);
+          this.#freezeOne(file, record, digest);
+        }
       }
     }
 

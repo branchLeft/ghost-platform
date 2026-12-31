@@ -1013,6 +1013,34 @@ function digestsBeingLifted(quarantinePath, owner) {
   return digests;
 }
 
+// Every digest a frozen family of this owner names, on any copy: the bytes
+// kept beside a match with no record of their own. The orphan sweep leaves them.
+function digestsKeptByLedgers(quarantinePath, owner) {
+  const digests = new Set();
+  for (const name of listEntries(quarantinePath).filter((n) => n.endsWith(COPIES_SUFFIX))) {
+    let ledger;
+    try {
+      ledger = readLedger(path.join(quarantinePath, name));
+    } catch {
+      continue;
+    }
+    if (ledger === null || ledger.owner !== owner || !ledger.frozen) continue;
+    for (const copy of ledger.copies) digestsOfCopy(copy).forEach((d) => digests.add(d));
+  }
+  return digests;
+}
+
+// Every refusal record in quarantine that reads, as { digest, record }.
+function refusedRecordsOf(quarantinePath) {
+  const found = [];
+  for (const name of listEntries(quarantinePath).filter((n) => n.endsWith(REFUSED_SUFFIX))) {
+    const digest = name.slice(0, -REFUSED_SUFFIX.length);
+    const record = readRefusal(quarantinePath, digest);
+    if (record !== null) found.push({ digest, record });
+  }
+  return found;
+}
+
 // The freeze state of the family a stored path belongs to, read from disk now:
 // { frozen, lifting }, or null when there is no ledger. Throws on a ledger that
 // cannot be read.
@@ -1056,6 +1084,8 @@ module.exports = {
   markFamilyLifting,
   markCopiesServed,
   digestsBeingLifted,
+  digestsKeptByLedgers,
+  refusedRecordsOf,
   liftingFamilies,
   freezeStateOf,
   liftFreeze,
