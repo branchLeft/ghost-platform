@@ -38,12 +38,13 @@ GATE_PORT = 8080
 GATE_UPSTREAM = f"{rde.DEMO_EDGE_ADDR}:{GATE_PORT}"
 GATE_VERIFY_URI = "/__gate/verify"
 GATE_LOGIN_PATH = "/__gate/login"
-# The emailed arrival link's two halves: a page that shows a form, and the form's POST.
+# Signing in from the portal: where it starts, and where the portal's link is opened.
+GATE_START_PATH = "/__gate/start"
 GATE_ENTER_PATH = "/__gate/enter"
 # The gate's one font, served with no passphrase so the pages a visitor sees before
 # any login carry the house face.
 GATE_FONT_PATH = "/__gate/jost.woff2"
-GATE_OWN_PATHS = (GATE_LOGIN_PATH, GATE_ENTER_PATH, GATE_FONT_PATH)
+GATE_OWN_PATHS = (GATE_LOGIN_PATH, GATE_START_PATH, GATE_ENTER_PATH, GATE_FONT_PATH)
 
 # The stranger's start page is a redirect to the trial form, whose address the
 # renderer takes from configuration (--trial-form). It is the one route the gate

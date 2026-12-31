@@ -2,7 +2,10 @@ import { moveApproval } from '../../../../data/src/schema.js';
 import type { JourneyContext, JourneyStep } from '../walk.js';
 import { approvalQueue } from './console.js';
 
-/** The Essentials page of a tenant that came from no trial: a placeholder, and no form. */
+/**
+ * The Essentials page signed in as a demo slot, which is not the alpha owner: the owner's refusal
+ * sentence in place of the form. The trial is not read for a non-owner.
+ */
 export const noTrialPage: JourneyStep = {
   id: 'no-trial-essentials-page',
   actor: 'tenant',
@@ -10,7 +13,7 @@ export const noTrialPage: JourneyStep = {
     await pages.tenant.getByRole('link', { name: 'Essentials', exact: true }).click();
     await pages.tenant.waitForURL(/\/essentials$/);
   },
-  expect: ['This page is for trial sites.'],
+  expect: ['Paid plans are not available until private beta. Reach out for more info.'],
   forbid: ['Keep my site'],
 };
 

@@ -228,6 +228,7 @@ describe('signing up', () => {
               typeof outcome === 'string' ? Promise.resolve(outcome) : Promise.reject(outcome),
           },
           limit: () => ({ giveBack: () => void (given += 1) }),
+          alphaOwnerSubject: 'subject', // the configured owner, so the limit is what is tested
         }
       );
       await work.catch(() => undefined);
@@ -264,6 +265,7 @@ describe('signing up', () => {
       {
         ports: { signUp: () => Promise.reject(new Error('asked')) },
         limit: () => ({ retryAfterSeconds: 60 }),
+        alphaOwnerSubject: 'subject', // the configured owner, so the limit is what is tested
       }
     );
     expect(answer).toEqual({ status: 429, body: '', retryAfterSeconds: 60 });
@@ -383,6 +385,7 @@ describe('sabotage: each limit taken out', () => {
       {
         ports: { signUp: () => Promise.reject(new TenantNameTakenError()) },
         limit: () => ({ giveBack: () => void (given += 1) }),
+        alphaOwnerSubject: 'subject', // the configured owner, so the limit is what is tested
       }
     );
     expect(given).toBe(0);

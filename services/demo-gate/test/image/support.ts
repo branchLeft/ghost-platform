@@ -178,7 +178,7 @@ export async function startEdge(options: {
       if (req.headers['content-type']) forwarded['content-type'] = req.headers['content-type'];
 
       let answer: Reply;
-      if (path === '/__gate/login' || path === '/__gate/enter') {
+      if (path === '/__gate/login' || path === '/__gate/start' || path === '/__gate/enter') {
         answer = await call(options.gatePort, req.method ?? 'GET', url, forwarded, body);
       } else {
         const verdict = await call(options.gatePort, 'GET', '/__gate/verify', {
@@ -244,6 +244,11 @@ export class Browser {
     private readonly edgePort: number,
     private readonly host: string
   ) {}
+
+  /** Puts a cookie in the jar, as an earlier visit would have left it. */
+  hold(name: string, value: string): void {
+    this.jar.set(name, value);
+  }
 
   get cookieNames(): string[] {
     return [...this.jar.keys()];

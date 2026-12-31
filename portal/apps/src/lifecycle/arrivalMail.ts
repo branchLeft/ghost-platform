@@ -32,7 +32,7 @@ export function createTrialArrivalSender(
       siteUrl: `https://${arrival.hostname}.${deps.demoZone}`,
       passphrase: arrival.passphrase,
       endsAt: arrival.expiresAt,
-      portalUrl: deps.trialPageUrl,
+      trialPageUrl: deps.trialPageUrl,
     });
     await deps.mailer.send({
       to: arrival.address,

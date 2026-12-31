@@ -252,8 +252,10 @@ const DEMO_OPEN_TERM = '0051_demo_open_term';
 const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
 /** The customer's page reads the "no end date" of its own trial (0054). */
 const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
-/** The front door reads its own request's queue place and the five places' taken flags (0055). */
-const OWN_REQUEST_QUEUE = '0055_own_request_queue';
+/** The trial reminder's claim table (0055), and the provisioner's read of move_approval.state for it. */
+const DEMO_REMINDER = '0056_demo_reminder';
+/** The front door reads its own request's queue place and the five places' taken flags (0057). */
+const OWN_REQUEST_QUEUE = '0057_own_request_queue';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -300,6 +302,10 @@ const OWN_DEMO_REQUEST_SUBQUERY =
 const SITE_WORDS = '0036_signup_site_words';
 /** The name and the confirmed address the sign-in gave an acceptance: two nullable columns and their checks. */
 const DOCUMENT_ACCEPTANCE_IDENTITY = '0042_document_acceptance_identity';
+/** The verified address a sign-up was made with, and the sign-up that keeps it. */
+const SIGNUP_ADDRESS = '0055_signup_address';
+const ACCEPT_SIGNUP_WITH_ADDRESS =
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 const ACCEPT_SIGNUP_WITH_WORDS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
@@ -543,6 +549,20 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: ACCEPT_SIGNUP_WITH_WORDS,
       since: SITE_WORDS,
       grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
+    },
+    // The same again with the verified address; it calls the one above.
+    {
+      kind: 'function',
+      identity: ACCEPT_SIGNUP_WITH_ADDRESS,
+      since: SIGNUP_ADDRESS,
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
+    },
+    // OwnerDb.signupAddressOf reads it. Only the function above writes it.
+    {
+      kind: 'table',
+      identity: 'portal.signup_address',
+      since: SIGNUP_ADDRESS,
+      grants: [{ grantee: 'ownerRole', privileges: ['SELECT'] }],
     },
     // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
     // console timer calls it; it takes no argument, so no caller can shorten the term.
@@ -1011,6 +1031,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
         },
         { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['state'] },
       ],
+      added: [
+        {
+          since: DEMO_REMINDER,
+          grants: [{ grantee: 'provisionerRole', privileges: ['SELECT'], columns: ['state'] }],
+        },
+      ],
     },
     // TenantDb.ownSupportAccess reads; OwnerDb.recordSupportAccess inserts and,
     // through ON CONFLICT DO UPDATE, updates. The tenant role holds SELECT
@@ -1392,6 +1418,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
         },
       ],
     },
+    // The trial reminder sweep's claim: the worker inserts a row before it sends, and deletes it
+    // when the send fails. Only the worker's role touches it.
+    {
+      kind: 'table',
+      identity: 'portal.demo_reminder',
+      since: DEMO_REMINDER,
+      grants: [{ grantee: 'provisionerRole', privileges: ['SELECT', 'INSERT', 'DELETE'] }],
+    },
     // ProspectDb.requestAccount inserts and can read nothing back, so the front
     // door cannot be made to say who has asked. No other role holds anything on it.
     {
@@ -1477,9 +1511,11 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.demo_end_request': { enabled: true, forced: false },
   'portal.demo_stop_request': { enabled: true, forced: false },
   'portal.demo_open_term': { enabled: true, forced: false },
+  'portal.demo_reminder': { enabled: true, forced: false },
   // One role may insert and none may read: there is no row to keep from anyone.
   'portal.account_request': { enabled: false, forced: false },
   'portal.erasure_owed': { enabled: false, forced: false },
+  'portal.signup_address': { enabled: true, forced: false },
   'portal.demo_upgrade_hold': { enabled: true, forced: false },
   // Counts by day: no row is anybody's.
   'portal.trial_erasure_day': { enabled: false, forced: false },
@@ -1659,6 +1695,12 @@ export const FUNCTIONS: Record<
           'src=1461f1f2886a1d6f51ac75a5e495559558a6e37c51eb4219204d7bcf94d37be6 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: SIGNUP_ADDRESS,
+        fingerprint:
+          'src=6b914730d6e0219e7356762556adcc77b274c32f5fdad3c7dceefabb6a1e0d77 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   'portal.name_skeleton(pg_catalog.text)': {
@@ -1666,6 +1708,13 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=200bd0508f7678edbc47dd10797bdae8b58ee1320cde7514c4a0ffd7b3349ce9 lang=sql ' +
       'volatile=i secdef=false leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  [ACCEPT_SIGNUP_WITH_ADDRESS]: {
+    since: SIGNUP_ADDRESS,
+    definer: true,
+    fingerprint:
+      'src=183e9cb5c8b50c41bc442640e27b418eb7ccdb3812b9a1476126b71e87fcb21c lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.accept_signup(pg_catalog.text,pg_catalog.text)': {
     since: TENANT_SIGNUP,
@@ -2120,6 +2169,16 @@ export const POLICIES: readonly PolicyEntry[] = [
     'provisionerRole'
   ),
   policy('portal.demo_upgrade_hold', 'owner_read', DEMO_HOLD, 'r', 'true', 'null', 'ownerRole'),
+  // The tenant role holds no grant on it; the policy is the one every tenant table carries.
+  policy(
+    'portal.signup_address',
+    'tenant_isolation',
+    SIGNUP_ADDRESS,
+    '*',
+    `(${BOUND})`,
+    `(${BOUND})`
+  ),
+  policy('portal.signup_address', 'owner_read', SIGNUP_ADDRESS, 'r', 'true', 'null', 'ownerRole'),
   policy(
     'portal.support_access_reading',
     'tenant_isolation',
@@ -2359,6 +2418,33 @@ export const POLICIES: readonly PolicyEntry[] = [
     OWN_DEMO_REQUEST_SUBQUERY,
     'null',
     'prospectRole'
+  ),
+  policy(
+    'portal.demo_reminder',
+    'provisioner_read',
+    DEMO_REMINDER,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_reminder',
+    'provisioner_insert',
+    DEMO_REMINDER,
+    'a',
+    'null',
+    'true',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_reminder',
+    'provisioner_delete',
+    DEMO_REMINDER,
+    'd',
+    'true',
+    'null',
+    'provisionerRole'
   ),
   // The provisioner (no bypass) keeps the reads and inserts it had, admitted by policy (0049).
   policy(
@@ -3503,6 +3589,20 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         'portal.demo_open_term USING btree (demo_id)',
     ],
   },
+  'portal.demo_reminder': {
+    since: DEMO_REMINDER,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column ends_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column claimed_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default claimed_at now()',
+      'constraint demo_reminder_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id) ON DELETE CASCADE',
+      'constraint demo_reminder_demo_id_ends_at_pk PRIMARY KEY (demo_id, ends_at)',
+      'index portal.demo_reminder_demo_id_ends_at_pk CREATE UNIQUE INDEX demo_reminder_demo_id_ends_at_pk ON ' +
+        'portal.demo_reminder USING btree (demo_id, ends_at)',
+    ],
+  },
   'portal.demo_stop_request': {
     since: DEMO_STOP,
     lines: [
@@ -3529,6 +3629,20 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         'portal.erasure_owed USING btree (signup_key)',
       'trigger erasure_owed_settled CREATE TRIGGER erasure_owed_settled AFTER INSERT OR UPDATE ON ' +
         'portal.erasure_owed FOR EACH ROW EXECUTE FUNCTION portal.erasure_owed_settled()',
+    ],
+  },
+  'portal.signup_address': {
+    since: SIGNUP_ADDRESS,
+    lines: [
+      `column address text notnull=true ${PLAIN}`,
+      `column tenant_id uuid notnull=true ${PLAIN}`,
+      'constraint signup_address_pkey PRIMARY KEY (tenant_id)',
+      'constraint signup_address_shape CHECK (((address = lower(address)) AND ' +
+        "(char_length(address) <= 254) AND (address ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'::text)))",
+      'constraint signup_address_tenant_id_tenant_register_tenant_id_fk FOREIGN KEY (tenant_id) ' +
+        'REFERENCES portal.tenant_register(tenant_id) ON DELETE CASCADE',
+      'index portal.signup_address_pkey CREATE UNIQUE INDEX signup_address_pkey ON ' +
+        'portal.signup_address USING btree (tenant_id)',
     ],
   },
   'portal.account_request': {

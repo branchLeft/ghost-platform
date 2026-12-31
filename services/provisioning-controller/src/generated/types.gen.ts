@@ -178,7 +178,7 @@ export type PromotionRequest = {
      */
     approval: Approval | null;
     /**
-     * The consent recorded with the request; null when none was recorded. An `essentials` request with null consent cannot be approved. The first consent recorded is kept here and is never replaced.
+     * The consent recorded with the request; null when none was recorded. An `essentials` request with null consent cannot be approved, unless its `demo_id` is the nil UUID: a sign-up with no trial, which has no move to consent to. The first consent recorded is kept here and is never replaced.
      */
     consent: ConsentRecord | null;
     demo_id: Uuid;

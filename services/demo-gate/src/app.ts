@@ -2,18 +2,26 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import { verifyPassphrase, type Argon2idHash } from './argon2id.js';
 import type { AttemptCeiling } from 'ghost-platform-request-guard/dist/index.js';
-import { readGateCookies, setCookieHeader, signCookie, verifyCookie } from './cookie.js';
+import {
+  newTieSecret,
+  readGateCookies,
+  readTieSecrets,
+  setCookieHeader,
+  signCookie,
+  tieCookieHeader,
+  tieHashOf,
+  verifyCookie,
+} from './cookie.js';
 import { DerivationGateFullError, type DerivationGate } from './derivationGate.js';
 import { verifyInvitation, type InvitationClaims } from './invitation.js';
-import { mailPathProved, type MailProof } from './mailProof.js';
 import type { InvitationLedger } from './usedTokens.js';
 import {
   arrivalNoticePage,
-  arrivalPage,
   ENTER_PATH,
   LOGIN_PATH,
   passphrasePage,
   safeReturnPath,
+  START_PATH,
   type ArrivalNotice,
 } from './page.js';
 import type { CurrentLease, GatedHost } from './slots.js';
@@ -28,13 +36,13 @@ export const ADMIN_ENTRY_PATH = '/ghost/';
 export const ADMIN_ENTRY_PARAM = 'bl_break_glass';
 
 /**
- * What the emailed link needs, kept apart so a gate not given it simply has no
- * arrival route. See ../README.md#the-arrival-link.
+ * What a sign-in link needs, kept apart so a gate not given it simply has no
+ * sign-in routes. See ../README.md#the-arrival-link.
  */
 export interface ArrivalDeps {
   readonly ledger: InvitationLedger;
-  readonly mailProofOf: (slot: SlotName) => Promise<MailProof>;
-  readonly mailProofMaxAgeSeconds: number;
+  /** The portal's address that signs a link, from configuration and never from a request. */
+  readonly portalSignInUrl: string;
 }
 
 const MAX_BODY_BYTES = 2048;
@@ -89,7 +97,7 @@ export interface GateDeps {
    * that never permits a stop -- never one that silently skips the check.
    */
   readonly trafficCounter?: TrafficCounterStore;
-  /** Absent: `/__gate/enter` answers 404, and the passphrase form is the only way in. */
+  /** Absent: `/__gate/start` and `/__gate/enter` answer 404, and the passphrase form is the only way in. */
   readonly arrival?: ArrivalDeps;
   /**
    * The portal's "Your trial" address, from configuration and never from a
@@ -348,10 +356,9 @@ const refuse = (status: number, notice: ArrivalNotice, charge: boolean): Refusal
 });
 
 /**
- * Everything both halves of the arrival need to know before they act, in the
- * order that matters: the link is genuine and for this host, it is unused,
- * the slot has a lease, and the mail path has been proved for that lease.
- * Nothing here records anything.
+ * Everything that must hold before a link is spent, in the order that matters:
+ * the link is genuine and for this host, this browser is the one it was made
+ * for, it is unused, and the slot has a lease. Nothing here records anything.
  */
 async function admission(
   deps: GateDeps,
@@ -376,19 +383,22 @@ async function admission(
       true
     );
   }
+  const tied = readTieSecrets(req.headers.cookie).some(
+    (secret) => tieHashOf(secret) === verdict.claims.tie
+  );
+  if (!tied) {
+    deps.log('arrival refused: another browser');
+    return refuse(401, 'DEMO_ARRIVAL_LINK_INVALID', true);
+  }
   if (await arrival.ledger.isUsed(verdict.claims.jti)) {
     deps.log('arrival refused: used');
     return refuse(410, 'DEMO_ARRIVAL_LINK_USED', false);
   }
 
   const current = await currentLease(deps, gated.slot);
-  const proof = await arrival.mailProofOf(gated.slot).catch(() => null);
-  if (
-    current === null ||
-    !mailPathProved(proof, current.lease, nowSeconds, arrival.mailProofMaxAgeSeconds)
-  ) {
-    deps.log('arrival refused: not ready');
-    return refuse(503, 'DEMO_ARRIVAL_NOT_READY', false);
+  if (current === null) {
+    deps.log('arrival refused: no lease');
+    return refuse(401, 'DEMO_ARRIVAL_LINK_INVALID', false);
   }
   return { ok: true, claims: verdict.claims, gated, current };
 }
@@ -409,8 +419,34 @@ function refuseArrival(
       });
     }
   }
-  const headers = refusal.status === 503 ? { ...PAGE_HEADERS, 'Retry-After': '30' } : PAGE_HEADERS;
-  send(res, refusal.status, arrivalNoticePage(refusal.notice, deps.trialPageUrl), headers);
+  send(res, refusal.status, arrivalNoticePage(refusal.notice, deps.trialPageUrl), PAGE_HEADERS);
+}
+
+/**
+ * Where a sign-in begins: this browser gets a secret, and goes to the portal
+ * with the secret's hash and this trial's own host and slot. It admits nobody,
+ * so it needs no passphrase; the portal decides who gets a link.
+ */
+async function start(
+  deps: GateDeps,
+  arrival: ArrivalDeps,
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  const host = hostOf(req);
+  const gated = host === null ? undefined : (await deps.slots()).get(host);
+  if (gated === undefined || gated.arrivalKey === undefined) return send(res, 404);
+  // Reused while it lasts, so a second tab does not break the first.
+  const secret = readTieSecrets(req.headers.cookie)[0] ?? newTieSecret();
+  const to = new URL(arrival.portalSignInUrl);
+  to.searchParams.set('site', gated.host);
+  to.searchParams.set('slot', gated.slot);
+  to.searchParams.set('tie', tieHashOf(secret));
+  send(res, 303, '', {
+    Location: to.href,
+    'Referrer-Policy': 'no-referrer',
+    'Set-Cookie': tieCookieHeader(secret),
+  });
 }
 
 async function enter(
@@ -425,22 +461,9 @@ async function enter(
     return send(res, 403);
   }
 
-  let token: string;
-  if (req.method === 'POST') {
-    const contentType = headerValue(req.headers['content-type']) ?? '';
-    const body =
-      contentType.split(';')[0]?.trim().toLowerCase() === 'application/x-www-form-urlencoded'
-        ? await readBody(req)
-        : null;
-    if (body === null) return refuseMalformed(deps, res, source);
-    token = new URLSearchParams(body).get('t') ?? '';
-  } else {
-    token = new URLSearchParams((req.url ?? '').split('?')[1] ?? '').get('t') ?? '';
-  }
-
+  const token = new URLSearchParams((req.url ?? '').split('?')[1] ?? '').get('t') ?? '';
   const verdict = await admission(deps, arrival, req, token);
   if (!verdict.ok) return refuseArrival(deps, res, source, verdict);
-  if (req.method !== 'POST') return send(res, 200, arrivalPage(token), PAGE_HEADERS);
 
   // The one place a link is spent, after every other check and before the
   // cookie. `consume` answers true to exactly one of any number of requests
@@ -463,6 +486,7 @@ async function enter(
   deps.log('arrival admitted');
   send(res, 303, '', {
     Location: `${ADMIN_ENTRY_PATH}?${ADMIN_ENTRY_PARAM}=${encodeURIComponent(token)}`,
+    'Referrer-Policy': 'no-referrer',
     'Set-Cookie': setCookieHeader(cookie, deps.cookieTtlSeconds),
   });
 }
@@ -485,12 +509,10 @@ export function createGateHandler(deps: GateDeps): Handler {
       if (path === LOGIN_PATH && req.method === 'POST') {
         return await login(deps, req, res);
       }
-      if (
-        deps.arrival !== undefined &&
-        path === ENTER_PATH &&
-        (req.method === 'GET' || req.method === 'HEAD' || req.method === 'POST')
-      ) {
-        return await enter(deps, deps.arrival, req, res);
+      // GET only: a HEAD from a previewer must neither set a secret nor spend a link.
+      if (deps.arrival !== undefined && req.method === 'GET') {
+        if (path === START_PATH) return await start(deps, deps.arrival, req, res);
+        if (path === ENTER_PATH) return await enter(deps, deps.arrival, req, res);
       }
       send(res, 404);
     } catch (err) {

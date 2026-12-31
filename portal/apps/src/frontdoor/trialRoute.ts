@@ -1,27 +1,26 @@
-import { NOT_STARTED, renderTrialPage, type TrialReading } from './trialPage.js';
+import { renderTrialPage, NOT_STARTED, type TrialReading } from './trialPage.js';
 import { SIGNED_OUT_LINKS } from './accountPage.js';
+import { isRunning, trialStartUrl } from './trialSignIn.js';
 import { renderWaitingPage, type PlaceInput } from './waitingPage.js';
 import type { OwnQueueView, OwnRequestView } from 'ghost-platform-portal-data/prospect';
 
 /**
  * The front door's trial route: `GET /trial` shows the signed-in prospect their own trial, its
- * web address, end date, state and progress. It reads and shows nothing else. The data layer's
+ * web address, end date, state and progress, and, for a running trial, the button into its admin.
+ * It reads and shows nothing else. The data layer's
  * column grants and row policies (migration 0049) make the trial the signed-in address's own.
  *
- * A visitor whose request is waiting for a place (no lease yet) sees the waiting page instead:
+ * A visitor whose request is waiting for a place (no trial yet) sees the waiting page instead:
  * their own place in line, and only once every place is taken. A customer with no trial and no
  * waiting request gets the plain placeholder message from the trial page, not an error; one whose
- * request has no lease yet and is not waiting gets the not-started message.
- *
- * A request with nobody signed in is refused 401 before the port is called. Any method other
- * than GET is refused 405.
+ * request has no lease yet gets the not-started message. Any method other than GET is refused 405.
  */
 export interface TrialPorts {
   /**
    * The signed-in address's own trial; NOT_STARTED when its request has no lease yet; undefined
    * when it has no request at all.
    */
-  ownTrial(verifiedAddress: string): Promise<TrialReading>;
+  ownTrial(verifiedAddress: string): Promise<TrialReading | undefined>;
   /** The signed-in address's own request, or undefined when it has none. */
   ownRequest(verifiedAddress: string): Promise<OwnRequestView | undefined>;
   /** The request's own queue place and the five places' taken flags; undefined when not its own. */
@@ -46,6 +45,10 @@ export interface TrialDeps {
   readonly now?: () => Date;
   /** The demo zone the site addresses sit under, from `FRONTDOOR_DEMO_ZONE`. */
   readonly demoZone: string;
+  /** The zone trial sites sit under; absent leaves the button out. */
+  readonly zone?: string | undefined;
+  /** Whether `/extension` is mounted; the trial page links to it only then. */
+  readonly extensionMounted?: boolean;
 }
 
 const SIGN_IN_REQUIRED =
@@ -57,11 +60,22 @@ export async function handleTrial(request: TrialRequest, deps: TrialDeps): Promi
   if (request.method !== 'GET') return { status: 405, body: '' };
   const trial = await deps.ports.ownTrial(request.verifiedAddress);
   const now = deps.now ?? (() => new Date());
-  if (trial === undefined || trial === NOT_STARTED) {
+  if (trial === undefined) {
     const waiting = await waitingPageFor(request.verifiedAddress, deps.ports, now());
     if (waiting !== undefined) return { status: 200, body: waiting };
   }
-  return { status: 200, body: renderTrialPage(trial, now(), deps.demoZone) };
+  const openUrl =
+    deps.zone !== undefined &&
+    trial !== undefined &&
+    trial !== NOT_STARTED &&
+    isRunning(trial.state)
+      ? trialStartUrl(trial.label, deps.zone)
+      : undefined;
+  const extensionMounted = deps.extensionMounted === true;
+  return {
+    status: 200,
+    body: renderTrialPage(trial, now(), deps.demoZone, extensionMounted, openUrl),
+  };
 }
 
 /**

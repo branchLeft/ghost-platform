@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   validateLeaseId,
   validateSlotName,
@@ -88,4 +88,37 @@ export function readGateCookies(header: string | undefined): string[] {
 
 export function setCookieHeader(value: string, maxAgeSeconds: number): string {
   return `${COOKIE_NAME}=${value}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=Lax`;
+}
+
+/**
+ * The tie: a secret this browser alone holds, so a sign-in link works only in the browser that
+ * asked for it. The link carries the secret's hash, never the secret.
+ */
+export const TIE_COOKIE_NAME = '__Host-bl_demo_tie';
+export const TIE_TTL_SECONDS = 900;
+
+const TIE_SECRET = /^[A-Za-z0-9_-]{43}$/;
+
+export const newTieSecret = (): string => randomBytes(32).toString('base64url');
+
+export const tieHashOf = (secret: string): string =>
+  createHash('sha256').update(secret).digest('hex');
+
+/** Every well-formed tie secret the request carries under its own name. */
+export function readTieSecrets(header: string | undefined): string[] {
+  if (!header) return [];
+  const values: string[] = [];
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() !== TIE_COOKIE_NAME) continue;
+    const value = part.slice(eq + 1).trim();
+    if (TIE_SECRET.test(value)) values.push(value);
+  }
+  return values;
+}
+
+/** `Lax`: the way back from the portal starts on another site, and `Strict` would not be sent. */
+export function tieCookieHeader(secret: string): string {
+  return `${TIE_COOKIE_NAME}=${secret}; Path=/; Max-Age=${TIE_TTL_SECONDS}; HttpOnly; Secure; SameSite=Lax`;
 }

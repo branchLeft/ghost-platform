@@ -51,6 +51,7 @@ async function start(overrides: {
     publicOrigin: origin,
     demoZone: 'demo.example.test',
     allowPlaceholderCopy: true,
+    alphaOwnerSubject: SIGNED_IN.subject,
     session: overrides.session ?? (() => Promise.resolve(SIGNED_IN)),
     demo: {
       submit: () => Promise.resolve({ demoId: 'demo-id' }),

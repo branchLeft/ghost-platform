@@ -126,8 +126,10 @@ one open sign-up (`SignupAlreadyOpenError`), so that holds whatever the row's
 organisation says. `signupKeyFor`,
 `pendingOrganisationFor` and `isPendingOrganisation` (exported from `prospect` and
 `owner`) build and recognise the mark; a test
-pins its exact format. The record keeps no address and no plain subject, only that
-one-way key. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`) nulls
+pins its exact format. The record keeps no plain subject, only that one-way key. The
+verified address is kept beside it (`portal.signup_address`), read by the owner role alone, so
+that the approval of a sign-up with no trial can name the new site's owner; it goes when the
+sign-up lapses or the tenant is erased. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`) nulls
 the key and overwrites a `pending:` mark, which ends the login's way in, unless another tenant of the account has
 not yet been erased.
 
@@ -976,6 +978,14 @@ policy (the address the transaction bound) narrows what it finds. A prospect
 cannot file for another address's demo; with nothing bound it is
 refused. `portal_provisioner` can `SELECT` (`ProvisionerDb.extensionRequest`).
 No role updates or deletes a row, so consent once recorded cannot be altered.
+
+**Who applies it.** The front door records the request and does not grant it. Each
+lifecycle pass (`services/broker` `runLifecyclePass`, after the admissions) reads
+`ProvisionerDb.extensionRequestsToGrant()`: the demos with a request whose latest
+state is LIVE or EXPIRING, with no extension already and no end request, oldest
+request first. The pass calls `grantExtension` for each; a refused grant is logged
+by error name and is not a pass error. No role gains a grant for this: the front
+door keeps its one INSERT, and the worker reads what it already reads.
 
 **The grant.** `ProvisionerDb.grantExtension(demoId)` refuses unless the demo
 has a request carrying consent wording, then calls `extend`: the end of the

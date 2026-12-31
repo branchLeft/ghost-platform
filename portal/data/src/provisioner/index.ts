@@ -52,6 +52,7 @@ import {
   claimedDemoIdsOldestFirst,
   waitingDemoIdsOldestFirst,
   unadmittedRequestsOldestFirst,
+  demoIdsAwaitingExtensionOldestFirst,
   type UnadmittedRequest,
   countDemosIn,
   countFailedHoldingSlot,
@@ -72,6 +73,12 @@ import {
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
 import { lockDemoHold, openHoldId, UpgradeHoldRefusedError } from '../upgradeHold.js';
+import {
+  claimReminder,
+  releaseReminder,
+  reminderCandidates,
+  type ReminderCandidate,
+} from '../trialReminder.js';
 import { isReservedTestAddress } from '../reservedTestAddress.js';
 import {
   demoExtensionRequest,
@@ -444,6 +451,21 @@ export class ProvisionerDb {
     return this.run((tx) => stopRequestedDemoIds(tx));
   }
 
+  /** The trial reminder sweep's read: the LIVE and EXTENDED demos with their end and customer address. */
+  reminderCandidates(): Promise<ReminderCandidate[]> {
+    return this.run((tx) => reminderCandidates(tx));
+  }
+
+  /** The reminder sweep's claim: true when this call recorded the reminder for this end date. */
+  claimReminder(demoId: string, endsAt: Date): Promise<boolean> {
+    return this.run((tx) => claimReminder(tx, demoId, endsAt));
+  }
+
+  /** The reminder sweep's release after a failed send. */
+  releaseReminder(demoId: string, endsAt: Date): Promise<void> {
+    return this.run((tx) => releaseReminder(tx, demoId, endsAt));
+  }
+
   /**
    * The stop worker's atomic recheck, in one transaction with the demo's row
    * locked. True only while the demo is on the stop table, its latest state is
@@ -644,6 +666,14 @@ export class ProvisionerDb {
    */
   unadmittedRequests(): Promise<UnadmittedRequest[]> {
     return this.run((tx) => unadmittedRequestsOldestFirst(tx));
+  }
+
+  /**
+   * The demos whose extension the prospect asked for and the worker has not
+   * granted yet, oldest request first. Read only: see `grantExtension`.
+   */
+  extensionRequestsToGrant(): Promise<string[]> {
+    return this.run((tx) => demoIdsAwaitingExtensionOldestFirst(tx));
   }
 
   /**

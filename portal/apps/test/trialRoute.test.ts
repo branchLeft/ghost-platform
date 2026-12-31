@@ -23,6 +23,11 @@ const NO_QUEUE = () => Promise.resolve(undefined);
 const ask = (
   ownTrial: (address: string) => Promise<TrialView | typeof NOT_STARTED | undefined>,
   verifiedAddress: string | undefined,
+const NO_REQUEST = () => Promise.resolve(undefined);
+const NO_QUEUE = () => Promise.resolve(undefined);
+const ask = (
+  ownTrial: (address: string) => Promise<TrialView | typeof NOT_STARTED | undefined>,
+  verifiedAddress: string | undefined,
   method = 'GET',
   waiting: Pick<TrialPorts, 'ownRequest' | 'ownQueue'> = {
     ownRequest: NO_REQUEST,
@@ -49,13 +54,14 @@ describe('the signed-in trial route', () => {
     }, SIGNED_IN);
     expect(seen).toEqual(['prospect@example.test']);
     expect(reply.status).toBe(200);
-    expect(reply.body).toContain('example-site');
+    expect(reply.body).toContain('https://example-site.demo.example.test');
     expect(reply.body).toContain('8 January 2027');
   });
 
   it('shows the not-started message, not the no-trial one, when the request has no lease yet', async () => {
     const reply = await ask(() => Promise.resolve(NOT_STARTED), SIGNED_IN);
     expect(reply).toEqual({ status: 200, body: NOT_STARTED_PAGE });
+    expect(reply.body).not.toBe(NO_TRIAL);
   });
 
   it('shows the plain placeholder for a customer with no trial, not an error', async () => {

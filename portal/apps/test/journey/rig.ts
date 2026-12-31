@@ -439,6 +439,8 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         PORTAL_OUTPUTS_FILE: outputs,
         PORTAL_PUBLIC_ORIGIN: portalOrigin,
         PORTAL_ISSUER_URL: idp.issuer,
+        // The configured alpha owner: the customer the Essentials journey signs in as. Without it the gate refuses them.
+        PORTAL_ALPHA_OWNER_SUBJECT: CUSTOMER_SUBJECT,
         PORTAL_DATABASE_URL_FILE: tenantDatabase,
         PORTAL_PROVISIONING_URL: provisioningUrl,
         PORTAL_PROVISIONING_TENANT_KEY_FILE: tenantKeyFile,
