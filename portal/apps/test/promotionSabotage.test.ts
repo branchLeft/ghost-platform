@@ -87,8 +87,8 @@ describe('sabotage: the tenant comes from the bound scope and from nothing the r
   it('RED: a handler that reads the tenant from a form field files the request under another tenant', async () => {
     const broken = await importSabotaged<EssentialsModule>(
       'tenant-from-form',
-      '[ESSENTIALS_SEND_PATH]: async (scope, _identity, form) => {\n      const tenant = scope.tenantId;',
-      "[ESSENTIALS_SEND_PATH]: async (scope, _identity, form) => {\n      const tenant = form.get('tenant') ?? scope.tenantId;",
+      '      const tenant = scope.tenantId;\n      // Only the box is read.',
+      "      const tenant = form.get('tenant') ?? scope.tenantId;\n      // Only the box is read.",
       FILE
     );
     expect(await postAsBNamingA(broken.createEssentialsRoutes)).toEqual([TENANT_A]);
