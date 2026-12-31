@@ -102,6 +102,7 @@ export function renderTrialPage(
   now: Date,
   demoZone: string,
   openUrl?: string,
+  extensionMounted = false,
 ): string {
   if (reading === undefined) return NO_TRIAL;
   if (reading === NOT_STARTED) return NOT_STARTED_PAGE;
@@ -110,13 +111,17 @@ export function renderTrialPage(
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
   const openButton =
     openUrl === undefined ? '' : `<p><a href="${escapeHtml(openUrl)}">Open your site</a></p>`;
+  // The link is shown only where the route is mounted: unmounted, /extension answers 404.
+  const extendLink =
+    extensionMounted && EXTENDABLE_STATES.includes(trial.state) ? EXTENSION_LINK : '';
   if (trial.endsAt === null) {
     return (
       '<h1>Your trial</h1>' +
       `<dl><dt>Address</dt><dd>${address}</dd>` +
       `<dt>Ends</dt><dd>No end date</dd>` +
       `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
-      openButton
+      openButton +
+      extendLink
     );
   }
   const share = elapsedShare({ startsAt: trial.startsAt, endsAt: trial.endsAt }, now);
@@ -127,6 +132,7 @@ export function renderTrialPage(
     `<dt>Ends</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
     `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
     `<progress value="${percent}" max="100" aria-label="Time used">${percent}%</progress>` +
-    openButton
+    openButton +
+    extendLink
   );
 }

@@ -20,6 +20,7 @@ import {
   type DemoExtensionInput,
 } from '../demoExtension.js';
 import { DemoEndHeldError, NoDemoToEndError, isHeldRefusal } from '../demoEnd.js';
+import { ExtensionRefusedError, assertExtensionAllowed } from '../demoLifecycle.js';
 import {
   parseSignupName,
   parseSignupSubject,
@@ -71,6 +72,7 @@ export {
   type DemoExtensionInput,
 } from '../demoExtension.js';
 export { DemoEndHeldError, NoDemoToEndError } from '../demoEnd.js';
+export { ExtensionRefusedError } from '../demoLifecycle.js';
 export {
   InvalidAccountRequestError,
   parseAccountRequest,
@@ -247,6 +249,7 @@ export class ProspectDb {
    * @throws InvalidDemoExtensionError
    * @throws InvalidDemoRequestError when the address is not one the table could hold
    * @throws NoDemoToExtendError
+   * @throws ExtensionRefusedError when the demo is not LIVE or EXPIRING; nothing is written
    * @throws DemoExtensionExistsError
    */
   async requestExtension(
@@ -264,6 +267,15 @@ export class ProspectDb {
         .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
         .limit(1);
       if (own === undefined) throw new NoDemoToExtendError();
+      // Refused before anything is written: only a LIVE or EXPIRING demo takes a request.
+      const [latest] = await tx
+        .select({ toState: demoStateEvent.toState })
+        .from(demoStateEvent)
+        .where(eq(demoStateEvent.demoId, own.demoId))
+        .orderBy(desc(demoStateEvent.sequence))
+        .limit(1);
+      if (latest === undefined) throw new ExtensionRefusedError(own.demoId, 'state');
+      assertExtensionAllowed(own.demoId, latest.toState, 0);
       try {
         await tx.insert(demoExtensionRequest).values({ ...row, demoId: own.demoId });
       } catch (error) {
