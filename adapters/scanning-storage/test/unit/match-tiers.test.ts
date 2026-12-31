@@ -2109,6 +2109,41 @@ describe('a write that lands around a takedown leaves nothing served, and nothin
     expect(servedAt(first.adapter.wrapped, ORIGINAL.key, ORIGINAL.bytes)).toBe(false);
   });
 
+  it('an open write of the bytes a copy already holds beside a match is not kept twice', async () => {
+    const first = build({ refuseDelete: true, writeTimeoutMs: 20 });
+    await storeAll(first.adapter, PROCESSED, ORIGINAL);
+    const { wrapped } = first.adapter;
+    const real = wrapped.saveRaw.bind(wrapped);
+    wrapped.saveRaw = async (buffer, target) => {
+      if (target === ORIGINAL.key && buffer.equals(ORIGINAL.bytes)) {
+        await real(buffer, target);
+        return new Promise<string>(() => undefined);
+      }
+      return real(buffer, target);
+    };
+    await first.adapter.saveRaw(ORIGINAL.bytes, ORIGINAL.key).catch(() => 'given up');
+    const second = build({ refuseDelete: true, openWriteCeilingMs: 10 });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+
+    await second.adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+
+    expect(servedAt(first.adapter.wrapped, ORIGINAL.key, ORIGINAL.bytes)).toBe(false);
+    expect(isRefused(quarantinePath, digestBytes(ORIGINAL.bytes))).toBe(true);
+  });
+
+  it('an upload still open beside a freeze is sealed at the freeze tier, and a lift can undo it', async () => {
+    const first = build({ refuseDelete: true, writeTimeoutMs: 20 });
+    await storeAll(first.adapter, ORIGINAL);
+    await uploadNeverAnswered(first.adapter, ORIGINAL.key, new Promise(() => undefined));
+    const second = build({ refuseDelete: true, openWriteCeilingMs: 10 });
+    second.adapter.wrapped.files = first.adapter.wrapped.files;
+
+    await second.adapter.applyVerdict(digestBytes(ORIGINAL.bytes), NEAR_CSAM);
+
+    expect(await quarantined()).toContain(digestBytes(clean));
+    expect(readRefusal(quarantinePath, digestBytes(clean))).toMatchObject({ tier: 'one' });
+  });
+
   it('a clean picture left unanswered beside an exact match is not refused for good', async () => {
     const first = build({ refuseDelete: true, writeTimeoutMs: 20 });
     await storeAll(first.adapter, PROCESSED, ORIGINAL);
