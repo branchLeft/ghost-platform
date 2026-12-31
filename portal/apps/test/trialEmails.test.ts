@@ -25,8 +25,7 @@ const READY_TEXT = [
   `Start writing: ${SITE}/ghost`,
   'Yours until: Tuesday 29 December 2026',
   '',
-  'Keep it on our Essentials plan from your portal, or it is deleted after that date.',
-  `Your portal: ${PORTAL}`,
+  'ALPHA_TRIAL_END_PLACEHOLDER',
   '',
   'PublicPress, operated by BRANCHLEFT LTD',
 ].join('\n');
@@ -50,7 +49,6 @@ function ready(overrides: Partial<Parameters<typeof trialReadyEmail>[0]> = {}): 
     siteUrl: SITE,
     passphrase: PASSPHRASE,
     endsAt: WINTER_END,
-    portalUrl: PORTAL,
     ...overrides,
   });
 }
@@ -174,7 +172,6 @@ describe('the trial emails escape what they show and keep the passphrase where i
       expect(caught).toBeInstanceOf(TrialEmailError);
       expect((caught as Error).message).not.toContain(PASSPHRASE);
     }
-    expect(() => ready({ portalUrl: 'http://portal.example.org' })).toThrow(TrialEmailError);
     expect(() => reminder({ portalUrl: 'http://portal.example.org' })).toThrow(TrialEmailError);
   });
 });
