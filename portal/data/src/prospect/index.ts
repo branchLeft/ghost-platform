@@ -185,6 +185,33 @@ export class ProspectDb {
   }
 
   /**
+   * The state of the request recorded for the signed-in address: undefined when there is no
+   * request, null when it has no state event yet, else the newest state's name. The row policy
+   * chooses the address's own demo, as for `ownRequest`.
+   *
+   * @throws InvalidDemoRequestError when the address is not one the table could hold
+   */
+  async ownRequestState(verifiedAddress: string): Promise<string | null | undefined> {
+    const address = parseVerifiedAddress(verifiedAddress);
+    return this.run(async (tx) => {
+      await bind(tx, 'portal.prospect_address', address);
+      const [found] = await tx
+        .select({ demoId: demoRequest.demoId })
+        .from(demoRequest)
+        .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
+        .limit(1);
+      if (found === undefined) return undefined;
+      const [event] = await tx
+        .select({ toState: demoStateEvent.toState })
+        .from(demoStateEvent)
+        .where(eq(demoStateEvent.demoId, found.demoId))
+        .orderBy(desc(demoStateEvent.sequence))
+        .limit(1);
+      return event?.toState ?? null;
+    });
+  }
+
+  /**
    * The signed-in address's own trial: its label, when it started (the request's submit time),
    * when it ends (the newest state event's lease end) and its state. Undefined when there is no
    * request at all. NOT_STARTED when the request is in but has no state event with a lease end,

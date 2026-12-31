@@ -248,7 +248,8 @@ export function createFrontDoor(options: FrontDoorOptions) {
                       ports: options.demo,
                       choices: options.choices,
                       logo: options.logo,
-                      ownRequest: (address) => options.demo.ownRequest(address),
+                      ownRequestState: (address) =>
+                        options.demo.ownRequestState?.(address) ?? Promise.resolve(undefined),
                     }
                   );
       if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
