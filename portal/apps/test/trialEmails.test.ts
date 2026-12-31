@@ -27,7 +27,7 @@ const READY_TEXT = [
   'Yours until: Tuesday 29 December 2026',
   '',
   'After that date the site is deleted.',
-  `TRIAL_PAGE_LINK_TEXT: ${TRIAL_PAGE}`,
+  `Your trial: ${TRIAL_PAGE}`,
   '',
   'PublicPress, operated by BRANCHLEFT LTD',
 ].join('\n');

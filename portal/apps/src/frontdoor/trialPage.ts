@@ -80,10 +80,10 @@ const EXTENDABLE_STATES: readonly string[] = ['LIVE', 'EXPIRING'];
 
 /**
  * The link to the one self-service extension, shown only in a state that may be extended and only
- * where `/extension` is mounted. The label is a placeholder awaiting the owner's approved words,
- * and nothing mounts the route yet, so it is never rendered.
+ * where `/extension` is mounted.
+ * Nothing mounts the route yet, so the link is never rendered.
  */
-const EXTENSION_LINK = '<p><a href="/extension">EXTENSION_LINK_LABEL</a></p>';
+const EXTENSION_LINK = '<p><a href="/extension">Extend my trial</a></p>';
 
 /** The answer to a customer with no trial: a plain message, not an error. */
 export const NO_TRIAL =

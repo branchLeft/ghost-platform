@@ -35,7 +35,7 @@ describe('the signed-in customer trial page', () => {
       ZONE
     );
     expect(html).not.toContain('href="/extension"');
-    expect(html).not.toContain('EXTENSION_LINK_LABEL');
+    expect(html).not.toContain('Extend my trial');
   });
 
   it('shows the approved state words for a state the owner gave words to', () => {

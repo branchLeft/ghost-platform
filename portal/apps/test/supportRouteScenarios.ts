@@ -295,7 +295,7 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
         const browser = await signedIn(app.origin, ORG_A);
         const reply = await post(browser, '/support/send', { ...ticketFields(), ...fields });
         expect(reply.status).toBe(400);
-        expect(reply.body).toContain('<a href="/logout">LOG_OUT_LINK_TEXT</a>');
+        expect(reply.body).toContain('<a href="/logout">Log out</a>');
         expect(mailer.sent).toHaveLength(0);
       });
 
@@ -401,7 +401,7 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
           message: SECRET_MESSAGE,
         });
         expect(reply.status).toBe(400);
-        expect(reply.body).toContain('<a href="/logout">LOG_OUT_LINK_TEXT</a>');
+        expect(reply.body).toContain('<a href="/logout">Log out</a>');
         expect(reply.location).toBeNull();
         expect(errorLines).toEqual([
           JSON.stringify({ event: 'portal.error', step: 'action', error: 'SupportTicketError' }),
@@ -431,7 +431,7 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
               message: SECRET_MESSAGE,
             });
             expect(reply.status).toBe(400);
-            expect(reply.body).toContain('<a href="/logout">LOG_OUT_LINK_TEXT</a>');
+            expect(reply.body).toContain('<a href="/logout">Log out</a>');
             expect(reply.location).toBeNull();
             expect(mailer.sent).toHaveLength(0);
             expect(errorLines).toEqual([

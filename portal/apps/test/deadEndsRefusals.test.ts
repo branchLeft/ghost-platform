@@ -4,15 +4,15 @@ import { NO_TRIAL } from '../src/frontdoor/trialPage.js';
 import { portalRefusalPage } from '../src/shell/portalRefusalPage.js';
 
 describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
-  it('every front door refusal links home, under HOME_LINK_TEXT', () => {
+  it('every front door refusal links home, under Home', () => {
     for (const code of ['NOT_FOUND', 'FAILED', 'SIGN_IN_REFUSED', 'FORBIDDEN']) {
-      expect(refusalPage(code)).toContain('<a href="/">HOME_LINK_TEXT</a>');
+      expect(refusalPage(code)).toContain('<a href="/">Home</a>');
     }
   });
 
-  it('a wrong log-in on the front door says so, under WRONG_LOGIN_BODY', () => {
-    expect(refusalPage('SIGN_IN_REFUSED')).toContain('<p>WRONG_LOGIN_BODY</p>');
-    expect(refusalPage('NOT_FOUND')).not.toContain('WRONG_LOGIN_BODY');
+  it('a wrong log-in on the front door says so, under That log-in does not match this site. Check the address you used, then start again.', () => {
+    expect(refusalPage('SIGN_IN_REFUSED')).toContain('<p>That log-in does not match this site. Check the address you used, then start again.</p>');
+    expect(refusalPage('NOT_FOUND')).not.toContain('That log-in does not match this site. Check the address you used, then start again.');
   });
 
   it('the no-trial answer links to the trial request, not the account page', () => {
@@ -23,9 +23,9 @@ describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
   it('console and tenant refusals say wrong log-in and give a log-out link', () => {
     const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
     const refused = page('SIGN_IN_REFUSED');
-    expect(refused).toContain('WRONG_LOGIN_BODY');
-    expect(refused).toContain('<a href="/logout">LOG_OUT_LINK_TEXT</a>');
-    expect(page('NOT_FOUND')).not.toContain('WRONG_LOGIN_BODY');
+    expect(refused).toContain('That log-in does not match this site. Check the address you used, then start again.');
+    expect(refused).toContain('<a href="/logout">Log out</a>');
+    expect(page('NOT_FOUND')).not.toContain('That log-in does not match this site. Check the address you used, then start again.');
   });
 
   it('console and tenant refusals print no bare code above the words', () => {

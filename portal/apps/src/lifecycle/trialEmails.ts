@@ -148,7 +148,7 @@ function readyHtml(site: string, trialPage: string, passphrase: string, date: st
     '<div style="max-width:416px;margin:12px auto 24px;padding:20px 0 0;border-top:2px solid #000000;">',
     `<p style="${P}margin-bottom:10px;">Yours until <b>${escapeHtml(date)}</b></p>`,
     `<p style="${P}">After that date the site is deleted.</p>`,
-    `<p style="${P}"><a href="${escapeHtml(trialPage)}" style="${LINK}">TRIAL_PAGE_LINK_TEXT</a></p>`,
+    `<p style="${P}"><a href="${escapeHtml(trialPage)}" style="${LINK}">Your trial</a></p>`,
     '</div>',
     `<p style="${SMALL}">${FOOTER}</p>`,
   ].join('\n');
@@ -206,7 +206,7 @@ export function trialReadyEmail(input: TrialReadyInput): TrialEmail {
     `Yours until: ${date}`,
     '',
     'After that date the site is deleted.',
-    `TRIAL_PAGE_LINK_TEXT: ${trialPage}`,
+    `Your trial: ${trialPage}`,
     '',
     FOOTER,
   ].join('\n');
