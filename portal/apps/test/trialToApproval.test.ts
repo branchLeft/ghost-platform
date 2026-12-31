@@ -147,6 +147,9 @@ async function planOf(config: string): Promise<PlanReport> {
   return JSON.parse(run.stdout) as PlanReport;
 }
 
+/** The configured alpha owner: the person who signs up from a trial and asks to upgrade it. */
+const ALPHA_OWNER = 'alpha-owner-from-trial';
+
 let fx: Fixture;
 let owner: OwnerDb;
 let files: ServiceRig;
@@ -174,7 +177,12 @@ beforeEach(async () => {
     credentialFor: (tenantId: string) => tenantCredential(TENANT_KEY, tenantId),
   };
   portal = await serve((origin) =>
-    portalOn(origin, new TenantDb(fx.tenant), { provisioning }, errors)
+    portalOn(
+      origin,
+      new TenantDb(fx.tenant),
+      { provisioning, alphaOwnerSubject: ALPHA_OWNER },
+      errors
+    )
   );
   console_ = await startRig({
     baseUrl: api.baseUrl,
@@ -208,7 +216,7 @@ describe('a customer who signed up from a trial', () => {
         fx,
         1,
         'from-trial',
-        undefined,
+        ALPHA_OWNER,
         state
       );
       const customer = await signedInAsCustomer(portal.origin, subject);
@@ -269,7 +277,7 @@ describe('a customer who signed up from a trial', () => {
   );
 
   it('is refused while unpaid, and neither side records an approval', async () => {
-    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'unpaid');
+    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'unpaid', ALPHA_OWNER);
     const customer = await signedInAsCustomer(portal.origin, subject);
     await postForm(customer, portal.origin, '/essentials/request', {
       consent: 'yes',
@@ -287,7 +295,7 @@ describe('a customer who signed up from a trial', () => {
   });
 
   it('is seen by the database-backed controller and not by one reading empty files', async () => {
-    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'seen-by-controller');
+    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'seen-by-controller', ALPHA_OWNER);
     const customer = await signedInAsCustomer(portal.origin, subject);
     await postForm(customer, portal.origin, '/essentials/request', {
       consent: 'yes',
@@ -318,7 +326,7 @@ describe('a customer who signed up from a trial', () => {
 describe('a customer who asks for erasure between the approval and its record', () => {
   it('is refused on a page of its own, is kept and not approved, and holds nobody else back', async () => {
     const tenant = new TenantDb(fx.tenant);
-    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'erasure-between');
+    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'erasure-between', ALPHA_OWNER);
     const other = await signUpFromTrial(fx, 2, 'erasure-other');
     await tenant.requestOwnErasure(bindTenant(other.tenantId));
     const customer = await signedInAsCustomer(portal.origin, subject);
