@@ -10,6 +10,7 @@ import {
   makeLoadWrappedAdapterClass,
 } from '../helpers/fake-wrapped-adapter.mjs';
 import * as bytes from '../helpers/media-bytes.mjs';
+import { pngBytes } from '../helpers/real-images.mjs';
 
 const require = createRequire(import.meta.url);
 const { defineScanningStorageAdapter } = require('../../src/scanning-storage.js');
@@ -93,6 +94,7 @@ function buildAdapter({
   unavailable = [],
   quarantinePath = path.join(tmpDir, 'quarantine'),
   refuseUploadsReason,
+  holdMaxFiles,
 } = {}) {
   const Adapter = defineScanningStorageAdapter(FakeStorageBase, {
     loadWrappedAdapterClass: makeLoadWrappedAdapterClass({ FakeAdapter: FakeWrappedAdapter }),
@@ -120,6 +122,7 @@ function buildAdapter({
     holdLogger: { error: (...args) => logged.push(args.map(String).join(' ')) },
     refuseUploadsReason,
   };
+  if (holdMaxFiles !== undefined) options.holdMaxFiles = holdMaxFiles;
   if (allowVideoAudio !== undefined) {
     // One tier fact sets both: entry-media-tier and tier-policy.js resolve
     // allowNonImage from the same key as allowVideoAudio.
@@ -671,5 +674,42 @@ describe('a theme tree', () => {
     await fs.writeFile(path.join(root, 'index.hbs'), '<html></html>');
     await expect(instance.screenTree(root)).resolves.toBeUndefined();
     expect(verdictClient.asked).toHaveLength(2);
+  });
+});
+
+describe('stored pictures and the per-site hold limit, through both entry points', () => {
+  const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
+  const caught = (promise) =>
+    promise.then(
+      () => null,
+      (error) => error
+    );
+
+  it.each(ENTRY_POINTS)('%s refuses a picture with data after its end', async (_n, enter) => {
+    const dirty = Buffer.concat([pngBytes('tail-refused'), Buffer.from('hidden-after-end')]);
+    const { instance, metrics } = buildAdapter();
+    const error = await caught(enter(instance, dirty));
+    expect(error).toBeInstanceOf(GhostErrors.UnsupportedMediaTypeError);
+    expect(error.statusCode).toBe(415);
+    expect(error.message).toBe('Unsupported media error, cannot upload image.');
+    expect(refusalReasons(metrics)).toContain('not-image');
+    expect(storedCount(instance)).toBe(0);
+  });
+
+  it.each(ENTRY_POINTS)('%s refuses with a 503 at the site hold limit', async (_n, enter) => {
+    const first = pngBytes('hold-first');
+    const second = pngBytes('hold-second');
+    const { instance } = buildAdapter({
+      holdMaxFiles: 1,
+      unavailable: [sha256(first), sha256(second)],
+    });
+    try {
+      await enter(instance, first);
+      const error = await caught(enter(instance, second));
+      expect(error).toBeInstanceOf(GhostErrors.MaintenanceError);
+      expect(error.statusCode).toBe(503);
+    } finally {
+      instance.hold.stopAll();
+    }
   });
 });
