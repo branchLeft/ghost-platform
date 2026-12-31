@@ -189,6 +189,7 @@ export {
 import { parseTenantId } from '../tenantId.js';
 import { parseTenantKind } from '../tenantKind.js';
 import { normaliseTenantName, TenantNameTakenError } from '../tenantName.js';
+import { ACTIVE_DEMO_CONSTRAINT, AccountHasActiveDemoError } from '../demoAccount.js';
 import { FOREIGN_KEY_VIOLATION, readDatabaseError, UNIQUE_VIOLATION } from '../databaseError.js';
 import { TenantNotRegisteredError, type TenantRegistration } from '../tenant/session.js';
 
@@ -455,6 +456,9 @@ export class OwnerDb {
         refused.constraint === 'tenant_register_tenant_name_unique'
       ) {
         throw new TenantNameTakenError();
+      }
+      if (refused?.constraint === ACTIVE_DEMO_CONSTRAINT) {
+        throw new AccountHasActiveDemoError();
       }
       throw error;
     }
