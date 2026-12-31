@@ -40,6 +40,7 @@ let submitted: DemoRequestInput[];
 let ended: string[];
 let signedUp: { subject: string; name: string; site: SiteWordsInput }[];
 let accounts: (NewAccountRequest | undefined)[];
+let reported: string[] = [];
 const EDGE = '127.0.0.1';
 const newLimits = (): RequestLimits =>
   createRequestLimits({ trustedProxies: parseTrustedProxies(EDGE) });
@@ -61,6 +62,9 @@ function options(
     // The signed-in prospect is the configured alpha owner, so these sign-up tests run as the owner.
     alphaOwnerSubject: SIGNED_IN.subject,
     session: () => session(),
+    onError: (line) => {
+      reported.push(line);
+    },
     demo: {
       submit: (input) => {
         submitted.push(input);
@@ -131,6 +135,25 @@ function sendHeaders(method: string, path: string): Promise<Record<string, strin
           out[name] = Array.isArray(value) ? value.join(', ') : value;
         }
         resolve(out);
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/** The status and the location a route answers with, for a redirect. */
+function sendRedirect(
+  method: string,
+  path: string
+): Promise<{ status: number; location: string | undefined }> {
+  return new Promise((resolve, reject) => {
+    const port = Number(new URL(origin).port);
+    const req = httpRequest({ host: '127.0.0.1', port, method, path }, (res) => {
+      res.resume();
+      res.on('end', () => {
+        const location = res.headers.location;
+        resolve({ status: res.statusCode ?? 0, location });
       });
     });
     req.on('error', reject);
@@ -515,13 +538,10 @@ describe('asking for an account', () => {
       new URLSearchParams({ address, given_name: 'GIVEN', family_name: 'FAMILY' }).toString()
     );
 
-  it('serves the form and takes a request from someone signed out, and reads no session', async () => {
+  it('takes a request from someone signed out, and reads no session for it', async () => {
     session = () => Promise.reject(new Error('the session was read'));
     accounts = [];
     try {
-      const form = await send('GET', '/account');
-      expect(form.status).toBe(200);
-      expect(form.body).toContain('action="/account"');
       expect((await ask('listed@example.test')).status).toBe(200);
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
@@ -529,6 +549,38 @@ describe('asking for an account', () => {
     expect(accounts).toEqual([
       { address: 'listed@example.test', givenName: 'GIVEN', familyName: 'FAMILY' },
     ]);
+  });
+
+  it('sends a signed-in caller who asks for the form on to the front page', async () => {
+    session = () => Promise.resolve(SIGNED_IN);
+    const reply = await sendRedirect('GET', '/account');
+    expect(reply.status).toBe(302);
+    expect(reply.location).toBe('/');
+  });
+
+  it('serves the form to someone signed out', async () => {
+    session = () => Promise.resolve(undefined);
+    try {
+      const form = await send('GET', '/account');
+      expect(form.status).toBe(200);
+      expect(form.body).toContain('action="/account"');
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+
+  it('shows the form, and reports the failure, when the session cannot be read', async () => {
+    reported = [];
+    const before = session;
+    session = () => Promise.reject(new Error('identity down'));
+    try {
+      const form = await send('GET', '/account');
+      expect(form.status).toBe(200);
+      expect(form.body).toContain('action="/account"');
+    } finally {
+      session = before;
+    }
+    expect(reported).toContain('frontdoor.session Error');
   });
 
   it('answers an address off the list with the same page, and stores nothing', async () => {

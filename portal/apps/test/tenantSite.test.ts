@@ -20,6 +20,8 @@ import {
   type RunningMock,
 } from './tenantSiteRig.js';
 
+/** The shell's header wordmark, exactly as the shell draws it. */
+const WORDMARK_ELEMENT = '<img src="/wordmark.svg" alt="PublicPress" width="218" height="44">';
 const HOSTILE = `"><script>HOSTILE_MARKER()</script><img src=x onerror='HOSTILE_MARKER()'>&amp;`;
 
 let live: RunningMock;
@@ -167,7 +169,10 @@ describe('the Essentials site screen', () => {
       const page = await (await signedIn(on.origin, ORG_A)).request(SITE_PATH);
       expect(page.status).toBe(200);
       expect(page.body).not.toContain('<script');
-      expect(page.body).not.toContain('<img');
+      // The header's wordmark is the one image the shell draws. It appears once, and only that
+      // exact element is removed before the check that no other image was injected.
+      expect(page.body.split(WORDMARK_ELEMENT).length - 1).toBe(1);
+      expect(page.body.replace(WORDMARK_ELEMENT, '')).not.toContain('<img');
       expect(page.body).not.toContain("onerror='");
       expect(page.body).toContain('&lt;script&gt;HOSTILE_MARKER()&lt;/script&gt;');
       expect(page.body).toContain('&amp;amp;');

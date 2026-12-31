@@ -17,7 +17,7 @@ const YELLOW_TEXT_SELECTORS = [
   'a:hover',
   'a:focus-visible',
   'code',
-  'h1 + p + p > a:only-child',
+  "h1 + p + p > a[href^='https://']:only-child",
   "li[data-step='ACTIVE']",
   "header > nav:not(:empty) > a:not([href='/essentials']):hover",
   "header > nav:not(:empty) > a:not([href='/essentials']):focus-visible",
@@ -27,8 +27,8 @@ const YELLOW_TEXT_SELECTORS = [
 
 // Hover and focus on the lone link: its background is the dark paper, so its text must be light.
 const PAPER_TEXT_SELECTORS = [
-  'h1 + p + p > a:only-child:hover',
-  'h1 + p + p > a:only-child:focus-visible',
+  "h1 + p + p > a[href^='https://']:only-child:hover",
+  "h1 + p + p > a[href^='https://']:only-child:focus-visible",
 ];
 
 function luminance(hex: string): number {
