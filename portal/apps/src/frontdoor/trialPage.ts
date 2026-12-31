@@ -64,7 +64,7 @@ export const TRIAL_STATE_UNKNOWN = 'TRIAL_STATE_UNKNOWN';
 
 /** The answer to a customer with no trial: a plain message, not an error. */
 export const NO_TRIAL =
-  '<h1>NO_TRIAL_HEADING</h1><p>NO_TRIAL_BODY</p>' + '<p><a href="/account">ACCOUNT_LINK</a></p>';
+  '<h1>NO_TRIAL_HEADING</h1><p>NO_TRIAL_BODY</p>' + '<p><a href="/request">ACCOUNT_LINK</a></p>';
 
 /** The answer to a customer whose request is in but whose site has no lease yet. */
 export const NOT_STARTED_PAGE = '<h1>NOT_STARTED_HEADING</h1><p>NOT_STARTED_BODY</p>';

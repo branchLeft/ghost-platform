@@ -58,6 +58,11 @@ describe('the signed-in customer trial page', () => {
     expect(NO_TRIAL).toContain('NO_TRIAL_BODY');
   });
 
+  it('offers a signed-in customer with no trial the trial request, not the log-in account form', () => {
+    expect(NO_TRIAL).toContain('href="/request"');
+    expect(NO_TRIAL).not.toContain('href="/account"');
+  });
+
   it('escapes the label so the page never carries markup from the database', () => {
     const html = renderTrialPage(
       { ...trial, label: '<b>x</b>' },
