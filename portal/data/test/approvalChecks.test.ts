@@ -161,7 +161,10 @@ describe('the rules, as pure functions', () => {
     expect(failedChecks({ ...open, unlinkedTrialOpen: false }, 'paid')).toEqual([]);
     // A linked trial is never refused by this rule.
     expect(
-      failedChecks({ ...tenant(PENDING, 'site', null, KEY, 'trial'), unlinkedTrialOpen: true }, 'paid')
+      failedChecks(
+        { ...tenant(PENDING, 'site', null, KEY, 'trial'), unlinkedTrialOpen: true },
+        'paid'
+      )
     ).toEqual([]);
   });
 
