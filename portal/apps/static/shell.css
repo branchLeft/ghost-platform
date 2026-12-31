@@ -490,9 +490,17 @@ section > p:last-child {
 }
 
 table {
-  width: 100%;
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
   margin: 1.25rem 0 2rem;
+}
+
+/* A wide list scrolls sideways on a small screen; its headings never break mid-word. */
+table > thead > tr > th,
+table > tbody > tr > td {
+  white-space: nowrap;
 }
 
 th,
@@ -505,6 +513,7 @@ td {
 
 th {
   font: 400 0.9375rem/1.5 var(--mono);
+  white-space: nowrap;
 }
 
 /* ---------- The address of a site that is ready: the page's one loud thing ---------- */
