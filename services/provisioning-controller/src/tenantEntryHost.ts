@@ -17,11 +17,10 @@ import type { StepId } from './plan.js';
  *   `branchleft-deploy`, after it has verified the image's attestation, in the
  *   plan's `first-deploy` step.
  * - `create-app-host-slot`: `enable`, then `key`.
- * - `release-mail`: `restack`, with the stack's parameters and `mail__transport` set to SMTP. Only a
- *   move's site has a held stack; the host releases the transport only once its import passed.
- * - `create-owner-account`: `owner`, once the unit is enabled: display name, site title,
- *   tagline and address, and colour, never the owner's address (the host's script reads that from the secrets
- *   file; see the README, "The owner"). A run again is answered as already set up.
+ * - `release-mail`: `restack`, with the stack's parameters and SMTP as
+ *   `mail__transport`. Only a move's site has a held stack.
+ * - `create-owner-account`: `owner`, once the unit is enabled. The owner's
+ *   address is read by the host's script, not sent. A rerun is already set up.
  *
  * Every step first asks the host how far the slug has got (`status`) and sends only what is
  * left, so a step run again after the host took effect sends nothing twice. The host enforces

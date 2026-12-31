@@ -233,10 +233,7 @@ describe('stackFromRow', () => {
   });
 
   it('holds the mail of a site made for a move: stub transport, every other mail setting as normal', () => {
-    const result = stackFromRow(
-      { ...demoRow, mail: true, promotionId: 'promotion-1' },
-      demoFacts
-    );
+    const result = stackFromRow({ ...demoRow, mail: true, promotionId: 'promotion-1' }, demoFacts);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const env = result.entry.environment;

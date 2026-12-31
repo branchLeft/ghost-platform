@@ -21,9 +21,8 @@ from typing import Protocol
 
 from .model import Evidence
 
-# The metric name and the response shape are NOT verified against the live API (29a, question 3 and 4).
-# They are pinned here to the shape the test double records. The first live response replaces them
-# and the change is to be recorded in the design doc.
+# The metric name and the response shape match the test double, not the live API.
+# A live response replaces them; the change is recorded in the design doc.
 SPAM_RATE_METRIC = "spamRatePct"
 WINDOW_DAYS = 7
 
