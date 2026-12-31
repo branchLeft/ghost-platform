@@ -62,15 +62,11 @@ header {
   border-bottom: 2px solid var(--ink);
 }
 
-/* The name, set as the public site's mark: white on blue, pink behind. */
-header > strong {
+/* The wordmark, the public site's SVG logo. */
+header > img {
   flex: none;
-  background: var(--blue);
-  color: var(--paper);
-  font: 700 1.25rem/1 var(--sans);
-  letter-spacing: -0.01em;
-  padding: 0.5rem 0.7rem 0.55rem;
-  box-shadow: 0.25rem 0.25rem 0 var(--pink);
+  height: 2.6rem;
+  width: auto;
   margin-right: 0.25rem;
 }
 
@@ -255,6 +251,19 @@ input[type='radio'] {
   accent-color: var(--blue);
 }
 
+/* A label that holds a required star flows as a block: its words and the star share a line, and the
+   field sits below them at the label's own gap. */
+label:has(> .required) {
+  display: block;
+}
+
+label:has(> .required) > input,
+label:has(> .required) > select,
+label:has(> .required) > textarea {
+  display: block;
+  margin-top: 0.35rem;
+}
+
 /* A group of choices is framed the way the public site frames a diagram. */
 fieldset {
   display: grid;
@@ -333,7 +342,8 @@ main > p:first-child:not(:only-child):has(+ h1) {
 
 /* ---------- Steps while a site is being made ---------- */
 
-ol:has(> li[data-step]) {
+ol:has(> li[data-step]),
+ol:has(> li[aria-current]) {
   list-style: none;
   counter-reset: step;
   display: grid;
@@ -343,6 +353,7 @@ ol:has(> li[data-step]) {
   border-top: 2px solid var(--ink);
 }
 
+ol:has(> li[aria-current]) > li,
 li[data-step] {
   counter-increment: step;
   display: grid;
@@ -354,6 +365,7 @@ li[data-step] {
   font: 500 1.125rem/1.3 var(--sans);
 }
 
+ol:has(> li[aria-current]) > li::before,
 li[data-step]::before {
   content: counter(step);
   display: grid;
@@ -518,7 +530,7 @@ th {
 
 /* ---------- The address of a site that is ready: the page's one loud thing ---------- */
 
-h1 + p + p > a:only-child {
+h1 + p + p > a[href^='https://']:only-child {
   display: inline-flex;
   align-items: center;
   gap: 0.75rem;
@@ -534,13 +546,13 @@ h1 + p + p > a:only-child {
   text-decoration: none;
 }
 
-h1 + p + p > a:only-child::after {
+h1 + p + p > a[href^='https://']:only-child::after {
   content: '\2192';
   font: 700 1.25rem/1 var(--sans);
 }
 
-h1 + p + p > a:only-child:hover,
-h1 + p + p > a:only-child:focus-visible {
+h1 + p + p > a[href^='https://']:only-child:hover,
+h1 + p + p > a[href^='https://']:only-child:focus-visible {
   background: var(--paper);
 }
 
@@ -959,7 +971,7 @@ html[data-theme='dark'] body {
 html[data-theme='dark'] a:hover,
 html[data-theme='dark'] a:focus-visible,
 html[data-theme='dark'] code,
-html[data-theme='dark'] h1 + p + p > a:only-child,
+html[data-theme='dark'] h1 + p + p > a[href^='https://']:only-child,
 html[data-theme='dark'] li[data-step='ACTIVE'],
 html[data-theme='dark'] header > nav:not(:empty) > a:not([href='/essentials']):hover,
 html[data-theme='dark'] header > nav:not(:empty) > a:not([href='/essentials']):focus-visible,
@@ -968,8 +980,8 @@ html[data-theme='dark'] header > nav > a[href='/essentials'] {
 }
 
 /* Hover and focus on the lone link turn its background to the dark paper: its text must go light. */
-html[data-theme='dark'] h1 + p + p > a:only-child:hover,
-html[data-theme='dark'] h1 + p + p > a:only-child:focus-visible {
+html[data-theme='dark'] h1 + p + p > a[href^='https://']:only-child:hover,
+html[data-theme='dark'] h1 + p + p > a[href^='https://']:only-child:focus-visible {
   color: #ececf0;
 }
 

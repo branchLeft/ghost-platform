@@ -198,7 +198,12 @@ describe('the listed audience refuses every route but the open ones', () => {
 
   it('answers the stylesheet and fonts to a signed-out caller', async () => {
     open = await serve({ session: signedOut, listed: true });
-    expect(ASSET_ROUTES).toEqual(['/shell.css', '/fonts/jost.woff2', '/fonts/courier-prime.woff2']);
+    expect(ASSET_ROUTES).toEqual([
+      '/shell.css',
+      '/wordmark.svg',
+      '/fonts/jost.woff2',
+      '/fonts/courier-prime.woff2',
+    ]);
     for (const path of ASSET_ROUTES) {
       expect((await get(open.port, path)).status, path).toBe(200);
     }

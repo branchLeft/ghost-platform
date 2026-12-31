@@ -238,12 +238,30 @@ export function createFrontDoor(options: FrontDoorOptions) {
     }
 
     let session: FrontDoorSession | undefined;
-    try {
-      // Asking for an account is for someone who has none, so no session is read for it.
-      session = isAccount ? undefined : await options.session(request);
-    } catch (error) {
-      report('session', error);
-      return refuse(response, 503, 'UNAVAILABLE');
+    if (isAccount) {
+      // Asking for an account is for someone who has none, so a request to ask (POST) reads no
+      // session. The form (GET) reads one only to send a signed-in caller home; if that read fails
+      // it is reported, and the form is shown as it is for anyone.
+      if (method === 'GET') {
+        try {
+          session = await options.session(request);
+        } catch (error) {
+          report('session', error);
+        }
+      }
+    } else {
+      try {
+        session = await options.session(request);
+      } catch (error) {
+        report('session', error);
+        return refuse(response, 503, 'UNAVAILABLE');
+      }
+    }
+    // Someone signed in already has a log-in, so the account form sends them to the front page.
+    if (isAccount && method === 'GET' && session !== undefined) {
+      response.writeHead(302, { ...HEADERS, location: '/' });
+      response.end();
+      return;
     }
 
     // A closed form is refused before its body is read and before any handler acts. The session
