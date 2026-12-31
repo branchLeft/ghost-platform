@@ -365,6 +365,13 @@
       "when": 1798308000000,
       "tag": "0052_safety_report_owner_read",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798660510316,
+      "tag": "0057_admin_theme",
+      "breakpoints": true
     }
   ]
 }
