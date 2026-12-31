@@ -520,10 +520,7 @@ function removeIfCrashResidue(quarantinePath, name, { nowMs, minAgeMs }) {
 // that write and its rename is the only way one stays.
 // `protect` is a set of names the sweep never removes (the bytes of a family
 // being lifted); it is read by the caller just before the sweep.
-function sweepOrphans(
-  quarantinePath,
-  { minAgeMs, now = Date.now, logger, onMovedAside, protect }
-) {
+function sweepOrphans(quarantinePath, { minAgeMs, now = Date.now, logger, onMovedAside, protect }) {
   const entries = listEntries(quarantinePath);
   const nowMs = now();
   let removed = 0;
