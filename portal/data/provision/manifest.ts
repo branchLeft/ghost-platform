@@ -252,6 +252,7 @@ const DEMO_OPEN_TERM = '0051_demo_open_term';
 const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
 /** The customer's page reads the "no end date" of its own trial (0054). */
 const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
+const PROMOTED_TRIAL_NAME = '0055_promoted_trial_publication_name';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -1545,6 +1546,12 @@ export const FUNCTIONS: Record<
         since: SIGNUP_RUNNING_TRIAL,
         fingerprint:
           'src=7ee5d4d6cdd9b7d25c0673adcf0a1a4b14a3c972d59c9d23f263d3a272ef25a5 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+      {
+        since: PROMOTED_TRIAL_NAME,
+        fingerprint:
+          'src=096c2d8ecfee3d03c99fac8f3291b93cf0d72312216b3a7099e18d68540c7a9d lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
     ],
