@@ -36,7 +36,7 @@ const TRIBUNE = {
   ...HERALD,
   tenant_id: '33333333-3333-4333-8333-333333333333',
   tenant_name: 'the-tribune',
-  publication_name: null,
+  publication_name: 'PLACEHOLDER Tribune',
   tagline: null,
   slot: 3,
   state_folder: 'Ab1Cd2Ef3Gh4',
@@ -388,12 +388,12 @@ describe('a database customer is built from its own register row', () => {
     expect(herald.environment['url']).toBe('https://the-herald.sites.publicpress.co.uk');
     expect(tribune.environment['url']).toBe('https://the-tribune.sites.publicpress.co.uk');
     expect(tribune.environment['storage__media__metricsTenant']).toBe('app-t1-3');
-    // A row with no words of its own: titled with the slug, and no tagline key is sent.
+    // A row with no tagline: titled with its publication name, and no tagline key is sent.
     expect(await readJson('owner-app-t1-3.json')).toEqual({
       colour: 'a',
       name: 'the-tribune',
       site_url: 'https://the-tribune.sites.publicpress.co.uk',
-      site_title: 'the-tribune',
+      site_title: 'PLACEHOLDER Tribune',
     });
   });
 
