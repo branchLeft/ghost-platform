@@ -27,7 +27,7 @@ describe('the owner console request queue', () => {
     const page = await (await r.ownerBrowser()).request('/requests');
     expect(page.status).toBe(200);
     expect(page.body).toContain('REQUESTS_EMPTY');
-    expect(page.body).toContain('NAV_REQUESTS');
+    expect(page.body).toContain('>Approvals<');
     expect(page.body).not.toContain('APPROVE');
   });
 
@@ -152,8 +152,8 @@ describe('the owner console request queue', () => {
     const browser = await r.ownerBrowser();
     const home = await browser.request('/');
     expect(home.status).toBe(200);
-    expect(home.body).not.toContain('NAV_REQUESTS');
-    expect(home.body).toContain('NAV_HOME');
+    expect(home.body).not.toContain('>Approvals<');
+    expect(home.body).toContain('>Home<');
     expect((await browser.request('/requests')).status).toBe(404);
     expect((await r.post(browser, '/requests/approve', { request_id: requestId(1) })).status).toBe(
       404
@@ -163,7 +163,7 @@ describe('the owner console request queue', () => {
   it('with it, the nav entry is on the landing page', async () => {
     const r = await up();
     const home = await (await r.ownerBrowser()).request('/');
-    expect(home.body).toContain('NAV_REQUESTS');
+    expect(home.body).toContain('>Approvals<');
   });
 
   it('refuses an approval posted from another origin, and approves nothing', async () => {
@@ -193,7 +193,9 @@ describe('the owner console request queue', () => {
       const text = (await browser.request(path)).body
         .replace(/<[^>]*>/g, ' ')
         .replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, ' ');
-      const words = text.split(/\s+/).filter((word) => word !== '' && word !== 'OWNER_CONSOLE');
+      // The console's approved page-B words (the menu and the header) are plain; the rest are placeholders.
+      const approved = new Set(['Owner', 'console', 'ADMIN', 'CONSOLE', '⁋', 'Log', 'out', 'Approvals', 'Trials', 'Upgrade', 'requests', 'Home']);
+      const words = text.split(/\s+/).filter((word) => word !== '' && !approved.has(word));
       expect(words.filter((word) => !/^[A-Z][A-Z0-9_]*$/.test(word))).toEqual([]);
     }
   });

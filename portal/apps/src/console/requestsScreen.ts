@@ -521,7 +521,7 @@ export function createRequestsScreen(
   };
 
   return {
-    nav: [{ label: 'NAV_REQUESTS', href: QUEUE_PATH }],
+    nav: [{ label: 'Approvals', href: QUEUE_PATH }],
     pages: {
       [QUEUE_PATH]: queue,
       [NOT_FOUND_PATH]: outcome('REQUEST_NOT_FOUND'),

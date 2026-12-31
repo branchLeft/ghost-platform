@@ -84,23 +84,23 @@ export function createTrialsScreen(
     const kept = await noEndDateDemoIds();
     const body =
       trials.length === 0
-        ? '<p>TRIALS_NONE_RUNNING</p>'
-        : `<table><thead><tr><th>TRIAL_DEMO_ID</th><th>TRIAL_HOSTNAME</th><th>TRIAL_STATE</th><th>TRIAL_LEASE_ENDS</th><th></th></tr></thead><tbody>${trials
+        ? '<p>No trials are running.</p>'
+        : `<table class="keep-heads"><thead><tr><th>Reference</th><th>Address</th><th>Status</th><th>Ends</th><th></th></tr></thead><tbody>${trials
             .map((trial) => trialRow(trial, !moved.has(trial.demoId), kept.has(trial.demoId)))
             .join('')}</tbody></table>`;
-    return `<h1>TRIALS_HEADING</h1><p>TRIAL_STOP_CONSEQUENCE</p>${body}`;
+    return `<h1>Running trials.</h1><p>Stopping a trial deletes its site and everything on it. You are asked to confirm first.</p>${body}`;
   };
 
   const confirmPage: Page = async (_bound, identity, query) => {
     requireOwner(identity);
     const demoId = query.get('demo_id') ?? '';
     if (!UUID.test(demoId)) {
-      return `<h1>TRIAL_STOP_CONFIRM_HEADING</h1><p>TRIAL_NOT_FOUND</p><p><a href="${TRIALS_PATH}">TRIAL_BACK</a></p>`;
+      return `<h1>Stop this trial?</h1><p>TRIAL_NOT_FOUND</p><p><a href="${TRIALS_PATH}">Back to trials</a></p>`;
     }
     if (!(await stoppable(demoId))) {
-      return `<h1>TRIAL_STOP_CONFIRM_HEADING</h1><p>TRIAL_NOT_STOPPABLE</p><p><a href="${TRIALS_PATH}">TRIAL_BACK</a></p>`;
+      return `<h1>Stop this trial?</h1><p>TRIAL_NOT_STOPPABLE</p><p><a href="${TRIALS_PATH}">Back to trials</a></p>`;
     }
-    return `<h1>TRIAL_STOP_CONFIRM_HEADING</h1><p>TRIAL_STOP_WHICH <code>${escapeHtml(demoId)}</code></p><p>TRIAL_STOP_WARNING</p><form method="post" action="${TRIAL_STOP_PATH}"><input type="hidden" name="demo_id" value="${escapeHtml(demoId)}"><input type="hidden" name="confirm" value="yes"><button type="submit">TRIAL_STOP_CONFIRM</button></form><p><a href="${TRIALS_PATH}">TRIAL_BACK</a></p>`;
+    return `<h1>Stop this trial?</h1><p>Trial: <code>${escapeHtml(demoId)}</code></p><p>Its site and everything on it will be deleted, and its address will stop working. This cannot be undone.</p><form method="post" action="${TRIAL_STOP_PATH}"><input type="hidden" name="demo_id" value="${escapeHtml(demoId)}"><input type="hidden" name="confirm" value="yes"><button type="submit">Yes, stop this trial</button></form><p><a href="${TRIALS_PATH}">Back to trials</a></p>`;
   };
 
   const askAction: Action = async (_bound, identity, form) => {
@@ -124,13 +124,13 @@ export function createTrialsScreen(
   const keepConfirmPage: Page = async (_bound, identity, query) => {
     requireOwner(identity);
     const demoId = query.get('demo_id') ?? '';
-    const back = `<p><a href="${TRIALS_PATH}">TRIAL_BACK</a></p>`;
+    const back = `<p><a href="${TRIALS_PATH}">Back to trials</a></p>`;
     if (!UUID.test(demoId))
-      return `<h1>TRIAL_KEEP_CONFIRM_HEADING</h1><p>TRIAL_NOT_FOUND</p>${back}`;
+      return `<h1>Remove the end date?</h1><p>TRIAL_NOT_FOUND</p>${back}`;
     if (!(await stoppable(demoId))) {
-      return `<h1>TRIAL_KEEP_CONFIRM_HEADING</h1><p>TRIAL_NOT_STOPPABLE</p>${back}`;
+      return `<h1>Remove the end date?</h1><p>TRIAL_NOT_STOPPABLE</p>${back}`;
     }
-    return `<h1>TRIAL_KEEP_CONFIRM_HEADING</h1><p>TRIAL_KEEP_WHICH <code>${escapeHtml(demoId)}</code></p><p>TRIAL_KEEP_WARNING</p><form method="post" action="${TRIAL_KEEP_PATH}"><input type="hidden" name="demo_id" value="${escapeHtml(demoId)}"><input type="hidden" name="confirm" value="yes"><button type="submit">TRIAL_KEEP_CONFIRM</button></form>${back}`;
+    return `<h1>Remove the end date?</h1><p>Trial: <code>${escapeHtml(demoId)}</code></p><p>This trial will run until you stop it. You cannot put the end date back.</p><form method="post" action="${TRIAL_KEEP_PATH}"><input type="hidden" name="demo_id" value="${escapeHtml(demoId)}"><input type="hidden" name="confirm" value="yes"><button type="submit">Yes, remove the end date</button></form>${back}`;
   };
 
   const keepAskAction: Action = async (_bound, identity, form) => {
@@ -154,7 +154,7 @@ export function createTrialsScreen(
   };
 
   return {
-    nav: [{ label: 'NAV_TRIALS', href: TRIALS_PATH }],
+    nav: [{ label: 'Trials', href: TRIALS_PATH }],
     pages: {
       [TRIALS_PATH]: page,
       [TRIAL_STOP_CONFIRM_PATH]: confirmPage,
@@ -172,18 +172,18 @@ export function createTrialsScreen(
 function trialRow(trial: RunningTrial, canStop: boolean, noEndDate: boolean): string {
   const hostname =
     trial.hostname === null
-      ? '<em>TRIAL_NO_HOSTNAME</em>'
+      ? '<em>None yet</em>'
       : `<code>${escapeHtml(trial.hostname)}</code>`;
   const ends = noEndDate
-    ? '<em>TRIAL_NO_END_DATE</em>'
+    ? '<em>No end date</em>'
     : trial.leaseEndsAt === null
-      ? '<em>TRIAL_NO_LEASE</em>'
+      ? '<em>None recorded</em>'
       : `<time datetime="${escapeHtml(trial.leaseEndsAt.toISOString())}">${escapeHtml(trial.leaseEndsAt.toISOString())}</time>`;
   const press = (path: string, label: string): string =>
     `<form method="post" action="${path}"><input type="hidden" name="demo_id" value="${escapeHtml(trial.demoId)}"><button type="submit">${label}</button></form>`;
   const button = canStop
-    ? press(TRIAL_STOP_ASK_PATH, 'TRIAL_STOP') +
-      (noEndDate ? '' : press(TRIAL_KEEP_ASK_PATH, 'TRIAL_KEEP'))
-    : '<em>TRIAL_NOT_STOPPABLE</em>';
+    ? press(TRIAL_STOP_ASK_PATH, 'Stop trial') +
+      (noEndDate ? '' : press(TRIAL_KEEP_ASK_PATH, 'Remove end date'))
+    : '<em>Upgrading, cannot be stopped</em>';
   return `<tr><td><code>${escapeHtml(trial.demoId)}</code></td><td>${hostname}</td><td>${escapeHtml(trial.state)}</td><td>${ends}</td><td>${button}</td></tr>`;
 }
