@@ -77,7 +77,8 @@ export interface TrialOpenResponse {
 }
 
 export interface TrialOpenDeps {
-  readonly ports: TrialPorts;
+  /** The trial open reads only the address's own trial. */
+  readonly ports: Pick<TrialPorts, 'ownTrial'>;
   readonly settings: TrialSignInSettings;
   /** Counts one link for an address; a number is how long to wait instead. */
   readonly limit: (address: string) => number | undefined;

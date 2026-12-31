@@ -178,7 +178,11 @@ describe('the button on the trial page', () => {
       await handleTrial(
         { method: 'GET', verifiedAddress: OWNER },
         {
-          ports: { ownTrial: () => Promise.resolve(trial('owners-site', state)) },
+          ports: {
+            ownTrial: () => Promise.resolve(trial('owners-site', state)),
+            ownRequest: () => Promise.resolve(undefined),
+            ownQueue: () => Promise.resolve(undefined),
+          },
           demoZone: ZONE,
           zone,
         }
