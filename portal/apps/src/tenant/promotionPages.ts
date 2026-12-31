@@ -101,9 +101,9 @@ export function renderEssentialsUnavailable(): string {
   return "<h1>Essentials isn't available for this site right now.</h1>";
 }
 
-/** A trial already promoted to Essentials: no form. The words await the owner's copy. */
+/** A trial already promoted to Essentials: no form, and the owner's approved words. */
 export function renderEssentialsOnPlan(): string {
-  return '<h1>ESSENTIALS_ON_PLAN</h1>';
+  return '<h1>You are already on Essentials.</h1><p>There is nothing more to ask for here. Your site is on the plan.</p>';
 }
 
 /** The enquiry: the two things a tenant types and nothing else. */
