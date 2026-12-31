@@ -347,8 +347,17 @@ export function createFrontDoor(options: FrontDoorOptions) {
                         verifiedAddress: session?.address,
                         fields,
                       },
-                      { ports: options.demo, choices: options.choices, logo: options.logo }
+                      {
+                        ports: options.demo,
+                        choices: options.choices,
+                        logo: options.logo,
+                        ownRequest: (address) => options.demo.ownRequest(address),
+                      }
                     );
+      if (result.location !== undefined) {
+        response.writeHead(result.status, { ...HEADERS, location: result.location });
+        return response.end();
+      }
       return answer(response, result);
     } catch (error) {
       report('route', error);
