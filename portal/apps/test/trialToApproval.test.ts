@@ -216,8 +216,8 @@ describe('a customer who signed up from a trial', () => {
       expect((await customer.request('/essentials')).body).toContain('Keep my site');
       // Before approval there is no site to show, only the way to ask for one.
       const before = (await customer.request('/site')).body;
-      expect(before).toContain('SITE_NOT_PROMOTED');
-      expect(before).not.toContain('SITE_HOSTNAMES_LABEL');
+      expect(before).toContain('This is still a trial site.');
+      expect(before).not.toContain('Addresses');
       const asked = await postForm(customer, portal.origin, '/essentials/request', {
         consent: 'yes',
         period: 'monthly',
