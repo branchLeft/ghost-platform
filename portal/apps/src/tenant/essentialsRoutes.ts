@@ -150,7 +150,16 @@ export function createEssentialsRoutes(
       if (!(await hasTrial(reader, scope))) throw new PromotionError('NO_TRIAL');
       // The hold is written before the API is asked, so no sweep can pass the request. A demo that
       // is already ending refuses the request here, and the API is never asked.
-      const held = await openHold(reader, scope);
+      // A trial already being ended is answered with the unavailable page, not a failed request.
+      let held: { holdId: string; created: boolean };
+      try {
+        held = await openHold(reader, scope);
+      } catch (error) {
+        if (error instanceof PromotionError && error.reason === 'TRIAL_ENDING') {
+          return ESSENTIALS_UNAVAILABLE_PATH;
+        }
+        throw error;
+      }
       const consent = {
         id: randomUUID(),
         recorded_at: new Date().toISOString(),

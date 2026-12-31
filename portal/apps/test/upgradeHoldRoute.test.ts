@@ -117,9 +117,10 @@ describe('the essentials request holds the trial before it asks the API', () => 
     expect(landing).toBe(ESSENTIALS_UNAVAILABLE_PATH);
   });
 
-  it('a trial that is already ending refuses in words, and the API is never asked', async () => {
+  it('a trial that is already ending lands on the unavailable page, and the API is never asked', async () => {
     const holds = fakeHolds(new UpgradeHoldRefusedError('too-late'));
-    await expect(send(holds)).rejects.toMatchObject({ reason: 'TRIAL_ENDING' });
+    const landing = await send(holds);
+    expect(landing).toBe(ESSENTIALS_UNAVAILABLE_PATH);
     expect(requestPromotion).not.toHaveBeenCalled();
   });
 });
