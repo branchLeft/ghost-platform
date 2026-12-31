@@ -931,6 +931,23 @@ html[data-theme='dark'] body {
   background-image: radial-gradient(rgba(143, 176, 255, 0.08) 1px, transparent 1.2px);
 }
 
+/* Text that sits on yellow stays black in both themes: the light --ink would be near-white on yellow. */
+html[data-theme='dark'] a:hover,
+html[data-theme='dark'] a:focus-visible,
+html[data-theme='dark'] code,
+html[data-theme='dark'] h1 + p + p > a:only-child,
+html[data-theme='dark'] li[data-step='ACTIVE'],
+html[data-theme='dark'] header > nav:not(:empty) > a:not([href='/essentials']):hover,
+html[data-theme='dark'] header > nav:not(:empty) > a:not([href='/essentials']):focus-visible,
+html[data-theme='dark'] header > nav > a[href='/essentials'] {
+  color: #000000;
+}
+
+html[data-theme='dark'] header > nav > a[href='/essentials'][aria-current='page'] {
+  background: var(--yellow);
+  color: #000000;
+}
+
 html[data-theme='dark'] textarea::placeholder,
 html[data-theme='dark'] input::placeholder {
   color: #a9a9b3;
