@@ -110,10 +110,10 @@ test('no type check, build or test step can read the registry token', () => {
   }
 });
 
-test('six installs carry the token: the five built packages and the applications', () => {
+test('seven installs carry the token: the five built packages, the demo gate and the applications', () => {
   const steps = allSteps(real).filter(({ step }) => installs(step));
-  assert.equal(steps.length, 6, 'the workflow has six install steps');
-  assert.equal(steps.filter(({ step }) => mentions(step)).length, 6);
+  assert.equal(steps.length, 7, 'the workflow has seven install steps');
+  assert.equal(steps.filter(({ step }) => mentions(step)).length, 7);
 });
 
 test('every checkout does not keep its credential in the repository config', () => {
