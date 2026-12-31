@@ -806,17 +806,29 @@ form:not(:has([data-own-words]:checked)) .own-words {
   animation: from-right 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) 1.15s both;
 }
 
-#logo-yellow {
-  transform: translate(-5%, 5%);
-  animation: from-left 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) 1.15s both;
-}
 
 #welcome-say > #welcome-title {
+  position: relative;
+  display: inline-block;
   margin: 0;
   color: var(--paper);
   font-size: clamp(2.4rem, 8vw, 5rem);
   line-height: 1.1;
   animation: rise 0.6s ease-out 1.8s both;
+}
+
+/* The yellow underline: it draws in from the left once the title has risen. */
+#welcome-title::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -0.12em;
+  height: 0.16em;
+  background: var(--yellow);
+  transform: scaleX(0);
+  transform-origin: left center;
+  animation: underline-in 0.7s cubic-bezier(0.7, 0, 0.2, 1) 2.2s forwards;
 }
 
 #welcome-say > #welcome-line {
@@ -843,6 +855,12 @@ form:not(:has([data-own-words]:checked)) .own-words {
 #welcome-say > #welcome-go:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
+}
+
+@keyframes underline-in {
+  to {
+    transform: scaleX(1);
+  }
 }
 
 @keyframes ink-over {
@@ -909,5 +927,10 @@ form:not(:has([data-own-words]:checked)) .own-words {
 
   #welcome * {
     animation: none !important;
+  }
+
+  #welcome-title::after {
+    transform: none;
+    animation: none;
   }
 }
