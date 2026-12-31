@@ -132,7 +132,7 @@ export function buildDemoDescriptor(
           },
     limits: { ...estate.limits },
     caps: { ...estate.caps },
-    safety: { near: true, exact: true },
+    safety: { near: true, exact: true, verdictSource: 'trusted-pictures' },
     expiresAt: validateInstant(input.expiresAt.toISOString(), 'expiresAt'),
   };
   return validate(descriptor, estate.zones);
