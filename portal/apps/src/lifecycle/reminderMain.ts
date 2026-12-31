@@ -74,13 +74,7 @@ async function main(): Promise<number> {
       claim: (trialId, endsAt) => db.claimReminder(trialId, endsAt),
       release: (trialId, endsAt) => db.releaseReminder(trialId, endsAt),
       send: async (to, mail) => {
-        await mailer.send({
-          to,
-          subject: mail.subject,
-          text: mail.text,
-          ...(mail.html !== undefined && { html: mail.html }),
-          ...(mail.attachments !== undefined && { attachments: mail.attachments }),
-        });
+        await mailer.send({ to, subject: mail.subject, text: mail.text });
       },
       log: writeLine,
     });

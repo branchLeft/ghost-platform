@@ -157,11 +157,11 @@ describe('reminderMail', () => {
     expect(mail.text).not.toContain('PLACEHOLDER');
   });
 
-  it('sends the first wording with its HTML part and pictures for a trial not yet extended', () => {
+  it('sends the first wording as plain text only, with no HTML part or pictures', () => {
     const mail = reminderMail(trial());
     expect(mail.subject).toBe('Your trial is ending soon');
-    expect(mail.html).toContain('Your trial is ending soon');
-    expect(mail.attachments?.length).toBeGreaterThan(0);
+    expect(mail.html).toBeUndefined();
+    expect(mail.attachments).toBeUndefined();
   });
 
   it('sends the extended wording to the customer address for a due trial already extended', async () => {
