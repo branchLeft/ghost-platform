@@ -254,6 +254,8 @@ const ONE_ACTIVE_DEMO = '0053_demo_one_active_per_account';
 const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
 /** The trial reminder's claim table (0055), and the provisioner's read of move_approval.state for it. */
 const DEMO_REMINDER = '0056_demo_reminder';
+/** A sign-up tied to a running trial takes the trial's publication name (0057). */
+const PROMOTED_TRIAL_NAME = '0057_promoted_trial_publication_name';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -1581,6 +1583,12 @@ export const FUNCTIONS: Record<
         since: SIGNUP_RUNNING_TRIAL,
         fingerprint:
           'src=7ee5d4d6cdd9b7d25c0673adcf0a1a4b14a3c972d59c9d23f263d3a272ef25a5 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+      {
+        since: PROMOTED_TRIAL_NAME,
+        fingerprint:
+          'src=096c2d8ecfee3d03c99fac8f3291b93cf0d72312216b3a7099e18d68540c7a9d lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
     ],
