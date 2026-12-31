@@ -1743,6 +1743,15 @@ describe('nothing that lands late stays served on a frozen path', () => {
     const slow = gate();
     const { wrapped } = first.adapter;
     const reached = holdWrite(wrapped, clean, slow.wait);
+    // The takedown may remove the picture as soon as it lands, so the landing
+    // is read from the store call, not from the file still being there.
+    const held = wrapped.saveRaw;
+    const landed = gate();
+    wrapped.saveRaw = async (buffer, target) => {
+      const url = await held(buffer, target);
+      if (buffer.equals(clean)) landed.open();
+      return url;
+    };
     const upload = first.adapter.saveRaw(clean, ORIGINAL.key).catch(() => 'given up');
     await reached;
     await upload;
@@ -1761,7 +1770,7 @@ describe('nothing that lands late stays served on a frozen path', () => {
 
     // It lands after all: its own entry brings the path into the next pass.
     slow.open();
-    await waitUntil(() => wrapped.files.has(ORIGINAL.key));
+    await landed.wait;
     const third = build();
     third.adapter.wrapped.files = wrapped.files;
     await waitUntil(() => !wrapped.files.has(ORIGINAL.key));
