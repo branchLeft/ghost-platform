@@ -1,5 +1,6 @@
 import type { Signed } from '../shell/app.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
+import { dayText, machineTime } from './dayText.js';
 
 type Page = (bound: true, identity: Signed, query: URLSearchParams) => Promise<string>;
 type Action = (bound: true, identity: Signed, form: URLSearchParams) => Promise<string>;
@@ -168,6 +169,29 @@ export function createTrialsScreen(
   };
 }
 
+/** The owner-approved words for each trial state; any other code shows the unknown-state placeholder. */
+export const TRIAL_STATE_CODES: readonly string[] = [
+  'VERIFIED',
+  'WAITING',
+  'CLAIMED',
+  'PROVISIONING',
+  'LIVE',
+  'EXTENDED',
+  'EXPIRING',
+  'REBUILDING',
+  'PROMOTING',
+  'PROMOTED',
+  'FAILED',
+  'KILLED',
+  'FROZEN',
+  'PURGED',
+];
+
+/** The words for a trial's state, as the placeholder that carries them; never the raw code. */
+export function stateWords(state: string): string {
+  return TRIAL_STATE_CODES.includes(state) ? `DEMO_STATE_${state}` : 'TRIAL_STATE_UNKNOWN';
+}
+
 function trialRow(trial: RunningTrial, canStop: boolean, noEndDate: boolean): string {
   const hostname =
     trial.hostname === null ? '<em>None yet</em>' : `<code>${escapeHtml(trial.hostname)}</code>`;
@@ -175,12 +199,12 @@ function trialRow(trial: RunningTrial, canStop: boolean, noEndDate: boolean): st
     ? '<em>No end date</em>'
     : trial.leaseEndsAt === null
       ? '<em>None recorded</em>'
-      : `<time datetime="${escapeHtml(trial.leaseEndsAt.toISOString())}">${escapeHtml(trial.leaseEndsAt.toISOString())}</time>`;
+      : `<time datetime="${escapeHtml(machineTime(trial.leaseEndsAt))}">${escapeHtml(dayText(trial.leaseEndsAt))}</time>`;
   const press = (path: string, label: string): string =>
     `<form method="post" action="${path}"><input type="hidden" name="demo_id" value="${escapeHtml(trial.demoId)}"><button type="submit">${label}</button></form>`;
   const button = canStop
     ? press(TRIAL_STOP_ASK_PATH, 'Stop trial') +
       (noEndDate ? '' : press(TRIAL_KEEP_ASK_PATH, 'Remove end date'))
     : '<em>Upgrading, cannot be stopped</em>';
-  return `<tr><td><code>${escapeHtml(trial.demoId)}</code></td><td>${hostname}</td><td>${escapeHtml(trial.state)}</td><td>${ends}</td><td>${button}</td></tr>`;
+  return `<tr><td><code>${escapeHtml(trial.demoId)}</code></td><td>${hostname}</td><td>${stateWords(trial.state)}</td><td>${ends}</td><td>${button}</td></tr>`;
 }

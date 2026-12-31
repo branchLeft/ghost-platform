@@ -245,6 +245,32 @@ describe('a cleared place goes to the longest-waiting request', () => {
   });
 });
 
+describe('an extension the prospect asked for is granted by the pass', () => {
+  it('grants each asked extension once, and a later pass grants nothing again', async () => {
+    const rig = lifecycleRig([]);
+    rig.store.extensionAsks.push(D1, D2);
+    const first = await runLifecyclePass(rig.deps);
+    expect(rig.store.calls.filter((c) => c.startsWith('grantExtension:'))).toEqual([
+      `grantExtension:${D1}`,
+      `grantExtension:${D2}`,
+    ]);
+    expect(first).toMatchObject({ errored: 0 });
+    await runLifecyclePass(rig.deps);
+    expect(rig.store.calls.filter((c) => c.startsWith('grantExtension:'))).toHaveLength(2);
+  });
+
+  it('a refused grant is logged by name only, is not a pass error, and the next demo is still granted', async () => {
+    const rig = lifecycleRig([]);
+    rig.store.extensionAsks.push(D1, D2);
+    rig.store.extensionRefusals.set(D1, new Error('refused for D1 with a secret value'));
+    const report = await runLifecyclePass(rig.deps);
+    expect(report).toMatchObject({ errored: 0 });
+    expect(rig.store.extensionAsks).toEqual([D1]);
+    expect(rig.logs.join('\n')).toContain('lifecycle: extension not granted (Error)');
+    expect(rig.logs.join('\n')).not.toContain('secret value');
+  });
+});
+
 describe('one demo does not stop the pass', () => {
   it.each([
     ['no longer CLAIMED', new DemoNotClaimedError(D1, 'LIVE'), 'DemoNotClaimedError'],

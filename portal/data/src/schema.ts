@@ -1462,6 +1462,38 @@ export const accountRequest = portal.table(
 );
 
 /**
+ * The verified address a sign-up was made with: who the new site's owner is, when there is no trial
+ * to say. Written only by `portal.accept_signup`, read by the owner role alone, and gone with the
+ * sign-up or the tenant's erasure.
+ */
+export const signupAddress = portal
+  .table(
+    'signup_address',
+    {
+      tenantId: uuid('tenant_id')
+        .primaryKey()
+        .references(() => tenantRegister.tenantId, { onDelete: 'cascade' }),
+      address: text('address').notNull(),
+    },
+    (table) => [
+      check(
+        'signup_address_shape',
+        sql`${table.address} = lower(${table.address}) AND char_length(${table.address}) <= ${sql.raw(String(ADDRESS_MAX))} AND ${table.address} ~ ${sql.raw(`'${ADDRESS_PATTERN}'`)}`
+      ),
+      // The tenant role holds no grant on it; every tenant table carries this policy.
+      pgPolicy('tenant_isolation', {
+        as: 'permissive',
+        for: 'all',
+        to: portalTenant,
+        using: sql`${table.tenantId} = public.bound_tenant()`,
+        withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+      pgPolicy('owner_read', { for: 'select', to: portalOwner, using: sql`true` }),
+    ]
+  )
+  .enableRLS();
+
+/**
  * What is still owed to a customer who was never approved and asked to erase their records. Keyed
  * on the sign-up's key (the hash of the identity), never on a name, an address or a trial. A row
  * is taken away once both moments are set.
@@ -1716,6 +1748,44 @@ export const safetyReport = portal
         for: 'insert',
         to: portalOwner,
         withCheck: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * One trial reminder per demo and end date: the sweep claims a row before it sends, so a
+ * second pass never repeats the mail. A failed send deletes its row, so the next pass retries.
+ */
+export const demoReminder = portal
+  .table(
+    'demo_reminder',
+    {
+      demoId: uuid('demo_id')
+        .notNull()
+        .references(() => demoRequest.demoId, { onDelete: 'cascade' }),
+      endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+      claimedAt: timestamp('claimed_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      primaryKey({ columns: [table.demoId, table.endsAt] }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+      pgPolicy('provisioner_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalProvisioner,
+        withCheck: sql`true`,
+      }),
+      pgPolicy('provisioner_delete', {
+        as: 'permissive',
+        for: 'delete',
+        to: portalProvisioner,
+        using: sql`true`,
       }),
     ]
   )

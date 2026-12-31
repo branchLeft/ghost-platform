@@ -175,9 +175,10 @@ describe('a prospect whose earlier demo FAILED reads and extends the new request
   it('files the extension against the second demo, not the FAILED one', async () => {
     const address = `extend-${randomUUID()}@example.invalid`;
     await claim(address, PATH.FAILED);
-    const second = await prospect.submit(request(address));
+    // An extension is filed only against a LIVE or EXPIRING demo, so the second one is taken live.
+    const secondId = await claim(address, PATH.LIVE);
     const result = await prospect.requestExtension(address, answers());
-    expect(result).toEqual({ demoId: second.demoId });
+    expect(result).toEqual({ demoId: secondId });
   });
 });
 

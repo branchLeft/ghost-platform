@@ -132,6 +132,11 @@ export interface ShellOptions<S> extends OidcClient {
   /** The whole page for a refusal, by its code. Absent, the code itself is the answer. */
   readonly refusalPage?: (code: string) => string;
   /**
+   * The refusal code for a signed-in caller the bind no longer admits. Absent, the caller is sent to
+   * `/login` (a silent bounce); given, the session ends and the caller is refused with this code.
+   */
+  readonly unboundCode?: string;
+  /**
    * A per-client limit on `GET /login` and the callback, keyed on the client
    * address the trusted proxies vouch for and answered `429` with
    * `retry-after`. Absent, nothing is limited: behind the edge the socket peer
@@ -342,6 +347,10 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       }
       if (bound !== null) return { ...session, bound };
       sessions.delete(id);
+      if (options.unboundCode !== undefined) {
+        refuse(response, 403, options.unboundCode);
+        return null;
+      }
     }
     response.writeHead(302, { ...SECURITY_HEADERS, location: '/login' });
     response.end();

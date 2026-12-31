@@ -26,6 +26,8 @@ import {
 export const CREDENTIAL_A = 'TEST_CREDENTIAL_FOR_A';
 export const CREDENTIAL_B = 'TEST_CREDENTIAL_FOR_B';
 export const OWNER_CREDENTIAL = 'TEST_OWNER_CREDENTIAL';
+/** The configured alpha owner (`PORTAL_ALPHA_OWNER_SUBJECT`) in these tests: the subject `signedIn` signs in as. */
+export const ALPHA_OWNER_SUBJECT = 'user-1';
 
 const FORM = 'application/x-www-form-urlencoded';
 
@@ -130,6 +132,7 @@ export function portalOptions(
     fetch: issuer.fetch,
     fetchKeys: async () => jwks,
     sessionSeconds: 100_000,
+    alphaOwnerSubject: ALPHA_OWNER_SUBJECT,
     onError: (line) => errorLines.push(line),
     ...extra,
   };

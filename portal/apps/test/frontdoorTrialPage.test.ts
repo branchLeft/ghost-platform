@@ -28,6 +28,16 @@ describe('the signed-in customer trial page', () => {
     expect(html).toContain('<progress value="57" max="100" aria-label="Time used"');
   });
 
+  it('does not render the extension link while /extension is unmounted', () => {
+    const html = renderTrialPage(
+      { ...trial, state: 'LIVE' },
+      new Date('2027-01-05T00:00:00Z'),
+      ZONE
+    );
+    expect(html).not.toContain('href="/extension"');
+    expect(html).not.toContain('Extend my trial');
+  });
+
   it('shows the approved state words for a state the owner gave words to', () => {
     const html = renderTrialPage(
       { ...trial, state: 'LIVE' },

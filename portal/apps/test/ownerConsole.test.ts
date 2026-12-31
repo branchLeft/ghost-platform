@@ -391,6 +391,6 @@ describe('the owner console', () => {
     const reply = await browser.request('/');
     failing = false;
     expect(reply.status).toBe(500);
-    expect(reply.body).toBe('FAILED');
+    expect(reply.body).toContain('<a href="/logout">Log out</a>');
   });
 });

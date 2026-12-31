@@ -11,6 +11,7 @@ import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
 import { renderSupportQueue } from '../shell/supportAccessHtml.js';
 import { createShell, type Signed } from '../shell/app.js';
+import { portalRefusalPage } from '../shell/portalRefusalPage.js';
 import { createApprovalReconciler } from './approvalReconcile.js';
 import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createBillingScreen } from './billingScreen.js';
@@ -21,6 +22,7 @@ import { createSafetyScreen } from './safetyScreen.js';
 import {
   approvalRecorder,
   createRequestsScreen,
+  NO_TRIAL_DEMO_ID,
   QUEUE_PATH,
   WAITING_STEPS,
   type ProvisioningOptions,
@@ -98,7 +100,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   // estate's settings; the console asks the same questions before it calls the provisioning API.
   const estate = options.estate;
   const checks = {
-    readinessOf: (tenantId: string, demoId: string) =>
+    readinessOf: (tenantId: string, demoId: string | undefined) =>
       options.db.approvalReadinessOf(tenantId, estate, demoId),
     markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
     recordReference: (tenantId: string, reference: string) =>
@@ -107,7 +109,10 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,
-    async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
+    async (demoId, tenantId) =>
+      demoId === NO_TRIAL_DEMO_ID
+        ? options.db.signupAddressOf(tenantId)
+        : (await options.db.demoRequest(demoId))?.verifiedAddress,
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
@@ -188,6 +193,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'console',
+    refusalPage: portalRefusalPage({ title: 'OWNER_CONSOLE', signOutLabel: 'Log out' }),
     // The sign-in service reuses a browser's single open session without asking, whatever
     // organisation it belongs to. Naming the owner's organisation makes it pass over every other
     // one and ask for the owner's log-in, so a customer's session cannot shut the owner out.

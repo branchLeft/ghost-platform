@@ -6,6 +6,7 @@ import * as demoRequestRoute from './demoRequestRoute.js';
 import * as endRoute from './endRoute.js';
 import * as provisionPage from './provisionPage.js';
 import * as provisionRoute from './provisionRoute.js';
+import * as refusalPage from './refusalPage.js';
 import * as signupRoute from './signupRoute.js';
 import { unfilledSlots } from './placeholderGuard.js';
 
@@ -24,7 +25,8 @@ export type FormPath = (typeof FORM_PATHS)[number];
 export const ROUTE_COPY: Readonly<Record<FormPath, readonly object[]>> = {
   '/': [demoRequestPage, demoRequestRoute],
   '/request': [demoRequestPage, demoRequestRoute],
-  '/provision': [provisionPage, provisionRoute],
+  // /provision answers its 405 through the refusal page, which holds the owner's home-link slot.
+  '/provision': [provisionPage, provisionRoute, refusalPage],
   '/end': [endRoute],
   '/signup': [signupRoute],
   '/account': [accountPage, accountRoute],

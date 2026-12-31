@@ -532,11 +532,19 @@ describe('the columns each login reads and writes', () => {
         .where(eq(moveApproval.requestId, requestId))
     );
     expect(mapped.value).toHaveLength(1);
-    // Each column of the approvals the worker is not granted: a read that names it is refused.
+    // The reminder sweep's candidate read is granted the state column too (0055); nothing else of the approval is.
+    const withState = await asRole(fx.provisioner, 'portal_provisioner', (tx) =>
+      tx
+        .select({ state: moveApproval.state })
+        .from(moveApproval)
+        .where(eq(moveApproval.requestId, requestId))
+    );
+    expect(withState.code).toBeUndefined();
+    expect(withState.value).toHaveLength(1);
+    // Each other column of the approvals the worker is not granted: a read that names it is refused.
     const unreadable: ((tx: Tx) => PromiseLike<unknown>)[] = [
       (tx) => tx.select({ signature: moveApproval.signature }).from(moveApproval),
       (tx) => tx.select({ tenantId: moveApproval.tenantId }).from(moveApproval),
-      (tx) => tx.select({ state: moveApproval.state }).from(moveApproval),
       (tx) => tx.select({ consentId: moveApproval.consentId }).from(moveApproval),
       (tx) => tx.select({ approvedAt: moveApproval.approvedAt }).from(moveApproval),
     ];

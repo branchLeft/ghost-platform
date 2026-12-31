@@ -21,6 +21,7 @@ on:
       - 'services/request-guard/**'
       - 'services/provisioning-controller/**'
       - 'services/broker/**'
+      - 'services/demo-gate/**'
       - 'adapters/scanning-storage/src/production-verdict-client.js'
       - 'adapters/scanning-storage/test/helpers/fake-verdict-transport.mjs'
       - '.github/workflows/portal-apps-ci.yml'
@@ -36,6 +37,7 @@ on:
       - 'services/request-guard/**'
       - 'services/provisioning-controller/**'
       - 'services/broker/**'
+      - 'services/demo-gate/**'
       - 'adapters/scanning-storage/src/production-verdict-client.js'
       - 'adapters/scanning-storage/test/helpers/fake-verdict-transport.mjs'
       - '.github/workflows/portal-apps-ci.yml'
@@ -97,6 +99,7 @@ jobs:
             services/request-guard/pnpm-lock.yaml
             services/provisioning-controller/pnpm-lock.yaml
             services/broker/pnpm-lock.yaml
+            services/demo-gate/pnpm-lock.yaml
           registry-url: https://npm.pkg.github.com
           scope: '@branchleft'
           cache: pnpm
@@ -153,6 +156,15 @@ jobs:
       - name: Build the broker
         working-directory: services/broker
         run: pnpm run build
+
+      # The portal's sign-in test imports the demo gate's invitation verifier
+      # from its source. Its tsconfig extends @branchleft/tsconfig, which only
+      # resolves once this package is installed.
+      - name: Install the demo gate's dependencies
+        working-directory: services/demo-gate
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install dependencies
         working-directory: portal/apps
