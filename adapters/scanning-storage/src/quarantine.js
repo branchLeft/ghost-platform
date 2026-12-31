@@ -316,18 +316,20 @@ function itemForSeal(quarantinePath, given) {
 // tier-two seal when a later verdict says exact, and a seal is never
 // replaced by anything. `now` is a test seam for the clock the seal starts.
 // `item`, when a positive whole number, is the item a tier-two seal carries
-// (one match's files share it); otherwise a number is claimed.
+// (one match's files share it); otherwise a number is claimed. `tierOverride`,
+// when given, is the tier the record is sealed at instead of the verdict's own:
+// a copy withheld by a family's freeze keeps the tier of that family's match.
 async function sealRefusal(
   quarantinePath,
   digest,
   buffer,
   verdict,
   computeDigest,
-  { onRecordWritten, now = () => new Date().toISOString(), item } = {}
+  { onRecordWritten, now = () => new Date().toISOString(), item, tierOverride } = {}
 ) {
   // A refused digest that no policy tier names (a caller passing a bare
   // verdict) is a freeze, the reversible one.
-  const tier = tierOf(verdict) ?? TIER_ONE;
+  const tier = tierOverride ?? tierOf(verdict) ?? TIER_ONE;
   const existing = isRefused(quarantinePath, digest) ? readRefusal(quarantinePath, digest) : null;
   if (!existing || (existing.tier === TIER_ONE && tier === TIER_TWO)) {
     await fs.mkdir(quarantinePath, { recursive: true });
@@ -483,9 +485,10 @@ function listEntries(quarantinePath) {
 
 // Returns the age of the orphan it removed, or null when it left the file
 // alone: too young, not plain bytes, or a hold or a refusal names it.
-function removeIfOrphan(quarantinePath, name, { nowMs, minAgeMs, onMovedAside }) {
+function removeIfOrphan(quarantinePath, name, { nowMs, minAgeMs, onMovedAside, protect }) {
   const ageMs = ageOfRegularFile(path.join(quarantinePath, name), nowMs);
   if (ageMs === null || ageMs <= minAgeMs) return null;
+  if (protect && protect.has(name)) return null;
   if (isRefused(quarantinePath, name) || hasHoldSidecar(quarantinePath, name)) return null;
   return releaseBytes(quarantinePath, name, { keepIfHeld: true, onMovedAside }) ? ageMs : null;
 }
@@ -515,7 +518,12 @@ function removeIfCrashResidue(quarantinePath, name, { nowMs, minAgeMs }) {
 // a regular file with exactly the name writeFileAtomic gives its temp file,
 // older than `minAgeMs` and than TEMP_MIN_AGE_FLOOR_MS, because a crash between
 // that write and its rename is the only way one stays.
-function sweepOrphans(quarantinePath, { minAgeMs, now = Date.now, logger, onMovedAside }) {
+// `protect` is a set of names the sweep never removes (the bytes of a family
+// being lifted); it is read by the caller just before the sweep.
+function sweepOrphans(
+  quarantinePath,
+  { minAgeMs, now = Date.now, logger, onMovedAside, protect }
+) {
   const entries = listEntries(quarantinePath);
   const nowMs = now();
   let removed = 0;
@@ -531,7 +539,12 @@ function sweepOrphans(quarantinePath, { minAgeMs, now = Date.now, logger, onMove
   }
   for (const name of entries.filter(isOrphanCandidateName)) {
     try {
-      const ageMs = removeIfOrphan(quarantinePath, name, { nowMs, minAgeMs, onMovedAside });
+      const ageMs = removeIfOrphan(quarantinePath, name, {
+        nowMs,
+        minAgeMs,
+        onMovedAside,
+        protect,
+      });
       if (ageMs === null) continue;
       removed += 1;
       logger.error(`${ORPHAN_LOG_PREFIX} ${name} (${Math.round(ageMs)} ms old); removed`);
@@ -696,6 +709,9 @@ function recordCopy(
   if (known) {
     known.digest = digest;
     known.askedAt = nowIso;
+    // The path has just been written, so it serves what was written: a
+    // frozen family's copy is owed a takedown again.
+    delete known.withheld;
   } else ledger.copies.push({ path: storedPath, digest, askedAt: nowIso });
   writeFileAtomicSync(file, JSON.stringify(ledger));
   return family;
@@ -778,47 +794,186 @@ function writeLedger(file, ledger) {
 
 // A family is frozen once any of its copies matched. Recorded in the ledger so
 // a restart still answers absent for every path in it. A seal is never
-// replaced by a freeze.
-function markFamilyFrozen(file, ledger, tier, classification) {
+// replaced by a freeze. `match` is the family's own match: its tier, its
+// classification and match type, and the item its seal carries (null when none).
+// A ledger written before match type and item were recorded has no `matchType`
+// key; a copy withheld from it is sealed at tier two, the kind never lifted.
+function markFamilyFrozen(file, ledger, match) {
   const already = ledger.frozen;
-  const next = {
-    ...ledger,
-    frozen:
-      already && already.tier === TIER_TWO
-        ? already
-        : { tier, classification: classification ?? null },
-  };
+  const frozen =
+    already && already.tier === TIER_TWO
+      ? already
+      : {
+          tier: match.tier,
+          classification: match.classification ?? null,
+          matchType: match.matchType ?? null,
+          item: Number.isInteger(match.item) && match.item >= 1 ? match.item : null,
+        };
+  const next = { ...ledger, frozen };
   writeLedger(file, next);
   return next;
 }
 
 // Freezes a family, reading its ledger straight before the write, so entries
 // added since the caller last read it are kept. Null when the ledger is gone.
-function freezeFamily(file, tier, classification) {
+// A match overrides a lift, whether that lift stopped part way or still runs:
+// the lifting mark comes off, and no copy counts as withheld, because the lift
+// may have written any of them back. `liftEnded` says that happened.
+function freezeFamily(file, match) {
   const ledger = readLedger(file);
   if (ledger === null) return null;
-  return markFamilyFrozen(file, ledger, tier, classification);
+  const liftEnded = Boolean(ledger.lifting);
+  if (liftEnded) {
+    delete ledger.lifting;
+    for (const copy of ledger.copies) delete copy.withheld;
+  }
+  return { ...markFamilyFrozen(file, ledger, match), liftEnded };
 }
 
-// Marks the entries at `paths` withheld, reading the ledger again first and
-// changing nothing else in it.
-function markCopiesWithheld(file, paths) {
+// Marks withheld the entries that still are what the takedown dealt with: same
+// path, digest and `askedAt`. An entry written since then is left open. The
+// ledger is read again first and nothing else in it changes.
+function markCopiesWithheld(file, copies) {
   const ledger = readLedger(file);
   if (ledger === null) return;
   for (const copy of ledger.copies) {
-    if (paths.includes(copy.path)) copy.withheld = true;
+    const dealtWith = copies.some(
+      (c) => c.path === copy.path && c.digest === copy.digest && c.askedAt === copy.askedAt
+    );
+    if (dealtWith) copy.withheld = true;
   }
   writeLedger(file, ledger);
 }
 
-// Takes the freeze off a family and says each copy is back where it was. Only
-// ever called after liftFreeze() has agreed every record is tier one.
-function unfreezeFamily(file, ledger) {
-  const { frozen: _frozen, ...rest } = ledger;
+// Takes the freeze off a family and says each copy at `paths` is back where it
+// was. The ledger is read again straight before the write, so an entry added
+// while the copies were being put back is kept. Only ever called after
+// liftFreeze() has agreed every record is tier one, and after every copy has
+// read back whole. Clears the lifting mark too.
+function unfreezeFamily(file, paths) {
+  const ledger = readLedger(file);
+  if (ledger === null) return;
+  const { frozen: _frozen, lifting: _lifting, ...rest } = ledger;
   writeLedger(file, {
     ...rest,
-    copies: ledger.copies.map(({ withheld: _withheld, ...copy }) => copy),
+    copies: ledger.copies.map((copy) => {
+      if (!paths.includes(copy.path)) return copy;
+      const { withheld: _withheld, ...back } = copy;
+      return back;
+    }),
   });
+}
+
+// Marks a family as being lifted, or clears the mark, reading the ledger again
+// first. While marked, a pass and a freeze leave the family alone, and the
+// sweep keeps the bytes of its copies. Returns the ledger written, or null.
+function markFamilyLifting(file, lifting) {
+  const ledger = readLedger(file);
+  if (ledger === null) return null;
+  const next = { ...ledger };
+  if (lifting) next.lifting = true;
+  else delete next.lifting;
+  writeLedger(file, next);
+  return next;
+}
+
+// Clears the withheld mark on the copies at `paths`: their bytes are back on
+// the served path, so the next pass takes them down again.
+function markCopiesServed(file, paths) {
+  const ledger = readLedger(file);
+  if (ledger === null) return;
+  for (const copy of ledger.copies) {
+    if (paths.includes(copy.path)) delete copy.withheld;
+  }
+  writeLedger(file, ledger);
+}
+
+// Whether the family's ledger file still carries the lifting mark. An
+// unreadable ledger does not.
+function isLifting(file) {
+  try {
+    return Boolean(readLedger(file)?.lifting);
+  } catch {
+    return false;
+  }
+}
+
+// Whether the family's ledger file still says frozen and not being lifted. An
+// unreadable ledger is not frozen here: nothing may be taken down on a ledger
+// that cannot be read.
+function stillFrozen(file) {
+  try {
+    const ledger = readLedger(file);
+    return ledger !== null && Boolean(ledger.frozen) && !ledger.lifting;
+  } catch {
+    return false;
+  }
+}
+
+// The frozen families of this owner that still hold a copy not marked
+// withheld, each as { file, ledger } as read now. A family being lifted is
+// left alone. A ledger that cannot be read is skipped, as in listCopiesToRecheck().
+function openFrozenFamilies(quarantinePath, owner) {
+  const open = [];
+  for (const name of listEntries(quarantinePath).filter((n) => n.endsWith(COPIES_SUFFIX))) {
+    const file = path.join(quarantinePath, name);
+    let ledger;
+    try {
+      ledger = readLedger(file);
+    } catch {
+      continue;
+    }
+    if (ledger === null || ledger.owner !== owner || !ledger.frozen || ledger.lifting) continue;
+    if (ledger.copies.some((c) => !c.withheld)) open.push({ file, ledger });
+  }
+  return open;
+}
+
+// The frozen families of this owner whose lifting mark is set, each as
+// { file, ledger }. Read at start-up, where a mark that is still there means a
+// lift stopped part way. A ledger that cannot be read is skipped.
+function liftingFamilies(quarantinePath, owner) {
+  const found = [];
+  for (const name of listEntries(quarantinePath).filter((n) => n.endsWith(COPIES_SUFFIX))) {
+    const file = path.join(quarantinePath, name);
+    let ledger;
+    try {
+      ledger = readLedger(file);
+    } catch {
+      continue;
+    }
+    if (ledger === null || ledger.owner !== owner || !ledger.lifting) continue;
+    found.push({ file, ledger });
+  }
+  return found;
+}
+
+// The digests of every copy in a family of this owner that is being lifted.
+// The orphan sweep keeps these bytes: a lift that stops part way still needs them.
+function digestsBeingLifted(quarantinePath, owner) {
+  const digests = new Set();
+  for (const name of listEntries(quarantinePath).filter((n) => n.endsWith(COPIES_SUFFIX))) {
+    let ledger;
+    try {
+      ledger = readLedger(path.join(quarantinePath, name));
+    } catch {
+      continue;
+    }
+    if (ledger === null || ledger.owner !== owner || !ledger.lifting) continue;
+    for (const copy of ledger.copies) digests.add(copy.digest);
+  }
+  return digests;
+}
+
+// The freeze state of the family a stored path belongs to, read from disk now:
+// { frozen, lifting }, or null when there is no ledger. Throws on a ledger that
+// cannot be read.
+function freezeStateOf(quarantinePath, owner, storageRoot, storedPath) {
+  const ledger = readLedger(
+    ledgerPath(quarantinePath, owner, familyKeyOf(storedPath, storageRoot))
+  );
+  if (ledger === null) return null;
+  return { frozen: Boolean(ledger.frozen), lifting: Boolean(ledger.lifting) };
 }
 
 // What froze the family `storedPath` belongs to, or null when nothing did.
@@ -844,6 +999,14 @@ module.exports = {
   writeLedger,
   unfreezeFamily,
   frozenOf,
+  stillFrozen,
+  isLifting,
+  openFrozenFamilies,
+  markFamilyLifting,
+  markCopiesServed,
+  digestsBeingLifted,
+  liftingFamilies,
+  freezeStateOf,
   liftFreeze,
   REFUSED_SUFFIX,
   HOLDS_SUFFIX,

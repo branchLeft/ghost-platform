@@ -66,18 +66,61 @@ A ledger that exists but cannot be read (damaged, or with no list of copies)
 answers every path of its family frozen, and is logged (`COPY_LEDGER_FAILED`):
 "cannot tell" is never taken for "nothing frozen".
 
-A copy that cannot be read back is not removed, and one the backend refuses to
-remove stays where it is; both are logged (`FREEZE_INCOMPLETE`) and counted
-(`scanning_storage_freeze_incomplete_total`). The storage gateway in front of
-a tenant bucket has no delete, so on a bucket the adapter can answer absent
-for the family but cannot take the object out of the bucket, and that counter
-is how it says so.
+A copy that cannot be read back is not removed. A copy is removed only after
+its bytes are sealed under their digest and the sealed file reads back whole.
+One the backend refuses to remove, as the storage gateway in front of a tenant
+bucket does by design, is written over with a small blank picture (`src/blank-picture.js`).
+The blank is written only after the seal, is not sealed or ledgered, and is
+never taken for a copy. A copy with bytes other than its digest is not sealed,
+removed or marked. A copy for which neither removal nor blank works is logged
+(`FREEZE_INCOMPLETE`), counted (`scanning_storage_freeze_incomplete_total`) and
+tried again every minute and at each start. The older copies the bucket keeps
+are erased by their own job.
 
-A tier-one freeze is undone from the digest alone with `liftFreeze(digest)`:
-every copy is written back from quarantine and the records go. It answers
-`sealed` and changes nothing when any record in the family is tier two. A
-frozen family is not unfrozen by anything else; a later upload to a frozen
-path is refused until it is lifted.
+A family is marked frozen on disk as soon as the match is made. Taking its
+copies down, retry passes and lifts of one folder and owner then run one at a
+time in the process, in the order they were asked. A copy marked withheld is
+not tried again, unless it is written again: any write that lands in a frozen
+family leaves its copy open, and a pass takes it down.
+
+A tier-one freeze is undone from the digest alone with `liftFreeze(digest)`.
+The family is first marked as being lifted, so no pass touches it. A match on
+the family overrides the lift: the mark comes off, every copy is taken down
+again, and the lift answers `incomplete`.
+Then every copy whose path is missing or holds the blank is written back from
+quarantine, and every path is read back and must hold its own bytes. Only
+then is the freeze cleared and the records removed. It answers `sealed` and
+changes nothing when the family, or any record in it, is tier two. A family an
+older release froze keeps the tier it recorded. A frozen family is not unfrozen
+by anything else; a later upload to a frozen path is refused until it is
+lifted, and a held upload whose verdict arrives after its path froze is not
+written there. It stays held, without counting as a failure, and is written
+once the freeze is lifted.
+
+A removal or write that the adapter gave up waiting for can still land. While
+a removal is unanswered a lift answers `incomplete`; while an upload's or a
+lift's write is unanswered the copy's takedown stays owed, for at most 10
+minutes from the start of the oldest open write. Then the takedown goes on:
+what is at the path is read, sealed, read back and removed or covered. A write
+that lands and answers after that opens its copy again, so the next pass takes
+it down. One that lands and never answers is not seen. An open removal has no
+such limit on a lift. An upload that lands on a path frozen meanwhile is kept
+and taken down like any other copy, whatever it shows.
+
+A lift is safe only while one process serves the site.
+
+The store never removes a picture at Ghost's request, so a missing copy of a frozen
+family can only come from a withholding that stopped before its mark; a lift writes it back.
+
+A lift that cannot finish answers `incomplete`. Every record and every
+quarantined byte stays, the lifting mark comes off, no copy counts as
+withheld, and copies already written back are served until a pass takes them
+down. A lift that stops
+part way without answering (the process ends) leaves the mark on the family.
+At start-up such a family is logged once (`LIFT_STALE`), counted in
+`scanning_storage_freeze_incomplete_total`, and left as it is: its copies are
+not put back, and no pass touches it. A person runs the lift for the same
+digest again; that finishes it or answers `incomplete` again.
 
 Video and audio on a tier that accepts them are stored unchecked and are not
 in the ledger: no verdict will ever name them (`tier-policy.md`). The same is
