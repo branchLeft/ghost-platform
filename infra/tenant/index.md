@@ -22,7 +22,7 @@ protects.
 
 Three steps outside Pulumi must have happened before the rendered stack will
 start, and each fails loudly if it has not: the tenant's database and account
-on `db1` (`provision_tenant_db.py`), the tenant's two named volumes on the app
+on `db-t1`, created by the provisioning controller and not by hand, the tenant's two named volumes on the app
 host (the `provisionScript` output), and the secrets file at
 `/etc/branchleft/<slug>.env` (rendered on the host from the
 `secretsEnvTemplate` output, see below).
