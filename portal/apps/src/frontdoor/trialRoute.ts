@@ -40,6 +40,8 @@ export interface TrialDeps {
   readonly demoZone: string;
   /** The zone trial sites sit under; absent leaves the button out. */
   readonly zone?: string | undefined;
+  /** Whether `/extension` is mounted; the trial page links to it only then. */
+  readonly extensionMounted?: boolean;
 }
 
 const SIGN_IN_REQUIRED =
@@ -55,5 +57,8 @@ export async function handleTrial(request: TrialRequest, deps: TrialDeps): Promi
     deps.zone !== undefined && trial !== undefined && trial !== NOT_STARTED && isRunning(trial.state)
       ? trialStartUrl(trial.label, deps.zone)
       : undefined;
-  return { status: 200, body: renderTrialPage(trial, now(), deps.demoZone, openUrl) };
+  return {
+    status: 200,
+    body: renderTrialPage(trial, now(), deps.demoZone, openUrl, deps.extensionMounted === true),
+  };
 }
