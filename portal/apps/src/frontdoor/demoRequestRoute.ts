@@ -39,6 +39,21 @@ export interface DemoRequestPorts {
 /** Where a signed-in prospect who already has a request is sent instead of the form. */
 export const TRIAL_PAGE_PATH = '/trial';
 
+/**
+ * The request states that skip the form: requested or pending (before the trial is live), or
+ * active (running, or still running until its end). Every other state shows the form again.
+ * Owner's words: "active or requested". A request with no state event yet counts as requested.
+ */
+export const STATES_THAT_SKIP_FORM: readonly string[] = [
+  'VERIFIED',
+  'WAITING',
+  'CLAIMED',
+  'PROVISIONING',
+  'LIVE',
+  'EXTENDED',
+  'EXPIRING',
+];
+
 export interface DemoRequestRequest {
   readonly method: string;
   /** The identity service's subject; undefined when nobody is signed in. */
@@ -64,7 +79,7 @@ export interface DemoRequestDeps {
   /**
    * The state of the request on record for the signed-in address: undefined when there is none.
    * A GET from a signed-in prospect whose request is requested or active goes to the trial page;
-   * a FAILED request does not count, so the form is shown again.
+   * any other state shows the form (see `STATES_THAT_SKIP_FORM`).
    */
   readonly ownRequestState?: (verifiedAddress: string) => Promise<string | null | undefined>;
 }
@@ -104,7 +119,9 @@ export async function handleDemoRequest(
   if (request.method === 'GET') {
     if (deps.ownRequestState !== undefined) {
       const state = await deps.ownRequestState(verifiedAddress);
-      if (state !== undefined && state !== 'FAILED') {
+      const skips =
+        state === null || (state !== undefined && STATES_THAT_SKIP_FORM.includes(state));
+      if (skips) {
         return { status: 302, body: '', location: TRIAL_PAGE_PATH };
       }
     }

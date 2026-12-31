@@ -155,21 +155,33 @@ describe('the demo request route', () => {
     expect(response.body).toContain(approved['form-about.1']);
   });
 
-  it('sends a signed-in prospect with a requested or active trial to the trial page, not the form', async () => {
-    for (const state of ['REQUESTED', 'LIVE', null]) {
-      const { deps, signedIn } = setup({ ownRequestState: () => Promise.resolve(state) });
-      const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
+  it.each([
+    ['VERIFIED', true],
+    ['WAITING', true],
+    ['CLAIMED', true],
+    ['PROVISIONING', true],
+    ['LIVE', true],
+    ['EXTENDED', true],
+    ['EXPIRING', true],
+    [null, true],
+    ['REBUILDING', false],
+    ['PROMOTING', false],
+    ['PROMOTED', false],
+    ['FAILED', false],
+    ['KILLED', false],
+    ['FROZEN', false],
+    ['PURGED', false],
+  ])('for state %s, skips the form: %s', async (state, skips) => {
+    const { deps, signedIn } = setup({ ownRequestState: () => Promise.resolve(state) });
+    const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
+    if (skips) {
       expect(response.status).toBe(302);
       expect(response.location).toBe('/trial');
       expect(response.body).toBe('');
+    } else {
+      expect(response.status).toBe(200);
+      expect(response.location).toBeUndefined();
     }
-  });
-
-  it('shows the form again to a prospect whose trial request FAILED', async () => {
-    const { deps, signedIn } = setup({ ownRequestState: () => Promise.resolve('FAILED') });
-    const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
-    expect(response.status).toBe(200);
-    expect(response.location).toBeUndefined();
   });
 
   it('shows the form to a signed-in prospect with no request on record', async () => {
