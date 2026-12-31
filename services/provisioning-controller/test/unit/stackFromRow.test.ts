@@ -232,6 +232,29 @@ describe('stackFromRow', () => {
     expect(env['bulkEmail__mailgun__apiKey']).toEqual({ secret: 'GHOST_BULK_EMAIL_API_KEY' });
   });
 
+  it('holds the mail of a site made for a move: stub transport, bulk mail to no listener, no spool', () => {
+    const result = stackFromRow(
+      { ...demoRow, mail: true, promotionId: 'promotion-1' },
+      demoFacts
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const env = result.entry.environment;
+    expect(env['mail__transport']).toBe('stub');
+    expect(env['mail__options__host']).toBeUndefined();
+    expect(env['mail__options__port']).toBeUndefined();
+    expect(env['bulkEmail__mailgun__baseUrl']).toBe('http://127.0.0.1:9');
+    expect(JSON.stringify(env)).not.toContain('mail-spool');
+  });
+
+  it('releases the hold when the row is no longer a move: SMTP through the spool again', () => {
+    const result = stackFromRow({ ...demoRow, mail: true }, demoFacts);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.entry.environment['mail__transport']).toBe('SMTP');
+    expect(result.entry.environment['mail__options__host']).toBe('mail-spool');
+  });
+
   it('builds a mail-off site with no transport or bulk keys, as before', () => {
     const result = stackFromRow(demoRow, demoFacts);
     expect(result.ok).toBe(true);

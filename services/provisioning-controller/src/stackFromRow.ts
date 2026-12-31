@@ -162,6 +162,20 @@ function mailEnvironmentOf(domain: string): Record<string, EnvironmentValue> {
   };
 }
 
+/**
+ * Mail for a site made for a move: held until it is released. Ghost's stub transport accepts and
+ * discards every transactional message, and bulk mail is pointed at a port nothing listens on, so a
+ * moved site that is live beside its old copy cannot send a real message. Released by a stack built
+ * without `promotionId`. Not a secret, and not the spool.
+ */
+const HELD_BULK_URL = 'http://127.0.0.1:9';
+function heldMailEnvironment(): Record<string, EnvironmentValue> {
+  return {
+    mail__transport: 'stub',
+    bulkEmail__mailgun__baseUrl: HELD_BULK_URL,
+  };
+}
+
 /** Builds the environment block for one tenant, or names every field it cannot build. */
 export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRow {
   const refusals: Refusal[] = [];
@@ -245,7 +259,10 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     database__connection__database: facts.databaseName as string,
     database__connection__user: facts.databaseUser as string,
     mail__from: facts.mailFrom as string,
-    ...(mail && mailEnvironmentOf(siteDomain as string)),
+    ...(mail &&
+      (row.promotionId !== undefined
+        ? heldMailEnvironment()
+        : mailEnvironmentOf(siteDomain as string))),
     ...FIXED_ENVIRONMENT,
     ...secretReferencesOf(keys, mail),
   };
