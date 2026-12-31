@@ -75,6 +75,7 @@ export interface CollectorConfig {
   demoCeilings: {
     /** A demo slot's own ceiling per class when its descriptor names none (`mail.ceiling`). */
     slotCeiling: Record<MailClass, number>;
+    trustedCeiling: number;
     /** What every demo slot together may send in one window, per class: the hard cap they share. */
     estateCeiling: Record<MailClass, number>;
     /** The rolling window both count in. */
@@ -298,6 +299,9 @@ const DEFAULT_HEARTBEAT_FAILURE_THRESHOLD = 5;
 // Enough to try sign-up and a test send, no more.
 const DEFAULT_DEMO_SLOT_CEILING = 20;
 const DEFAULT_DEMO_ESTATE_CEILING = 100;
+// High enough that a trusted trial never meets it in practice.
+const DEFAULT_DEMO_TRUSTED_CEILING = 500;
+const DEFAULT_DEMO_ESTATE_TRANSACTIONAL_CEILING = 2000;
 const DEFAULT_DEMO_CEILING_WINDOW_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_DEMO_CEILING_STATE_FILE = 'demo-ceilings.json';
 
@@ -667,7 +671,7 @@ export function loadConfig(env: CollectorEnv = process.env): CollectorConfig {
         transactional: demoCeilingEnv(
           env,
           'COLLECTOR_DEMO_ESTATE_TRANSACTIONAL_CEILING',
-          DEFAULT_DEMO_ESTATE_CEILING
+          DEFAULT_DEMO_ESTATE_TRANSACTIONAL_CEILING
         ),
         bulk: demoCeilingEnv(
           env,
@@ -675,6 +679,11 @@ export function loadConfig(env: CollectorEnv = process.env): CollectorConfig {
           DEFAULT_DEMO_ESTATE_CEILING
         ),
       },
+      trustedCeiling: demoCeilingEnv(
+        env,
+        'COLLECTOR_DEMO_TRUSTED_TRANSACTIONAL_CEILING',
+        DEFAULT_DEMO_TRUSTED_CEILING
+      ),
       windowMs: positiveIntEnv(
         env,
         'COLLECTOR_DEMO_CEILING_WINDOW_MS',

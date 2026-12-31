@@ -340,3 +340,10 @@ The tenant writes this volume, so nothing read from it can be trusted to
 name the right tenant: the `tenant` label in the file is the tenant's own
 claim. The host-side reader must take the label from the volume it read, not
 from the file (`app/provision/provision_tenant_volume.md#the-metrics-volume`).
+
+## Trial mail trust
+
+A demo with `mail.trust: trusted` pins `members_signup_access` to `invite`, so it
+never combines mail to any address with a public sign-up form. A demo with
+`mail.trust: untrusted` replaces the sign-up terms with the reason its mail is
+not sent. An absent `trust` renders neither.

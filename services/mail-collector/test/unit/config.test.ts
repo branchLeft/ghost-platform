@@ -504,13 +504,14 @@ describe('the demo mail ceilings, one per class at slot and estate level', () =>
 
   const defaults = (): Pick<
     ReturnType<typeof loadConfig>['demoCeilings'],
-    'slotCeiling' | 'estateCeiling'
+    'slotCeiling' | 'estateCeiling' | 'trustedCeiling'
   > => ({
     slotCeiling: { transactional: 20, bulk: 20 },
-    estateCeiling: { transactional: 100, bulk: 100 },
+    estateCeiling: { transactional: 2000, bulk: 100 },
+    trustedCeiling: 500,
   });
 
-  it('defaults to 20 per slot and 100 per estate, for each class', () => {
+  it('defaults to 20 per slot, 2000 and 100 per estate, 500 for a trusted trial', () => {
     expect(loadConfig(BASE_ENV).demoCeilings).toMatchObject(defaults());
   });
 

@@ -104,15 +104,21 @@ export interface OwnRequestView {
   demoId: string;
   publicationName: string;
   submittedAt: Date;
+  /** Present only when the trial's mail is refused. */
+  mailUntrusted?: true;
 }
 
 export function deriveOwnRequestView(
-  row: Pick<typeof demoRequest.$inferSelect, 'demoId' | 'publicationName' | 'submittedAt'>
+  row: Pick<
+    typeof demoRequest.$inferSelect,
+    'demoId' | 'publicationName' | 'submittedAt' | 'mailTrust'
+  >
 ): OwnRequestView {
   return {
     demoId: row.demoId,
     publicationName: row.publicationName,
     submittedAt: row.submittedAt,
+    ...(row.mailTrust === 'untrusted' ? { mailUntrusted: true as const } : {}),
   };
 }
 

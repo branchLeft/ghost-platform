@@ -49,6 +49,7 @@ export async function handleProvision(
       '<h1>Your request is in.</h1><p>This is what we have on record for your trial.</p>' +
       `<p>${escapeHtml(found.publicationName)}</p>` +
       `<p><time datetime="${escapeHtml(found.submittedAt.toISOString())}">` +
-      `${escapeHtml(found.submittedAt.toISOString())}</time></p>`,
+      `${escapeHtml(found.submittedAt.toISOString())}</time></p>` +
+      (found.mailUntrusted === true ? '<p>DEMO_UNTRUSTED_MAIL_NOTICE</p>' : ''),
   };
 }

@@ -353,7 +353,7 @@ describe('collector loop stop -- against real local shim servers and a real SMTP
       defaultSlotCeiling: { transactional: 10, bulk: 10 },
       windowMs: 3_600_000,
     });
-    const demoContainment = createDemoContainment({
+    const demoContainment = createDemoContainment({ trustedCeiling: 30,
       recipients: descriptorOwnerRecipients,
       ceilings,
     });
@@ -410,7 +410,7 @@ describe('collector loop stop -- against real local shim servers and a real SMTP
     });
     // An earlier offer of d2 took the place: this offer finds it already held.
     expect(ceilings.reserve('demo-a', 'd2', 'transactional', 5)).toBe('ok');
-    const demoContainment = createDemoContainment({
+    const demoContainment = createDemoContainment({ trustedCeiling: 30,
       recipients: descriptorOwnerRecipients,
       ceilings,
     });

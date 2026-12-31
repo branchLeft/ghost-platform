@@ -165,7 +165,8 @@ describe('the demo ceilings the collector is configured with', () => {
   it('has a small default per slot, a hard estate cap, and a day-long window', () => {
     expect(loadConfig(BASE).demoCeilings).toEqual({
       slotCeiling: { transactional: 20, bulk: 20 },
-      estateCeiling: { transactional: 100, bulk: 100 },
+      estateCeiling: { transactional: 2000, bulk: 100 },
+      trustedCeiling: 500,
       windowMs: 86_400_000,
       statePath: undefined,
     });

@@ -119,3 +119,10 @@ No provider is named anywhere in the key names, the rendered config or the code.
   `GHOST_MAIL_PASSWORD`. `bulk` is the same idea for newsletters.
 - **Strict.** The object takes `endpoint`, `domain` and `credentialRef` and
   nothing else; a stray key such as a literal credential is refused.
+
+## Trial mail trust
+
+`mail.trust` is set for demos only. `trusted`: sign-up and log-in mail goes to
+any address, under a raised daily ceiling. `untrusted`: that mail is refused.
+Newsletters go to the owner's address alone on both. Absent: all mail goes to
+the owner's address alone.

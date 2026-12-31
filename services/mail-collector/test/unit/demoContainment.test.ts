@@ -54,7 +54,7 @@ describe('the verified-recipient record a demo reads today: the descriptor owner
 
 describe('the demo containment verdict', () => {
   const gate = (recipients: VerifiedRecipients = descriptorOwnerRecipients, c = ceilings()) =>
-    createDemoContainment({ recipients, ceilings: c });
+    createDemoContainment({ recipients, ceilings: c, trustedCeiling: 30 });
 
   it("admits the owner's mail and names the slot's own address on the demo domain as its From", () => {
     expect(gate().admit(target(), { id: 'm1', emailId: null, to: 'prospect@example.com' })).toEqual(
@@ -83,7 +83,7 @@ describe('the demo containment verdict', () => {
     const c = ceilings();
     const slot = { ...target(), ...patch } as DrainTarget;
     expect(
-      createDemoContainment({ recipients: descriptorOwnerRecipients, ceilings: c }).admit(slot, {
+      createDemoContainment({ trustedCeiling: 30, recipients: descriptorOwnerRecipients, ceilings: c }).admit(slot, {
         id: 'm1',
         emailId: null,
         to: 'prospect@example.com',
@@ -190,5 +190,55 @@ describe('the demo containment verdict', () => {
     const text = JSON.stringify(verdict);
     expect(text).not.toContain('victim');
     expect(text).not.toContain('prospect');
+  });
+});
+
+describe('trial mail trust', () => {
+  const gate = () =>
+    createDemoContainment({
+      recipients: descriptorOwnerRecipients,
+      ceilings: ceilings(100, 1),
+      trustedCeiling: 3,
+    });
+  const invite = (id: string) => ({ id, emailId: null, to: 'invitee@example.org' });
+  const newsletter = { id: 'n1', emailId: 'e1', to: 'invitee@example.org' };
+
+  it("sends a trusted trial's invite to another address, past the slot ceiling", () => {
+    const g = gate();
+    for (const id of ['m1', 'm2', 'm3']) {
+      expect(g.admit(target({ mailTrust: 'trusted' }), invite(id))).toMatchObject({ ok: true });
+    }
+    expect(g.admit(target({ mailTrust: 'trusted' }), invite('m4'))).toMatchObject({
+      reason: 'slot-ceiling',
+    });
+  });
+
+  it("refuses an untrusted trial's sign-up and log-in mail, the owner's included", () => {
+    for (const to of ['invitee@example.org', 'prospect@example.com']) {
+      expect(
+        gate().admit(target({ mailTrust: 'untrusted' }), { id: 'm1', emailId: null, to })
+      ).toMatchObject({ ok: false, reason: 'untrusted-trial' });
+    }
+  });
+
+  it.each(['trusted', 'untrusted'] as const)(
+    'keeps newsletters creator-only on a %s trial',
+    (mailTrust) => {
+      expect(gate().admit(target({ mailTrust }), newsletter)).toMatchObject({
+        reason: 'recipient-not-verified',
+      });
+      expect(
+        gate().admit(target({ mailTrust }), { ...newsletter, to: 'prospect@example.com' })
+      ).toMatchObject({ ok: true });
+    }
+  );
+
+  it('refuses a list as a trusted recipient', () => {
+    expect(
+      gate().admit(target({ mailTrust: 'trusted' }), {
+        ...invite('m1'),
+        to: 'a@example.org, b@example.org',
+      })
+    ).toMatchObject({ reason: 'recipient-not-verified' });
   });
 });
