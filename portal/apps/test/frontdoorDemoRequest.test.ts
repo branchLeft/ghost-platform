@@ -274,7 +274,9 @@ describe('the demo request route', () => {
     expect(refused.status).toBe(422);
     expect(refused.body).toContain('data-field="publicationName"');
     const exists = setup({ submit: () => Promise.reject(new DemoRequestExistsError()) });
-    expect((await handleDemoRequest(exists.signedIn(FORM), exists.deps)).status).toBe(409);
+    const open = await handleDemoRequest(exists.signedIn(FORM), exists.deps);
+    expect(open.status).toBe(409);
+    expect(open.body).toContain('<a href="/trial">TRIAL_LINK_TEXT</a>');
   });
 
   it('answers someone who asked to be erased with 409 and a page of its own', async () => {
