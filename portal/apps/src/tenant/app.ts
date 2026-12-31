@@ -79,13 +79,13 @@ export interface TenantPortalOptions {
    * default, where /moderation is the coming-soon page and the others are not found.
    */
   readonly moderationOn?: boolean;
+  /** The one subject who may upgrade a trial to Essentials during the alpha; absent, nobody may. */
+  readonly alphaOwnerSubject?: string;
   /**
    * Where the edge answers, shown on the custom-domain page as the second record to add.
    * Absent, the page says the edge record is not set up and makes up no address.
    */
   readonly customDomainEdge?: EdgeTarget;
-  /** The one subject who may upgrade a trial to Essentials during the alpha; absent, nobody may. */
-  readonly alphaOwnerSubject?: string;
 }
 
 /**
