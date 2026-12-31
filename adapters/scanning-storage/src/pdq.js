@@ -252,10 +252,39 @@ async function pdqHashOfImage(buffer, options = {}) {
   }
 }
 
+// workspace#6248: the size and pixel limits pdqHashOfImage applies, for a
+// trusted-pictures instance, which asks no verdict and so never reaches that
+// function. Resolves true when the picture is over either limit, or when its
+// header cannot be read: it fails closed, so no limit is skipped. Never rejects.
+async function pictureExceedsLimits(buffer, options = {}) {
+  const maxBytes = options.maxBytes ?? MAX_IMAGE_BYTES;
+  const maxPixels = options.maxPixels ?? MAX_IMAGE_PIXELS;
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    return true;
+  }
+  if (buffer.length > maxBytes) {
+    return true;
+  }
+  const sharp = loadDecoder();
+  if (!sharp) {
+    return true;
+  }
+  try {
+    const meta = await sharp(buffer, { limitInputPixels: false, failOn: 'error' }).metadata();
+    if (!meta.width || !meta.height) {
+      return true;
+    }
+    return meta.width * meta.height > maxPixels;
+  } catch {
+    return true;
+  }
+}
+
 module.exports = {
   digestBytes,
   digestVerdictKey,
   pdqHashOfImage,
+  pictureExceedsLimits,
   decoderLoadError,
   CANNOT_JUDGE_REASONS,
   MAX_IMAGE_BYTES,
