@@ -75,6 +75,8 @@ export interface TenantPortalOptions {
    * default, where /moderation is the coming-soon page and the others are not found.
    */
   readonly moderationOn?: boolean;
+  /** The build the portal runs from, shown in each signed-in page's footer. */
+  readonly version?: string;
 }
 
 /**
@@ -190,6 +192,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
       }
     },
     signOutLabel: 'Log out',
+    version: options.version,
     clock: options.clock,
     fetch: options.fetch,
     sessionSeconds: options.sessionSeconds,
