@@ -32,6 +32,8 @@ export interface Page {
   readonly theme?: PageTheme;
   /** Given, the header shows this mark and these words instead of the title. */
   readonly brand?: PageBrand;
+  /** The build the page came from; when set, a footer shows it. */
+  readonly version?: string;
 }
 
 /** The shell both applications render: navigation, a landing area and sign-out. */
@@ -45,6 +47,10 @@ export function renderPage(page: Page): string {
     page.brand === undefined
       ? `<strong>${escapeHtml(page.title)}</strong>`
       : `<strong class="admin-brand"><span class="mark">${escapeHtml(page.brand.mark)}</span> ${escapeHtml(page.brand.text)}</strong>`;
+  const footer =
+    page.version === undefined
+      ? ''
+      : `<footer>PORTAL_VERSION_LABEL ${escapeHtml(page.version)}</footer>`;
   return (
     '<!doctype html>' +
     htmlOpen +
@@ -56,6 +62,6 @@ export function renderPage(page: Page): string {
       ? ''
       : `<form method="post" action="/logout"><button type="submit">${escapeHtml(page.signOutLabel)}</button></form>`) +
     '</header>' +
-    `<main>${page.body}</main></body></html>`
+    `<main>${page.body}</main>${footer}</body></html>`
   );
 }
