@@ -202,12 +202,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     // Approvals, Trials, Upgrade requests, Home, then the way out (the sign-out is always last).
     // The other screens have no approved menu words yet, so they are not in the menu; their pages
     // stay served by address until their words are approved.
-    nav: [
-      ...requests.nav,
-      ...trials.nav,
-      ...holds.nav,
-      { label: 'Home', href: '/' },
-    ],
+    nav: [...requests.nav, ...trials.nav, ...holds.nav, { label: 'Home', href: '/' }],
     pages: {
       ...reconciling(requests.pages, [QUEUE_PATH]),
       ...tickets.pages,
