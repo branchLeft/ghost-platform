@@ -463,9 +463,10 @@ Two pages, each for one sort of tenant, read fresh from the register row.
 `/essentials` is for the customer who signed up from a trial: signing up makes
 them a `REAL` tenant whose row names that trial (`TenantDb.ownTrial`), and the
 owner's Approve promotes it. `/professional` is for a **demo** tenant
-(`TenantDb.ownKind` is `DEMO`). Any other tenant, on `/essentials` a customer with
-no trial and a demo slot among them, reads "This page is for trial sites."
-where the form would be, and a post is refused (`REFUSED`, the error name
+(`TenantDb.ownKind` is `DEMO`). Anyone who is not the alpha owner, on `/essentials`,
+reads the owner's refusal sentence where the form would be (the trial is not read
+for them). Any other tenant, on `/essentials` a customer with no trial among them,
+reads "This page is for trial sites." where the form would be, and a post is refused (`REFUSED`, the error name
 `PromotionError` logged, nothing sent or recorded).
 
 **`/essentials`** is one button and no field. It posts to `/essentials/request`,
