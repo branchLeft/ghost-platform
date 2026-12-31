@@ -6,7 +6,7 @@ import re
 import unittest
 from pathlib import Path
 
-from ci_demo_proof_scope import decide, parse
+from ci_demo_proof_scope import UNREAD_TREES, decide, parse
 
 ROOT = Path(__file__).resolve().parent.parent
 CI = ROOT / ".github" / "workflows" / "repo-tooling-ci.yml"
@@ -68,6 +68,31 @@ class Decision(unittest.TestCase):
         for name, data, expected in TABLE:
             with self.subTest(name):
                 self.assertEqual(decide(parse(data)), expected)
+
+
+def names_tree(source: str, tree: str) -> bool:
+    """True when the source spells the tree as a path string or as joined path parts."""
+    parts = r"""["'\s/,]+""".join(re.escape(part) for part in tree.strip("/").split("/"))
+    return re.search(rf"{parts}(?![\w-])", source) is not None
+
+
+class UnreadTreesStayUnread(unittest.TestCase):
+    """A demo-host source that starts naming a listed tree must take it off the list."""
+
+    def test_no_demo_host_source_names_a_listed_tree(self) -> None:
+        for path in sorted((ROOT / "demo-host").rglob("*")):
+            if not path.is_file() or path.suffix == ".md" or "__pycache__" in path.parts:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            for tree in UNREAD_TREES:
+                with self.subTest(file=path.name, tree=tree):
+                    self.assertFalse(names_tree(source, tree), f"{path} names {tree}")
+
+    def test_the_scan_sees_both_spellings(self) -> None:
+        self.assertTrue(names_tree('open("portal/apps/src/a.ts")', "portal/apps/"))
+        self.assertTrue(names_tree('ROOT / "portal" / "data" / "x"', "portal/data/"))
+        self.assertTrue(names_tree('join(ROOT, "services", "identity")', "services/identity/"))
+        self.assertFalse(names_tree('ROOT / "portal" / "host"', "portal/apps/"))
 
 
 class Gates(unittest.TestCase):
