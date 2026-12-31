@@ -3,16 +3,18 @@ import { refusalPage } from '../src/frontdoor/refusalPage.js';
 import { NO_TRIAL } from '../src/frontdoor/trialPage.js';
 import { portalRefusalPage } from '../src/shell/portalRefusalPage.js';
 
-describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
-  it('every front door refusal links home, under HOME_LINK_TEXT', () => {
+describe('refusal pages carry no unapproved copy slot (dead ends A7 to A11)', () => {
+  it('a front door refusal shows only the approved words, with no ALL_CAPS slot', () => {
     for (const code of ['NOT_FOUND', 'FAILED', 'SIGN_IN_REFUSED', 'FORBIDDEN']) {
-      expect(refusalPage(code)).toContain('<a href="/">HOME_LINK_TEXT</a>');
+      expect(refusalPage(code)).not.toMatch(/HOME_LINK_TEXT|WRONG_LOGIN_BODY/);
     }
   });
 
-  it('a wrong log-in on the front door says so, under WRONG_LOGIN_BODY', () => {
-    expect(refusalPage('SIGN_IN_REFUSED')).toContain('<p>WRONG_LOGIN_BODY</p>');
-    expect(refusalPage('NOT_FOUND')).not.toContain('WRONG_LOGIN_BODY');
+  it('a wrong log-in on the front door keeps the approved log-in wording only', () => {
+    expect(refusalPage('SIGN_IN_REFUSED')).toContain(
+      'A log-in lasts ten minutes and works once. Start again.'
+    );
+    expect(refusalPage('SIGN_IN_REFUSED')).not.toContain('WRONG_LOGIN_BODY');
   });
 
   it('the no-trial answer offers the request page, not the account page', () => {
@@ -20,16 +22,11 @@ describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
     expect(NO_TRIAL).not.toContain('/account');
   });
 
-  it('console and tenant refusals say wrong log-in and give a log-out link', () => {
+  it('console and tenant refusals show the code with no unapproved slot', () => {
     const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
-    const refused = page('SIGN_IN_REFUSED');
-    expect(refused).toContain('WRONG_LOGIN_BODY');
-    expect(refused).toContain('<a href="/logout">LOG_OUT_LINK_TEXT</a>');
-    expect(page('NOT_FOUND')).not.toContain('WRONG_LOGIN_BODY');
-  });
-
-  it('a holder with no site left is told so, under NO_SITE_FOR_LOGIN_BODY', () => {
-    const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
-    expect(page('NO_SITE_FOR_LOGIN')).toContain('<p>NO_SITE_FOR_LOGIN_BODY</p>');
+    for (const code of ['SIGN_IN_REFUSED', 'NOT_FOUND', 'NO_SITE_FOR_LOGIN']) {
+      expect(page(code)).toContain(`<p>${code}</p>`);
+      expect(page(code)).not.toMatch(/WRONG_LOGIN_BODY|NO_SITE_FOR_LOGIN_BODY|LOG_OUT_LINK_TEXT/);
+    }
   });
 });
