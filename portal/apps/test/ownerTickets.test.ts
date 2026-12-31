@@ -161,7 +161,19 @@ describe('the owner console ticket list', () => {
         .replace(/<pre>[\s\S]*?<\/pre>/g, ' ')
         .replace(/<[^>]*>/g, ' ')
         .replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+Z|\S+@\S+/g, ' ');
-      const words = text.split(/\s+/).filter((word) => word !== '' && word !== 'OWNER_CONSOLE');
+      // The shell carries the owner's approved words; anything else left over must be a placeholder.
+      const shell = [
+        'Owner console',
+        'ADMIN CONSOLE',
+        '\u204B',
+        'Approvals',
+        'Trials',
+        'Upgrade requests',
+        'Home',
+        'Log out',
+      ];
+      const rest = shell.reduce((left, approved) => left.replace(approved, ' '), text);
+      const words = rest.split(/\s+/).filter((word) => word !== '');
       expect(
         words.filter((word) => !/^[A-Z][A-Z0-9_]*$/.test(word)),
         path
@@ -172,7 +184,7 @@ describe('the owner console ticket list', () => {
   it('without the provisioning URL, the pages, the action and the nav entry are absent', async () => {
     const r = await up({ provisioned: false });
     const browser = await r.ownerBrowser();
-    expect((await browser.request('/')).body).not.toContain('NAV_TICKETS');
+    expect((await browser.request('/')).body).not.toContain('href="/tickets"');
     for (const path of ['/tickets', '/tickets/new', '/tickets/not-found']) {
       expect((await browser.request(path)).status, path).toBe(404);
     }
@@ -182,7 +194,7 @@ describe('the owner console ticket list', () => {
 
   it('with it, the landing page has no tickets entry (no approved words)', async () => {
     const r = await up();
-    expect((await (await r.ownerBrowser()).request('/')).body).not.toContain('NAV_TICKETS');
+    expect((await (await r.ownerBrowser()).request('/')).body).not.toContain('href="/tickets"');
   });
 
   it('an API that is down answers a fixed error, not a hang or a detail', async () => {

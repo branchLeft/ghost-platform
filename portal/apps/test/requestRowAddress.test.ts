@@ -14,13 +14,13 @@ describe('namesHtml, the names and address a request row shows', () => {
   it('says the address is not given when no site name is held, and invents none', () => {
     const html = namesHtml(TENANT, { siteName: null, publicationName: 'Acme News' });
     expect(html).not.toContain('.sites.publicpress.co.uk');
-    expect(html).toContain('REQUEST_NAME_NOT_GIVEN');
+    expect(html).toContain('Not given');
   });
 
   it('shows the placeholder for every name when the tenant is not held', () => {
     const html = namesHtml(TENANT, undefined);
     expect(html).not.toContain('.sites.publicpress.co.uk');
-    expect(html.match(/REQUEST_NAME_NOT_GIVEN/g)?.length).toBe(3);
+    expect(html.match(/Not given/g)?.length).toBe(3);
   });
 
   it('escapes a publication name the customer typed', () => {

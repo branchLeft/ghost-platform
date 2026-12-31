@@ -83,7 +83,7 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
     expect(page).toContain('Paid');
     expect(page).toContain('Ready');
     expect(page).not.toContain('Mark paid and approve');
-    expect(page).not.toContain('APPROVE_BLOCKED');
+    expect(page).not.toContain('<li>');
   });
 
   it('shows a sign-in that cannot work as the reason, with no pay form to click past it', async () => {
@@ -184,6 +184,16 @@ describe('the rules run before the provisioning API is asked', () => {
     ['returned', { ...READY, blockers: ['returned'] }],
     ['no-open-hold', { ...READY, blockers: ['no-open-hold'] }],
   ] as const)('%s: nothing is sent and nothing is recorded', async (blocker, readiness) => {
+    const reason = {
+      'no-trial': 'There is no trial to move.',
+      'other-trial': "The request is for someone else's trial.",
+      'not-paid': 'Not paid.',
+      'name-missing': 'No name recorded.',
+      'sign-in-not-ready': 'APPROVE_BLOCKED_SIGN_IN',
+      'no-free-place': 'No server place is free.',
+      returned: 'This customer has left.',
+      'no-open-hold': 'The upgrade request is no longer open.',
+    }[blocker];
     const r = await start(readiness);
     const browser = await r.ownerBrowser();
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
@@ -192,7 +202,7 @@ describe('the rules run before the provisioning API is asked', () => {
     expect(r.approveCalls).toEqual([]);
     expect(r.mock.store.listRequests('approved')).toEqual([]);
     expect(r.recorded).toEqual([]);
-    expect((await browser.request(reply.location ?? '')).body).toContain('APPROVE_BLOCKED_');
+    expect((await browser.request(reply.location ?? '')).body).toContain(reason);
   });
 
   it('a tenant that is not registered is stopped the same way', async () => {
@@ -407,7 +417,7 @@ describe('the reconcile and an approval that is waiting', () => {
     // The console's own recorder fails every write with a plain error: that is "not recorded".
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
     expect(page).toContain('Approvals not yet recorded, being tried again: 2');
-    expect(page).not.toContain('APPROVALS_WAITING');
+    expect(page).not.toContain('Approved, waiting for');
   });
 });
 
