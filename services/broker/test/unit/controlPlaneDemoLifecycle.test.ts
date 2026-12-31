@@ -254,7 +254,7 @@ describe('an extension the prospect asked for is granted by the pass', () => {
       `grantExtension:${D1}`,
       `grantExtension:${D2}`,
     ]);
-    expect(first.errored).toBe(0);
+    expect(first).toMatchObject({ errored: 0 });
     await runLifecyclePass(rig.deps);
     expect(rig.store.calls.filter((c) => c.startsWith('grantExtension:'))).toHaveLength(2);
   });

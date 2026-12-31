@@ -2,12 +2,19 @@ import type { ReminderMail } from './trialReminderSweep.js';
 
 /** The part of the test mail sink the reminder uses. It holds mail for reserved `.invalid` addresses only. */
 export interface ReminderSink {
-  put(address: string, mail: { readonly subject: string; readonly text: string }): Promise<string> | string;
+  put(
+    address: string,
+    mail: { readonly subject: string; readonly text: string }
+  ): Promise<string> | string;
 }
 
 /** The part of the owner mailer the reminder uses: real SMTP. */
 export interface ReminderMailer {
-  send(mail: { readonly to: string; readonly subject: string; readonly text: string }): Promise<void>;
+  send(mail: {
+    readonly to: string;
+    readonly subject: string;
+    readonly text: string;
+  }): Promise<void>;
 }
 
 /** Thrown when a real address is not on the arrival setting's list. Nothing is sent; the claim is released. */
