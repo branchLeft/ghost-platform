@@ -22,12 +22,12 @@ export type SiteRead =
   | { readonly kind: 'unavailable' };
 
 const STATE_LABELS: Readonly<Record<string, string>> = {
-  provisioning: 'SITE_STATE_PROVISIONING',
-  live: 'SITE_STATE_LIVE',
+  provisioning: 'Being set up',
+  live: 'Live',
 };
 
 const TIER_LABELS: Readonly<Record<string, string>> = {
-  essentials: 'SITE_TIER_ESSENTIALS',
+  essentials: 'Essentials',
 };
 
 /**
@@ -69,11 +69,11 @@ export async function readSite(
 /** The place the custom-domain screen links from; nothing when that screen has no route yet. */
 function renderCustomDomainSlot(customDomainPath: string | undefined): string {
   if (customDomainPath === undefined) return '';
-  return `<p data-slot="custom-domain"><a href="${escapeHtml(customDomainPath)}">SITE_CUSTOM_DOMAIN_LINK</a></p>`;
+  return `<p data-slot="custom-domain"><a href="${escapeHtml(customDomainPath)}">Bring your own domain</a></p>`;
 }
 
 function renderHostnames(hostnames: readonly string[]): string {
-  if (hostnames.length === 0) return '<p>SITE_NO_HOSTNAMES_YET</p>';
+  if (hostnames.length === 0) return '<p>None yet</p>';
   return `<ul>${hostnames.map((name) => `<li><code>${escapeHtml(name)}</code></li>`).join('')}</ul>`;
 }
 
@@ -89,24 +89,24 @@ export function renderSite(
   switch (read.kind) {
     case 'demo':
       return (
-        '<h1>SITE_NOT_PROMOTED</h1>' +
-        `<p><a href="${escapeHtml(ESSENTIALS_REQUEST_PATH)}">SITE_ASK_FOR_ESSENTIALS_LINK</a></p>`
+        '<h1>This is still a trial site.</h1>' +
+        `<p><a href="${escapeHtml(ESSENTIALS_REQUEST_PATH)}">What Essentials includes</a></p>`
       );
     case 'unavailable':
-      return '<h1>SITE_UNAVAILABLE</h1>';
+      return "<h1>We can't show your site's details right now.</h1>";
     case 'site': {
       const { tenant } = read;
       const invoice =
         tenant.invoice_ref === null
-          ? 'SITE_NO_INVOICE_YET'
+          ? 'Not sent yet'
           : `<code>${escapeHtml(tenant.invoice_ref)}</code>`;
       return (
-        '<h1>SITE_TITLE</h1>' +
+        '<h1>Your site.</h1>' +
         '<dl>' +
-        `<dt>SITE_STATE_LABEL</dt><dd>${STATE_LABELS[tenant.state] ?? 'SITE_STATE_UNKNOWN'}</dd>` +
-        `<dt>SITE_TIER_LABEL</dt><dd>${TIER_LABELS[tenant.tier] ?? 'SITE_TIER_UNKNOWN'}</dd>` +
-        `<dt>SITE_INVOICE_LABEL</dt><dd>${invoice}</dd>` +
-        `<dt>SITE_HOSTNAMES_LABEL</dt><dd>${renderHostnames(tenant.hostnames)}</dd>` +
+        `<dt>Status</dt><dd>${STATE_LABELS[tenant.state] ?? 'Not known yet'}</dd>` +
+        `<dt>Plan</dt><dd>${TIER_LABELS[tenant.tier] ?? 'Not known yet'}</dd>` +
+        `<dt>Invoice</dt><dd>${invoice}</dd>` +
+        `<dt>Addresses</dt><dd>${renderHostnames(tenant.hostnames)}</dd>` +
         '</dl>' +
         thirdPartyOffBlock +
         renderCustomDomainSlot(customDomainPath)

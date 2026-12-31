@@ -73,8 +73,8 @@ describe('the Essentials site screen', () => {
     const browser = await signedIn(on.origin, ORG_A);
     const page = await browser.request(SITE_PATH);
     expect(page.status).toBe(200);
-    expect(page.body).toContain('SITE_STATE_LIVE');
-    expect(page.body).toContain('SITE_TIER_ESSENTIALS');
+    expect(page.body).toContain('Live');
+    expect(page.body).toContain('Essentials');
     expect(tenant.invoice_ref).not.toBeNull();
     expect(page.body).toContain(tenant.invoice_ref ?? '');
     expect(tenant.hostnames.length).toBeGreaterThan(0);
@@ -100,8 +100,8 @@ describe('the Essentials site screen', () => {
     expect(tenant.state).toBe('provisioning');
     const page = await (await signedIn(broken.origin, ORG_A)).request(SITE_PATH);
     expect(page.status).toBe(200);
-    expect(page.body).toContain('SITE_STATE_PROVISIONING');
-    expect(page.body).toContain('SITE_NO_INVOICE_YET');
+    expect(page.body).toContain('Being set up');
+    expect(page.body).toContain('Not sent yet');
   });
 
   it('shows a placeholder when the API lists no hostname', async () => {
@@ -110,7 +110,7 @@ describe('the Essentials site screen', () => {
     Object.assign(tenant, { hostnames: [] });
     try {
       const page = await (await signedIn(broken.origin, ORG_A)).request(SITE_PATH);
-      expect(page.body).toContain('SITE_NO_HOSTNAMES_YET');
+      expect(page.body).toContain('None yet');
       expect(page.body).not.toContain('<ul>');
     } finally {
       Object.assign(tenant, { hostnames: original });
@@ -121,10 +121,10 @@ describe('the Essentials site screen', () => {
     const browser = await signedIn(on.origin, ORG_B);
     const page = await browser.request(SITE_PATH);
     expect(page.status).toBe(200);
-    expect(page.body).toContain('SITE_NOT_PROMOTED');
+    expect(page.body).toContain('This is still a trial site.');
     expect(page.body).toContain(`href="${ESSENTIALS_REQUEST_PATH}"`);
     expect(page.body).not.toContain('SITE_STATE_');
-    expect(page.body).not.toContain('SITE_UNAVAILABLE');
+    expect(page.body).not.toContain("We can't show your site's details right now.");
   });
 
   it('shows only the bound tenant when a request names another tenant in the URL or a form', async () => {
@@ -194,7 +194,7 @@ describe('the Essentials site screen', () => {
     try {
       const page = await (await signedIn(none.origin, ORG_A)).request(SITE_PATH);
       expect(page.status).toBe(200);
-      expect(page.body).toContain('SITE_UNAVAILABLE');
+      expect(page.body).toContain("We can't show your site's details right now.");
       expect(page.body).not.toContain(CREDENTIAL_A);
     } finally {
       await none.close();
@@ -204,7 +204,7 @@ describe('the Essentials site screen', () => {
   it('answers a refusal from the API with the unavailable placeholder, never the API body', async () => {
     const page = await (await signedIn(refused.origin, ORG_A)).request(SITE_PATH);
     expect(page.status).toBe(200);
-    expect(page.body).toContain('SITE_UNAVAILABLE');
+    expect(page.body).toContain("We can't show your site's details right now.");
     expect(page.body).not.toContain('forbidden');
     expect(page.body).not.toContain(CREDENTIAL_B);
   });
@@ -214,7 +214,7 @@ describe('the Essentials site screen', () => {
     try {
       const page = await (await signedIn(dead.origin, ORG_A)).request(SITE_PATH);
       expect(page.status).toBe(200);
-      expect(page.body).toContain('SITE_UNAVAILABLE');
+      expect(page.body).toContain("We can't show your site's details right now.");
       expect(page.body).not.toContain('127.0.0.1');
     } finally {
       await dead.close();
@@ -233,7 +233,7 @@ describe('the Essentials site screen', () => {
     try {
       const page = await (await signedIn(failing.origin, ORG_A)).request(SITE_PATH);
       expect(page.status).toBe(200);
-      expect(page.body).toContain('SITE_UNAVAILABLE');
+      expect(page.body).toContain("We can't show your site's details right now.");
       expect(errorLines).toEqual([
         JSON.stringify({ event: 'portal.error', step: 'handler', error: 'RangeError' }),
       ]);
@@ -263,7 +263,7 @@ describe('the place for the custom-domain screen', () => {
     const body = renderSite(promoted, '/domain');
     expect(body).toContain('data-slot="custom-domain"');
     expect(body).toContain('href="/domain"');
-    expect(body).toContain('SITE_CUSTOM_DOMAIN_LINK');
+    expect(body).toContain('Bring your own domain');
   });
 
   it('carries the route through the page the portal serves', async () => {
@@ -285,8 +285,8 @@ describe('a state or tier this build does not know', () => {
         hostnames: [],
       },
     });
-    expect(body).toContain('SITE_STATE_UNKNOWN');
-    expect(body).toContain('SITE_TIER_UNKNOWN');
+    expect(body).toContain('Not known yet');
+    expect(body).toContain('Not known yet');
     expect(body).not.toContain('<b>');
   });
 });
