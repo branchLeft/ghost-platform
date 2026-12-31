@@ -79,12 +79,15 @@ describe('trusted-pictures: uploads', () => {
   // workspace#6248: the size and pixel limits still apply with no verdict asked.
   it('declines a picture over the byte limit, and stores nothing', async () => {
     const adapter = build({ verdictSource: TRUSTED_PICTURES });
-    const oversize = Buffer.concat([PICTURE, Buffer.alloc(64 * 1024 * 1024)]);
+    // A valid picture whose image-data chunk (after IHDR, at byte 33) takes it past 64 MiB.
+    const textLen = 64 * 1024 * 1024;
+    const textChunk = Buffer.alloc(8 + textLen + 4);
+    textChunk.writeUInt32BE(textLen, 0);
+    textChunk.write('IDAT', 4, 'ascii');
+    const oversize = Buffer.concat([PICTURE.subarray(0, 33), textChunk, PICTURE.subarray(33)]);
     await expect(adapter.saveRaw(oversize, '2026/12/big.png')).rejects.toBeDefined();
     expect(adapter.wrapped.savedRaw).toEqual([]);
-    // The picture has bytes after its end, so main's picture check refuses it
-    // before the limits are reached: refused, logged, nothing stored.
-    expect(logged.join('\n')).toContain('UPLOAD_REFUSED_');
+    expect(logged.join('\n')).toContain('UPLOAD_REFUSED_CANNOT_JUDGE');
   });
 
   it('declines a picture over the pixel limit, and stores nothing', async () => {

@@ -40,6 +40,7 @@ const noVerdicts: LogoVerdictSource = { getVerdict: () => Promise.resolve(undefi
 
 const frontDoor = createFrontDoor({
   publicOrigin: config.publicOrigin,
+  demoZone: config.demoZone,
   session,
   demo: prospect,
   acceptsAccount: config.acceptsAccount,

@@ -102,7 +102,7 @@ describe('an approval the database write lost reaches the table', () => {
     const result = await approveThenOpenQueue();
     expect(result.afterApprove).toBe(0);
     expect(result.status).toBe(200);
-    expect(result.body).not.toContain('APPROVALS_NOT_RECORDED');
+    expect(result.body).not.toContain('Approvals not yet recorded, being tried again:');
     expect(result.afterQueue).toBe(1);
     const [row] = await rows();
     const [approved] = rig!.mock.store.listRequests('approved');
@@ -170,13 +170,13 @@ describe('an approval the database write lost reaches the table', () => {
     const browser = await rig.ownerBrowser();
     await rig.post(browser, '/requests/approve', { request_id: requestId(1) }); // lost 1
     const queue = await browser.request('/requests'); // lost 2
-    expect(queue.body).toContain('APPROVALS_NOT_RECORDED 1');
+    expect(queue.body).toContain('Approvals not yet recorded, being tried again: 1');
     expect(queue.body).not.toContain('refused by the table');
     expect(await rows()).toHaveLength(0);
     await browser.request('/requests'); // lost 3
     expect(await rows()).toHaveLength(0);
     const healed = await browser.request('/requests'); // written
-    expect(healed.body).not.toContain('APPROVALS_NOT_RECORDED');
+    expect(healed.body).not.toContain('Approvals not yet recorded, being tried again:');
     expect(await rows()).toHaveLength(1);
   });
 

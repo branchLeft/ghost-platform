@@ -232,6 +232,30 @@ describe('stackFromRow', () => {
     expect(env['bulkEmail__mailgun__apiKey']).toEqual({ secret: 'GHOST_BULK_EMAIL_API_KEY' });
   });
 
+  it('holds the mail of a site made for a move: stub transport, every other mail setting as normal', () => {
+    const result = stackFromRow({ ...demoRow, mail: true, promotionId: 'promotion-1' }, demoFacts);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const env = result.entry.environment;
+    const released = stackFromRow({ ...demoRow, mail: true }, demoFacts);
+    if (!released.ok) throw new Error('the released row must build');
+    expect(env['mail__transport']).toBe('stub');
+    expect(env['mail__options__host']).toBe('mail-spool');
+    expect(env['bulkEmail__mailgun__baseUrl']).toBe('http://mail-spool:8080');
+    // Only the transport differs from the released stack: the restack that releases it changes nothing else.
+    const { mail__transport: _held, ...heldRest } = env;
+    const { mail__transport: _sent, ...releasedRest } = released.entry.environment;
+    expect(heldRest).toEqual(releasedRest);
+  });
+
+  it('releases the hold when the row is no longer a move: SMTP through the spool again', () => {
+    const result = stackFromRow({ ...demoRow, mail: true }, demoFacts);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.entry.environment['mail__transport']).toBe('SMTP');
+    expect(result.entry.environment['mail__options__host']).toBe('mail-spool');
+  });
+
   it('builds a mail-off site with no transport or bulk keys, as before', () => {
     const result = stackFromRow(demoRow, demoFacts);
     expect(result.ok).toBe(true);
