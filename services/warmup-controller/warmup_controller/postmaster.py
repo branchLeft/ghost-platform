@@ -1,8 +1,9 @@
 """Reads the Gmail spam rate from Postmaster Tools and maps it onto the evidence's two Postmaster fields.
 
-The design is `ghost-platform-docs` `29a-gmail-postmaster-data-path.md`; this file is its reader (`branchLeft/workspace#4251`).
-It does I/O only through a `PostmasterSource`, so the live client (which needs the owner's credential file, `branchLeft/workspace#5712`)
+The design is `ghost-platform-docs` `29a-gmail-postmaster-data-path.md`; this file is its reader.
+It does I/O only through a `PostmasterSource`, so the live client (which needs the owner's credential file)
 is supplied by the caller and the tests use a recorded test double. Nothing here reads a credential.
+The spam rate is a percent, not a fraction: `gmail_spam_rate_pct` is 0 to 100.
 
 Three cases, kept apart:
 - readings present: the most recent dated figure becomes `gmail_spam_rate_pct`, and its time becomes `gmail_spam_rate_at`;
@@ -22,7 +23,7 @@ from .model import Evidence
 
 # The metric name and the response shape are NOT verified against the live API (29a, question 3 and 4).
 # They are pinned here to the shape the test double records. The first live response replaces them
-# and the change is recorded on `branchLeft/workspace#4251`.
+# and the change is to be recorded in the design doc.
 SPAM_RATE_METRIC = "spamRatePct"
 WINDOW_DAYS = 7
 
@@ -45,7 +46,7 @@ class PostmasterSource(Protocol):
 
 @dataclass(frozen=True)
 class GmailReading:
-    """What the reader writes. `pct` and `at` are both None when Postmaster shows no data."""
+    """What the reader writes. `pct` is the spam rate as a percent (0 to 100), not a fraction. `pct` and `at` are both None when Postmaster shows no data."""
 
     pct: float | None
     at: datetime | None
@@ -116,7 +117,9 @@ def with_gmail_reading(evidence: Evidence, reading: GmailReading) -> Evidence:
 class RecordedPostmaster:
     """A test double: answers every query with one recorded response, or raises the recorded error."""
 
-    def __init__(self, response: Mapping[str, object] | None = None, error: PostmasterError | None = None) -> None:
+    def __init__(
+        self, response: Mapping[str, object] | None = None, error: PostmasterError | None = None
+    ) -> None:
         self._response = response
         self._error = error
 
