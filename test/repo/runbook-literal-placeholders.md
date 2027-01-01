@@ -70,22 +70,3 @@ placeholder, the same defect as one for edge1.
 Bare IPv4 literals equal to a specific, known address this file pins in
 `FIXED_HOST_LITERALS` -- the anti-pattern the placeholder check above
 exists to catch, committed instead of left unresolved.
-
-## The `RUNBOOK-tenant-onboarding.md` Teardown order check
-
-The `## Teardown` section must not delete the directory that holds a
-tenant's Compose file before anything stops the containers that file
-describes -- the unit that starts them carries no `ExecStop`, so nothing
-else in the section can stop them once that file is gone. This check pins
-the fix at the text level: a label-filtered `docker stop` (never a `docker
-compose ... down`, which re-parses the Compose file and fails on every real
-tenant's mandatory `${VAR:?...}` secrets) has to appear, and it has to
-appear before the line that removes the tenant's directory and before the
-line that removes its named volumes, wherever those sit across the
-section's fenced blocks.
-
-`teardownOrderViolations` judges order across the whole section,
-concatenating every command block's lines in document order -- a stop step
-in one fenced block still has to precede a removal step in a later one. A
-`docker compose ... down` is a violation outright, regardless of where it
-sits, because it cannot succeed against a real tenant stack at all.

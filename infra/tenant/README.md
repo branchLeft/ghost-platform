@@ -175,7 +175,7 @@ its versioning and its policy are made by an operator before a tenant stack
 exists — Hetzner creates S3 credentials in its Cloud Console and not through any
 API, so no automated path can do it. `render-media-bucket-policy.py` in this
 repository renders the policy and the exact commands, and
-`RUNBOOK-tenant-onboarding.md` §6 verifies them against the live bucket:
+the operational runbook, kept privately, verifies them against the live bucket:
 
 1. **Public-read but NOT listable.** Served by a bucket **policy** granting
    `s3:GetObject` on `<bucket>/*`, plus an explicit `Deny` of everything on the

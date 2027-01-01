@@ -57,9 +57,9 @@ versioning, a lifecycle rule and its fence set — see "The backup bucket" below
 ## The backup bucket
 
 > **`configure_backup_bucket.py` below refuses to write anything unless it is
-> given `--engine-diagnostic-passed`.** Pass it only after section 0 of
-> [`RUNBOOK-bucket-fencing.md`](../RUNBOOK-bucket-fencing.md) — reversible, writes
-> no fence, one command — has reported that a bucket policy can fence one key
+> given `--engine-diagnostic-passed`.** Pass it only after section 0 of the
+> bucket-fencing procedure (the operational runbook is kept privately) — reversible,
+> writes no fence, one command — has reported that a bucket policy can fence one key
 > from another on this account.
 
 Console-only (no `hcloud` API for Object Storage), one time, before `db.env`
@@ -97,9 +97,8 @@ credential in that project. It also cannot be treated as applied until it has
 been proven in both directions against the live bucket — a successful
 `put-bucket-policy` says nothing, and a single `AccessDenied` says nothing
 either. The apply order, the verification, and what to do if the policy locks
-the bucket are in
-[`RUNBOOK-bucket-fencing.md`](../RUNBOOK-bucket-fencing.md); read its lockout
-section before running either command above.
+the bucket are in the operational runbook, which is kept privately; read its
+lockout section before running either command above.
 
 The credential must be the operator's because the fence withholds every
 bucket-configuration action from `db1`'s backup key: once it lands, that key

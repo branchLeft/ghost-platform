@@ -24,7 +24,7 @@ something else entirely, and keys that sit in CI. A bucket fenced later than
 it is created has a window; a bucket that can be configured without being
 fenced grows a second unfenced bucket the next time someone adds one. Render
 the document with `infra/provisioning/scripts/render-bucket-fence-policy.py`
-and see RUNBOOK-bucket-fencing.md for the ordering and the live verification.
+The operational runbook, kept privately, has the ordering and the live verification.
 
 The credential in the environment must be the operator's because the fence
 withholds every bucket-configuration action from db1's backup key: after this
