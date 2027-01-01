@@ -185,6 +185,6 @@ describe('a waiting visitor sees their own place on the trial page, end to end',
       { ports: prospect, now: () => new Date(), demoZone: DEMO_ZONE }
     );
     expect(after.status).toBe(200);
-    expect(after.body).toContain(`WAITING_POSITION_LABEL ${view?.position ?? 0}`);
+    expect(after.body).toContain(`Your position in the queue ${view?.position ?? 0}`);
   });
 });
