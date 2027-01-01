@@ -1175,10 +1175,14 @@ describe('HoldRegistry with real digests', () => {
       const logger = recordingLogger();
       const registry = realRegistry([check], { logger });
       await registry.hold(DIGEST, BYTES, callbacks());
-      await fs.truncate(bytesPath(), 1);
       // A sidecar that is a file, not a directory, cannot take an entry.
+      // Make it one while the bytes still match their digest: a retry that
+      // ticks meanwhile only re-reads and re-checks, and writes nothing, so
+      // no retry can recreate the sidecar as a directory mid-sabotage. The
+      // truncate, which is what sends the retry to persist, comes last.
       await fs.rm(path.join(quarantinePath, `${DIGEST}.holds.json`), { recursive: true });
       await fs.writeFile(path.join(quarantinePath, `${DIGEST}.holds.json`), '[]');
+      await fs.truncate(bytesPath(), 1);
       check.resolveTo({ classification: 'no-known-match' });
 
       await vi.waitFor(() => expect(registry.isStuck(DIGEST)).toBe(true), STUCK_WAIT);

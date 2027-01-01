@@ -67,6 +67,23 @@ describe('a quarantine or sidecar directory that is already gone', () => {
     expect(logged).toEqual([]);
   });
 
+  it('leaves a sidecar name that is a plain file untouched, and only reports it, at start-up', () => {
+    fsSync.mkdirSync(quarantinePath, { recursive: true });
+    const sidecar = path.join(quarantinePath, `${'a'.repeat(64)}${HOLDS_SUFFIX}`);
+    fsSync.writeFileSync(sidecar, '[]');
+    const old = new Date(Date.now() - 60 * 60_000);
+    fsSync.utimesSync(sidecar, old, old);
+    const registry = build({ orphanMinAgeMs: 1 });
+
+    registry.resumeFromQuarantine(() => ({ onAllow: vi.fn(), onRefuse: vi.fn() }));
+
+    // Not a directory of owners, so nothing in it is this registry's to prune.
+    expect(fsSync.readFileSync(sidecar, 'utf8')).toBe('[]');
+    expect(logged).toEqual([
+      `ScanningStorageAdapter: found a hold sidecar with no bytes behind it for ${'a'.repeat(64)}; skipping`,
+    ]);
+  });
+
   it('releases a promoted hold whose sidecar directory another process already removed', async () => {
     const bytes = Buffer.from('sidecar-already-gone');
     const digest = digestBytes(bytes);

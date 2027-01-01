@@ -14,6 +14,8 @@ const {
   releaseBytes,
   sweepReleasing,
   sweepOrphans,
+  digestsBeingLifted,
+  digestsKeptByLedgers,
   HOLDS_SUFFIX,
   SPLIT_ASIDE_NAME,
 } = require('./quarantine');
@@ -63,6 +65,10 @@ const STUCK_LOG_PREFIX = 'ScanningStorageAdapter: hold stuck';
 // Logged when an upload request's own write to the wrapped adapter times out.
 const REQUEST_WRITE_TIMEOUT_LOG_PREFIX = 'ScanningStorageAdapter: request write timed out';
 
+// What an onAllow answers when its target cannot take the upload for now. The
+// upload stays held for that target; it is not a failed retry.
+const HOLD_STILL_PENDING = Symbol('hold-still-pending');
+
 // The errors withWriteTimeout raised, so a caller can tell its timeout from
 // a storage error whose message happens to read the same.
 const writeTimeoutErrors = new WeakSet();
@@ -107,9 +113,9 @@ function isWriteTimeoutError(err) {
 // non-allow decision, or {decision: 'allow'} once every check clears it.
 // Shared by the synchronous scan and a held item's later retries, so a
 // retry is judged by exactly the policy a live upload would be.
-async function evaluate(checks, policy, buffer) {
+async function evaluate(checks, policy, buffer, options = {}) {
   for (const check of checks) {
-    const verdict = await check.run({ buffer });
+    const verdict = await check.run({ buffer, ...options });
     const decision = policy.decide(verdict, { kind: check.kind });
     if (decision !== 'allow') {
       return { decision, verdict };
@@ -731,6 +737,11 @@ class HoldRegistry {
         minAgeMs: this.orphanMinAgeMs,
         now: this.now,
         logger: this.logger,
+        // The bytes of a family being lifted are its only record while the lift runs.
+        protect: new Set([
+          ...digestsBeingLifted(this.quarantinePath, this.owner),
+          ...digestsKeptByLedgers(this.quarantinePath, this.owner),
+        ]),
       });
     } catch (err) {
       this.logger.error('ScanningStorageAdapter: orphan sweep failed', err);
@@ -825,11 +836,12 @@ class HoldRegistry {
       // Sealed before any callback runs, so every other owner's next
       // retry sees the refusal even if this one fails partway.
       await sealRefusal(this.quarantinePath, digest, buffer, verdict, this.computeDigest);
-      await this.#resolveRefused(digest, entry);
+      await this.#resolveRefused(digest, entry, { buffer, verdict });
       return;
     }
 
     if (decision === 'allow') {
+      const waiting = [];
       for (const hold of entry.holds) {
         // Another owner can seal a refusal while an earlier promotion in
         // this loop is awaiting its backend.
@@ -837,11 +849,20 @@ class HoldRegistry {
           await this.#resolveRefused(digest, entry);
           return;
         }
-        await withWriteTimeout(hold.onAllow(buffer), this.writeTimeoutMs);
+        const answer = await withWriteTimeout(hold.onAllow(buffer), this.writeTimeoutMs);
+        if (answer === HOLD_STILL_PENDING) waiting.push(hold);
       }
-      this.#forget(digest);
-      this.#release(digest, { keepBytes: false });
-      return;
+      if (waiting.length === 0) {
+        this.#forget(digest);
+        this.#release(digest, { keepBytes: false });
+        return;
+      }
+      // Only the targets still waiting stay, here and in the sidecar.
+      entry.holds = waiting;
+      this.#writeOwnTargets(
+        digest,
+        waiting.map((h) => h.targetPath)
+      );
     }
 
     // Still 'hold' (or an out-of-scope 'flag', which this decorator never
@@ -855,9 +876,9 @@ class HoldRegistry {
   // The bytes stay: they are the sealed record, indistinguishable from a
   // synchronous refusal. Nothing was ever written to a served location for
   // a hold, so onRefuse has nothing of this registry's to undo.
-  async #resolveRefused(digest, entry) {
+  async #resolveRefused(digest, entry, evidence) {
     for (const hold of entry.holds) {
-      await hold.onRefuse(digest);
+      await hold.onRefuse(digest, evidence);
     }
     this.#forget(digest);
     this.#release(digest, { keepBytes: true });
@@ -951,6 +972,7 @@ class HoldRegistry {
 module.exports = {
   HoldRegistry,
   HoldCapacityError,
+  HOLD_STILL_PENDING,
   evaluate,
   withWriteTimeout,
   isWriteTimeoutError,
