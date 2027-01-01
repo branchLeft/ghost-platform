@@ -194,7 +194,7 @@ describe('the site screen', () => {
   it('shows no block to a tenant while the copy is unfilled, and still shows the site', async () => {
     const page = await (await site.signedIn(refusing.origin, ORG_A)).request('/site');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('SITE_TITLE');
+    expect(page.body).toContain('Your site.');
     expect(page.body).not.toContain('data-slot="third-party-off"');
     expect(page.body).not.toContain('THIRD_PARTY_OFF');
   });
