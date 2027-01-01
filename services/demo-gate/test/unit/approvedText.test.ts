@@ -80,6 +80,15 @@ describe('the arrival pages', () => {
     expect(page).toContain('<title>DEMO_ARRIVAL_TITLE</title>');
   });
 
+  it.each(Object.keys(ARRIVAL_TEXT) as ArrivalNotice[])(
+    'shows the approved lock screen heading and line above %s',
+    (notice) => {
+      const page = arrivalNoticePage(notice);
+      expect(page).toContain('<h1>A PublicPress trial site</h1>');
+      expect(page).toContain('<p>We could not open your site.</p>');
+    }
+  );
+
   it('carries the style element on every arrival page', () => {
     expect(arrivalNoticePage('DEMO_ARRIVAL_LINK_USED')).toContain(STYLE_ELEMENT);
   });

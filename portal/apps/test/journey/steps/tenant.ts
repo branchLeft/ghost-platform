@@ -44,7 +44,7 @@ export const essentialsRequested: JourneyStep = {
   ],
 };
 
-/** Screen 6: the Essentials site, once the owner has approved. A tenant still a demo sees SITE_NOT_PROMOTED here. */
+/** Screen 6: the Essentials site, once the owner has approved. A tenant still a demo sees "This is still a trial site." here. */
 export const essentialsSite: JourneyStep = {
   id: 'essentials-site',
   actor: 'tenant',
@@ -53,15 +53,15 @@ export const essentialsSite: JourneyStep = {
     await pages.tenant.waitForURL(/\/site$/);
   },
   expect: [
-    'SITE_TITLE',
-    'SITE_STATE_LIVE',
-    'SITE_TIER_ESSENTIALS',
-    'SITE_INVOICE_LABEL',
+    'Your site.',
+    'Live',
+    'Essentials',
+    'Invoice',
     'MOCK_INVOICE_REF_',
-    'SITE_HOSTNAMES_LABEL',
+    'Addresses',
     'THIRD_PARTY_OFF_HEADING',
     'THIRD_PARTY_OFF_BODY',
     'THIRD_PARTY_OFF_LINK_LABEL',
   ],
-  forbid: ['SITE_NOT_PROMOTED', 'SITE_UNAVAILABLE'],
+  forbid: ['This is still a trial site.', "We can't show your site's details right now."],
 };

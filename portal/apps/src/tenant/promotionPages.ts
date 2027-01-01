@@ -80,7 +80,6 @@ export function renderEssentialsSent(): string {
     '<i id="roll-yellow"></i><i id="roll-pink"></i><i id="roll-blue"></i>' +
     '<div id="welcome-say">' +
     '<div id="welcome-logo">' +
-    welcomeLogoLayer('logo-yellow', '#ffe800') +
     welcomeLogoLayer('logo-pink', '#ff48b0') +
     welcomeLogoLayer('logo-paper', '#fafaf7') +
     '</div>' +
