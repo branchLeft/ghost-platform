@@ -161,10 +161,16 @@ describe('the sign-up route', () => {
     expect(response.body).not.toContain('not a slug');
   });
 
-  it('answers a refused publication name or tagline with 422 and the form, and never echoes it', async () => {
-    const fields = { name: 'nice-name', publicationName: 'refused-word', tagline: 'refused-word' };
+  it('answers a refused publication name, byline or tagline with 422 and the form, and never echoes it', async () => {
+    const fields = {
+      name: 'nice-name',
+      publicationName: 'refused-word',
+      byline: 'refused-word',
+      tagline: 'refused-word',
+    };
     for (const [field, message] of [
       ['publicationName', words['paid-publication.bad']],
+      ['byline', words['paid-byline.bad']],
       ['tagline', words['paid-tagline.bad']],
     ] as const) {
       const response = await handleSignup(

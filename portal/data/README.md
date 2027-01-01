@@ -144,8 +144,8 @@ titles the site with them. Tenant erasure empties both.
 
 The visitor may also give a byline, the name on their posts before they change it (column
 `byline`, migration `0057_signup_title_byline`, at most 100 characters, the same rule). `signUp`
-passes it to a five-argument `accept_signup`, which calls the four-argument one and sets the
-byline in the same transaction, and the front door is granted it in `provision/manifest.ts`.
+passes it to a six-argument `accept_signup`, which calls the five-argument one when there is an
+address and sets the byline in the same transaction, and the front door is granted it in `provision/manifest.ts`.
 Tenant erasure empties it with the other words. Nothing reads the byline yet: the controller
 does not title the first posts with it.
 
