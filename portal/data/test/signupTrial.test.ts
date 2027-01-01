@@ -62,7 +62,7 @@ async function tiedAtSignUp(subject: string): Promise<string | null> {
   return row.demoId;
 }
 
-describe('a sign-up tied to a running trial takes the trial\'s publication name', () => {
+describe("a sign-up tied to a running trial takes the trial's publication name", () => {
   it('with no name of its own, the register row holds the name the trial was asked with', async () => {
     const subject = person();
     await trialOf(subject);
