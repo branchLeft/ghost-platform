@@ -188,9 +188,15 @@ export async function handleSignup(
         };
       }
       if (error.field === 'byline') {
-        return { status: 422, body: form(problemEmail, SIGNUP_BYLINE_FIELD, BYLINE_INVALID_REASON) };
+        return {
+          status: 422,
+          body: form(problemEmail, SIGNUP_BYLINE_FIELD, BYLINE_INVALID_REASON),
+        };
       }
-      return { status: 422, body: form(problemEmail, SIGNUP_TAGLINE_FIELD, TAGLINE_INVALID_REASON) };
+      return {
+        status: 422,
+        body: form(problemEmail, SIGNUP_TAGLINE_FIELD, TAGLINE_INVALID_REASON),
+      };
     }
     if (
       error instanceof TenantNameTakenError ||

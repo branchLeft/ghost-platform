@@ -152,8 +152,14 @@ describe('the front door pages say what the owner approved', () => {
     expect(form).toBe([start, name, publication, byline, tagline, send].join(' '));
     // Each refusal stands before the box it is about.
     for (const [refusal, page] of [
-      [new InvalidTenantNameError(), [start, words['paid-name.1'], name, publication, byline, tagline]],
-      [new TenantNameTakenError(), [start, words['paid-name.2'], name, publication, byline, tagline]],
+      [
+        new InvalidTenantNameError(),
+        [start, words['paid-name.1'], name, publication, byline, tagline],
+      ],
+      [
+        new TenantNameTakenError(),
+        [start, words['paid-name.2'], name, publication, byline, tagline],
+      ],
       [
         new InvalidSiteWordsError('publicationName'),
         [start, name, words['paid-publication.bad'], publication, byline, tagline],

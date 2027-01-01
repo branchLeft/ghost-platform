@@ -79,7 +79,10 @@ describe('renderProvisioningPage: FAILED', () => {
   it('carries no booking link, even when the contact it is given has one', () => {
     const withLink = renderProvisioningPage(
       'FAILED',
-      { address: 'hello@example.test', bookingUrl: 'https://book.example.test/call' } as typeof CONTACT,
+      {
+        address: 'hello@example.test',
+        bookingUrl: 'https://book.example.test/call',
+      } as typeof CONTACT,
       null
     )!;
     expect(withLink.body).toBe(page.body);
@@ -103,11 +106,7 @@ describe('renderProvisioningPage: FAILED', () => {
   });
 
   it('escapes the contact it is given', () => {
-    const odd = renderProvisioningPage(
-      'FAILED',
-      { address: 'a&b@example.test' },
-      null
-    )!;
+    const odd = renderProvisioningPage('FAILED', { address: 'a&b@example.test' }, null)!;
     expect(odd.body).toContain('a&amp;b@example.test');
     expect(odd.body).not.toContain('"2"');
   });
@@ -143,7 +142,10 @@ describe('renderProvisioningPage: the other states', () => {
   });
 });
 
-const BOOKABLE_CONTACT = { address: 'hello@example.test', bookingUrl: 'https://book.example.test/call' };
+const BOOKABLE_CONTACT = {
+  address: 'hello@example.test',
+  bookingUrl: 'https://book.example.test/call',
+};
 
 describe('parseProspectContact', () => {
   it('accepts a real address and an https booking link', () => {
@@ -159,13 +161,17 @@ describe('parseProspectContact', () => {
       'https://u:p@book.example.test',
       'nope',
     ]) {
-      expect(() => parseProspectContact({ ...BOOKABLE_CONTACT, bookingUrl })).toThrow(ContactConfigError);
+      expect(() => parseProspectContact({ ...BOOKABLE_CONTACT, bookingUrl })).toThrow(
+        ContactConfigError
+      );
     }
   });
 
   it('refuses an address that is not one', () => {
     for (const address of ['nope', 'a@b', 'a b@example.test', '<a@example.test>']) {
-      expect(() => parseProspectContact({ ...BOOKABLE_CONTACT, address })).toThrow(ContactConfigError);
+      expect(() => parseProspectContact({ ...BOOKABLE_CONTACT, address })).toThrow(
+        ContactConfigError
+      );
     }
   });
 });
