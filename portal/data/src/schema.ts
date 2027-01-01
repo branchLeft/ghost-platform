@@ -22,12 +22,7 @@ import { SUPPORT_ACCESS_STATES, SUPPORT_LANES, SUPPORT_REQUEST_STATUSES } from '
 import { ERASURE_STATUSES } from './tenantErasure.js';
 import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
-import {
-  BYLINE_MAX,
-  PUBLICATION_NAME_MAX,
-  SITE_WORDS_PATTERN,
-  TAGLINE_MAX,
-} from './siteWords.js';
+import { BYLINE_MAX, PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
 import { ACCEPTED_IDENTITY_MAX_CHARS } from './acceptedIdentity.js';
 import {
