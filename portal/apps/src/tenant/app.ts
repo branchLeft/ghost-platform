@@ -17,6 +17,7 @@ import { escapeHtml, type NavItem } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
 import { createShell, type Signed } from '../shell/app.js';
 import { portalRefusalPage } from '../shell/portalRefusalPage.js';
+import { portalRefusalPage as approvedRefusalPage } from '../shell/refusalWords.js';
 import { createAdmission } from './admission.js';
 import { explainerLinks, guideBody, payingOnlyBody, renderFaqPage } from './explainerPages.js';
 import { createDemoRoutes } from './demoScreen.js';
@@ -97,6 +98,9 @@ export interface TenantPortalOptions {
  * here from `options.db`, so it is not an option a caller can leave out. This
  * module imports only the tenant entry point of the data layer.
  */
+/** The page for a log-in with no site left, with the owner's approved words. */
+const noSiteRefusalPage = portalRefusalPage({ title: 'PublicPress', signOutLabel: 'Log out' });
+
 export function createTenantPortal(options: TenantPortalOptions) {
   const admission = createAdmission(options.db, {
     issuer: options.issuer,
@@ -189,7 +193,10 @@ export function createTenantPortal(options: TenantPortalOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'portal',
-    refusalPage: portalRefusalPage({ title: 'PublicPress', signOutLabel: 'Log out' }),
+    refusalPage: (code) =>
+      code === 'NO_SITE_FOR_LOGIN'
+        ? noSiteRefusalPage(code)
+        : approvedRefusalPage(code, 'portal'),
     unboundCode: 'NO_SITE_FOR_LOGIN',
     verifier,
     secureCookies: options.secureCookies,
