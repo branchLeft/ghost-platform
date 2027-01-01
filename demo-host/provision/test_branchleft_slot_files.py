@@ -60,6 +60,7 @@ CURRENT_SLOT_ZERO_COMPOSE = (
     Path(__file__).resolve().parent / "slot-files.golden" / "slot-0" / "compose.yml"
 ).read_text()
 SLOT_ZERO_COMPOSE = _as_0_11(CURRENT_SLOT_ZERO_COMPOSE)
+HERE = Path(__file__).resolve().parent
 DIGEST = "sha256:" + "a" * 64
 URL = "https://k7mvalebrightq2w3e4r5.trypublicpress.co.uk"
 
@@ -126,6 +127,46 @@ def _render_core_0_13(text: str, slug: str) -> str:
             }
         )
     return yaml.safe_dump(doc, default_flow_style=False, sort_keys=True)
+
+
+def _with_environment(text: str, extra: dict[str, object]) -> str:
+    doc = bs._parse_slot_compose(text)
+    for service in doc["services"].values():
+        service["environment"].update(extra)
+    return yaml.safe_dump(doc, default_flow_style=False, sort_keys=True)
+
+
+class CurrentRendererShapeTests(unittest.TestCase):
+    """What the broker writes today, and the two mail trust variants of it."""
+
+    CASES = (
+        ("slot-files.golden", "demo-0", "0"),
+        ("slot-files.golden", "slot-0", "0"),
+        ("slot-files.uncapped", "demo-1", "1"),
+    )
+    ACCESS = "hostSettings__settingsOverrides__members_signup_access"
+    TERMS = "hostSettings__settingsOverrides__portal_signup_terms_html"
+
+    TRUSTED = {
+        ACCESS: "invite",
+        TERMS: "This is a trial site. It sends sign-up and sign-in emails; newsletters go only to the site's owner.",
+    }
+    UNTRUSTED_WORDS = (
+        "This trial site only emails its owner, so you will not get a sign-up email. This is on purpose, not a fault."
+    )
+
+    def test_accepts_each_golden_and_its_trust_variants(self) -> None:
+        for root, name, slot in self.CASES:
+            text = (HERE / root / name / "compose.yml").read_text()
+            for extra in ({}, self.TRUSTED, {self.TERMS: self.UNTRUSTED_WORDS}):
+                with self.subTest(name=name, extra=extra):
+                    bs.check_slot_compose(_with_environment(text, extra), slot)
+
+    def test_refuses_open_sign_up_and_any_other_notice(self) -> None:
+        text = (HERE / "slot-files.golden" / "demo-0" / "compose.yml").read_text()
+        for extra in ({self.ACCESS: "all"}, {self.ACCESS: "invite"}, {self.TERMS: "anything else"}):
+            with self.subTest(extra=extra), self.assertRaises(bs.RefusedSlotFile):
+                bs.check_slot_compose(_with_environment(text, extra), "0")
 
 
 class RenderCore013ShapeTests(unittest.TestCase):
