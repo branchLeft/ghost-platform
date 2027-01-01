@@ -64,18 +64,27 @@ describe('renderProvisioningPage: named steps and user-paced content', () => {
   });
 });
 
-const CONTACT = { address: 'hello@example.test', bookingUrl: 'https://book.example.test/call' };
+const CONTACT = { address: 'hello@example.test' };
 
 describe('renderProvisioningPage: FAILED', () => {
   const page = renderProvisioningPage('FAILED', CONTACT, null)!;
 
-  it('says it failed, offers a real address and the bookable call together, and does not ask again', () => {
+  it('says it failed, offers a real address to write to, and does not ask again', () => {
     expect(page.body).toContain('PROVISION_FAILED_HEADING');
     expect(page.body).toContain('PROVISION_FAILED_BODY');
     expect(page.body).toContain('href="mailto:hello@example.test"');
-    expect(page.body).toContain('href="https://book.example.test/call"');
-    expect(page.body).toContain('PROVISION_FAILED_BOOK_CALL_LABEL');
     expect(page.refreshSeconds).toBeNull();
+  });
+
+  it('carries no booking link, even when the contact it is given has one', () => {
+    const withLink = renderProvisioningPage(
+      'FAILED',
+      { address: 'hello@example.test', bookingUrl: 'https://book.example.test/call' } as typeof CONTACT,
+      null
+    )!;
+    expect(withLink.body).toBe(page.body);
+    expect(withLink.body).not.toContain('book.example.test');
+    expect(page.body).not.toContain('PROVISION_FAILED_BOOK_CALL_LABEL');
   });
 
   it('is not a spinner: no progress wording and no refresh', () => {
@@ -96,7 +105,7 @@ describe('renderProvisioningPage: FAILED', () => {
   it('escapes the contact it is given', () => {
     const odd = renderProvisioningPage(
       'FAILED',
-      { address: 'a&b@example.test', bookingUrl: 'https://book.example.test/?x=1&y="2"' },
+      { address: 'a&b@example.test' },
       null
     )!;
     expect(odd.body).toContain('a&amp;b@example.test');
@@ -105,9 +114,6 @@ describe('renderProvisioningPage: FAILED', () => {
 
   it('is not built without a real address and a bookable call: it throws rather than show half an offer', () => {
     expect(() => renderProvisioningPage('FAILED', { ...CONTACT, address: '' }, null)).toThrow(
-      ContactConfigError
-    );
-    expect(() => renderProvisioningPage('FAILED', { ...CONTACT, bookingUrl: '' }, null)).toThrow(
       ContactConfigError
     );
   });
@@ -137,9 +143,11 @@ describe('renderProvisioningPage: the other states', () => {
   });
 });
 
+const BOOKABLE_CONTACT = { address: 'hello@example.test', bookingUrl: 'https://book.example.test/call' };
+
 describe('parseProspectContact', () => {
   it('accepts a real address and an https booking link', () => {
-    expect(parseProspectContact(CONTACT)).toEqual({
+    expect(parseProspectContact(BOOKABLE_CONTACT)).toEqual({
       address: 'hello@example.test',
       bookingUrl: 'https://book.example.test/call',
     });
@@ -151,13 +159,13 @@ describe('parseProspectContact', () => {
       'https://u:p@book.example.test',
       'nope',
     ]) {
-      expect(() => parseProspectContact({ ...CONTACT, bookingUrl })).toThrow(ContactConfigError);
+      expect(() => parseProspectContact({ ...BOOKABLE_CONTACT, bookingUrl })).toThrow(ContactConfigError);
     }
   });
 
   it('refuses an address that is not one', () => {
     for (const address of ['nope', 'a@b', 'a b@example.test', '<a@example.test>']) {
-      expect(() => parseProspectContact({ ...CONTACT, address })).toThrow(ContactConfigError);
+      expect(() => parseProspectContact({ ...BOOKABLE_CONTACT, address })).toThrow(ContactConfigError);
     }
   });
 });
