@@ -87,6 +87,39 @@ describe('LIFECYCLE_ARRIVAL_ACCOUNTS = everyone', () => {
   });
 });
 
+describe('trusted pictures (workspace#6248): the approved list only', () => {
+  it('gives trusted pictures to a listed address, and to no other', () => {
+    const config = loadLifecycleConfig(
+      { ...VALID, [V.arrivalAccounts]: 'listed', [V.arrivalAccountListFile]: LIST_FILE, [V.trialPageUrl]: TRIAL },
+      files('listed@example.com\n').read
+    );
+    expect(config.trustedPicturesAccepts?.('LISTED@example.com')).toBe(true);
+    expect(config.trustedPicturesAccepts?.('unlisted@example.com')).toBe(false);
+  });
+
+  it('gives nobody trusted pictures when the list is empty', () => {
+    const config = loadLifecycleConfig(
+      { ...VALID, [V.arrivalAccounts]: 'listed', [V.arrivalAccountListFile]: LIST_FILE, [V.trialPageUrl]: TRIAL },
+      files('').read
+    );
+    expect(config.trustedPicturesAccepts?.('anyone@example.net')).toBe(false);
+  });
+
+  it('gives nobody trusted pictures when the setting is unset', () => {
+    const config = loadLifecycleConfig(VALID, files().read);
+    expect(config.trustedPicturesAccepts).toBeUndefined();
+  });
+
+  it('never gives trusted pictures under everyone, though arrival mail goes to anyone', () => {
+    const config = loadLifecycleConfig(
+      { ...VALID, [V.arrivalAccounts]: 'everyone', [V.trialPageUrl]: TRIAL },
+      files().read
+    );
+    expect(config.arrivalAccepts?.('anyone@example.net')).toBe(true);
+    expect(config.trustedPicturesAccepts).toBeUndefined();
+  });
+});
+
 describe('LIFECYCLE_ARRIVAL_ACCOUNTS = listed', () => {
   it('reads the list file once and accepts only the listed addresses, in lower case', () => {
     const source = files('Listed@Example.com\n  other@example.org  \n');
