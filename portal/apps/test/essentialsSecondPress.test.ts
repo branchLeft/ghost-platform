@@ -32,7 +32,7 @@ const reader = {
 };
 
 function press(holds: UpgradeHolds) {
-  const routes = createEssentialsRoutes(SETTINGS, { ...reader, ...holds });
+  const routes = createEssentialsRoutes(SETTINGS, { ...reader, ...holds }, undefined, 'test');
   const action = routes.actions[ESSENTIALS_SEND_PATH];
   if (action === undefined) throw new Error('no send action');
   return action(SCOPE, { subject: 'test' }, FORM);
