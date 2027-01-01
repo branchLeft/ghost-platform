@@ -49,6 +49,25 @@ describe('buildDemoDescriptor', () => {
     expect(validate(descriptor, TEST_ZONES)).toBe(descriptor);
   });
 
+  it('refuses pictures by default: no trustedPictures input leaves the verdict source unset', () => {
+    expect(build().safety).toEqual({ near: true, exact: true });
+  });
+
+  it('refuses pictures for an owner not on the approved list (trustedPictures false)', () => {
+    expect(build('3', { trustedPictures: false }).safety).toEqual({ near: true, exact: true });
+    expect(build('3', { trustedPictures: false }).safety.verdictSource).toBeUndefined();
+  });
+
+  it('renders the trusted-pictures verdict only for an approved-list owner (trustedPictures true)', () => {
+    const descriptor = build('3', { trustedPictures: true });
+    expect(descriptor.safety).toEqual({
+      near: true,
+      exact: true,
+      verdictSource: 'trusted-pictures',
+    });
+    expect(validate(descriptor, TEST_ZONES)).toBe(descriptor);
+  });
+
   it("takes the slot's uid and ports from the slot's own allocation, as the broker checks them", () => {
     for (const slot of ['0', '1', '6']) {
       const descriptor = build(slot);
