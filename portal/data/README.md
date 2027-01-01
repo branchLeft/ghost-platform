@@ -142,6 +142,13 @@ is kept as typed but for outer space: one line, in any script, with no first hyp
 checks hold the same rule. A repeat writes nothing, so the first words stay. The controller
 titles the site with them. Tenant erasure empties both.
 
+The visitor may also give a byline, the name on their posts before they change it (column
+`byline`, migration `0055_signup_byline`, at most 100 characters, the same rule). `signUp`
+passes it to a five-argument `accept_signup`, which calls the four-argument one and sets the
+byline in the same transaction. Tenant erasure empties it with the other words. Nothing reads
+the byline yet: the controller does not title the first posts with it, and the provisioning
+manifest does not yet grant the front door the five-argument form (see `provision/manifest.ts`).
+
 The function refuses, leaving no row and naming no name, a name that is not the stored
 shape (`signup_name_shape`; plain ASCII only, so a letter from another script or the
 Kelvin sign is refused and not folded), one the platform keeps (`signup_name_reserved`:
