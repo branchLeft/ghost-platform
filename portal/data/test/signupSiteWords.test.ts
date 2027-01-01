@@ -95,7 +95,9 @@ describe('the words are kept as typed', () => {
       publicationName: 'PLACEHOLDER_NAME',
       byline: '  ',
     });
-    await prospect.signUp(subjectOf(), 'words-byline-none', { publicationName: 'PLACEHOLDER_NAME' });
+    await prospect.signUp(subjectOf(), 'words-byline-none', {
+      publicationName: 'PLACEHOLDER_NAME',
+    });
     expect(await storedFor('words-byline-blank')).toMatchObject({ byline: null });
     expect(await storedFor('words-byline-none')).toMatchObject({ byline: null });
   });
@@ -154,7 +156,10 @@ describe('a word the site could not carry is refused, and leaves no sign-up', ()
     const { empty: _blankIsNone, ...malformed } = REFUSED;
     for (const byline of [...Object.values(malformed), 'b'.repeat(BYLINE_MAX + 1)]) {
       const refused = await prospect
-        .signUp(subjectOf(), 'words-byline-refused', { publicationName: 'PLACEHOLDER_NAME', byline })
+        .signUp(subjectOf(), 'words-byline-refused', {
+          publicationName: 'PLACEHOLDER_NAME',
+          byline,
+        })
         .catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(InvalidSiteWordsError);
       expect((refused as InvalidSiteWordsError).field).toBe('byline');
