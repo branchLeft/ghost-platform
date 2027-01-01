@@ -27,13 +27,9 @@ describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
   it('console and tenant refusals say wrong log-in and give a log-out link', () => {
     const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
     const refused = page('SIGN_IN_REFUSED');
-    expect(refused).toContain(
-      'Go back to the front page and ask for a new log-in.'
-    );
+    expect(refused).toContain('Go back to the front page and ask for a new log-in.');
     expect(refused).toContain('<a href="/logout">Log out</a>');
-    expect(page('NOT_FOUND')).not.toContain(
-      'Go back to the front page and ask for a new log-in.'
-    );
+    expect(page('NOT_FOUND')).not.toContain('Go back to the front page and ask for a new log-in.');
   });
 
   it('console and tenant refusals print no bare code above the words', () => {
@@ -55,8 +51,6 @@ describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
 
   it('a holder with no site left is told so, under the approved no-site words', () => {
     const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
-    expect(page('NO_SITE_FOR_LOGIN')).toContain(
-      '<p>There is no site on this log-in any more.</p>'
-    );
+    expect(page('NO_SITE_FOR_LOGIN')).toContain('<p>There is no site on this log-in any more.</p>');
   });
 });
