@@ -22,7 +22,7 @@ const APPROVED: Record<ArrivalNotice, string> = {
     'Too many tries. Wait a while, then open your site from your trial page.',
 };
 
-/** The notice page as it was before the trial link existed, written out in full. */
+/** The approved lock screen top, and the notice page without any trial link, written out in full. */
 function legacyNoticePage(notice: ArrivalNotice): string {
   return [
     '<!doctype html>',
@@ -31,7 +31,8 @@ function legacyNoticePage(notice: ArrivalNotice): string {
     `<meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title><style>${GATE_STYLESHEET}</style></head>`,
     '<body>',
     '<main>',
-    '<h1>DEMO_ARRIVAL_HEADING</h1>',
+    '<h1>A PublicPress trial site</h1>',
+    '<p>We could not open your site.</p>',
     `<p role="alert">${APPROVED[notice]}</p>`,
     '</main>',
     '</body>',
@@ -93,7 +94,7 @@ describe('the notice page', () => {
       expect(arrivalNoticePage(notice, TRIAL)).toBe(
         legacyNoticePage(notice).replace(
           '</main>',
-          `<p><a href="${TRIAL}">DEMO_TRIAL_LINK_TEXT</a></p>\n</main>`
+          `<p><a href="${TRIAL}">Your trial</a></p>\n</main>`
         )
       );
     }

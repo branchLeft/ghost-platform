@@ -237,8 +237,8 @@ export const siteStillDemo: JourneyStep = {
     await pages.tenant.getByRole('link', { name: 'Your site', exact: true }).click();
     await pages.tenant.waitForURL(/\/site$/);
   },
-  expect: ['SITE_NOT_PROMOTED'],
-  forbid: ['SITE_TIER_ESSENTIALS', 'SITE_UNAVAILABLE'],
+  expect: ['This is still a trial site.'],
+  forbid: ['Not sent yet', "We can't show your site's details right now."],
 };
 
 /** The tenant's documents screen, with each document in force and its accept button. */

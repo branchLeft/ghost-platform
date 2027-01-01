@@ -90,6 +90,12 @@ export const ARRIVAL_NOTICE_TEXT = {
 
 export type ArrivalNotice = keyof typeof ARRIVAL_NOTICE_TEXT;
 
+/** The approved top of a trial site's lock screen, above every notice. */
+const LOCK_WORDS = {
+  heading: 'A PublicPress trial site',
+  line: 'We could not open your site.',
+} as const;
+
 function arrivalShell(body: string): string {
   return `<!doctype html>
 <html lang="en">
@@ -97,7 +103,7 @@ function arrivalShell(body: string): string {
 <meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title>${STYLE_ELEMENT}</head>
 <body>
 <main>
-<h1>DEMO_ARRIVAL_HEADING</h1>
+<h1>${LOCK_WORDS.heading}</h1>
 ${body}
 </main>
 </body>
@@ -106,7 +112,7 @@ ${body}
 }
 
 /** The words on the link to the portal's "Your trial" page; the owner writes them. */
-export const TRIAL_LINK_WORDS = 'DEMO_TRIAL_LINK_TEXT';
+export const TRIAL_LINK_WORDS = 'Your trial';
 
 /** The two notices a trial page can fix: an expired link and a used one. */
 const TRIAL_NOTICES: ReadonlySet<ArrivalNotice> = new Set<ArrivalNotice>([
@@ -124,5 +130,8 @@ export function arrivalNoticePage(notice: ArrivalNotice, trialPageUrl?: string):
     trialPageUrl !== undefined && TRIAL_NOTICES.has(notice)
       ? `\n<p><a href="${escapeHtml(trialPageUrl)}">${TRIAL_LINK_WORDS}</a></p>`
       : '';
-  return arrivalShell(`<p role="alert">${escapeHtml(ARRIVAL_NOTICE_TEXT[notice])}</p>${link}`);
+  return arrivalShell(
+    `<p>${LOCK_WORDS.line}</p>
+<p role="alert">${escapeHtml(ARRIVAL_NOTICE_TEXT[notice])}</p>${link}`
+  );
 }
