@@ -6,6 +6,7 @@ import { handleAccount, type AccountDeps, type AccountPorts } from './accountRou
 import { handleDemoRequest, type DemoRequestPorts } from './demoRequestRoute.js';
 import type { DemoRequestChoices } from './demoRequestPage.js';
 import { handleEnd, type EndPorts } from './endRoute.js';
+import { handleExtension, type ExtensionDeps } from './extensionRoute.js';
 import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import { refusalPage } from './refusalPage.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
@@ -56,6 +57,11 @@ export interface FrontDoorOptions {
    * with an unfilled placeholder is never sent: it is refused, and the slot names are logged once.
    */
   readonly allowPlaceholderCopy?: boolean;
+  /**
+   * The trial holder's one self-service extension. Undefined leaves `/extension` unmounted: it is
+   * answered 404, as any other path the front door does not serve.
+   */
+  readonly extension?: ExtensionDeps | undefined;
   /** Where a person reports a problem on the sign-up form; undefined leaves the line out. */
   readonly problemEmail?: string | undefined;
   /** Receives one line per swallowed error: the step and the error's name only. */
@@ -165,7 +171,8 @@ export function createFrontDoor(options: FrontDoorOptions) {
     const isSignup = path === '/signup';
     const isAccount = path === '/account';
     const isTrial = path === '/trial';
-    if (!isForm && !isProvision && !isEnd && !isSignup && !isAccount && !isTrial) {
+    const isExtension = path === '/extension';
+    if (!isForm && !isProvision && !isEnd && !isSignup && !isAccount && !isTrial && !isExtension) {
       return refuse(response, 404, 'NOT_FOUND');
     }
     if (method === 'POST' && request.headers.origin !== options.publicOrigin) {
@@ -191,6 +198,9 @@ export function createFrontDoor(options: FrontDoorOptions) {
         : send(response, 404, 'NOT_FOUND');
     }
 
+    const extension = options.extension;
+    if (isExtension && extension === undefined) return refuse(response, 404, 'NOT_FOUND');
+
     try {
       let fields: Readonly<Record<string, string | undefined>> = {};
       if (method === 'POST') {
@@ -208,44 +218,50 @@ export function createFrontDoor(options: FrontDoorOptions) {
               wait: options.wait,
             }
           )
-        : isTrial
-          ? await handleTrial(
-              { method, verifiedAddress: session?.address },
-              { ports: options.demo, demoZone: options.demoZone }
-            )
-          : isSignup
-            ? await handleSignup(
-                {
-                  method,
-                  verifiedSubject: session?.subject,
-                  verifiedAddress: session?.address,
-                  fields,
-                },
+        : isExtension && extension !== undefined
+          ? await handleExtension({ method, verifiedAddress: session?.address, fields }, extension)
+          : isTrial
+            ? await handleTrial(
+                { method, verifiedAddress: session?.address },
                 {
                   ports: options.demo,
-                  limit: (address) => options.limits.signup(request, address, now()),
-                  problemEmail: options.problemEmail,
+                  demoZone: options.demoZone,
+                  extensionMounted: extension !== undefined,
                 }
               )
-            : isEnd
-              ? await handleEnd(
-                  { method, verifiedAddress: session?.address },
-                  { ports: options.demo }
+            : isSignup
+              ? await handleSignup(
+                  {
+                    method,
+                    verifiedSubject: session?.subject,
+                    verifiedAddress: session?.address,
+                    fields,
+                  },
+                  {
+                    ports: options.demo,
+                    limit: (address) => options.limits.signup(request, address, now()),
+                    problemEmail: options.problemEmail,
+                  }
                 )
-              : isProvision
-                ? await handleProvision(
+              : isEnd
+                ? await handleEnd(
                     { method, verifiedAddress: session?.address },
                     { ports: options.demo }
                   )
-                : await handleDemoRequest(
-                    {
-                      method,
-                      verifiedSubject: session?.subject,
-                      verifiedAddress: session?.address,
-                      fields,
-                    },
-                    { ports: options.demo, choices: options.choices, logo: options.logo }
-                  );
+                : isProvision
+                  ? await handleProvision(
+                      { method, verifiedAddress: session?.address },
+                      { ports: options.demo }
+                    )
+                  : await handleDemoRequest(
+                      {
+                        method,
+                        verifiedSubject: session?.subject,
+                        verifiedAddress: session?.address,
+                        fields,
+                      },
+                      { ports: options.demo, choices: options.choices, logo: options.logo }
+                    );
       if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
       if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
         response.setHeader('retry-after', String(result.retryAfterSeconds));

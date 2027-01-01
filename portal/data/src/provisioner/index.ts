@@ -52,6 +52,7 @@ import {
   claimedDemoIdsOldestFirst,
   waitingDemoIdsOldestFirst,
   unadmittedRequestsOldestFirst,
+  demoIdsAwaitingExtensionOldestFirst,
   type UnadmittedRequest,
   countDemosIn,
   countFailedHoldingSlot,
@@ -644,6 +645,14 @@ export class ProvisionerDb {
    */
   unadmittedRequests(): Promise<UnadmittedRequest[]> {
     return this.run((tx) => unadmittedRequestsOldestFirst(tx));
+  }
+
+  /**
+   * The demos whose extension the prospect asked for and the worker has not
+   * granted yet, oldest request first. Read only: see `grantExtension`.
+   */
+  extensionRequestsToGrant(): Promise<string[]> {
+    return this.run((tx) => demoIdsAwaitingExtensionOldestFirst(tx));
   }
 
   /**

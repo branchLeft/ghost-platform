@@ -75,6 +75,12 @@ export const TRIAL_STATE_WORDS: Readonly<Record<string, string>> = {
 /** The words for a state the page has no words for. */
 export const TRIAL_STATE_UNKNOWN = 'Unknown';
 
+/** The states the trial holder may extend once from (see `assertExtensionAllowed`). */
+const EXTENDABLE_STATES: readonly string[] = ['LIVE', 'EXPIRING'];
+
+/** The link to the one self-service extension, shown only in a state that may be extended. */
+const EXTENSION_LINK = '<p><a href="/extension">EXTENSION_LINK_LABEL</a></p>';
+
 /** The answer to a customer with no trial: a plain message, not an error. */
 export const NO_TRIAL =
   '<h1>No trial yet.</h1><p>There is no trial on this log-in.</p>' +
@@ -90,18 +96,27 @@ export const NOT_STARTED_PAGE =
  * started, `NOT_STARTED_PAGE`. With a trial it shows the web address of the site under
  * `demoZone`, the end date, the state and a bar of the time gone by at `now`.
  */
-export function renderTrialPage(reading: TrialReading, now: Date, demoZone: string): string {
+export function renderTrialPage(
+  reading: TrialReading,
+  now: Date,
+  demoZone: string,
+  extensionMounted = false
+): string {
   if (reading === undefined) return NO_TRIAL;
   if (reading === NOT_STARTED) return NOT_STARTED_PAGE;
   const trial = reading;
   const address = escapeHtml(siteAddress(trial.label, demoZone));
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
+  // The link is shown only where the route is mounted: unmounted, /extension answers 404.
+  const extendLink =
+    extensionMounted && EXTENDABLE_STATES.includes(trial.state) ? EXTENSION_LINK : '';
   if (trial.endsAt === null) {
     return (
       '<h1>Your trial</h1>' +
       `<dl><dt>Address</dt><dd>${address}</dd>` +
       `<dt>Ends</dt><dd>No end date</dd>` +
-      `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>`
+      `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
+      extendLink
     );
   }
   const share = elapsedShare({ startsAt: trial.startsAt, endsAt: trial.endsAt }, now);
@@ -111,6 +126,7 @@ export function renderTrialPage(reading: TrialReading, now: Date, demoZone: stri
     `<dl><dt>Address</dt><dd>${address}</dd>` +
     `<dt>Ends</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
     `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
-    `<progress value="${percent}" max="100" aria-label="Time used">${percent}%</progress>`
+    `<progress value="${percent}" max="100" aria-label="Time used">${percent}%</progress>` +
+    extendLink
   );
 }

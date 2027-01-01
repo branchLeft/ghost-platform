@@ -37,6 +37,8 @@ export interface TrialDeps {
   readonly now?: () => Date;
   /** The demo zone the site addresses sit under, from `FRONTDOOR_DEMO_ZONE`. */
   readonly demoZone: string;
+  /** Whether `/extension` is mounted; the trial page links to it only then. */
+  readonly extensionMounted?: boolean;
 }
 
 const SIGN_IN_REQUIRED =
@@ -48,5 +50,8 @@ export async function handleTrial(request: TrialRequest, deps: TrialDeps): Promi
   if (request.method !== 'GET') return { status: 405, body: '' };
   const trial = await deps.ports.ownTrial(request.verifiedAddress);
   const now = deps.now ?? (() => new Date());
-  return { status: 200, body: renderTrialPage(trial, now(), deps.demoZone) };
+  return {
+    status: 200,
+    body: renderTrialPage(trial, now(), deps.demoZone, deps.extensionMounted === true),
+  };
 }
