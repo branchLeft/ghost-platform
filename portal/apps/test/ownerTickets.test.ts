@@ -203,7 +203,7 @@ describe('the owner console ticket list', () => {
     await r.api.close();
     const page = await browser.request('/tickets');
     expect(page.status).toBe(500);
-    expect(page.body).toContain('<a href="/logout">Log out</a>');
+    expect(page.body).toContain('Something went wrong on our side.');
     expect(r.errors.some((line) => line.includes('ProvisioningError'))).toBe(true);
   });
 
@@ -217,7 +217,7 @@ describe('the owner console ticket list', () => {
       state: 'open',
     });
     expect(reply.status).toBe(400);
-    expect(reply.body).toContain('<a href="/logout">Log out</a>');
+    expect(reply.body).toContain('We could not accept that.');
     expect(r.mock.store.listTickets(undefined, undefined)[0]?.state).toBe('new');
     expect(r.errors.every((line) => !line.includes('TEST_WRONG_CREDENTIAL'))).toBe(true);
   });

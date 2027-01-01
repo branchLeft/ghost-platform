@@ -70,7 +70,7 @@ describe('approving a request records the approval the API returned', () => {
       request_id: requestId(1),
     });
     expect(reply.status).toBe(400);
-    expect(reply.body).toContain('<a href="/logout">Log out</a>');
+    expect(reply.body).toContain('We could not accept that.');
     expect(r.errors.some((line) => line.includes('ProvisioningError'))).toBe(true);
     // A line carries the error's name alone: the database's message never reaches it or the page.
     expect(r.errors.every((line) => !line.includes('refused by the table'))).toBe(true);
