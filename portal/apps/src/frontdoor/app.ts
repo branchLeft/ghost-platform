@@ -170,7 +170,8 @@ export function createFrontDoor(options: FrontDoorOptions) {
   /** A route's result as the page that is sent, or the refusal it amounts to. */
   function answer(
     response: ServerResponse,
-    result: { status: number; body: string; retryAfterSeconds?: number | undefined }
+    result: { status: number; body: string; retryAfterSeconds?: number | undefined },
+    isForm: boolean
   ): void {
     if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
     if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
@@ -324,7 +325,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
           response.end();
           return;
         }
-        return answer(response, opened);
+        return answer(response, opened, isForm);
       }
       let fields: Readonly<Record<string, string | undefined>> = {};
       if (method === 'POST') {
@@ -393,7 +394,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
                       },
                       { ports: options.demo, choices: options.choices, logo: options.logo }
                     );
-      return answer(response, result);
+      return answer(response, result, isForm);
     } catch (error) {
       report('route', error);
       return refuse(response, 500, 'FAILED');
