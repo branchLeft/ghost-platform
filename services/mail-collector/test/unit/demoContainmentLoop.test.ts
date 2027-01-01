@@ -129,6 +129,7 @@ describe('demo mail containment in the collector loop', () => {
         ? undefined
         : (options.containment ??
           createDemoContainment({
+            trustedCeiling: 30,
             recipients: options.recipients ?? descriptorOwnerRecipients,
             ceilings: createDemoCeilings({
               estateCeiling: bothClasses(options.estateCeiling ?? 1000),
@@ -299,6 +300,7 @@ describe('demo mail containment in the collector loop', () => {
       deliveryClient: mx1,
       enforceHeaderFrom: true,
       demoContainment: createDemoContainment({
+        trustedCeiling: 30,
         recipients: descriptorOwnerRecipients,
         ceilings: createDemoCeilings({
           estateCeiling: bothClasses(10),
