@@ -62,7 +62,6 @@ describe('the registered return address and the one each application sends', () 
         clientId: CLIENT_CONSOLE,
         projectId: PROJECT_ID,
         publicOrigin: origin,
-        customerPortalOrigin: 'https://portal.example.test',
         ownerOrgId: 'org-owner',
         db: {} as OwnerDb,
         secureCookies: false,

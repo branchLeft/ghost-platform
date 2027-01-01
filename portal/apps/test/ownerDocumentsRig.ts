@@ -67,7 +67,6 @@ export async function startDocumentsRig(
       clientId: CLIENT_CONSOLE,
       projectId: PROJECT_ID,
       publicOrigin: origin,
-      customerPortalOrigin: 'https://portal.example.test',
       ownerOrgId: OWNER_ORG,
       db: {
         listHealth: () => Promise.resolve([]),

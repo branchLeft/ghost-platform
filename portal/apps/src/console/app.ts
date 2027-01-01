@@ -47,8 +47,6 @@ export interface OwnerConsoleOptions {
   readonly clientId: string;
   readonly projectId: string;
   readonly publicOrigin: string;
-  /** The customer portal's address, linked from the console's refusal page. */
-  readonly customerPortalOrigin: string;
   /** The owner's own organisation, and no other. */
   readonly ownerOrgId: string;
   readonly db: OwnerDb;
@@ -200,10 +198,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'console',
     refusalPage: (code) =>
-      code === 'NO_SITE_FOR_LOGIN' || code === 'SIGN_IN_REFUSED'
-        // Main's page, with the sign-in refusal and the Log out label, until the owner settles the wording of these two.
-        ? mainRefusalPage(code)
-        : approvedRefusalPage(code, { kind: 'console', customerPortalUrl: options.customerPortalOrigin }),
+      code === 'NO_SITE_FOR_LOGIN' ? mainRefusalPage(code) : approvedRefusalPage(code, 'OWNER_CONSOLE'),
     // The sign-in service reuses a browser's single open session without asking, whatever
     // organisation it belongs to. Naming the owner's organisation makes it pass over every other
     // one and ask for the owner's log-in, so a customer's session cannot shut the owner out.

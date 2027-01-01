@@ -24,7 +24,6 @@ const read = (path: string): string => {
 const base = {
   CONSOLE_OUTPUTS_FILE: '/outputs.json',
   CONSOLE_PUBLIC_ORIGIN: 'https://console.example.test',
-  CONSOLE_CUSTOMER_PORTAL_ORIGIN: 'https://portal.example.test',
   CONSOLE_ISSUER_URL: 'https://id.example.test',
   CONSOLE_DATABASE_URL_FILE: '/db-url',
 };

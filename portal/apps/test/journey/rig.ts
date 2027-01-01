@@ -466,7 +466,6 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
       env: {
         CONSOLE_OUTPUTS_FILE: outputs,
         CONSOLE_PUBLIC_ORIGIN: consoleOrigin,
-        CONSOLE_CUSTOMER_PORTAL_ORIGIN: 'https://portal.example.test',
         CONSOLE_ISSUER_URL: idp.issuer,
         CONSOLE_DATABASE_URL_FILE: ownerDatabase,
         CONSOLE_PROVISIONING_URL: provisioningUrl,

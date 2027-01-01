@@ -71,7 +71,6 @@ beforeAll(async () => {
       clientId: CLIENT_CONSOLE,
       projectId: PROJECT_ID,
       publicOrigin: origin,
-      customerPortalOrigin: 'https://portal.example.test',
       ownerOrgId: OWNER_ORG,
       db: {
         listHealth: () => (failing ? Promise.reject(new Error('down')) : db.listHealth()),

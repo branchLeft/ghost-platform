@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { portalRefusalPage } from '../src/shell/refusalWords.js';
 
-const PORTAL = { kind: 'portal' } as const;
-const CONSOLE = { kind: 'console', customerPortalUrl: 'https://portal.example.test' } as const;
-
 const CODES = [
   'SIGN_IN_REFUSED',
   'UNAVAILABLE',
@@ -17,53 +14,42 @@ const CODES = [
   'FAILED',
 ];
 
-describe('the customer portal refusal page carries the approved words', () => {
+describe('the refusal page carries only the approved words', () => {
   it('a turned-away log-in gets the approved heading and line, and the way out', () => {
-    const page = portalRefusalPage('SIGN_IN_REFUSED', PORTAL);
+    const page = portalRefusalPage('SIGN_IN_REFUSED', 'PublicPress');
     expect(page).toContain('<h1>We could not log you in.</h1>');
-    expect(page).toContain('A log-in lasts ten minutes and works once. Start again.');
-    expect(page).toContain('<a href="/logout">Log out and try another log-in</a>');
-  });
-
-  it('a turned-away log-in says which log-in the portal takes, as recorded', () => {
-    const page = portalRefusalPage('SIGN_IN_REFUSED', PORTAL);
-    expect(page).toContain(
-      '<p>This portal is for the log-in that holds your PublicPress site. On a free trial, go to your trial page at start.publicpress.co.uk.</p>'
-    );
+    expect(page).toContain('<p>A log-in lasts ten minutes and works once. Start again.</p>');
+    expect(page).toContain('<a href="/logout">Log out</a>');
   });
 
   it('the other refusals show the approved lines in place of the code', () => {
-    expect(portalRefusalPage('NOT_FOUND', PORTAL)).toContain(
+    expect(portalRefusalPage('NOT_FOUND', 'PublicPress')).toContain(
       '<h1>That page is not here.</h1><p>The address may be mistyped, or the page may have moved.</p>'
     );
-    expect(portalRefusalPage('RATE_LIMITED', PORTAL)).toContain(
+    expect(portalRefusalPage('RATE_LIMITED', 'PublicPress')).toContain(
       '<h1>Too many tries.</h1><p>Wait a few minutes, then try again.</p>'
     );
-    expect(portalRefusalPage('TOO_LARGE', PORTAL)).toContain('<h1>That was too much to send.</h1>');
+    expect(portalRefusalPage('TOO_LARGE', 'PublicPress')).toContain(
+      '<h1>That was too much to send.</h1><p>Use a smaller logo or leave it out. Then send the form again.</p>'
+    );
   });
 
-  it('never mentions the admin console on the customer portal, for any refusal', () => {
+  it('the server failure carries its full approved second line', () => {
+    expect(portalRefusalPage('FAILED', 'PublicPress')).toContain(
+      '<p>Try again in a few minutes. If it keeps happening, email info@branchleft.co.uk.</p>'
+    );
+  });
+
+  it('shows no unapproved copy: no console line, no portal line, no extra log-out label', () => {
     for (const code of CODES) {
-      expect(portalRefusalPage(code, PORTAL).toLowerCase()).not.toContain('admin');
+      const page = portalRefusalPage(code, 'OWNER_CONSOLE');
+      expect(page).not.toContain('not sure why you ended up here');
+      expect(page).not.toContain('Log out and try another log-in');
+      expect(page).not.toContain('start.publicpress.co.uk');
     }
   });
-});
 
-describe('the admin console refusal page carries its own log-in line', () => {
-  it('says what the console is, with the customer portal address as a link, as recorded', () => {
-    const page = portalRefusalPage('SIGN_IN_REFUSED', CONSOLE);
-    const ten = page.indexOf('A log-in lasts ten minutes and works once. Start again.');
-    const which = page.indexOf(
-      '<p>We\'re not sure why you ended up here, but this is the log-in for the PublicPress administration portal. You probably want to try to log in to our customer portal: <a href="https://portal.example.test">https://portal.example.test</a></p>'
-    );
-    expect(ten).toBeGreaterThan(-1);
-    expect(which).toBeGreaterThan(ten);
-  });
-
-  it('shows no console line for any other refusal', () => {
-    expect(portalRefusalPage('NOT_FOUND', CONSOLE)).not.toContain('not sure why you ended up here');
-    expect(portalRefusalPage('SIGN_IN_REFUSED', PORTAL)).not.toContain(
-      'not sure why you ended up here'
-    );
+  it('an unknown code shows as it is, escaped', () => {
+    expect(portalRefusalPage('<b>X</b>', 'PublicPress')).toContain('<h1>&lt;b&gt;X&lt;/b&gt;</h1>');
   });
 });

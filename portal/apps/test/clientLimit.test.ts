@@ -343,7 +343,6 @@ describe('the two applications built on the shell', () => {
       createOwnerConsole({
         ...common,
         publicOrigin: origin,
-        customerPortalOrigin: 'https://portal.example.test',
         ownerOrgId: 'org-owner',
         db: {} as OwnerDb,
         ...(limited ? { trustedProxies: parseTrustedProxies(EDGE) } : {}),
