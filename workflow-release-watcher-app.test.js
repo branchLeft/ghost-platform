@@ -50,10 +50,10 @@ test('the token is minted by create-github-app-token pinned to a commit sha with
   assert.match(step.body, MINT_USES);
 });
 
-test('the pinned sha is the one verified against the v3.4.0 release', () => {
+test('the pinned sha is the one verified against the v3.5.0 release', () => {
   const step = mintStep(readWorkflow());
-  assert.equal(MINT_USES.exec(step.body)[1], 'f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc');
-  assert.match(step.body, /# v3\.4\.0/);
+  assert.equal(MINT_USES.exec(step.body)[1], 'acaece7d8da19e4b5d04e168913c70a76932682e');
+  assert.match(step.body, /# v3\.5\.0/);
 });
 
 test('the mint step reads the App id from a variable and the key from a secret', () => {
