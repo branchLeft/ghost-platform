@@ -31,7 +31,12 @@ AS $$
 DECLARE
   v_outcome text;
 BEGIN
-  v_outcome := portal.accept_signup(p_subject, p_name, p_publication_name, p_tagline, p_address);
+  -- A sign-up with no verified address keeps none: the five-argument form requires one.
+  IF p_address IS NULL THEN
+    v_outcome := portal.accept_signup(p_subject, p_name, p_publication_name, p_tagline);
+  ELSE
+    v_outcome := portal.accept_signup(p_subject, p_name, p_publication_name, p_tagline, p_address);
+  END IF;
   IF v_outcome = 'created' THEN
     UPDATE portal.tenant_register AS r
        SET byline = p_byline
