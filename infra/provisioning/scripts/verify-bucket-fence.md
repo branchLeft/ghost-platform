@@ -424,8 +424,8 @@ the one this block meant to put there -- so deleting after a refused PUT
 would remove a policy this run never displaced, and on a fenced bucket that
 is the fence. The engine rejecting a `NotPrincipal` document outright is an
 anticipated outcome, not an exotic one: it is case 4 in
-`RUNBOOK-bucket-fencing.md`'s own list of ways this engine can differ from
-its documentation.
+the bucket-fencing runbook's list (kept privately) of ways this engine can differ
+from its documentation.
 
 `consequence` is the sentence describing what a document left on the bucket
 would do, and it is an argument rather than a constant because the two probe

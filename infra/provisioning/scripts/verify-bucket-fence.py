@@ -3327,7 +3327,7 @@ def report(
                 "\n*** THE BUCKET MAY BE LOCKED. The operator key could not replace the policy. "
                 "No other key in the project can either. Do not leave this terminal: raise a "
                 "Hetzner support request to remove the bucket policy, and see "
-                "RUNBOOK-bucket-fencing.md.",
+                "the bucket-fencing runbook, which is kept privately.",
                 file=stream,
             )
         else:

@@ -32,7 +32,6 @@ on:
     branches: [main]
     paths:
       - 'infra/provisioning/**'
-      - 'RUNBOOK-tenant-onboarding.md'
       - 'db/**'
       - 'control/provision/**'
       - 'services/storage-gateway/drizzle/usage/**'
@@ -42,7 +41,6 @@ on:
       - 'registers/**'
       - 'scripts/sync-tenant-name-register.py'
       - 'app/provision/provision_tenant_volume.py'
-      - 'RUNBOOK-bucket-fencing.md'
       - '.python-version'
       - '.github/workflows/**'
       - '.github/CODEOWNERS'
@@ -55,15 +53,14 @@ on:
   # object-storage modules, the runbook's image pins and the MySQL config the
   # tests read), control/provision and the usage ledger's schema, the whole of .github/workflows (the provision-tenant gate
   # tests scan that directory), the tenant name register and the two naming.ts
-  # files and the app host's volume script (compared for agreement), the
-  # bucket-fencing runbook, and the pinned Python version. It also reaches the
+  # files and the app host's volume script (compared for agreement), and
+  # the pinned Python version. It also reaches the
   # input of test_codeowners_ownership.py, the CODEOWNERS file. A push to main
   # starts it on the same paths, and a weekly run of the whole tree is the backstop.
   pull_request:
     branches: [main]
     paths:
       - 'infra/provisioning/**'
-      - 'RUNBOOK-tenant-onboarding.md'
       - 'db/**'
       - 'control/provision/**'
       - 'services/storage-gateway/drizzle/usage/**'
@@ -73,7 +70,6 @@ on:
       - 'registers/**'
       - 'scripts/sync-tenant-name-register.py'
       - 'app/provision/provision_tenant_volume.py'
-      - 'RUNBOOK-bucket-fencing.md'
       - '.python-version'
       - '.github/workflows/**'
       - '.github/CODEOWNERS'

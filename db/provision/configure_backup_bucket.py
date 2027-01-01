@@ -41,7 +41,7 @@ NO_DB_CURRENT_EXPIRY = 0
 # stays as a noncurrent version for this many days, which only needs to
 # outlive the delete marker turning into a durable removal. Proven live in
 # infra/provisioning/scripts/probe-media-lifecycle-expiration.py's
-# prefix-split mode; RUNBOOK-media-backup-lifecycle.md proves the current
+# prefix-split mode; the operational runbook, kept privately, proves the current
 # expiry on this prefix.
 MEDIA_NONCURRENT_VERSION_EXPIRATION_DAYS = 1
 
@@ -613,7 +613,7 @@ def main(argv: list[str]) -> int:
 
     # THIS SCRIPT IS A SECOND PATH TO AN APPLY, and the operator who reaches it
     # is rebuilding db1 from db/RUNBOOK-db.md and never opens
-    # RUNBOOK-bucket-fencing.md. A fence that locks the operator out is
+    # the bucket-fencing runbook. A fence that locks the operator out is
     # unrecoverable from inside the account -- a support request against the
     # storage cluster, with the bucket unreachable meanwhile -- so this script
     # does not let that shape ship on the strength of a rendered document
@@ -627,7 +627,7 @@ def main(argv: list[str]) -> int:
             "settled. Applying a bucket policy here is the one step in this pipeline that "
             "cannot be undone from inside the account if this engine does not separate "
             "credentials the way the fence assumes, so it is confirmed once, deliberately, "
-            "before any bucket gets one. Run section 0 of RUNBOOK-bucket-fencing.md first:\n\n"
+            "before any bucket gets one. Run section 0 of the bucket-fencing runbook (kept privately) first:\n\n"
             "    python3 infra/provisioning/scripts/verify-bucket-fence.py "
             "--diagnose-policy-engine --bucket <this bucket>\n\n"
             "It is reversible, writes no fence, and prints a verdict in prose. Re-run this "

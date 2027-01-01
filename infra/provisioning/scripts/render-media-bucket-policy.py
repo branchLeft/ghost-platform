@@ -309,7 +309,7 @@ def _self_test() -> None:
     beats Allow beats the platform default -- so the four properties can be
     stated as a decision table rather than as assertions about JSON. It is a
     model: what Hetzner's implementation actually does is verified against a
-    live bucket in RUNBOOK-tenant-onboarding.md, and nothing here substitutes
+    live bucket by the operational runbook, kept privately, and nothing here substitutes
     for that.
     """
     policy = render_policy("blog", "1231234", "A" * 20, "B" * 20)

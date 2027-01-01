@@ -24,8 +24,8 @@ argument and never the environment of a long-lived process:
 ```
 
 The caller is the storage controller (ws#1795) through the app-host entry
-point (ws#1797); until they exist an operator pipes the values in, as
-`RUNBOOK-tenant-onboarding.md` step 8b shows.
+point (ws#1797); until they exist an operator pipes the values in (the
+operational runbook is kept privately).
 
 ## What it refuses
 

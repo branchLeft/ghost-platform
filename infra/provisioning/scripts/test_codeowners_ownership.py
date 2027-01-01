@@ -252,7 +252,6 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     ("infra/provisioning/escrow/tenant-passphrase-escrow.pub.pem", False, "escrow key"),
     ("db/README.md", False, "engineering doc"),
     ("db/RUNBOOK-db.md", False, "runbook"),
-    ("RUNBOOK-tenant-onboarding.md", False, "runbook"),
 )
 
 
