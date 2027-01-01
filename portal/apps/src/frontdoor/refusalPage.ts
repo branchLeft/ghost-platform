@@ -2,7 +2,7 @@ import { escapeHtml, renderPage } from '../shell/html.js';
 
 /** The owner's copy slots on every refusal page, held here so the placeholder registry can list them. */
 export const REFUSAL_COPY = {
-  homeLink: 'Go to the home page',
+  homeLink: 'Home',
   wrongLogin: 'That log-in does not match this site. Check the address you used, then start again.',
 } as const;
 

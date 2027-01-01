@@ -12,7 +12,7 @@ describe('the sign-up site refusal page carries the approved words', () => {
 
   it('every refusal page ends with a way back to the home page', () => {
     for (const code of ['SIGN_IN_REFUSED', 'NOT_FOUND', 'FAILED']) {
-      expect(refusalPage(code)).toContain('<a href="/">Go to the home page</a>');
+      expect(refusalPage(code)).toContain('<a href="/">Home</a>');
     }
   });
 
