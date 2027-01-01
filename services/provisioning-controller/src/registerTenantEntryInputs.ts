@@ -82,14 +82,14 @@ export class RegisterTenantEntryInputs implements TenantEntryInputs {
       );
     }
     // The title is the publication name from the sign-up form, never a stand-in such as the slug.
-    // A promoted trial's register row holds no publication name, and the controller cannot read it
-    // from the trial: it is titled with the slug until the promotion writes it (see the README).
+    // A promoted trial's row may hold no publication name yet: only then is it titled with the slug
+    // (see the README).
     if (row.fromTrial === true) {
       return {
         colour: 'a',
         name: row.slug,
         siteUrl,
-        siteTitle: row.slug,
+        siteTitle: row.publicationName ?? row.slug,
         ...(row.tagline !== undefined && { tagline: row.tagline }),
       };
     }

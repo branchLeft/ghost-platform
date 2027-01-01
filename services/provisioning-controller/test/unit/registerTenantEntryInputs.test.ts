@@ -234,6 +234,18 @@ describe('RegisterTenantEntryInputs: the owner and the file-based inputs', () =>
     });
   });
 
+  it('titles a promoted trial with its publication name when the row holds one, not its slug', async () => {
+    const row: RegisterEntry = {
+      ...HERALD,
+      fromTrial: true,
+      publicationName: 'PLACEHOLDER Hérald',
+    };
+    const { inputs } = inputsFor(row);
+    await expect(inputs.owner(requestFor(row, 'create-owner-account'))).resolves.toMatchObject({
+      siteTitle: 'PLACEHOLDER Hérald',
+    });
+  });
+
   it('titles the site with the customer’s publication name and passes their tagline', async () => {
     const row: RegisterEntry = {
       ...HERALD,
