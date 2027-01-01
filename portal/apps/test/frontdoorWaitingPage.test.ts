@@ -57,9 +57,24 @@ describe('renderWaitingPage', () => {
       places: [held(START, END), { kind: 'opaque' }, held(START, END)],
       now: NOW,
     });
-    expect(html).toContain('WAITING_POSITION_LABEL 2');
+    expect(html).toContain('Your position in the queue 2');
     expect(html.match(/<li data-place=/g)).toHaveLength(3);
     expect(html.match(/<time /g)).toHaveLength(2);
+  });
+
+  it('says the approved words, verbatim, for the heading, the queue and the places', () => {
+    const html = renderWaitingPage({ position: 1, places: [held(START, END)], now: NOW });
+    for (const words of [
+      '<h1>Every trial place is taken.</h1>',
+      'We have your answers. We will make your site as soon as a place is free, and email you the link.',
+      'Your position in the queue 1',
+      '<h2>The six trial places</h2>',
+      'These are the days each place is due to be free. A trial can end sooner, or be extended once by 7 days, so your date can change. This page keeps up with it.',
+      'Expected date <time datetime="2026-12-08">',
+      'As soon as a place is cleared, it goes to the next person in the queue.',
+    ]) {
+      expect(html).toContain(words);
+    }
   });
 
   it('says the approved trial limit once, on the way in', () => {
