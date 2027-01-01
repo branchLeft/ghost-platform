@@ -39,8 +39,7 @@ volume names — so `website`, `edge`, `db`, `monitoring`, `nextcloud1` and
 `mail-spool` are refused outright, and validation happens at construction
 rather than at apply. The names are in one register,
 `registers/tenant-names.json`: an `infrastructure` name is refused to every
-tenant, and a `tenant` name (tenant zero's `blog`) only to a repository other
-than its own. `GhostTenant` reads the claimant from `GITHUB_REPOSITORY` and,
+tenant, and a `tenant` name (tenant zero's `blog`) only to its own repository. `GhostTenant` reads the claimant from `GITHUB_REPOSITORY` and,
 unset, refuses a registered tenant name. Copies in the packages are generated
 by `scripts/sync-tenant-name-register.py` and checked in CI; see
 `infra/tenant/naming.md`. Customer tenant names are deliberately not in the
@@ -53,9 +52,8 @@ the register or a published package
 what is already claimed on that host, and a value computed from the slug would
 collide the first time two hosts disagreed about who lives where.
 
-Optional: `uploadCeilingMib` (the one number every upload limit derives from),
-`rssBudgetMib`, `resourceCaps`, `mail`, `bulkEmail`, `database.port` and
-`database.maxUserConnections`.
+Optional: `maxUserConnections`, `widgets`, `blockThirdPartyIntegrations`,
+`activeColour` and `blogHasOtherUploaders`.
 
 ## Building and running the image
 
@@ -179,7 +177,7 @@ adapter it wraps, is what every feature is configured with.
 | Variable | Required | Origin | Notes |
 |---|---|---|---|
 | `privacy__useUpdateCheck` | Optional | Deploy config | `render-core` sets `false` for every tenant (`render-core/src/environment.ts`); it is not configurable per tenant. Ghost pings `explore.ghost.org` on boot by default, which is why the platform opts out. |
-| `logging__transports` | Optional | Deploy config | The upstream image bakes in `["file", "stdout"]`. The descriptor overrides this to `'["stdout"]'` so stdout is the only sink that matters: file logs are lost when the container is recreated. |
+| `logging__transports` | Optional | Deploy config | The upstream image bakes in `["file", "stdout"]`. `render-core` sets this to `'["stdout"]'` for every tenant, so stdout is the only sink that matters: file logs are lost when the container is recreated. |
 | `mail__transport`, `mail__options__*`, `mail__from` | Optional | Deploy config, except `mail__options__auth__pass` (secrets file) | Rendered by `render-core` from the descriptor's `transport` (an `smtp` transport names the host, port and login; the password is the `GHOST_MAIL_PASSWORD` secret reference, mirroring `database__connection__password`) and `mail.identity` (`mail__from`). A `queue` transport points Ghost at the host's own mail spool. Not a `GhostTenant` argument: `GhostTenant` has no `mail` or `bulkEmail` argument, and `render()` owns every one of these keys. |
 | `bulkEmail__mailgun__baseUrl` | Optional | Deploy config | Rendered by `render-core` when `mail.enabled`: the descriptor's `mail.bulk.endpoint` (a provider-neutral https origin), or the host's own mail spool when `mail.bulk` is absent. **All-or-nothing with the other two `bulkEmail__mailgun__*` vars below**: Ghost treats the mere presence of the `bulkEmail.mailgun` config object as "configured" and crashes with `new URL(undefined)` on a partial set, so `render()` emits all three or none. |
 | `bulkEmail__mailgun__domain` | Optional (all-or-nothing, see above) | Deploy config | The descriptor's `mail.bulk.domain`, the account identifier Ghost addresses on the endpoint; with `mail.bulk` absent, the spool's credential domain for the tenant. |
@@ -234,8 +232,8 @@ match `Local*Storage` being blocked — fail loudly, with the rejected adapter
 class named in the message. That asymmetry against the silent failure it
 prevents is the point.
 
-`scripts/test-storage-guard.sh` is the regression test: five scenarios
-against a real build, three that must be blocked and two that must boot.
+`scripts/test-storage-guard.sh` is the regression test: twelve scenarios
+against a real build, ten that must be blocked and two that must boot.
 
 ```sh
 docker build -t ghost-platform:local .
