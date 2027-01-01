@@ -122,9 +122,9 @@ export function renderProfessionalSent(): string {
 /** The enquiry was kept but its email did not go: the tenant can go back to the form. */
 export function renderProfessionalFailed(): string {
   return (
-    '<h1>ENQUIRY_NOT_SENT_TITLE</h1>' +
-    '<p>ENQUIRY_NOT_SENT_BODY</p>' +
-    `<p><a href="${escapeHtml(PROFESSIONAL_PATH)}">ENQUIRY_TRY_AGAIN_LINK</a></p>`
+    '<h1>Your enquiry is saved, but the email did not go.</h1>' +
+    '<p>Your enquiry is saved. Sending it again would make a second one.</p>' +
+    `<p><a href="${escapeHtml(PROFESSIONAL_PATH)}">Back to the enquiry form</a></p>`
   );
 }
 
