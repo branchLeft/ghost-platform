@@ -125,8 +125,12 @@ describe('the Professional enquiry page', () => {
   ])('renders only ALL_CAPS placeholders as the visible text of %s', async (path, heading) => {
     const browser = await signedIn(app.origin, ORG_B);
     const page = await browser.request(path);
-    // The title and the shell header (approved wording) are not placeholders; the body is.
-    const body = page.body.replace(/<title>[^<]*<\/title>|<header>[\s\S]*?<\/header>/g, '');
+    // The title, the shell header, the link back and the limit line carry approved wording; the rest
+    // of the body is placeholders.
+    const body = page.body.replace(
+      /<title>[^<]*<\/title>|<header>[\s\S]*?<\/header>|<a href="\/site">Back to your site<\/a>|<p>You have sent five enquiries[^<]*<\/p>/g,
+      ''
+    );
     const words = [...body.matchAll(/>([^<]*)</g)].flatMap((match) =>
       (match[1] ?? '').split(/\s+/).filter((word) => word !== '')
     );
@@ -248,15 +252,23 @@ describe('the Professional enquiry send', () => {
     expect(mailer.sent).toHaveLength(0);
   });
 
-  it('answers a refusal and logs the error name only when the mailer fails', async () => {
+  it('records the enquiry first, then shows a failed page with a way back when the mailer fails', async () => {
     mailer.failure = new Error('SECRET_SMTP_TEXT');
     const counted = await countedFor(TENANT_B);
     const browser = await signedIn(app.origin, ORG_B);
-    const reply = await postForm(browser, app.origin, '/professional/send', enquiry());
-    expect(reply.status).toBe(400);
-    expect(errorLines.join('\n')).toContain('SupportTicketError');
+    const reply = await postForm(browser, app.origin, '/professional/send', enquiry('KEPT_TEXT'));
+    expect(reply.status).toBe(303);
+    expect(reply.location).toBe('/professional/failed');
+    expect(errorLines.join('\n')).toContain('professional_enquiry_not_sent');
     expect(errorLines.join('\n')).not.toContain('SECRET_SMTP_TEXT');
-    expect(await countedFor(TENANT_B)).toBe(counted);
+    expect(await countedFor(TENANT_B)).toBe(counted + 1);
+    expect(api.mock.store.listTickets(undefined, undefined)).toMatchObject([
+      { tenant_id: TENANT_B, kind: 'professional-enquiry', message: 'KEPT_TEXT' },
+    ]);
+    const failed = await browser.request('/professional/failed');
+    expect(failed.status).toBe(200);
+    expect(failed.body).toContain('Your enquiry is saved, but the email did not go.');
+    expect(failed.body).toContain('href="/professional"');
   });
 
   it('still shows the sent page, and logs the error name only, when the email went but was not counted', async () => {

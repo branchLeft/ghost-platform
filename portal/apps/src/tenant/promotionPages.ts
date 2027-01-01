@@ -28,6 +28,7 @@ export const ESSENTIALS_UNAVAILABLE_PATH = '/essentials/unavailable';
 export const PROFESSIONAL_PATH = '/professional';
 export const PROFESSIONAL_SEND_PATH = '/professional/send';
 export const PROFESSIONAL_SENT_PATH = '/professional/sent';
+export const PROFESSIONAL_FAILED_PATH = '/professional/failed';
 export const PROFESSIONAL_LIMITED_PATH = '/professional/limited';
 
 /**
@@ -115,11 +116,24 @@ export function renderProfessionalForm(): string {
 }
 
 export function renderProfessionalSent(): string {
-  return '<h1>ENQUIRY_SENT</h1>';
+  return '<h1>ENQUIRY_SENT</h1>' + '<p><a href="/site">Back to your site</a></p>';
+}
+
+/** The enquiry was kept but its email did not go: the tenant can go back to the form. */
+export function renderProfessionalFailed(): string {
+  return (
+    '<h1>Your enquiry is saved, but the email did not go.</h1>' +
+    '<p>Your enquiry is saved. Sending it again would make a second one.</p>' +
+    `<p><a href="${escapeHtml(PROFESSIONAL_PATH)}">Back to the enquiry form</a></p>`
+  );
 }
 
 export function renderProfessionalLimited(): string {
-  return '<h1>ENQUIRY_LIMIT_REACHED</h1>';
+  return (
+    '<h1>ENQUIRY_LIMIT_REACHED</h1>' +
+    '<p>You have sent five enquiries in the last hour, so this one was not sent. Please try again later.</p>' +
+    '<p><a href="/site">Back to your site</a></p>'
+  );
 }
 
 /** What a tenant that is not a demo sees where a form would be. */

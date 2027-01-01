@@ -90,14 +90,20 @@ export const ARRIVAL_NOTICE_TEXT = {
 
 export type ArrivalNotice = keyof typeof ARRIVAL_NOTICE_TEXT;
 
-function arrivalShell(body: string): string {
+/** The approved top of a trial site's lock screen, above every notice. */
+const LOCK_WORDS = {
+  heading: 'A PublicPress trial site',
+  line: 'We could not open your site.',
+} as const;
+
+function arrivalShell(heading: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title>${STYLE_ELEMENT}</head>
 <body>
 <main>
-<h1>DEMO_ARRIVAL_HEADING</h1>
+<h1>${heading}</h1>
 ${body}
 </main>
 </body>
@@ -124,5 +130,9 @@ export function arrivalNoticePage(notice: ArrivalNotice, trialPageUrl?: string):
     trialPageUrl !== undefined && TRIAL_NOTICES.has(notice)
       ? `\n<p><a href="${escapeHtml(trialPageUrl)}">${TRIAL_LINK_WORDS}</a></p>`
       : '';
-  return arrivalShell(`<p role="alert">${escapeHtml(ARRIVAL_NOTICE_TEXT[notice])}</p>${link}`);
+  return arrivalShell(
+    LOCK_WORDS.heading,
+    `<p>${LOCK_WORDS.line}</p>
+<p role="alert">${escapeHtml(ARRIVAL_NOTICE_TEXT[notice])}</p>${link}`
+  );
 }
