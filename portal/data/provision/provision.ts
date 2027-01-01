@@ -27,10 +27,11 @@ export function ident(value: string): string {
 // A function identity is named with no arguments, or with the argument types the
 // erasure step (`pg_catalog.uuid`, as the catalog qualifies it, migration 0025), the
 // sign-up functions (one or two `pg_catalog.text`, migration 0029; four, migration
-// 0036; five, migration 0051) and the sign-up expiry (one list of `pg_catalog.uuid`, migration 0039) take.
+// 0036; five, the verified-address sign-up, migration 0055; six, the byline sign-up, migration 0058)
+// and the sign-up expiry (one list of `pg_catalog.uuid`, migration 0039) take.
 // Nothing else reaches SQL text.
 const QUALIFIED =
-  /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?(\(\)|\(pg_catalog\.uuid(\[\])?\)|\(pg_catalog\.text(,pg_catalog\.text|(,pg_catalog\.text){3,4})?\))?$/;
+  /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?(\(\)|\(pg_catalog\.uuid(\[\])?\)|\(pg_catalog\.text(,pg_catalog\.text|(,pg_catalog\.text){3,5})?\))?$/;
 
 /** A manifest identity, checked to be plain before it reaches SQL text. */
 function identity(value: string): string {

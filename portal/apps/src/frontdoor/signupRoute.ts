@@ -1,4 +1,5 @@
 import {
+  BYLINE_MAX,
   InvalidSignupError,
   InvalidSiteWordsError,
   InvalidTenantNameError,
@@ -77,13 +78,17 @@ export interface SignupDeps {
   readonly alphaOwnerAddress?: string;
 }
 
-/** The form's fields: the site name, the publication's name, and the optional tagline. */
+/** The form's fields: the site name, the publication's name, the optional byline and tagline. */
 export const SIGNUP_NAME_FIELD = 'name';
 export const SIGNUP_PUBLICATION_NAME_FIELD = 'publicationName';
+export const SIGNUP_BYLINE_FIELD = 'byline';
 export const SIGNUP_TAGLINE_FIELD = 'tagline';
 
 type SignupField =
-  typeof SIGNUP_NAME_FIELD | typeof SIGNUP_PUBLICATION_NAME_FIELD | typeof SIGNUP_TAGLINE_FIELD;
+  | typeof SIGNUP_NAME_FIELD
+  | typeof SIGNUP_PUBLICATION_NAME_FIELD
+  | typeof SIGNUP_BYLINE_FIELD
+  | typeof SIGNUP_TAGLINE_FIELD;
 
 /** The form, with why the last try was refused beside the box it was refused for. */
 function form(problemEmail: string | undefined, refused?: SignupField, reason = ''): string {
@@ -108,6 +113,7 @@ function form(problemEmail: string | undefined, refused?: SignupField, reason = 
       "Your publication's name",
       `maxlength="${String(PUBLICATION_NAME_MAX)}" required`
     ) +
+    input(SIGNUP_BYLINE_FIELD, 'Your byline', `maxlength="${String(BYLINE_MAX)}"`) +
     input(
       SIGNUP_TAGLINE_FIELD,
       'A line that says what it is about, if you have one',
@@ -121,6 +127,8 @@ const NAME_INVALID_REASON =
   'and ending with a letter or a number.';
 const PUBLICATION_NAME_INVALID_REASON = `Your publication needs a name of ${String(PUBLICATION_NAME_MAX)} characters or fewer.`;
 const TAGLINE_INVALID_REASON = 'That line is too long. Shorten it, or leave it out.';
+// Owner's words (workspace#3806, decision prose-w2, 31 Dec 2026); also in test/fixtures/approvedPageWords.json.
+const BYLINE_INVALID_REASON = 'That byline is too long. Shorten it, or leave it out.';
 const NAME_UNAVAILABLE_REASON = 'That name is not available. Try another.';
 const ALREADY_OPEN =
   '<h1>You have already signed up.</h1><p>Your sign-up is with us and your name is held. There is nothing more to do here.</p>';
@@ -161,6 +169,7 @@ export async function handleSignup(
   // A missing publication name goes on as empty, which the data layer refuses.
   const site: SiteWordsInput = {
     publicationName: request.fields[SIGNUP_PUBLICATION_NAME_FIELD] ?? '',
+    byline: request.fields[SIGNUP_BYLINE_FIELD],
     tagline: request.fields[SIGNUP_TAGLINE_FIELD],
   };
   const counted = deps.limit(verifiedAddress);
@@ -174,11 +183,22 @@ export async function handleSignup(
       return { status: 422, body: form(problemEmail, SIGNUP_NAME_FIELD, NAME_INVALID_REASON) };
     }
     if (error instanceof InvalidSiteWordsError) {
-      const body =
-        error.field === 'tagline'
-          ? form(problemEmail, SIGNUP_TAGLINE_FIELD, TAGLINE_INVALID_REASON)
-          : form(problemEmail, SIGNUP_PUBLICATION_NAME_FIELD, PUBLICATION_NAME_INVALID_REASON);
-      return { status: 422, body };
+      if (error.field === 'publicationName') {
+        return {
+          status: 422,
+          body: form(problemEmail, SIGNUP_PUBLICATION_NAME_FIELD, PUBLICATION_NAME_INVALID_REASON),
+        };
+      }
+      if (error.field === 'byline') {
+        return {
+          status: 422,
+          body: form(problemEmail, SIGNUP_BYLINE_FIELD, BYLINE_INVALID_REASON),
+        };
+      }
+      return {
+        status: 422,
+        body: form(problemEmail, SIGNUP_TAGLINE_FIELD, TAGLINE_INVALID_REASON),
+      };
     }
     if (
       error instanceof TenantNameTakenError ||

@@ -22,7 +22,7 @@ import { SUPPORT_ACCESS_STATES, SUPPORT_LANES, SUPPORT_REQUEST_STATUSES } from '
 import { ERASURE_STATUSES } from './tenantErasure.js';
 import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
-import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
+import { BYLINE_MAX, PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
 import { ACCEPTED_IDENTITY_MAX_CHARS } from './acceptedIdentity.js';
 import {
@@ -145,6 +145,8 @@ export const tenantRegister = portal
       // title, and a tagline they may leave out. Null for a tenant made without them.
       publicationName: text('publication_name'),
       tagline: text('tagline'),
+      // The byline on the holder's posts before they change their name (`siteWords.ts`). Null when none was given.
+      byline: text('byline'),
     },
     (table) => [
       check(
@@ -237,6 +239,10 @@ export const tenantRegister = portal
       check(
         'tenant_register_tagline_shape',
         sql`char_length(${table.tagline}) <= ${sql.raw(String(TAGLINE_MAX))} AND ${table.tagline} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_byline_shape',
+        sql`char_length(${table.byline}) <= ${sql.raw(String(BYLINE_MAX))} AND ${table.byline} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
       ),
       pgPolicy('tenant_isolation', {
         as: 'permissive',

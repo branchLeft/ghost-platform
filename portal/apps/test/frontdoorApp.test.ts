@@ -298,7 +298,8 @@ describe('the sign-up route through the server', () => {
   it('passes the session subject, the name and the words, and nothing else a visitor sends', async () => {
     signedUp = [];
     const hostile =
-      'name=nice-name&publicationName=Caf%C3%A9+PLACEHOLDER&tagline=100%25+%26+more' +
+      'name=nice-name&publicationName=Caf%C3%A9+PLACEHOLDER&byline=Ren%C3%A9e+%C3%85ngstr%C3%B6m' +
+      '&tagline=100%25+%26+more' +
       '&subject=another-subject&host=app-t1&slot=3&tier=ESSENTIAL&ring=entry' +
       '&organisation=org-a&zitadelOrgId=org-a&tenantId=81000000-0000-4000-8000-000000000001&kind=DEMO';
     const reply = await postSignup({ origin }, hostile);
@@ -307,7 +308,11 @@ describe('the sign-up route through the server', () => {
       {
         subject: SIGNED_IN.subject,
         name: 'nice-name',
-        site: { publicationName: 'Café PLACEHOLDER', tagline: '100% & more' },
+        site: {
+          publicationName: 'Café PLACEHOLDER',
+          byline: 'Renée Ångström',
+          tagline: '100% & more',
+        },
       },
     ]);
   });
