@@ -48,9 +48,7 @@ export function renderPage(page: Page): string {
       ? `<img src="/wordmark.svg" alt="${escapeHtml(page.title)}" width="218" height="44">`
       : `<strong class="admin-brand"><span class="mark">${escapeHtml(page.brand.mark)}</span> ${escapeHtml(page.brand.text)}</strong>`;
   const footer =
-    page.version === undefined
-      ? ''
-      : `<footer>Version v${escapeHtml(page.version)}</footer>`;
+    page.version === undefined ? '' : `<footer>Version v${escapeHtml(page.version)}</footer>`;
   return (
     '<!doctype html>' +
     htmlOpen +
