@@ -4,7 +4,12 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
-import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from '../src/siteWords.js';
+import {
+  BYLINE_MAX,
+  PUBLICATION_NAME_MAX,
+  SITE_WORDS_PATTERN,
+  TAGLINE_MAX,
+} from '../src/siteWords.js';
 
 /** The fifteen principals, by the part each plays. */
 export type Principal =
@@ -298,6 +303,8 @@ const OWN_DEMO_REQUEST_SUBQUERY =
   '(demo_id IN ( SELECT r.demo_id\n   FROM portal.demo_request r\n  WHERE (r.verified_address = public.bound_address())))';
 /** The customer's own words for their site, from the sign-up: its name and tagline. */
 const SITE_WORDS = '0036_signup_site_words';
+/** The customer's byline on the register, and the five-argument sign-up that takes it (migration 0055). */
+const SIGNUP_BYLINE = '0055_signup_byline';
 /** The name and the confirmed address the sign-in gave an acceptance: two nullable columns and their checks. */
 const DOCUMENT_ACCEPTANCE_IDENTITY = '0042_document_acceptance_identity';
 /** The verified address a sign-up was made with, and the sign-up that keeps it. */
@@ -306,6 +313,8 @@ const ACCEPT_SIGNUP_WITH_ADDRESS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 const ACCEPT_SIGNUP_WITH_WORDS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
+const ACCEPT_SIGNUP_WITH_BYLINE =
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -1754,6 +1763,13 @@ export const FUNCTIONS: Record<
       'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
+  [ACCEPT_SIGNUP_WITH_BYLINE]: {
+    since: SIGNUP_BYLINE,
+    definer: true,
+    fingerprint:
+      'src=879a4cdd85086cc5ee6f7af92bebf73504832a91e5786e3c28c9fe0a6a7f7b80 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.held_demo_slots(pg_catalog.uuid[])': {
     since: DEMO_HOLD,
     definer: true,
@@ -2609,6 +2625,15 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
             `<= ${String(PUBLICATION_NAME_MAX)}) AND (publication_name ~ '${SITE_WORDS_PATTERN}'::text)))`,
           'constraint tenant_register_tagline_shape CHECK (((char_length(tagline) ' +
             `<= ${String(TAGLINE_MAX)}) AND (tagline ~ '${SITE_WORDS_PATTERN}'::text)))`,
+        ],
+      },
+      // The customer's byline for their first posts: null for a tenant made without one.
+      {
+        since: SIGNUP_BYLINE,
+        lines: [
+          `column byline text notnull=false ${PLAIN}`,
+          'constraint tenant_register_byline_shape CHECK (((char_length(byline) ' +
+            `<= ${String(BYLINE_MAX)}) AND (byline ~ '${SITE_WORDS_PATTERN}'::text)))`,
         ],
       },
       // The federation switch: off by default, and never on for a demo slot.
