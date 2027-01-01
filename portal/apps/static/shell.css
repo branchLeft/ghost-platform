@@ -305,6 +305,21 @@ main button:active {
   box-shadow: 0 0 0 var(--pink);
 }
 
+/* A disabled button is not the working blue one: paper, dashed, faded, no press. */
+button:disabled,
+button:disabled:hover,
+button:disabled:active,
+main button:disabled:active {
+  background: var(--paper);
+  color: var(--ink);
+  outline: 2px dashed var(--ink);
+  outline-offset: 3px;
+  opacity: 0.5;
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+
 /* What went wrong, said once, above the form. */
 [role='alert'],
 main > p:first-child:not(:only-child):has(+ h1) {
