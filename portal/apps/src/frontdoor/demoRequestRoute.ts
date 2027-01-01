@@ -3,7 +3,6 @@ import {
   DemoRequestExistsError,
   InvalidDemoRequestError,
   type DemoRequestInput,
-  type OwnRequestView,
 } from 'ghost-platform-portal-data/prospect';
 import { shownSentences, type GatedSentence } from './factGates.js';
 import { checkLogo, LogoRefusedError, type LogoCheckOptions } from './logoCheck.js';
@@ -33,6 +32,8 @@ import {
  */
 export interface DemoRequestPorts {
   submit(input: DemoRequestInput): Promise<{ demoId: string }>;
+  /** The state of the signed-in address's request; see `DemoRequestDeps.ownRequestState`. */
+  ownRequestState?(verifiedAddress: string): Promise<string | null | undefined>;
 }
 
 /** Where a signed-in prospect who already has a request is sent instead of the form. */
@@ -61,10 +62,11 @@ export interface DemoRequestDeps {
   readonly choices: DemoRequestChoices;
   readonly logo: LogoCheckOptions;
   /**
-   * The request on record for the signed-in address, if any. A GET from a signed-in prospect
-   * who has one (requested or active) is sent to the trial page instead of the form.
+   * The state of the request on record for the signed-in address: undefined when there is none.
+   * A GET from a signed-in prospect whose request is requested or active goes to the trial page;
+   * a FAILED request does not count, so the form is shown again.
    */
-  readonly ownRequest?: (verifiedAddress: string) => Promise<OwnRequestView | undefined>;
+  readonly ownRequestState?: (verifiedAddress: string) => Promise<string | null | undefined>;
 }
 
 /**
@@ -103,8 +105,11 @@ export async function handleDemoRequest(
     return { status: 401, body: SIGN_IN_REQUIRED };
   }
   if (request.method === 'GET') {
-    if (deps.ownRequest !== undefined && (await deps.ownRequest(verifiedAddress)) !== undefined) {
-      return { status: 302, body: '', location: TRIAL_PAGE_PATH };
+    if (deps.ownRequestState !== undefined) {
+      const state = await deps.ownRequestState(verifiedAddress);
+      if (state !== undefined && state !== 'FAILED') {
+        return { status: 302, body: '', location: TRIAL_PAGE_PATH };
+      }
     }
     return { status: 200, body: renderDemoRequestForm(deps.choices) };
   }
