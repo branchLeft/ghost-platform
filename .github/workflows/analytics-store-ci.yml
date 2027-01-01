@@ -52,4 +52,8 @@ jobs:
 
       - name: Read listener gates and site check, with sabotage cases
         working-directory: analytics-read
-        run: python3 -m unittest test_gate test_token_check -v
+        run: python3 -m unittest test_gate test_token_check test_allow_lists -v
+
+      - name: Allow-list generator is current
+        working-directory: analytics-read
+        run: python3 allow_lists.py --check
