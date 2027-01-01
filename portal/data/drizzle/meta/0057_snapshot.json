@@ -1,6 +1,6 @@
 {
-  "id": "669d2ebf-c1a0-4fd0-8f0a-0d366b8ecf09",
-  "prevId": "0b66b889-82ff-43ac-a5a3-d3517618ca0f",
+  "id": "b0043f61-8add-4182-8521-dd04a7c36817",
+  "prevId": "0b1726fc-c6ff-4359-9963-f63c1a30ffcf",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -759,6 +759,89 @@
             "portal_prospect"
           ],
           "using": "\"portal\".\"demo_open_term\".\"demo_id\" IN (SELECT r.demo_id FROM portal.demo_request r WHERE r.verified_address = public.bound_address())"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "portal.demo_reminder": {
+      "name": "demo_reminder",
+      "schema": "portal",
+      "columns": {
+        "demo_id": {
+          "name": "demo_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "claimed_at": {
+          "name": "claimed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "demo_reminder_demo_id_demo_request_demo_id_fk": {
+          "name": "demo_reminder_demo_id_demo_request_demo_id_fk",
+          "tableFrom": "demo_reminder",
+          "tableTo": "demo_request",
+          "schemaTo": "portal",
+          "columnsFrom": [
+            "demo_id"
+          ],
+          "columnsTo": [
+            "demo_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "demo_reminder_demo_id_ends_at_pk": {
+          "name": "demo_reminder_demo_id_ends_at_pk",
+          "columns": [
+            "demo_id",
+            "ends_at"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "provisioner_read": {
+          "name": "provisioner_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "portal_provisioner"
+          ],
+          "using": "true"
+        },
+        "provisioner_insert": {
+          "name": "provisioner_insert",
+          "as": "PERMISSIVE",
+          "for": "INSERT",
+          "to": [
+            "portal_provisioner"
+          ],
+          "withCheck": "true"
+        },
+        "provisioner_delete": {
+          "name": "provisioner_delete",
+          "as": "PERMISSIVE",
+          "for": "DELETE",
+          "to": [
+            "portal_provisioner"
+          ],
+          "using": "true"
         }
       },
       "checkConstraints": {},
@@ -2351,6 +2434,71 @@
         "safety_report_made_not_future": {
           "name": "safety_report_made_not_future",
           "value": "\"portal\".\"safety_report\".\"report_made_at\" <= \"portal\".\"safety_report\".\"recorded_at\""
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "portal.signup_address": {
+      "name": "signup_address",
+      "schema": "portal",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "signup_address_tenant_id_tenant_register_tenant_id_fk": {
+          "name": "signup_address_tenant_id_tenant_register_tenant_id_fk",
+          "tableFrom": "signup_address",
+          "tableTo": "tenant_register",
+          "schemaTo": "portal",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "portal_tenant"
+          ],
+          "using": "\"portal\".\"signup_address\".\"tenant_id\" = public.bound_tenant()",
+          "withCheck": "\"portal\".\"signup_address\".\"tenant_id\" = public.bound_tenant()"
+        },
+        "owner_read": {
+          "name": "owner_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "portal_owner"
+          ],
+          "using": "true"
+        }
+      },
+      "checkConstraints": {
+        "signup_address_shape": {
+          "name": "signup_address_shape",
+          "value": "\"portal\".\"signup_address\".\"address\" = lower(\"portal\".\"signup_address\".\"address\") AND char_length(\"portal\".\"signup_address\".\"address\") <= 254 AND \"portal\".\"signup_address\".\"address\" ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'"
         }
       },
       "isRLSEnabled": true
