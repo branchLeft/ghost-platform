@@ -55,7 +55,7 @@ with `reason="unconfigured"` is the second.
 
 ## Trusted pictures (`trusted-pictures`)
 
-workspace#6248. `storage__images__verdictSource=trusted-pictures` is the one
+`storage__images__verdictSource=trusted-pictures` is the one
 value that stores pictures with no verdict asked. It is for a trial site whose
 owner is on the sealed approved list, and it is never the default: any other
 value, a typo included, is still "no source" and refuses as before.

@@ -2016,7 +2016,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       // video and audio are on a tier that takes them. A theme tree is not an
       // upload and keeps the verdict path.
       // The size and pixel limits still apply: an over-limit picture is
-      // declined like one the check cannot judge (workspace#6248).
+      // declined like one the check cannot judge.
       if (this.trustedPictures && isMediaUpload) {
         if (await pictureExceedsLimits(buffer)) {
           return this.#refuseCannotJudge(sizeRequest);

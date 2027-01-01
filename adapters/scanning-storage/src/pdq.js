@@ -252,7 +252,7 @@ async function pdqHashOfImage(buffer, options = {}) {
   }
 }
 
-// workspace#6248: the size and pixel limits pdqHashOfImage applies, for a
+// The size and pixel limits pdqHashOfImage applies, for a
 // trusted-pictures instance, which asks no verdict and so never reaches that
 // function. Resolves true when the picture is over either limit, or when its
 // header cannot be read: it fails closed, so no limit is skipped. Never rejects.
