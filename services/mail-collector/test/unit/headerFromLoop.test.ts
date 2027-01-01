@@ -321,24 +321,38 @@ describe('the header From check in the collector loop', () => {
       ['a look-alike that ends with the parent', `x${PARENT}`],
       ['a look-alike that carries the parent in the middle', `x.${PARENT}.evil.example`],
       ['an empty name', ''],
-    ])('holds, and never submits, a message whose sending name is %s', async (_label, domain) => {
-      shimA.enqueue(fromSite('held-1', `hello@${SITE_A}`, domain));
+    ])('refuses, and never submits, a message whose credential name is %s', async (_label, domain) => {
+      shimA.enqueue(fromSite('refused-1', `hello@${SITE_A}`, domain));
       const run = start({ targets: [sitesTarget()], withSweego: false });
-      await until(() => run.failures.counts()['from-scope-unknown'] !== undefined, 'counted');
+      await until(() => ackedA().includes('refused-1'), 'acked');
       await settle();
       expect(run.mx1.calls).toEqual([]);
-      expect(ackedA()).toEqual([]);
+      expect(run.failures.counts()).toEqual({ 'credential-out-of-scope': 1 });
     });
 
-    it('holds, and never submits, a message with no sending name at all', async () => {
-      const noDomain = fromSite('held-2', `hello@${SITE_A}`, SITE_A) as Partial<QueuedMessage>;
+    it('refuses, and never submits, a message with no credential name at all', async () => {
+      const noDomain = fromSite('refused-2', `hello@${SITE_A}`, SITE_A) as Partial<QueuedMessage>;
       delete noDomain.domain;
       shimA.enqueue(noDomain as QueuedMessage);
       const run = start({ targets: [sitesTarget()], withSweego: false });
-      await until(() => run.failures.counts()['from-scope-unknown'] !== undefined, 'counted');
+      await until(() => ackedA().includes('refused-2'), 'acked');
       await settle();
       expect(run.mx1.calls).toEqual([]);
-      expect(ackedA()).toEqual([]);
+      expect(run.failures.counts()).toEqual({ 'credential-out-of-scope': 1 });
+    });
+
+    // The case that matters: a refusal must not hold the host's queue. The bad
+    // message is first in the spool, and the next site's message is still submitted.
+    it("a wrongly registered site's message does not hold up the next site's message", async () => {
+      shimA.enqueue(fromSite('bad-first', `hello@${PARENT}`, `a.b.${PARENT}`));
+      shimA.enqueue(fromSite('next-site', `hello@${SITE_B}`, SITE_B));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(
+        () => ackedA().includes('bad-first') && ackedA().includes('next-site'),
+        'both acked'
+      );
+      expect(run.mx1.calls).toEqual(['next-site']);
+      expect(run.failures.counts()).toEqual({ 'credential-out-of-scope': 1 });
     });
   });
 
