@@ -15,7 +15,7 @@ import { runSiteImport } from './siteImportRunner.js';
 import { SiteImportError } from './siteImportGuard.js';
 import { adminToken, ghostSiteHttp } from './siteImportHttp.js';
 import { databaseOf } from './siteImportDatabase.js';
-import { args, modeOf, need, settleOf, type Mode } from './siteImportArgs.js';
+import { args, modeOf, need, readerStays, settleOf, type Mode } from './siteImportArgs.js';
 
 export const CORE = '/var/lib/ghost/current/core/server';
 export const CONTENT_DIR = '/var/lib/ghost/content';
@@ -145,6 +145,10 @@ async function importMain(
       identity: { promotion: values.get('promotion') ?? null },
       mediaBase: need(values, 'media-base'),
       demoAddress: need(values, 'demo-address'),
+      reader: { address: need(values, 'reader'), stays: readerStays() },
+      provisionedStaff: need(values, 'provisioned-staff')
+        .split(',')
+        .filter((a) => a !== ''),
       ...settleOf(values.get('settle-seconds')),
     });
     return `${JSON.stringify(report)}\n`;

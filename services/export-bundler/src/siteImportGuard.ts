@@ -27,6 +27,7 @@ export type GuardStep =
   | 'import'
   | 'counts'
   | 'readback'
+  | 'staff'
   | 'addresses'
   | 'fresh-site'
   | 'stopped';
