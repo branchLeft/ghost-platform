@@ -10,6 +10,10 @@ describe('refusal pages carry no unapproved copy slot (dead ends A7 to A11)', ()
     }
   });
 
+  it('a front door refusal keeps the Home link main gives it', () => {
+    expect(refusalPage('NOT_FOUND')).toContain('<a href="/">Home</a>');
+  });
+
   it('a wrong log-in on the front door keeps the approved log-in wording only', () => {
     expect(refusalPage('SIGN_IN_REFUSED')).toContain(
       'A log-in lasts ten minutes and works once. Start again.'
