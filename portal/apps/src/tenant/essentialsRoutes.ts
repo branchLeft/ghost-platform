@@ -117,6 +117,16 @@ async function hasTrial(reader: TrialReader, scope: TenantScope): Promise<boolea
 }
 
 /**
+ * Whether the bound tenant may ask for Essentials: one that came from a trial, or a paid sign-up
+ * with no trial, which is a `REAL` tenant. A demo slot with no trial is refused. The owner's
+ * approval checks the same rule (`isPaidSignUp`), so a request this refuses could never be approved.
+ */
+async function mayAsk(reader: KindReader & TrialReader, scope: TenantScope): Promise<boolean> {
+  if (await hasTrial(reader, scope)) return true;
+  return (await readKind(reader, scope)) === 'REAL';
+}
+
+/**
  * The Essentials request. The page is a form with no field; the action asks
  * the provisioning API, through the generated client, to record one request
  * for the tenant bound at sign-in. The tenant is read from the scope and from
@@ -128,13 +138,13 @@ async function hasTrial(reader: TrialReader, scope: TenantScope): Promise<boolea
  */
 export function createEssentialsRoutes(
   settings: ProvisioningSettings | undefined,
-  reader: TrialReader & UpgradeHolds,
+  reader: TrialReader & KindReader & UpgradeHolds,
   thirdPartyOff?: ThirdPartyOff
 ): RouteSet {
   if (settings === undefined) return NO_ROUTES;
   const pages: Record<string, PromotionPage> = {
     [ESSENTIALS_PATH]: async (scope) =>
-      (await hasTrial(reader, scope))
+      (await mayAsk(reader, scope))
         ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
         : renderNotForThisTenant(),
     [ESSENTIALS_SENT_PATH]: async () => renderEssentialsSent(),
@@ -147,10 +157,12 @@ export function createEssentialsRoutes(
       // Only the box is read. The consent's id and time are made here, never taken from the browser.
       if (form.get('consent') !== 'yes') throw new PromotionError('CONSENT_NOT_GIVEN');
       const choices = readEssentialsChoices(form);
-      if (!(await hasTrial(reader, scope))) throw new PromotionError('NO_TRIAL');
+      if (!(await mayAsk(reader, scope))) throw new PromotionError('NO_TRIAL');
       // The hold is written before the API is asked, so no sweep can pass the request. A demo that
-      // is already ending refuses the request here, and the API is never asked.
-      const held = await openHold(reader, scope);
+      // is already ending refuses the request here, and the API is never asked. A paid sign-up has
+      // no trial to hold, so none is opened for it.
+      const trial = await hasTrial(reader, scope);
+      const held = trial ? await openHold(reader, scope) : undefined;
       const consent = {
         id: randomUUID(),
         recorded_at: new Date().toISOString(),
@@ -163,7 +175,7 @@ export function createEssentialsRoutes(
         // Only a definite refusal of the API ends the hold. A timeout, a server error or an answer
         // the contract does not allow leaves it open: the request may have been recorded.
         if (
-          held.created &&
+          held?.created === true &&
           error instanceof PromotionError &&
           error.reason === 'PROVISIONING_REFUSED'
         ) {
@@ -174,7 +186,7 @@ export function createEssentialsRoutes(
       // Recorded: the hold stays until the promotion takes over. Refused by the API as not
       // promotable: the hold this call opened ends. Another request open (OTHER_REQUEST_OPEN)
       // keeps it, since the customer's request is not known to be unrecorded.
-      if (outcome === 'NOT_PROMOTABLE' && held.created) {
+      if (outcome === 'NOT_PROMOTABLE' && held?.created === true) {
         await releaseOrKeep(reader, scope, held.holdId);
       }
       return LANDING[outcome];
