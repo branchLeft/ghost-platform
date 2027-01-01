@@ -248,6 +248,7 @@ describe('the console configuration', () => {
         CONSOLE_OUTPUTS_FILE: '/run/outputs.json',
         CONSOLE_ISSUER_URL: 'https://issuer.example.test',
         CONSOLE_PUBLIC_ORIGIN: 'https://console.example.test',
+        CONSOLE_CUSTOMER_PORTAL_ORIGIN: 'https://portal.example.test',
         CONSOLE_DATABASE_URL_FILE: '/run/db',
       },
       (path) => files[path] ?? ''

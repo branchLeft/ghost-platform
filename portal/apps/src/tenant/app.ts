@@ -194,9 +194,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'portal',
     refusalPage: (code) =>
-      code === 'NO_SITE_FOR_LOGIN'
-        ? noSiteRefusalPage(code)
-        : approvedRefusalPage(code, 'portal'),
+      code === 'NO_SITE_FOR_LOGIN' ? noSiteRefusalPage(code) : approvedRefusalPage(code, { kind: 'portal' }),
     unboundCode: 'NO_SITE_FOR_LOGIN',
     verifier,
     secureCookies: options.secureCookies,

@@ -19,6 +19,8 @@ export interface OwnerConsoleConfig {
   readonly clientId: string;
   readonly projectId: string;
   readonly publicOrigin: string;
+  /** The customer portal's address, from CONSOLE_CUSTOMER_PORTAL_ORIGIN. */
+  readonly customerPortalOrigin: string;
   readonly secureCookies: boolean;
   readonly ownerOrgId: string;
   readonly databaseUrl: string;
@@ -117,6 +119,7 @@ export function loadConsoleConfig(
     clientId: outputs.clientIds.console,
     projectId: outputs.projectId,
     publicOrigin: origin.origin,
+    customerPortalOrigin: parseOrigin(requireEnv(env, 'CONSOLE_CUSTOMER_PORTAL_ORIGIN')).origin,
     secureCookies: origin.secureCookies,
     ownerOrgId: outputs.ownerOrgId,
     databaseUrl: read(requireEnv(env, 'CONSOLE_DATABASE_URL_FILE')).trim(),
