@@ -1,0 +1,2 @@
+ALTER TABLE "portal"."tenant_register" ADD COLUMN "byline" text;--> statement-breakpoint
+ALTER TABLE "portal"."tenant_register" ADD CONSTRAINT "tenant_register_byline_shape" CHECK (char_length("portal"."tenant_register"."byline") <= 100 AND "portal"."tenant_register"."byline" ~ '^(?![-\s])[^\u0001-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+$');
