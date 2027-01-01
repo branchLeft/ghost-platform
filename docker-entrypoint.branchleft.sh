@@ -2,7 +2,7 @@
 # branchLeft entrypoint wrapper. Translates the platform's $PORT
 # into Ghost's server__port/server__host env vars, then hands off to the
 # upstream image's entrypoint, which still has to run first.
-# See docker-entrypoint.branchleft.md#port-translation.
+# See docs/docker-entrypoint.branchleft.md#port-translation.
 set -e
 
 export server__port="${PORT:-2368}"
@@ -14,7 +14,7 @@ export server__host="${SERVER_HOST:-0.0.0.0}"
 # durable wrapped adapter with its required fields set. An unconfigured or
 # bare adapter fails silently instead of loudly, which is why this is
 # enforced at boot rather than only documented.
-# See docker-entrypoint.branchleft.md#storage-adapter-fail-closed-guard.
+# See docs/docker-entrypoint.branchleft.md#storage-adapter-fail-closed-guard.
 check_storage_feature() {
     feature="$1"
     eval "adapter=\${storage__${feature}__adapter:-}"
@@ -86,7 +86,7 @@ check_storage_feature() {
         # silent failure for another. Gated on $wraps, never on $adapter --
         # $adapter is always ScanningStorageAdapter by this point, so gating
         # on it here would silently skip this check for every real config.
-        # See docker-entrypoint.branchleft.md#required-field-check-gating.
+        # See docs/docker-entrypoint.branchleft.md#required-field-check-gating.
         if [ "$wraps" = "S3Storage" ]; then
             missing=""
             eval "v=\${storage__${feature}__wrappedConfig__bucket:-}"
@@ -129,7 +129,7 @@ check_storage_feature() {
 # copy never leaves a half-written live theme, and the replaced copy is moved
 # aside into the content directory, not deleted. A failure prints a warning and
 # leaves the old theme live; it never stops Ghost from starting.
-# See docker-entrypoint.branchleft.md#bundled-theme-refresh.
+# See docs/docker-entrypoint.branchleft.md#bundled-theme-refresh.
 
 # sha256 of a file, as hex. Fails (non-zero) when the file cannot be read, so a
 # partly readable tree never hashes as if it were whole.
@@ -246,7 +246,7 @@ refresh_bundled_themes() {
 
 # A site whose mail is held also publishes nothing on a timer, so a newsletter that falls
 # due waits for the restart that switches mail on. See
-# docker-entrypoint.branchleft.md#held-mail-holds-the-scheduler.
+# docs/docker-entrypoint.branchleft.md#held-mail-holds-the-scheduler.
 if [ "${mail__transport:-}" = "stub" ]; then
     export adapters__scheduling__active=SchedulingDisabled
     echo "mail is held (mail__transport=stub): sign-in and staff email is discarded, and no scheduled post is published" >&2

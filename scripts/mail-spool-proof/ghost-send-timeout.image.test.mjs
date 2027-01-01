@@ -22,7 +22,7 @@ import {
   reservePort,
   runStep,
   sleep,
-} from '../../test-support/image-harness.mjs';
+} from '../../test/test-support/image-harness.mjs';
 
 const IMAGE = process.env.IMAGE;
 if (!IMAGE) {

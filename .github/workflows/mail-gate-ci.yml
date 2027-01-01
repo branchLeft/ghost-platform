@@ -17,7 +17,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/mail-gate/**'
-      - 'test-support/image-harness.mjs'
+      - 'test/test-support/image-harness.mjs'
       - 'adapters/scanning-storage/test/helpers/docker-ghost.mjs'
       - '.github/workflows/registry-push.yml'
       - '.github/workflows/mail-gate-ci.yml'
@@ -25,7 +25,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/mail-gate/**'
-      - 'test-support/image-harness.mjs'
+      - 'test/test-support/image-harness.mjs'
       - 'adapters/scanning-storage/test/helpers/docker-ghost.mjs'
       - '.github/workflows/registry-push.yml'
       - '.github/workflows/mail-gate-ci.yml'

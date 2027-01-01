@@ -32,7 +32,7 @@ on:
       - 'scripts/smoke-test.sh'
       - 'scripts/test-storage-guard.sh'
       - 'scripts/mail-gate/**'
-      - 'test-support/image-harness.mjs'
+      - 'test/test-support/image-harness.mjs'
       - '.github/workflows/gate-set-ci.yml'
 
 permissions:

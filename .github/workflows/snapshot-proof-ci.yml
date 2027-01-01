@@ -6,7 +6,7 @@ name: Snapshot proof (native x86_64)
 # The Percona digest it proves is the one in the image mirror list, so that list is
 # in the filter: a re-pin must run the proof. Until the pin helper
 # (db/provision/percona_pin.py) exists, the Dockerfile digest is held to that
-# list by the equality test in workflow-percona-image.test.js; the proof script
+# list by the equality test in test/repo/workflow-percona-image.test.js; the proof script
 # keeps its own literal. gtid_snapshot.py is loaded by all three proofs through
 # extract_tenant_binlog.py, and .python-version selects the job's Python, so both
 # are in the filter too.

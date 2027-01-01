@@ -53,8 +53,10 @@ function gateFor(recipient: string, over: Record<string, string> = {}): object {
 }
 
 const PROGRAM = process.env.PROGRAM;
-const HARNESS = new URL('../../../../test-support/ghost-container.mjs', import.meta.url).pathname;
-const ADMIN_HARNESS = new URL('../../../../test-support/ghost-admin.mjs', import.meta.url).pathname;
+const HARNESS = new URL('../../../../test/test-support/ghost-container.mjs', import.meta.url)
+  .pathname;
+const ADMIN_HARNESS = new URL('../../../../test/test-support/ghost-admin.mjs', import.meta.url)
+  .pathname;
 const RUN = randomBytes(4).toString('hex');
 const PASSWORD = `Xk9-bundle-${RUN}`;
 const MYSQL_ROOT = `root-${randomBytes(6).toString('hex')}`;

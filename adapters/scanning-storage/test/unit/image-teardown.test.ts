@@ -1,4 +1,4 @@
-// The image tests' teardown proof (test-support/image-harness.mjs): a container
+// The image tests' teardown proof (test/test-support/image-harness.mjs): a container
 // is removed with its anonymous volumes and the removal is read back, a
 // labelled leftover is found, and a teardown that fails fails the suite's last
 // test. A fake `docker` on PATH stands in for the engine, so this needs no
@@ -17,7 +17,7 @@ import {
   labelArgs,
   removeContainerProven,
   teardownOnce,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 
 const ANON_A = 'a'.repeat(64);
 const ANON_B = 'b'.repeat(64);

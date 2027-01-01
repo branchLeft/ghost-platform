@@ -10,8 +10,8 @@ import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import { GhostAdmin } from '../../../../test-support/ghost-admin.mjs';
-import { GhostContainer } from '../../../../test-support/ghost-container.mjs';
+import { GhostAdmin } from '../../../../test/test-support/ghost-admin.mjs';
+import { GhostContainer } from '../../../../test/test-support/ghost-container.mjs';
 import {
   ScannerRefusedError,
   uploadPromotionMedia,

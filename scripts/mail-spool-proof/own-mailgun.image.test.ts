@@ -16,14 +16,14 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { GhostAdmin } from '../../test-support/ghost-admin.mjs';
+import { GhostAdmin } from '../../test/test-support/ghost-admin.mjs';
 import {
   docker,
   pollHttp200,
   removeContainerProven,
   reservePort,
   runStep,
-} from '../../test-support/image-harness.mjs';
+} from '../../test/test-support/image-harness.mjs';
 
 const IMAGE: string = process.env.IMAGE ?? '';
 if (IMAGE === '') {
@@ -97,7 +97,7 @@ interface SmtpSink {
   close(): void;
 }
 
-// The slice of GhostAdmin (test-support/ghost-admin.mjs) that this test calls.
+// The slice of GhostAdmin (test/test-support/ghost-admin.mjs) that this test calls.
 interface AdminSession {
   setupOwner(owner: { email: string; password: string; siteTitle: string }): Promise<void>;
   setSettings(entries: Record<string, string>): Promise<void>;
@@ -113,7 +113,7 @@ interface AdminSession {
 }
 
 // The request an outsider's browser makes, as the proxy forwards it. Mirrors
-// test-support/ghost-container.mjs, plus the host gateway these listeners need.
+// test/test-support/ghost-container.mjs, plus the host gateway these listeners need.
 class MailGhost {
   readonly name: string;
   readonly port: number;

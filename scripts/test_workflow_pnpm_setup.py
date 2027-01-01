@@ -7,7 +7,7 @@ The composite at .github/actions/setup-pnpm-node is the one place that may
 so a new job cannot quietly pin pnpm again beside the composite.
 
 The one exception is an image workflow that signs and attests: the attestation
-tests (workflow-image-attestation.test.js, workflow-image-scan-before-attest.test.js)
+tests (test/repo/workflow-image-attestation.test.js, test/repo/workflow-image-scan-before-attest.test.js)
 refuse any local `./.github/actions/` call in those files, so every action there
 is a sha-pinned third party. Such a file keeps its inline pin and is listed in
 INLINE_ALLOWED with the reason.
