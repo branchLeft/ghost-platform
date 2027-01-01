@@ -8,6 +8,16 @@ All notable changes to `@branchleft/ghost-platform-render-core` are recorded her
 
 - **Rendered output changed:** the default footer credit reads "Published on PublicPress. Powered by Ghost." (the owner's wording) instead of "Powered by PublicPress. Published with Ghost.". The same two links (PublicPress and Ghost) and the same segment shape; only the `text` values of segments 0, 2 and 4 change. `ghost-settings.json` goldens and the bundled-theme partial follow.
 
+## 0.17.0
+
+### Minor Changes
+
+- 5cc11ce: A demo descriptor may carry `mail.trust`. A trusted trial's sign-up is invite-only; an untrusted trial's site says why its mail is not sent.
+
+### Patch Changes
+
+- 759c489: A gateway tenant's Ghost container mounts its read-only gateway CA volume at `/var/lib/ghost/gateway-ca`, so `NODE_EXTRA_CA_CERTS` points at a file that exists.
+
 ## 0.16.0
 
 ### Minor Changes
