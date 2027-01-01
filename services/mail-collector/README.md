@@ -357,12 +357,16 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
 - **Registration rule for a sites host.** Each site is registered with one name
   for three things: its credential name, its registered sender domain, and the
   `From` it sends under. That name is `<site>.<parent>`, for example
-  `site-a.hosts.example`. Two ways to get it wrong, both final:
+  `site-a.hosts.example`. Three ways to get it wrong, all final:
   - A credential name of the wrong shape (see above) is refused as
     `credential-out-of-scope`. The collector does not read the From.
   - A credential name of the right shape, but a registered sender domain that is
     a different name: the spool accepts the From, and the collector refuses it
     as `from-out-of-scope`.
+  - A wrong `parent` in the descriptor (a typo, or another host's parent) refuses
+    the mail of every site on the host as `credential-out-of-scope`. Whatever
+    writes the descriptor must take the parent from the same source the sites are
+    registered under, and stop when the two differ.
   A refused message is acknowledged, counted under its reason and never sent or
   retried. Correcting the registration later does not send it: the batch keeps
   the name it was queued under. A customer with a domain of its own cannot be
