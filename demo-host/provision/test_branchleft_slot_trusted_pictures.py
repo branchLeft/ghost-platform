@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Root's check on the one trusted-pictures key in a slot's compose.yml.
 
-workspace#6248: a trial whose owner is on the sealed approved list gets
+A trial whose owner is on the sealed approved list gets
 `storage__images__verdictSource: trusted-pictures` in its compose, and nothing
 else changes. render-core 0.16.0 writes that document as its 0.15.0 document
 (the sign-up keys are on every demo) plus that one key on each service. Root

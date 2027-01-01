@@ -154,7 +154,7 @@ function verdictEnvironment(safety: SafetySpec): Record<string, string | number 
   const env: Record<string, string | number | boolean> = {};
   if (safety.verdictSource === 'trusted-pictures') {
     // Pictures only, and only the images feature: media and files keep
-    // refusing every upload. See workspace#6248.
+    // refusing every upload.
     env['storage__images__verdictSource'] = 'trusted-pictures';
   }
   if (safety.verdictSource === 'production') {

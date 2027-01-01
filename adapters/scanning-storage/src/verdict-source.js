@@ -14,7 +14,7 @@ const IN_PROCESS_FAKE = 'in-process-fake';
 const PRODUCTION = 'production';
 
 // The only value that opens pictures without a picture check: a trial site
-// whose owner is on the sealed approved list (workspace#6248). It is never
+// whose owner is on the sealed approved list. It is never
 // the default, never set by a typo, and it stores pictures only; every other
 // kind of upload is still refused or checked as before. See
 // verdict-source.md#trusted-pictures.
