@@ -3,7 +3,9 @@ import {
   DemoRequestExistsError,
   InvalidDemoRequestError,
   type DemoRequestInput,
+  type OwnQueueView,
 } from 'ghost-platform-portal-data/prospect';
+import { renderWaitingPage, type PlaceInput } from './waitingPage.js';
 import { shownSentences, type GatedSentence } from './factGates.js';
 import { checkLogo, LogoRefusedError, type LogoCheckOptions } from './logoCheck.js';
 import { SIGN_IN_REQUIRED } from './accountPage.js';
@@ -32,6 +34,8 @@ import {
  */
 export interface DemoRequestPorts {
   submit(input: DemoRequestInput): Promise<{ demoId: string }>;
+  /** The request's own queue position and place states; undefined when the id is not this address's. */
+  ownQueue(verifiedAddress: string, demoId: string): Promise<OwnQueueView | undefined>;
 }
 
 export interface DemoRequestRequest {
@@ -116,8 +120,9 @@ export async function handleDemoRequest(
       throw error;
     }
   }
+  let demoId: string;
   try {
-    await deps.ports.submit({
+    ({ demoId } = await deps.ports.submit({
       verifiedSubject,
       verifiedAddress,
       publicationName: answers.publicationName,
@@ -132,7 +137,7 @@ export async function handleDemoRequest(
       ...(logoHash === undefined ? {} : { logoHash }),
       ...(answers.consent ? { consentWording: DEMO_CONSENT_WORDING } : {}),
       explainerWording: DEMO_EXPLAINER_WORDING,
-    });
+    }));
   } catch (error) {
     if (error instanceof InvalidDemoRequestError) {
       const page = stepRefusing(error.field, text);
@@ -142,6 +147,15 @@ export async function handleDemoRequest(
     // They asked for their records to be erased and that is not finished: no new trial until then.
     if (error instanceof DemoRequestErasureOwedError) return { status: 409, body: ERASURE_OWED };
     throw error;
+  }
+  // Every place taken: the visitor sees their place in line instead of the plain receipt.
+  const queue = await deps.ports.ownQueue(verifiedAddress, demoId);
+  if (queue !== undefined && queue.position !== null && queue.places.every((taken) => taken)) {
+    const places: PlaceInput[] = queue.places.map(() => ({ kind: 'opaque' }));
+    return {
+      status: 200,
+      body: renderWaitingPage({ position: queue.position, places, now: new Date() }),
+    };
   }
   return { status: 200, body: REQUEST_RECEIVED };
 }
