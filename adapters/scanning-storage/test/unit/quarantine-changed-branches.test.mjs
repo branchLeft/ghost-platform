@@ -28,7 +28,10 @@ afterEach(() => {
 });
 
 function refuse(digest, record = { classification: 'csam', tier: 'two' }) {
-  fs.writeFileSync(path.join(quarantinePath, `${digest}${q.REFUSED_SUFFIX}`), JSON.stringify(record));
+  fs.writeFileSync(
+    path.join(quarantinePath, `${digest}${q.REFUSED_SUFFIX}`),
+    JSON.stringify(record)
+  );
 }
 
 describe('isRefused', () => {
