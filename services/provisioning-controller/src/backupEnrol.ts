@@ -123,9 +123,7 @@ export class FileBackupRequests implements BackupRequests {
   async writeRequest(slug: string, media?: MediaFolder): Promise<string> {
     const id = randomBytes(16).toString('hex');
     const body =
-      media === undefined
-        ? { id, slug }
-        : { id, slug, bucket: media.bucket, folder: media.folder };
+      media === undefined ? { id, slug } : { id, slug, bucket: media.bucket, folder: media.folder };
     // The requests directory is made by the root side, with this account as its owner. The
     // controller never makes it: it does not own the directory above it.
     const finalPath = join(this.requestsDir, `${slug}.json`);
