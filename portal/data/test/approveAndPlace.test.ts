@@ -175,7 +175,7 @@ describe('repeating the call', () => {
 
     const again = await owner.approveAndPlace(approval, settings);
 
-    expect(again).toEqual(first);
+    expect(again).toEqual({ ...first, inserted: false });
     expect(await historyCount(tenantId)).toBe(before);
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
   });
@@ -189,7 +189,7 @@ describe('repeating the call', () => {
       ...estate([freshHost()]),
       mediaBucket: 'other-bucket',
     });
-    expect(again).toEqual(first);
+    expect(again).toEqual({ ...first, inserted: false });
   });
 
   it('records a second approval for a placed tenant without moving it', async () => {

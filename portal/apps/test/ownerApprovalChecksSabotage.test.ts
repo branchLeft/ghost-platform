@@ -65,7 +65,7 @@ async function drive(
   path: string,
   fields: Record<string, string>,
   org = OWNER_ORG,
-  record?: () => Promise<unknown>,
+  record?: () => Promise<{ inserted: boolean }>,
   lock?: SignupLock
 ): Promise<Drive> {
   rig = await startRig();

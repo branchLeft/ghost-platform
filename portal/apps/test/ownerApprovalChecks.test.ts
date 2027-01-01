@@ -357,7 +357,10 @@ describe('the reconcile and an approval that is waiting', () => {
   const reconcilerOver = (r: Rig, write: (tenantId: string) => Promise<unknown>) =>
     createApprovalReconciler(
       { baseUrl: r.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
-      (approval) => write(approval.tenantId)
+      async (approval) => {
+        await write(approval.tenantId);
+        return { inserted: true };
+      }
     );
 
   it.each([

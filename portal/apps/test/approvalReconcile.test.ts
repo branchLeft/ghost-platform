@@ -40,7 +40,7 @@ afterEach(async () => {
 
 /** A writer that loses its first `lost` calls, as a dropped connection would, then writes for real. */
 function losing(lost: number): {
-  readonly write: (approval: Parameters<typeof seedApproval>[1]) => Promise<unknown>;
+  readonly write: (approval: Parameters<typeof seedApproval>[1]) => Promise<{ inserted: boolean }>;
   readonly calls: () => number;
 } {
   let calls = 0;
@@ -48,7 +48,7 @@ function losing(lost: number): {
     write: (approval) => {
       calls += 1;
       if (calls <= lost) return Promise.reject(new Error('the connection was lost'));
-      return seedApproval(owner, approval);
+      return seedApproval(owner, approval).then(() => ({ inserted: true }));
     },
     calls: () => calls,
   };

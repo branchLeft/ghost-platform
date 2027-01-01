@@ -25,6 +25,7 @@ import {
   QUEUE_PATH,
   WAITING_STEPS,
   type ProvisioningOptions,
+  type SignupAddressOf,
   type WaitingStep,
 } from './requestsScreen.js';
 import { createSignupLock, type SignupLock } from './signupLock.js';
@@ -107,10 +108,12 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     recordReference: (tenantId: string, reference: string) =>
       options.db.setBillingReference(tenantId, reference),
   };
+  const signupAddressOf: SignupAddressOf = async (demoId) =>
+    (await options.db.demoRequest(demoId))?.verifiedAddress;
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,
-    async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
+    signupAddressOf,
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
@@ -156,7 +159,14 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   const reconciler =
     options.provisioning === undefined
       ? undefined
-      : createApprovalReconciler(options.provisioning, recorder, options.onError);
+      : createApprovalReconciler(
+          options.provisioning,
+          recorder,
+          options.onError,
+          options.approvalMail === undefined
+            ? undefined
+            : { send: options.approvalMail, addressOf: signupAddressOf }
+        );
   const reconciling = <
     P extends Record<string, (bound: true, identity: Signed) => Promise<string>>,
   >(

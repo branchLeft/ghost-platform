@@ -231,7 +231,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
             return Promise.reject(new Error('refused by the table'));
           recorded.push(approval);
           if (move !== undefined) moves.push(move);
-          return Promise.resolve(approval);
+          return Promise.resolve({ inserted: true });
         },
         approvalReadinessOf: (tenantId: string, _estate: unknown, demoId: string) =>
           options.readiness === undefined

@@ -88,6 +88,7 @@ describe('the move goes to the database with its approval', () => {
       {
         approveAndPlace: async (approval, _estate, move) => {
           written.push([approval.scopes, move]);
+          return { inserted: true };
         },
       },
       undefined
