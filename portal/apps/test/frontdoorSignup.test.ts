@@ -87,6 +87,7 @@ describe('the sign-up route', () => {
     expect(inputs).toEqual([
       ['name', '64', true],
       ['publicationName', '100', true],
+      ['byline', '100', false],
       ['tagline', '200', false],
     ]);
     expect(d.asked).toEqual([]);
@@ -126,7 +127,7 @@ describe('the sign-up route', () => {
       d
     );
     expect(d.asked).toEqual([{ subject: SUBJECT, name: 'nice-name', site: NO_WORDS }]);
-    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'tagline']);
+    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'byline', 'tagline']);
   });
 
   it('answers a repeat exactly as the first sign-up', async () => {
