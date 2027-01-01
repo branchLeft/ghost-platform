@@ -143,7 +143,7 @@ describe('the front door pages say what the owner approved', () => {
     const form = seen(await signUp('GET'));
     const start = said('paid-form.1', 'paid-form.2', 'paid-form.note');
     // The byline box's label, as the owner gave it.
-    const byline = 'Your byline';
+    const byline = words['paid-byline.label'];
     const [name, publication, tagline, send] = [
       words['paid-form.3'],
       formWords['form-about.1'],
@@ -164,6 +164,10 @@ describe('the front door pages say what the owner approved', () => {
       [
         new InvalidSiteWordsError('publicationName'),
         [start, name, words['paid-publication.bad'], publication, byline, tagline],
+      ],
+      [
+        new InvalidSiteWordsError('byline'),
+        [start, name, publication, words['paid-byline.bad'], byline, tagline],
       ],
       [
         new InvalidSiteWordsError('tagline'),
