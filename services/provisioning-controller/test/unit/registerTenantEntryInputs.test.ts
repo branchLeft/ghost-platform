@@ -218,14 +218,11 @@ describe('RegisterTenantEntryInputs: the stack comes from the customer’s own r
 });
 
 describe('RegisterTenantEntryInputs: the owner and the file-based inputs', () => {
-  it('names the owner for the customer’s slug, colour a, at the same site address', async () => {
+  it('refuses a title for a row with no publication name: no slug stands in as a placeholder title', async () => {
     const { inputs } = inputsFor(HERALD);
-    await expect(inputs.owner(requestFor(HERALD, 'create-owner-account'))).resolves.toEqual({
-      colour: 'a',
-      name: 'the-herald',
-      siteTitle: 'the-herald',
-      siteUrl: 'https://the-herald.sites.publicpress.co.uk',
-    });
+    await expect(inputs.owner(requestFor(HERALD, 'create-owner-account'))).rejects.toThrow(
+      /no publication name/
+    );
   });
 
   it('titles the site with the customer’s publication name and passes their tagline', async () => {

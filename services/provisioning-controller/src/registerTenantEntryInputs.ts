@@ -81,12 +81,17 @@ export class RegisterTenantEntryInputs implements TenantEntryInputs {
         `${request.id}: the register row holds no slug to name the site`
       );
     }
+    // The title is the publication name from the sign-up form, never a stand-in such as the slug.
+    if (row.publicationName === undefined || row.publicationName === '') {
+      throw new PermanentStepError(
+        `${request.id}: the register row holds no publication name to title the site`
+      );
+    }
     return {
       colour: 'a',
       name: row.slug,
       siteUrl,
-      // A tenant whose sign-up held no publication name is titled with its slug.
-      siteTitle: row.publicationName ?? row.slug,
+      siteTitle: row.publicationName,
       ...(row.tagline !== undefined && { tagline: row.tagline }),
     };
   }
