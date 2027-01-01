@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { PORTAL_CONTENT_SECURITY_POLICY } from '../src/contentSecurityPolicy.js';
+import {
+  DEMO_REQUEST_CONTENT_SECURITY_POLICY,
+  PORTAL_CONTENT_SECURITY_POLICY,
+} from '../src/contentSecurityPolicy.js';
 
 const POLICY =
   "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -18,5 +21,13 @@ describe("the portal's Content-Security-Policy has one home", () => {
 
   it('is exactly the one policy every portal page is served with', () => {
     expect(PORTAL_CONTENT_SECURITY_POLICY).toBe(POLICY);
+  });
+});
+
+describe("the form's policy opens one thing: a script of our own", () => {
+  it('is the portal policy with script-src self added, and nothing else changed', () => {
+    expect(DEMO_REQUEST_CONTENT_SECURITY_POLICY).toBe(
+      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    );
   });
 });
