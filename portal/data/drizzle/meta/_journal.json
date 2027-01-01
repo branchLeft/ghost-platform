@@ -393,6 +393,13 @@
       "when": 1798318000000,
       "tag": "0056_demo_reminder",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798401400000,
+      "tag": "0058_demo_ended_mail",
+      "breakpoints": true
     }
   ]
 }

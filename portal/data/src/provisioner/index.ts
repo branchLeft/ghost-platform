@@ -79,6 +79,12 @@ import {
   reminderCandidates,
   type ReminderCandidate,
 } from '../trialReminder.js';
+import {
+  claimEndedMail,
+  endedCandidates,
+  releaseEndedMail,
+  type EndedCandidate,
+} from '../trialEnded.js';
 import { isReservedTestAddress } from '../reservedTestAddress.js';
 import {
   demoExtensionRequest,
@@ -464,6 +470,21 @@ export class ProvisionerDb {
   /** The reminder sweep's release after a failed send. */
   releaseReminder(demoId: string, endsAt: Date): Promise<void> {
     return this.run((tx) => releaseReminder(tx, demoId, endsAt));
+  }
+
+  /** The ended-trial sweep's read: the LIVE, EXTENDED and EXPIRING demos with their term end and customer address. */
+  endedCandidates(): Promise<EndedCandidate[]> {
+    return this.run((tx) => endedCandidates(tx));
+  }
+
+  /** The ended-trial sweep's claim: true when this call recorded the ended mail for this end date. */
+  claimEndedMail(demoId: string, endsAt: Date): Promise<boolean> {
+    return this.run((tx) => claimEndedMail(tx, demoId, endsAt));
+  }
+
+  /** The ended-trial sweep's release after a failed send. */
+  releaseEndedMail(demoId: string, endsAt: Date): Promise<void> {
+    return this.run((tx) => releaseEndedMail(tx, demoId, endsAt));
   }
 
   /**
