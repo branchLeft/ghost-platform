@@ -194,7 +194,7 @@ describe('the front door reads the three status columns and no other', () => {
     ).toBe(PERMISSION_DENIED);
   });
 
-  it('holds the grant on those five columns and on no table-wide SELECT, as the catalog has it', async () => {
+  it('holds the grant on those four columns and on no table-wide SELECT, as the catalog has it', async () => {
     const result = await fx.admin.query<{ column: string }>(
       `SELECT a.attname AS "column"
          FROM pg_attribute a
@@ -203,11 +203,9 @@ describe('the front door reads the three status columns and no other', () => {
           AND NOT has_table_privilege('portal_prospect', a.attrelid, 'SELECT')
         ORDER BY 1`
     );
-    // verified_address is the customer's own read (migration 0033), so it joins the three columns;
-    // mail_trust is why an untrusted trial's mail is refused (0052).
+    // verified_address is the customer's own read (migration 0033), so it joins the three columns.
     expect(result.rows.map((r) => r.column)).toEqual([
       'demo_id',
-      'mail_trust',
       'publication_name',
       'submitted_at',
       'verified_address',

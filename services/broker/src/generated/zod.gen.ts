@@ -252,8 +252,7 @@ export const zMailSpec = z.object({
     enabled: z.boolean(),
     estateCeiling: z.int(),
     identity: zSendingIdentitySpec,
-    route: zMailRouteSpec.optional(),
-    trust: z.enum(['trusted', 'untrusted']).optional()
+    route: zMailRouteSpec.optional()
 });
 
 /**

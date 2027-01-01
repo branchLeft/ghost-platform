@@ -81,7 +81,7 @@ export function fakeStore(clockMs: () => number, startState = 'CLAIMED'): FakeSt
       return event();
     },
     async request() {
-      return { verifiedAddress: OWNER, mailTrust: 'trusted' };
+      return { verifiedAddress: OWNER };
     },
     async hostname() {
       return label;

@@ -955,7 +955,6 @@ export function createSmtpFrontDoor(opts: SmtpFrontDoorOptions): SmtpFrontDoor {
                 text: parsed.text ?? '',
                 headers,
                 recipientVariables: {},
-                smtp: true,
               },
               recipients,
               now: now() / 1000,

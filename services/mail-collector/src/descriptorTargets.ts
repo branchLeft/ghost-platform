@@ -45,11 +45,6 @@ export interface DrainTarget {
   readonly ownerEmail?: string;
   /** A demo's own per-slot ceiling, the descriptor's `mail.ceiling`: a whole number, zero allowed. Absent, the collector's default applies. */
   readonly mailCeiling?: number;
-  /**
-   * A demo's mail trust, the descriptor's `mail.trust`. Absent: the owner's
-   * address only. Any value other than `trusted` reads as `untrusted`.
-   */
-  readonly mailTrust?: 'trusted' | 'untrusted';
 }
 
 /** The sending targets a descriptor's `mail.route.primary` may name. Mirrors render-core's `MailRoute`; this service keeps its own shape check rather than import render-core. */
@@ -309,7 +304,7 @@ export function normalizeRecipient(raw: unknown): string | null {
 function readDemoSlot(
   kind: 'demo' | 'tenant',
   raw: object
-): Pick<DrainTarget, 'senderLocalPart' | 'ownerEmail' | 'mailCeiling' | 'mailTrust'> {
+): Pick<DrainTarget, 'senderLocalPart' | 'ownerEmail' | 'mailCeiling'> {
   if (kind !== 'demo') {
     return {};
   }
@@ -335,9 +330,6 @@ function readDemoSlot(
     ...(typeof ceiling === 'number' && Number.isSafeInteger(ceiling) && ceiling >= 0
       ? { mailCeiling: ceiling }
       : {}),
-    ...(mailObject.trust === undefined
-      ? {}
-      : { mailTrust: mailObject.trust === 'trusted' ? 'trusted' : 'untrusted' }),
   };
 }
 

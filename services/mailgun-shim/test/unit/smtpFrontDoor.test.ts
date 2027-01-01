@@ -688,7 +688,6 @@ describe('SMTP front door — acceptance into the durable queue', () => {
 
     const due = harness.store.claimForDrain(Date.now() / 1000 + 1, 30, 10);
     expect(due[0]!.payload.subject).toBe('Your sign-in link');
-    expect(due[0]!.payload.smtp).toBe(true);
     expect(due[0]!.payload.html).toContain('<p>hi</p>');
     expect(due[0]!.payload.text).toContain('hi');
   });

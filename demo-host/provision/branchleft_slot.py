@@ -1966,34 +1966,7 @@ _DEMO_SIGN_UP_KEYS: dict[str, object] = {
 }
 
 
-# The same pop-up on a trusted and on an untrusted trial (render-core 0.16.0).
-_TRUSTED_SIGN_UP_TERMS = (
-    "This is a trial site. It sends sign-up and sign-in emails; "
-    "newsletters go only to the site's owner."
-)
-_UNTRUSTED_MAIL_NOTICE = (
-    "This trial site only emails its owner, so you will not get a sign-up email. "
-    "This is on purpose, not a fault."
-)
-
-
-def _render_core_0_16_extras() -> tuple[dict[str, object], ...]:
-    """The keys render-core 0.16.0 adds beside the 0.13.0 set, by the descriptor's
-    mail trust: nothing (absent), invite-only sign-up with the trusted words
-    (trusted), or the untrusted notice in place of the terms (untrusted)."""
-    terms: dict[str, object] = dict(_DEMO_SIGN_UP_KEYS)
-    return (
-        terms,
-        {
-            **terms,
-            "hostSettings__settingsOverrides__members_signup_access": "invite",
-            "hostSettings__settingsOverrides__portal_signup_terms_html": _TRUSTED_SIGN_UP_TERMS,
-        },
-        {**terms, "hostSettings__settingsOverrides__portal_signup_terms_html": _UNTRUSTED_MAIL_NOTICE},
-    )
-
-
-# render-core 0.11.0, the broker's pin, writes only the Gravatar key of that set.
+# render-core 0.11.0 writes only the Gravatar key of the 0.13.0 set.
 _GRAVATAR_ONLY = ("privacy__useGravatar",)
 _ALL_NEW_KEYS = tuple(_render_core_0_13_keys(""))
 # The 0.15.0 set: the 0.13.0 keys and the sign-up keys, only all together.
@@ -2046,7 +2019,6 @@ def _expected_compose(
     *,
     capped: bool = True,
     added: tuple[str, ...] = (),
-    extra: dict[str, object] | None = None,
     break_glass: tuple[str, str, str] | None = None,
     trusted_pictures: bool = False,
 ) -> dict[str, object]:
@@ -2106,7 +2078,6 @@ def _expected_compose(
 
     new_keys = {**_render_core_0_13_keys(name), **_DEMO_SIGN_UP_KEYS}
     environment.update({key: new_keys[key] for key in added})
-    environment.update(extra or {})
     if trusted_pictures:
         environment[_TRUSTED_PICTURES_KEY] = _TRUSTED_PICTURES_VALUE
     if break_glass is not None:
@@ -2172,7 +2143,6 @@ def _expected_slot_zero_compose(
     content_slug: str,
     *,
     added: tuple[str, ...] = (),
-    extra: dict[str, object] | None = None,
     break_glass: tuple[str, str, str] | None = None,
     trusted_pictures: bool = False,
 ) -> dict[str, object]:
@@ -2213,7 +2183,6 @@ def _expected_slot_zero_compose(
     }
     new_keys = {**_render_core_0_13_keys(name), **_DEMO_SIGN_UP_KEYS}
     environment.update({key: new_keys[key] for key in added})
-    environment.update(extra or {})
     if trusted_pictures:
         environment[_TRUSTED_PICTURES_KEY] = _TRUSTED_PICTURES_VALUE
     if break_glass is not None:
@@ -2360,22 +2329,6 @@ def check_slot_compose(text: str, slot: str) -> str:
                 accepted.append(
                     _expected_slot_zero_compose(
                         url, slug, added=added, break_glass=break_glass, trusted_pictures=pictures,
-                    )
-                )
-    for extra in _render_core_0_16_extras():
-        for pictures in (False, True):
-            for capped in (True, False):
-                accepted.append(
-                    _expected_compose(
-                        slot, url, slug, capped=capped, added=_ALL_NEW_KEYS, extra=extra,
-                        break_glass=break_glass, trusted_pictures=pictures,
-                    )
-                )
-            if slot == SLOT_ZERO:
-                accepted.append(
-                    _expected_slot_zero_compose(
-                        url, slug, added=_ALL_NEW_KEYS, extra=extra, break_glass=break_glass,
-                        trusted_pictures=pictures,
                     )
                 )
     for expected in accepted:

@@ -91,8 +91,6 @@ export interface DemoRequestView {
   consentWording: string | null;
   explainerWording: string;
   submittedAt: Date;
-  /** Whether the trial may send mail to a real address; `untrusted` refuses it. */
-  mailTrust: 'trusted' | 'untrusted';
 }
 
 /**
@@ -104,21 +102,15 @@ export interface OwnRequestView {
   demoId: string;
   publicationName: string;
   submittedAt: Date;
-  /** Present only when the trial's mail is refused. */
-  mailUntrusted?: true;
 }
 
 export function deriveOwnRequestView(
-  row: Pick<
-    typeof demoRequest.$inferSelect,
-    'demoId' | 'publicationName' | 'submittedAt' | 'mailTrust'
-  >
+  row: Pick<typeof demoRequest.$inferSelect, 'demoId' | 'publicationName' | 'submittedAt'>
 ): OwnRequestView {
   return {
     demoId: row.demoId,
     publicationName: row.publicationName,
     submittedAt: row.submittedAt,
-    ...(row.mailTrust === 'untrusted' ? { mailUntrusted: true as const } : {}),
   };
 }
 
@@ -140,7 +132,6 @@ export function deriveRequestView(row: typeof demoRequest.$inferSelect): DemoReq
     consentWording: row.consentWording,
     explainerWording: row.explainerWording,
     submittedAt: row.submittedAt,
-    mailTrust: row.mailTrust === 'untrusted' ? 'untrusted' : 'trusted',
   };
 }
 

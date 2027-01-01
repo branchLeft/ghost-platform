@@ -43,8 +43,6 @@ interface WireMessage {
   replyTo?: string;
   headers: Record<string, string>;
   drainCount: number;
-  /** Present only for a message submitted over SMTP, never for the mailgun API. */
-  smtp?: true;
 }
 
 function toWireMessage(row: DrainedRecipient): WireMessage {
@@ -84,7 +82,6 @@ function toWireMessage(row: DrainedRecipient): WireMessage {
     replyTo: row.payload.headers['Reply-To'],
     headers,
     drainCount: row.drainCount,
-    ...(row.payload.smtp === true ? { smtp: true as const } : {}),
   };
 }
 

@@ -377,26 +377,6 @@ describe('GET /drain, POST /drain/ack', () => {
     expect(freshBody.messages[0]!.drainCount).toBe(1);
   });
 
-  it.each([
-    [true, true],
-    [undefined, false],
-  ])('marks only a message queued over SMTP (%s)', async (smtp, marked) => {
-    await start();
-    store.enqueueBatch({
-      batchId: 'b1',
-      domain: DOMAIN,
-      emailId: null,
-      payload: { ...payload(), ...(smtp ? { smtp: true as const } : {}) },
-      recipients: ['member@example.com'],
-      now: 0,
-    });
-    const res = await fetch(`${server.baseUrl}/drain`, {
-      headers: { Authorization: `Bearer ${DRAIN_TOKEN}` },
-    });
-    const body = (await res.json()) as { messages: { smtp?: boolean }[] };
-    expect(body.messages[0]?.smtp === true).toBe(marked);
-  });
-
   it('carries the recipient-variables "name" as toName, separate from the bare address in "to"', async () => {
     await start();
     store.enqueueBatch({

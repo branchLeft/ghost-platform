@@ -15,8 +15,6 @@ export interface WireMessage {
   replyTo?: string;
   headers: Record<string, string>;
   drainCount: number;
-  /** Present only for a message submitted to the spool over SMTP. */
-  smtp?: boolean;
 }
 
 export interface DrainAck {
