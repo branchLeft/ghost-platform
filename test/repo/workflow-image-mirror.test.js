@@ -67,7 +67,7 @@ test('attests only after the mirror job verifies, one subject per listed digest'
 });
 
 test('only a verified image is left out, and the switch restores attest-everything', () => {
-  assert.match(mirror, /^env:\n(?:\s*\n)* {2}ATTEST_ONLY_MISSING: '(true|false)'$/m);
+  assert.match(mirror, /^env:\n\n* {2}ATTEST_ONLY_MISSING: '(true|false)'$/m);
   assert.match(
     planAndBelow,
     /if \[ "\$ATTEST_ONLY_MISSING" = "true" \]; then\n +subjects="\$\(python3 scripts\/unattested_subjects\.py <<< "\$subjects"\)"\n +fi\n/
