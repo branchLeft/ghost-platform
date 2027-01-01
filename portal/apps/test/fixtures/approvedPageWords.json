@@ -58,6 +58,7 @@
   "account.no-given": "Enter your first name.",
   "account.no-family": "Enter your last name.",
   "paid-publication.bad": "Your publication needs a name of 100 characters or fewer.",
+  "paid-byline.label": "Your byline",
   "paid-tagline.label": "A line that says what it is about, if you have one",
   "paid-tagline.bad": "That line is too long. Shorten it, or leave it out.",
   "paid-byline.bad": "That byline is too long. Shorten it, or leave it out.",
