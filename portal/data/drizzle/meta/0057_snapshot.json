@@ -1,5 +1,5 @@
 {
-  "id": "7604da59-b9bd-4728-ac92-e365fac72760",
+  "id": "b0043f61-8add-4182-8521-dd04a7c36817",
   "prevId": "0b1726fc-c6ff-4359-9963-f63c1a30ffcf",
   "version": "7",
   "dialect": "postgresql",
@@ -2940,12 +2940,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "byline": {
-          "name": "byline",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -3112,10 +3106,6 @@
         "tenant_register_tagline_shape": {
           "name": "tenant_register_tagline_shape",
           "value": "char_length(\"portal\".\"tenant_register\".\"tagline\") <= 200 AND \"portal\".\"tenant_register\".\"tagline\" ~ '^(?![-\\s])[^\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]+$'"
-        },
-        "tenant_register_byline_shape": {
-          "name": "tenant_register_byline_shape",
-          "value": "char_length(\"portal\".\"tenant_register\".\"byline\") <= 100 AND \"portal\".\"tenant_register\".\"byline\" ~ '^(?![-\\s])[^\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]+$'"
         }
       },
       "isRLSEnabled": true
