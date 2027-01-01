@@ -203,9 +203,9 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       return 'refused';
     }
     if (deps.enforceHeaderFrom) {
-      // A refused scope (a credential name the site may not send under) and a
-      // refused From end the same way below. Only a target with no scope at all
-      // is held.
+      // A refused scope (a credential name the site may not send under) is held,
+      // as main holds a target with no scope; a refused From is refused. A
+      // target with no scope at all is held too.
       const scope = scopeOf(target, message);
       const verdict = scope.ok ? checkHeaderFrom(message, scope.scope) : scope;
       if (!verdict.ok) {
@@ -213,9 +213,10 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         // The line names a reason and a message id only: no host, address,
         // subject or domain.
         deps.log.warn('header_from_refused', { message: message.id, reason: verdict.reason });
-        if (verdict.reason === 'from-scope-unknown') {
+        if (!scope.ok || verdict.reason === 'from-scope-unknown') {
           // Nothing is wrong with the message: its host has no sending domain
-          // to check against yet. Left unacked, the spool re-offers it.
+          // to check against yet, or its credential name is not in scope. Left
+          // unacked, the spool re-offers it.
           return 'held';
         }
         // Permanent, and the same ending as a dropped recipient: marked so a
