@@ -12,6 +12,7 @@ import { escapeHtml } from '../shell/html.js';
 import { renderSupportQueue } from '../shell/supportAccessHtml.js';
 import { createShell, type Signed } from '../shell/app.js';
 import { portalRefusalPage } from '../shell/portalRefusalPage.js';
+import { portalRefusalPage as approvedRefusalPage } from '../shell/refusalWords.js';
 import { createApprovalReconciler } from './approvalReconcile.js';
 import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createBillingScreen } from './billingScreen.js';
@@ -84,6 +85,9 @@ export interface OwnerConsoleOptions {
  * data layer. It shares no code path with the tenant portal beyond the page
  * shell and the sign-in plumbing.
  */
+/** The page for a log-in with no site left, with the owner's approved words. */
+const noSiteRefusalPage = portalRefusalPage({ title: 'OWNER_CONSOLE', signOutLabel: 'Log out' });
+
 export function createOwnerConsole(options: OwnerConsoleOptions) {
   const verifier = createTokenVerifier({
     issuer: options.issuer,
@@ -193,7 +197,10 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'console',
-    refusalPage: portalRefusalPage({ title: 'OWNER_CONSOLE', signOutLabel: 'Log out' }),
+    refusalPage: (code) =>
+      code === 'NO_SITE_FOR_LOGIN'
+        ? noSiteRefusalPage(code)
+        : approvedRefusalPage(code, 'console'),
     // The sign-in service reuses a browser's single open session without asking, whatever
     // organisation it belongs to. Naming the owner's organisation makes it pass over every other
     // one and ask for the owner's log-in, so a customer's session cannot shut the owner out.
