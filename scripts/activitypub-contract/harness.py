@@ -480,10 +480,15 @@ class Harness:
             lambda: len(db.sites()) > 0, seconds=120, what="Ghost to register its site", every=2.0
         )
         o["registration.sites_row"] = [list(row) for row in db.sites()]
+        # Ghost enables ActivityPub in the background after each start and logs its webhook
+        # state only when that finishes, which can be after the site row exists. Wait for the
+        # line, bounded; a line that never comes is still a red fact below, not a raise.
+        webhook_line = "ActivityPub webhooks in correct state"
+        log_deadline = time.monotonic() + 120
+        while webhook_line not in logs(topology.ghost_name) and time.monotonic() < log_deadline:
+            time.sleep(2.0)
         ghost_log = logs(topology.ghost_name)
-        o["ghost.log.webhooks_in_correct_state"] = (
-            "ActivityPub webhooks in correct state" in ghost_log
-        )
+        o["ghost.log.webhooks_in_correct_state"] = webhook_line in ghost_log
         webhooks = exec_in(
             topology.ghost_name,
             "sh",
