@@ -387,7 +387,7 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   It must be exactly one label directly under the parent (`site-a.hosts.example`).
   Any other credential name (the parent itself, two or more labels under it, a
   look-alike such as `x.hosts.example.evil.example`, an empty or missing name) is
-  refused as `credential-out-of-scope`, not held.
+  held, as main holds a target with no scope (`from-scope-unknown`).
 - **Registration rule for a sites host.** Each site is registered with one name
   for three things: its credential name, its registered sender domain, and the
   `From` it sends under. That name is `<site>.<parent>`, for example
@@ -441,10 +441,10 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
 - **Refused as `from-out-of-scope`:** one readable mailbox in any other domain,
   including another tenant's, and on a sites host a From in another site's
   domain or in the parent's own.
-- **Refused as `credential-out-of-scope`:** only on a sites host, when the
+- **Held as `credential-out-of-scope`:** only on a sites host, when the
   message's credential name is not exactly one label under the parent. Its From
-  is never read. It ends the same way as any refusal (see below), so a
-  wrongly registered site cannot hold up the other sites' mail.
+  is never read. It is left unacked and re-offered, as main holds a target with
+  no scope.
 - **A refusal** is permanent: the message is marked in the dedupe tracker, acked
   and never sent or retried, the same ending as a dropped recipient. It is not
   reported to the spool as a failed recipient, because that report suppresses the
