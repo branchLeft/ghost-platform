@@ -218,11 +218,20 @@ describe('RegisterTenantEntryInputs: the stack comes from the customer’s own r
 });
 
 describe('RegisterTenantEntryInputs: the owner and the file-based inputs', () => {
-  it('refuses a title for a row with no publication name: no slug stands in as a placeholder title', async () => {
+  it('refuses a title for a sign-up row with no publication name: no slug stands in as a placeholder title', async () => {
     const { inputs } = inputsFor(HERALD);
     await expect(inputs.owner(requestFor(HERALD, 'create-owner-account'))).rejects.toThrow(
       /no publication name/
     );
+  });
+
+  it('does not refuse a promoted trial whose register row holds no publication name', async () => {
+    const row: RegisterEntry = { ...HERALD, fromTrial: true };
+    const { inputs } = inputsFor(row);
+    await expect(inputs.owner(requestFor(row, 'create-owner-account'))).resolves.toMatchObject({
+      colour: 'a',
+      name: 'the-herald',
+    });
   });
 
   it('titles the site with the customer’s publication name and passes their tagline', async () => {
