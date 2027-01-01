@@ -3,6 +3,13 @@
 All notable changes to the broker release bundle (`broker-vX.Y.Z`, built from
 `services/broker`) are recorded here.
 
+## 0.2.7
+
+### Patch Changes
+
+- 9f1d38c: The lifecycle pass grants a recorded trial extension request once, for a running demo.
+- ba80380: Trusted pictures: a trial whose owner is on the approved list is provisioned with the `trusted-pictures` verdict source (images only). Every other trial, and an unset or empty list, is provisioned as before.
+
 ## 0.2.6
 
 ### Patch Changes
