@@ -293,6 +293,8 @@ const CONTROLLER_FACT = '0032_controller_fact';
 const CUSTOMER_READ = '0049_customer_demo_read';
 /** The portal admin account's read of five safety-report columns (0052): the collector's series. */
 const SAFETY_REPORT_OWNER_READ = '0052_safety_report_owner_read';
+/** The owner console's colour theme per admin account (0057): one table, its grants and row security. */
+const ADMIN_THEME = '0057_admin_theme';
 /** The customer policies' condition as the server deparses it (a subquery over the request table). */
 const OWN_DEMO_REQUEST_SUBQUERY =
   '(demo_id IN ( SELECT r.demo_id\n   FROM portal.demo_request r\n  WHERE (r.verified_address = public.bound_address())))';
@@ -810,6 +812,19 @@ export function manifest(major: number, database: string): readonly ManifestObje
             },
           ],
         },
+      ],
+    },
+    // The owner console's colour theme per admin account, keyed by the sign-in subject.
+    // Row security is on with no policy: portal_owner bypasses it by attribute, so no
+    // other role reads or writes a row. OwnerDb.adminThemeOf reads; setAdminTheme upserts.
+    {
+      kind: 'table',
+      identity: 'portal.admin_theme',
+      since: ADMIN_THEME,
+      grants: [
+        { grantee: 'ownerRole', privileges: ['SELECT'], columns: ['subject', 'theme', 'set_at'] },
+        { grantee: 'ownerRole', privileges: ['INSERT'], columns: ['subject', 'theme', 'set_at'] },
+        { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['theme', 'set_at'] },
       ],
     },
     // The history of every settings and placement change. Written only by the
@@ -1474,6 +1489,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.tenant_history': { enabled: true, forced: false },
   'portal.approval': { enabled: true, forced: false },
   'portal.safety_report': { enabled: true, forced: false },
+  'portal.admin_theme': { enabled: true, forced: false },
   'portal.health_reading': { enabled: true, forced: false },
   'portal.support_access_reading': { enabled: true, forced: false },
   'portal.support_access_request': { enabled: true, forced: false },
@@ -2760,6 +2776,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'trigger safety_report_no_truncate CREATE TRIGGER safety_report_no_truncate BEFORE TRUNCATE ON portal.safety_report FOR EACH STATEMENT EXECUTE FUNCTION portal.refuse_safety_report_change()',
         ],
       },
+    ],
+  },
+  'portal.admin_theme': {
+    since: ADMIN_THEME,
+    lines: [
+      `column subject text notnull=true ${PLAIN}`,
+      `column theme text notnull=true ${PLAIN}`,
+      `column set_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default set_at clock_timestamp()',
+      'constraint admin_theme_pkey PRIMARY KEY (subject)',
+      'constraint admin_theme_subject_known CHECK ((length(subject) > 0))',
+      "constraint admin_theme_known CHECK ((theme = ANY (ARRAY['light'::text, 'dark'::text])))",
+      'index portal.admin_theme_pkey CREATE UNIQUE INDEX admin_theme_pkey ON portal.admin_theme USING btree (subject)',
     ],
   },
   'portal.approval': {

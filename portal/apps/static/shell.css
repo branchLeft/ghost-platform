@@ -949,7 +949,7 @@ form:not(:has([data-own-words]:checked)) .own-words {
 }
 
 /* ---------- The dark theme ----------
-   Only the owner console carries data-theme="dark": it is black, always, and has no switch.
+   Chosen by a signed-in admin and kept per account; the page carries data-theme="dark" only then.
    The same page with its colours swapped: the tokens above are redefined, and the few fixed greys
    and rules are repeated here. Light (no attribute) is unchanged. */
 
