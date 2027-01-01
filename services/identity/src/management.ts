@@ -609,6 +609,8 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         isHuman: human !== null,
         state: typeof entry['state'] === 'string' ? entry['state'] : '',
         email: typeof email?.['email'] === 'string' ? email['email'] : null,
+        // Zitadel names the verified flag isEmailVerified, as getPerson reads it.
+        emailVerified: email?.['isEmailVerified'] === true,
         givenName: typeof profile?.['firstName'] === 'string' ? profile['firstName'] : '',
         familyName: typeof profile?.['lastName'] === 'string' ? profile['lastName'] : '',
       };
@@ -751,8 +753,17 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
     async createUserGrant(orgId, userId, projectId, projectGrantId, roleKeys) {
       await call(
         `/management/v1/users/${encodeURIComponent(userId)}/grants`,
-        { projectId, projectGrantId, roleKeys },
+        // An empty projectGrantId means the project is in the user's own organisation.
+        projectGrantId === '' ? { projectId, roleKeys } : { projectId, projectGrantId, roleKeys },
         orgId
+      );
+    },
+    async updateUserGrant(orgId, userId, grantId, roleKeys) {
+      await call(
+        `/management/v1/users/${encodeURIComponent(userId)}/grants/${encodeURIComponent(grantId)}`,
+        { roleKeys },
+        orgId,
+        'PUT'
       );
     },
     async getPasswordComplexity(): Promise<PasswordComplexity> {

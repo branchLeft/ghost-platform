@@ -43,8 +43,8 @@ function screenWith(
 describe('the running-trials list', () => {
   it('says so when no trial is running, and offers no stop', async () => {
     const page = await screenWith([], []).pages['/trials']?.(true, OWNER, new URLSearchParams());
-    expect(page).toContain('TRIALS_NONE_RUNNING');
-    expect(page).not.toContain('TRIAL_STOP<');
+    expect(page).toContain('<p>No trials are running.</p>');
+    expect(page).not.toContain('Stop trial</button>');
   });
 
   it('escapes a hostname and an id, and gives each trial its own stop form', async () => {
@@ -81,7 +81,7 @@ describe('the first press of Stop: records nothing, and asks for confirmation', 
       new URLSearchParams({ demo_id: DEMO })
     );
     expect(page).toContain(DEMO);
-    expect(page).toContain('TRIAL_STOP_WARNING');
+    expect(page).toContain('This cannot be undone.');
     expect(page).toContain('action="/trials/stop"');
     expect(page).toContain('name="confirm" value="yes"');
     expect(stops).toEqual([]);
@@ -154,7 +154,7 @@ describe('the stop action', () => {
       OWNER,
       new URLSearchParams()
     );
-    expect(page).toContain('TRIAL_NOT_STOPPABLE');
+    expect(page).toContain('Upgrading, cannot be stopped');
     expect(page).not.toContain('action="/trials/stop/ask"');
   });
 
@@ -209,7 +209,7 @@ describe('giving a trial no end date', () => {
       OWNER,
       new URLSearchParams()
     );
-    expect(page).toContain('TRIAL_NO_END_DATE');
+    expect(page).toContain('No end date');
     expect(page).not.toContain('2026-01-08');
     expect(page).not.toContain('action="/trials/keep/ask"');
     expect(page).toContain('action="/trials/stop/ask"');

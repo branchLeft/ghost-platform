@@ -56,6 +56,7 @@ function options(
 ): FrontDoorOptions {
   return {
     publicOrigin,
+    demoZone: 'demo.example.test',
     allowPlaceholderCopy: true,
     session: () => session(),
     demo: {

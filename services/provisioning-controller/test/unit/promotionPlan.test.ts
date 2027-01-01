@@ -34,6 +34,7 @@ describe('promotion steps in the plan', () => {
       'import-promotion',
       'confirm-import-status',
       'enrol-backups',
+      'release-mail',
       'publish-hostnames',
       'record-promoted',
     ];
@@ -58,6 +59,7 @@ describe('promotion steps in the plan', () => {
     expect(find('first-deploy').inputs['promotion_id']).toBe('promo-1');
     expect(find('export-demo').entryPoint).toBe('demo-host');
     expect(find('drain-demo').entryPoint).toBe('demo-host');
+    expect(find('release-mail').dependsOn).toEqual(['confirm-import-status', 'enrol-backups']);
     expect(find('publish-hostnames').dependsOn).toEqual(
       expect.arrayContaining(['confirm-import-status', 'enrol-backups'])
     );

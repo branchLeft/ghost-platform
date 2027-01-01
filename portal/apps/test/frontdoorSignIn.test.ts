@@ -42,6 +42,7 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
         port: 0,
         pictureCheck: false,
         problemEmail: undefined,
+        demoZone: 'demo.example.test',
       },
       { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }
     );

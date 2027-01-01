@@ -79,19 +79,19 @@ describe('the approval of a tenant with no register row', () => {
     expect(rig!.mock.store.listRequests('approved')).toHaveLength(1);
     expect(await recorded()).toHaveLength(0);
     // Every opening of the queue tries again, and says so while the row is missing.
-    expect(await approved.open()).toContain('APPROVALS_NOT_RECORDED 1');
-    expect(await approved.open()).toContain('APPROVALS_NOT_RECORDED 1');
+    expect(await approved.open()).toContain('Approvals not yet recorded, being tried again: 1');
+    expect(await approved.open()).toContain('Approvals not yet recorded, being tried again: 1');
     expect(await recorded()).toHaveLength(0);
   });
 
   it('GREEN: once the entry has registered the tenant, the same approval is written and the notice clears', async () => {
     const approved = await approve();
-    expect(await approved.open()).toContain('APPROVALS_NOT_RECORDED 1');
+    expect(await approved.open()).toContain('Approvals not yet recorded, being tried again: 1');
 
     expect(await registerEntry(owner, ENTRY)).toBe('created');
 
     const healed = await approved.open();
-    expect(healed).not.toContain('APPROVALS_NOT_RECORDED');
+    expect(healed).not.toContain('Approvals not yet recorded');
     const [row] = await recorded();
     const [approval] = rig!.mock.store.listRequests('approved');
     expect(row).toMatchObject({
@@ -108,7 +108,7 @@ describe('the approval of a tenant with no register row', () => {
     await registerEntry(owner, ENTRY);
     const approved = await approve();
     expect(approved.status).toBe(303);
-    expect(await approved.open()).not.toContain('APPROVALS_NOT_RECORDED');
+    expect(await approved.open()).not.toContain('Approvals not yet recorded');
     expect(await recorded()).toHaveLength(1);
   });
 });
