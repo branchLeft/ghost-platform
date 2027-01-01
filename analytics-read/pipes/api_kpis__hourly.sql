@@ -11,7 +11,7 @@ WITH
         SELECT site_uuid, toStartOfHour(toTimezone(first_pageview, {timezone:String})) AS date, session_id, pageviews, is_bounce, duration AS session_sec
         FROM (@@mv_session_data@@) sd
         INNER JOIN (@@filtered_sessions@@) fs ON fs.session_id = sd.session_id
-        WHERE site_uuid = {site_uuid:String}
+        WHERE site_uuid = getSetting('analytics_site')
     ),
     data AS (
         SELECT a.date, uniq(DISTINCT s.session_id) AS visits, sum(s.pageviews) AS pageviews,
@@ -22,9 +22,9 @@ WITH
     pathname_pageviews AS (
         SELECT toStartOfHour(toTimezone(timestamp, {timezone:String})) AS date, count() AS pageviews
         FROM timeseries a
-        INNER JOIN ghost_analytics._mv_hits h ON a.date = toStartOfHour(toTimezone(timestamp, {timezone:String}))
+        INNER JOIN analytics._mv_hits h ON a.date = toStartOfHour(toTimezone(timestamp, {timezone:String}))
         INNER JOIN (@@filtered_sessions@@) fs ON fs.session_id = h.session_id
-        WHERE site_uuid = {site_uuid:String}
+        WHERE site_uuid = getSetting('analytics_site')
           AND (empty({member_status:Array(String)}) OR member_status IN (
                 SELECT arrayJoin({member_status:Array(String)} || if(has({member_status:Array(String)}, 'paid'), ['comped', 'gift'], []))))
           AND ({location:Nullable(String)} IS NULL OR location = {location:Nullable(String)})

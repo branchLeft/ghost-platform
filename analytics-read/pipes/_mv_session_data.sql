@@ -17,8 +17,8 @@ FROM (
         argMin(utm_campaign, timestamp) AS utm_campaign,
         argMin(utm_term, timestamp) AS utm_term,
         argMin(utm_content, timestamp) AS utm_content
-    FROM ghost_analytics._mv_hits
-    WHERE site_uuid = {site_uuid:String}
+    FROM analytics._mv_hits
+    WHERE site_uuid = getSetting('analytics_site')
       AND ({date_from:Nullable(Date)} IS NULL OR timestamp >= toDateTime({date_from:Nullable(Date)}, {timezone:String}))
       AND ({date_to:Nullable(Date)} IS NULL OR timestamp < toDateTime({date_to:Nullable(Date)}, {timezone:String}) + INTERVAL 1 DAY)
     GROUP BY site_uuid, session_id
