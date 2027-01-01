@@ -62,8 +62,8 @@ describe('renderWaitingPage', () => {
       '<h1>Every trial place is taken.</h1>',
       'We have your answers. We will make your site as soon as a place is free, and email you the link.',
       'Your position in the queue 1',
-      '<h2>The six trial places</h2>',
-      'These are the days each place is due to be free. A trial can end sooner, or be extended once by 7 days, so your date can change. This page keeps up with it.',
+      '<h2>The trial places</h2>',
+      'These are the places in use. A trial can end sooner, or be extended once by 7 days, so your wait can change. This page keeps up with it.',
       'Expected date <time datetime="2026-12-08">',
       'As soon as a place is cleared, it goes to the next person in the queue.',
     ]) {
@@ -79,7 +79,7 @@ describe('renderWaitingPage', () => {
 
   it('never shows a place with a time when it is frozen or being reset', () => {
     const html = renderWaitingPage({ position: 1, places: [{ kind: 'opaque' }], now: NOW });
-    expect(html).toContain('PLACE_TAKEN_LABEL');
+    expect(html).toContain('In use');
     expect(html).not.toContain('<time');
     expect(html).not.toContain('<progress');
   });

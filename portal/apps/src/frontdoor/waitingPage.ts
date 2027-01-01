@@ -71,11 +71,11 @@ export function tilesFor(places: readonly PlaceInput[], now: Date): PlaceTile[] 
 
 function renderTile(tile: PlaceTile): string {
   if (tile.sharePassed === null || tile.dueDay === null) {
-    return '<li data-place="taken">PLACE_TAKEN_LABEL</li>';
+    return '<li data-place="taken">In use</li>';
   }
   const percent = Math.round(tile.sharePassed * 100);
   return (
-    `<li data-place="taken">PLACE_TAKEN_LABEL ` +
+    `<li data-place="taken">In use ` +
     `<progress value="${tile.sharePassed}" max="1">${percent}</progress> ` +
     `Expected date <time datetime="${tile.dueDay}">${tile.dueDay}</time></li>`
   );
@@ -93,8 +93,8 @@ export function renderWaitingPage(input: WaitingPageInput): string {
     // The same trial limit the form and the sign-up pop-up state, said on the way in.
     `<p>${escapeHtml(DEMO_EXPLAINER_WORDING)}</p>` +
     `<p>Your position in the queue ${input.position}</p>` +
-    '<h2>The six trial places</h2>' +
-    '<p>These are the days each place is due to be free. A trial can end sooner, or be extended once by 7 days, so your date can change. This page keeps up with it.</p>' +
+    '<h2>The trial places</h2>' +
+    '<p>These are the places in use. A trial can end sooner, or be extended once by 7 days, so your wait can change. This page keeps up with it.</p>' +
     `<ul>${tiles}</ul>` +
     '<p>As soon as a place is cleared, it goes to the next person in the queue.</p>'
   );
