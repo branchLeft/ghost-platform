@@ -58,7 +58,7 @@ describe('the signed-in trial route', () => {
       ownRequest: () => Promise.resolve(WAITING_REQUEST),
       ownQueue: () => Promise.resolve(FULL),
     });
-    expect(reply.body).toContain('WAITING_POSITION_LABEL 2');
+    expect(reply.body).toContain('Your position in the queue 2');
   });
 
   it('shows the not-started message, not the no-trial one, when the request has no lease yet', async () => {
@@ -104,7 +104,7 @@ describe('the signed-in trial route', () => {
       { ownRequest: () => Promise.resolve(WAITING_REQUEST), ownQueue: () => Promise.resolve(FULL) }
     );
     expect(reply.status).toBe(200);
-    expect(reply.body).toContain('WAITING_POSITION_LABEL 2');
+    expect(reply.body).toContain('Your position in the queue 2');
   });
 
   it('asks for the queue of the request the address owns, and no other', async () => {
