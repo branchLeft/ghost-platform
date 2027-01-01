@@ -29,6 +29,8 @@ on:
       - scripts/ghost_pins.py
       - Dockerfile
       - scripts/probe_private_packages.py
+      - scripts/unattested_subjects.py
+      - scripts/verify-image-attestation.sh
       - .github/workflows/image-mirror.yml
   schedule:
     - cron: '23 5 * * *'
@@ -46,6 +48,12 @@ permissions:
 concurrency:
   group: image-mirror
   cancel-in-progress: false
+
+env:
+  # 'true': attest only the images that do not verify as attested already.
+  # Any other value: attest every image, one job each, on every run.
+  # See scripts/mirror-images.md#attestation.
+  ATTEST_ONLY_MISSING: 'true'
 
 jobs:
   mirror:
@@ -114,9 +122,15 @@ jobs:
     name: List attestation subjects
     needs: mirror
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    # The two read scopes are for checking the attestations already there.
     permissions:
       contents: read
+      packages: read
+      attestations: read
+    env:
+      CRANE_VERSION: v0.22.1
+      CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
     outputs:
       subjects: ${{ steps.list.outputs.subjects }}
 
@@ -126,19 +140,51 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup Python
+        if: env.ATTEST_ONLY_MISSING == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install crane
+        if: env.ATTEST_ONLY_MISSING == 'true'
+        run: |
+          set -euo pipefail
+          url="https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crane.tar.gz" "$url"
+          echo "${CRANE_SHA256}  $RUNNER_TEMP/crane.tar.gz" | sha256sum --check --strict -
+          mkdir "$RUNNER_TEMP/crane"
+          tar -xzf "$RUNNER_TEMP/crane.tar.gz" -C "$RUNNER_TEMP/crane" crane
+          echo "$RUNNER_TEMP/crane" >> "$GITHUB_PATH"
+
+      - name: Log in to GHCR
+        if: env.ATTEST_ONLY_MISSING == 'true'
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$REGISTRY_TOKEN" | crane auth login ghcr.io --username "$REGISTRY_USER" --password-stdin
+
       - name: List the mirrored name and digest pairs
         id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # The mirror copies the Dockerfile's derived Ghost pins too (mirror-images.py --dockerfile),
           # so each one is an attestation subject as well.
           derived="$(python3 scripts/ghost_pins.py mirror-pins --dockerfile Dockerfile)"
           subjects="$(jq -c --argjson derived "$derived" '([.images[] | {name, digest}] + $derived) | unique_by(.digest)' .github/image-mirror/images.json)"
+          # A check that fails or cannot be read keeps the image on the list.
+          if [ "$ATTEST_ONLY_MISSING" = "true" ]; then
+            subjects="$(python3 scripts/unattested_subjects.py <<< "$subjects")"
+          fi
           printf 'subjects=%s\n' "$subjects" >> "$GITHUB_OUTPUT"
 
   attest:
     name: Attest ${{ matrix.subject.name }}
     needs: [plan, mirror]
+    # An empty matrix is a run failure, so no job is asked for when nothing is missing.
+    if: needs.plan.outputs.subjects != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

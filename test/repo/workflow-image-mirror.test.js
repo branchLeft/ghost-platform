@@ -66,6 +66,18 @@ test('attests only after the mirror job verifies, one subject per listed digest'
   );
 });
 
+test('only a verified image is left out, and the switch restores attest-everything', () => {
+  assert.match(mirror, /^env:\n\n* {2}ATTEST_ONLY_MISSING: '(true|false)'$/m);
+  assert.match(
+    planAndBelow,
+    /if \[ "\$ATTEST_ONLY_MISSING" = "true" \]; then\n +subjects="\$\(python3 scripts\/unattested_subjects\.py <<< "\$subjects"\)"\n +fi\n/
+  );
+  assert.match(attestBlock, /\n {4}if: needs\.plan\.outputs\.subjects != '\[\]'\n/);
+  const planBlock = planAndBelow.slice(0, planAndBelow.indexOf('\n  attest:\n'));
+  assert.match(planBlock, /packages: read\n {6}attestations: read\n/);
+  assert.doesNotMatch(planBlock, /(packages|attestations|id-token): write/);
+});
+
 test('the shared attest-and-verify action is pinned by full commit SHA, and no direct attest action', () => {
   assert.match(
     attestBlock,
