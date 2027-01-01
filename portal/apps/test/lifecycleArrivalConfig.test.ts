@@ -90,7 +90,12 @@ describe('LIFECYCLE_ARRIVAL_ACCOUNTS = everyone', () => {
 describe('trusted pictures (workspace#6248): the approved list only', () => {
   it('gives trusted pictures to a listed address, and to no other', () => {
     const config = loadLifecycleConfig(
-      { ...VALID, [V.arrivalAccounts]: 'listed', [V.arrivalAccountListFile]: LIST_FILE, [V.trialPageUrl]: TRIAL },
+      {
+        ...VALID,
+        [V.arrivalAccounts]: 'listed',
+        [V.arrivalAccountListFile]: LIST_FILE,
+        [V.trialPageUrl]: TRIAL,
+      },
       files('listed@example.com\n').read
     );
     expect(config.trustedPicturesAccepts?.('LISTED@example.com')).toBe(true);
@@ -99,7 +104,12 @@ describe('trusted pictures (workspace#6248): the approved list only', () => {
 
   it('gives nobody trusted pictures when the list is empty', () => {
     const config = loadLifecycleConfig(
-      { ...VALID, [V.arrivalAccounts]: 'listed', [V.arrivalAccountListFile]: LIST_FILE, [V.trialPageUrl]: TRIAL },
+      {
+        ...VALID,
+        [V.arrivalAccounts]: 'listed',
+        [V.arrivalAccountListFile]: LIST_FILE,
+        [V.trialPageUrl]: TRIAL,
+      },
       files('').read
     );
     expect(config.trustedPicturesAccepts?.('anyone@example.net')).toBe(false);

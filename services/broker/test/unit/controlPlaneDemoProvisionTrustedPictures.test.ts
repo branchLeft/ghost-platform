@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { provisionDemo, type ProvisionDeps } from '../../src/controlPlaneDemoProvision.js';
-import { DEMO_ID, OWNER, SLOT, controllableHealth, countingGate, depsFor, fakeStore, tunnelTo, virtualClock } from '../helpers/demoProvisionRig.js';
+import {
+  DEMO_ID,
+  OWNER,
+  SLOT,
+  controllableHealth,
+  countingGate,
+  depsFor,
+  fakeStore,
+  tunnelTo,
+  virtualClock,
+} from '../helpers/demoProvisionRig.js';
 import { startTestBroker, type TestBroker } from '../helpers/testBroker.js';
 
 // workspace#6248: provisionDemo asks the approved list for the owner's address
@@ -14,7 +24,9 @@ afterEach(async () => {
   broker = undefined;
 });
 
-async function provisionWith(trustedPictures: ProvisionDeps['trustedPictures']): Promise<TestBroker> {
+async function provisionWith(
+  trustedPictures: ProvisionDeps['trustedPictures']
+): Promise<TestBroker> {
   const health = controllableHealth();
   broker = await startTestBroker({ wrapDeps: (deps) => ({ ...deps, healthChecker: health }) });
   const clock = virtualClock();
