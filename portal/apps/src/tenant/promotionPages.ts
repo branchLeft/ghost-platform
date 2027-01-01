@@ -115,14 +115,14 @@ export function renderProfessionalForm(): string {
 }
 
 export function renderProfessionalSent(): string {
-  return '<h1>ENQUIRY_SENT</h1>' + '<p><a href="/site">BACK_TO_SITE_LINK</a></p>';
+  return '<h1>ENQUIRY_SENT</h1>' + '<p><a href="/site">Back to your site</a></p>';
 }
 
 export function renderProfessionalLimited(): string {
   return (
     '<h1>ENQUIRY_LIMIT_REACHED</h1>' +
-    '<p>ENQUIRY_LIMIT_TRY_AGAIN</p>' +
-    '<p><a href="/site">BACK_TO_SITE_LINK</a></p>'
+    '<p>You have sent five enquiries in the last hour, so this one was not sent. Please try again later.</p>' +
+    '<p><a href="/site">Back to your site</a></p>'
   );
 }
 
