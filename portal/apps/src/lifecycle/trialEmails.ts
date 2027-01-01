@@ -13,7 +13,6 @@ export interface TrialReadyInput {
   readonly siteUrl: string;
   readonly passphrase: string;
   readonly endsAt: Date;
-  readonly portalUrl: string;
 }
 
 export interface TrialReminderInput {
@@ -124,7 +123,7 @@ function page(subject: string, inner: string): string {
   ].join('\n');
 }
 
-function readyHtml(site: string, portal: string, passphrase: string, date: string): string {
+function readyHtml(site: string, passphrase: string, date: string): string {
   const ghost = `${site}/ghost`;
   return [
     logo(),
@@ -140,7 +139,7 @@ function readyHtml(site: string, portal: string, passphrase: string, date: strin
     `<p style="${ADDRESS}">${escapeHtml(site)}</p>`,
     '<div style="max-width:416px;margin:12px auto 24px;padding:20px 0 0;border-top:2px solid #000000;">',
     `<p style="${P}margin-bottom:10px;">Yours until <b>${escapeHtml(date)}</b></p>`,
-    `<p style="${P}">Keep it on our Essentials plan from <a href="${escapeHtml(portal)}" style="${LINK}">your portal</a>, or it is deleted after that date.</p>`,
+    `<p style="${P}">ALPHA_TRIAL_END_PLACEHOLDER</p>`,
     '</div>',
     `<p style="${SMALL}">${FOOTER}</p>`,
   ].join('\n');
@@ -188,7 +187,6 @@ function reminderHtml(site: string, portal: string, date: string, totalDays: num
  */
 export function trialReadyEmail(input: TrialReadyInput): TrialEmail {
   const site = httpsBase(input.siteUrl);
-  const portal = httpsBase(input.portalUrl);
   const date = londonDate(input.endsAt);
   const subject = 'Your trial site is ready';
   const text = [
@@ -199,15 +197,14 @@ export function trialReadyEmail(input: TrialReadyInput): TrialEmail {
     `Start writing: ${site}/ghost`,
     `Yours until: ${date}`,
     '',
-    'Keep it on our Essentials plan from your portal, or it is deleted after that date.',
-    `Your portal: ${portal}`,
+    'ALPHA_TRIAL_END_PLACEHOLDER',
     '',
     FOOTER,
   ].join('\n');
   return {
     subject,
     text,
-    html: page(subject, readyHtml(site, portal, input.passphrase, date)),
+    html: page(subject, readyHtml(site, input.passphrase, date)),
     attachments: [wordmark()],
   };
 }
