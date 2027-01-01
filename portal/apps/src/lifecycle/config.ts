@@ -70,7 +70,7 @@ export interface LifecycleConfig {
   /** The "Your trial" page the trial mail points at. Set whenever `arrivalAccepts` is. */
   readonly trialPageUrl: string | undefined;
   /**
-   * Whose trial site may store pictures without the verdict check (workspace#6248): the
+   * Whose trial site may store pictures without the verdict check: the
    * same sealed list as `arrivalAccepts`, and only when that list is what is set
    * (`listed`). `everyone` never gives it. Undefined means nobody.
    */

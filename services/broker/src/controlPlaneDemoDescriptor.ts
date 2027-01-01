@@ -64,7 +64,7 @@ export interface DemoDescriptorInput {
   readonly expiresAt: Date;
   readonly argon2idHash: string;
   /**
-   * The owner is on the sealed approved list (workspace#6248): the site stores
+   * The owner is on the sealed approved list: the site stores
    * pictures without the verdict check. Only ever true for such an owner.
    */
   readonly trustedPictures?: boolean;

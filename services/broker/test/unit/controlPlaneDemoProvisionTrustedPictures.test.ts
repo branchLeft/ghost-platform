@@ -13,7 +13,7 @@ import {
 } from '../helpers/demoProvisionRig.js';
 import { startTestBroker, type TestBroker } from '../helpers/testBroker.js';
 
-// workspace#6248: provisionDemo asks the approved list for the owner's address
+// provisionDemo asks the approved list for the owner's address
 // and renders the trial with `safety.verdictSource: 'trusted-pictures'` only
 // when the answer is yes. The real broker and renderer stand behind it.
 

@@ -59,7 +59,7 @@ export interface ProvisionDeps {
   readonly broker: DemoBroker;
   readonly estate: DemoEstate;
   /**
-   * Whether an owner address is on the sealed approved list (workspace#6248): its
+   * Whether an owner address is on the sealed approved list: its
    * trial site then stores pictures without the verdict check. Absent, or refusing,
    * means nobody.
    */

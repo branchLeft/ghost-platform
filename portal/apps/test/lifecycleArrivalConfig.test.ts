@@ -87,7 +87,7 @@ describe('LIFECYCLE_ARRIVAL_ACCOUNTS = everyone', () => {
   });
 });
 
-describe('trusted pictures (workspace#6248): the approved list only', () => {
+describe('trusted pictures: the approved list only', () => {
   it('gives trusted pictures to a listed address, and to no other', () => {
     const config = loadLifecycleConfig(
       {
