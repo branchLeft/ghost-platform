@@ -27,7 +27,7 @@ const READY_TEXT = [
   `Start writing: ${SITE}/ghost`,
   'Yours until: Tuesday 29 December 2026',
   '',
-  'After that date the site is deleted.',
+  'Keep it on our Essentials plan, or it is deleted after that date.',
   `Your trial: ${TRIAL_PAGE}`,
   '',
   'PublicPress, operated by BRANCHLEFT LTD',
