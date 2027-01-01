@@ -38,6 +38,8 @@ export function refusalPage(code: string): string {
   const [heading, next] = REFUSALS[SAME_AS[code] ?? code] ?? [code];
   // Through the log-out route: it ends the sign-in service's session, so the next log-in asks for an account.
   const again = code === 'SIGN_IN_REFUSED' ? '<p><a href="/logout">Log in</a></p>' : '';
+  // A sign-in refused for the wrong log-in says so, and where to go: the front door's own page.
+  const wrongLogin = code === 'SIGN_IN_REFUSED' ? '<p>WRONG_LOGIN_BODY</p>' : '';
   return renderPage({
     title: 'PublicPress',
     nav: [],
@@ -45,6 +47,8 @@ export function refusalPage(code: string): string {
     body:
       `<h1>${escapeHtml(heading)}</h1>` +
       (next === undefined ? '' : `<p>${escapeHtml(next)}</p>`) +
-      again,
+      wrongLogin +
+      again +
+      '<p><a href="/">HOME_LINK_TEXT</a></p>',
   });
 }
