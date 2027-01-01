@@ -8,7 +8,12 @@
 import { FieldValidationError, validatePrivateIpV4 } from './brand.js';
 import type { ResourceCaps, TenantDescriptor } from './descriptor.js';
 import type { UploadLimits } from './runtime.js';
-import { METRICS_MOUNT_PATH, VERDICT_MOUNT_PATH, VERDICT_SOCKET_PATH } from './environment.js';
+import {
+  GATEWAY_CA_MOUNT_PATH,
+  METRICS_MOUNT_PATH,
+  VERDICT_MOUNT_PATH,
+  VERDICT_SOCKET_PATH,
+} from './environment.js';
 import {
   adaptersVolumeName,
   contentVolumeName,
@@ -133,6 +138,12 @@ export interface ComposeStackArgs {
   readonly caps: ResourceCaps;
   /** Non-null exactly for a `sqlite` + `local` (demo) descriptor. */
   readonly dataMount: DemoDataMount | null;
+  /**
+   * Optional. The gateway CA volume, non-null exactly for a `gateway` tenant;
+   * mounted read-only in both colours at `GATEWAY_CA_MOUNT_PATH`, where
+   * `GATEWAY_CA_PATH` points. Null for every other media kind.
+   */
+  readonly gatewayCaVolume?: string | null;
   /** The host spool's internal network for this tenant, non-null exactly
    * when mail is enabled. See compose.md#the-mail-network. */
   readonly mailNetwork: string | null;
@@ -201,6 +212,10 @@ function ghostService(
   }
   if (args.dataMount) {
     volumes.push(`${args.dataMount.volumeName}:${args.dataMount.path}`);
+  }
+  if (args.gatewayCaVolume) {
+    // Read-only, on purpose: Ghost only reads the CA file it trusts.
+    volumes.push(`${args.gatewayCaVolume}:${GATEWAY_CA_MOUNT_PATH}:ro`);
   }
   return {
     image: '${IMAGE}',
@@ -362,6 +377,9 @@ export function composeDocument(args: ComposeStackArgs): Record<string, YamlValu
   }
   if (args.dataMount) {
     volumes[args.dataMount.volumeName] = { external: true };
+  }
+  if (args.gatewayCaVolume) {
+    volumes[args.gatewayCaVolume] = { external: true };
   }
 
   const services: Record<string, YamlValue> = Object.fromEntries(

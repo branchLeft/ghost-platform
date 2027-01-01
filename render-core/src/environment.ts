@@ -134,6 +134,16 @@ export const VERDICT_SOCKET_PATH = `${VERDICT_MOUNT_PATH}/verdict.sock`;
  * environment.md#gateway-media-environment. */
 export const GATEWAY_CA_PATH = '/var/lib/ghost/gateway-ca/authority.pem';
 
+/** Where a `gateway` tenant's Ghost container mounts its CA volume, read-only.
+ * `GATEWAY_CA_PATH` is a file inside this directory. */
+export const GATEWAY_CA_MOUNT_PATH = '/var/lib/ghost/gateway-ca';
+
+/** The per-tenant named volume holding the storage gateway's CA file, which the
+ * controller writes on the app host. Only a `gateway` tenant mounts it. */
+export function gatewayCaVolumeName(slug: Slug): string {
+  return `ghost-${slug}-gateway-ca`;
+}
+
 /**
  * The verdict source keys for all three storage features: the production
  * source and its socket when the descriptor names `production`, and nothing

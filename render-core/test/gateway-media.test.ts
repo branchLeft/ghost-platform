@@ -31,6 +31,7 @@ import {
   TEST_ZONES,
   demoDescriptor,
   gatewayTenantDescriptor,
+  tenantDescriptor,
 } from './fixtures.js';
 import { cleanupSabotageTmp, importSabotaged } from './helpers/sourceSabotage.js';
 
@@ -278,5 +279,30 @@ describe('gateway media — source-mutation sabotage', () => {
     expect(envOf(tenantEnvironment).storage__images__wrappedConfig__tenantPrefix).toBe(
       GATEWAY_FOLDER
     );
+  });
+});
+
+describe('gateway media — the CA volume mount', () => {
+  const MOUNT = 'ghost-gw-co-gateway-ca:/var/lib/ghost/gateway-ca:ro';
+
+  function composeOf(descriptor: TenantDescriptor, zones: typeof TEST_ZONES): string {
+    const artefacts = render(validate(descriptor, zones), zones);
+    const compose = artefacts.find((a) => a.path === 'compose.yml');
+    if (compose === undefined) throw new Error('render() returned no compose.yml');
+    return compose.content;
+  }
+
+  it('a gateway tenant mounts its CA volume read-only in both colours, and declares it', () => {
+    const text = composeOf(gatewayTenantDescriptor(), TEST_GATEWAY_ZONES);
+    expect(text.split(MOUNT).length - 1).toBe(2);
+    expect(text).toContain('ghost-gw-co-gateway-ca:\n    external: true');
+  });
+
+  it('an s3 tenant gets no CA volume', () => {
+    expect(composeOf(tenantDescriptor(), TEST_ZONES)).not.toContain('gateway-ca');
+  });
+
+  it('a demo gets no CA volume', () => {
+    expect(composeOf(demoDescriptor(), TEST_ZONES)).not.toContain('gateway-ca');
   });
 });
