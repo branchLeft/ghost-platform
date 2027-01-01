@@ -4,7 +4,11 @@
 
 Idempotent create of one tenant's database, dedicated user and grants.
 
-Run by hand on db1 itself (as root, once per tenant onboarded):
+Not run for a new tenant: the provisioning controller creates a tenant's database
+and user on `db-t1`, and no person runs a command for it. On db1 the script runs
+only for accounts db1 already has, through the `db1_grants` role in shared-infra,
+which stops rather than create an account. Where it is run by hand, on db1 itself
+as root:
 
 ```sh
 MYSQL_PWD=... provision_tenant_db.py --admin-user root blog
