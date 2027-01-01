@@ -9,8 +9,8 @@ import {
 import { PromotionError } from '../src/tenant/promotionError.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 
-// The provisioning API is replaced. The second press is asked without a consent, so the API
-// replays the request it holds: pending stays pending, a failed one reopens, nothing is recorded twice.
+// The provisioning API is replaced. Every press, the second included, is asked with the customer's
+// consent: the API keeps the first consent it recorded and files a later one as a repeat.
 const { requestPromotion } = vi.hoisted(() => ({ requestPromotion: vi.fn() }));
 vi.mock('../src/tenant/promotionRequest.js', () => ({ requestPromotion }));
 
@@ -50,10 +50,10 @@ describe('a second press of Keep my site while a hold is open', () => {
     expect(requestPromotion).toHaveBeenCalledTimes(1);
   });
 
-  it('records no second consent: the second ask carries none', async () => {
+  it('sends the customer consent on the retry, so a retried first request stays approvable', async () => {
     await press(holdsAnswering(false));
     expect(requestPromotion).toHaveBeenCalledTimes(1);
-    expect(requestPromotion.mock.calls[0]?.[3]).toBeUndefined();
+    expect(requestPromotion.mock.calls[0]?.[3]).toMatchObject({ wording_version: expect.any(String) });
   });
 
   it('keeps the hold when the second ask is refused or unreachable (the first press still stands)', async () => {
