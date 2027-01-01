@@ -9,11 +9,15 @@ export interface EndedTrial {
   readonly movingToPlan: boolean;
   /** The owner gave the trial no end date, so there is no ending to announce. */
   readonly noEndDate: boolean;
+  /**
+   * The term has passed by the reaper's own rule (the database's clock): a LIVE or EXTENDED term runs
+   * to the end of its last day in Europe/London, so the mail and the site agree on the day it ends.
+   */
+  readonly termPassed: boolean;
 }
 
 export interface EndedSweepDeps {
   readonly trials: () => Promise<readonly EndedTrial[]>;
-  readonly now: () => Date;
   /** Records the ended mail for this trial and end date. False when one is already recorded: at most once. */
   readonly claim: (trialId: string, endsAt: Date) => Promise<boolean>;
   /** Undoes a claim after a failed send, so the next pass retries it. */
@@ -29,10 +33,10 @@ export interface EndedSweepSummary {
   readonly failed: number;
 }
 
-function isEnded(trial: EndedTrial, now: Date): boolean {
+function isEnded(trial: EndedTrial): boolean {
   if (trial.noEndDate || Number.isNaN(trial.endsAt.getTime())) return false;
   if (trial.customerEmail === null || trial.movingToPlan) return false;
-  return trial.endsAt.getTime() <= now.getTime();
+  return trial.termPassed;
 }
 
 /**
@@ -40,12 +44,11 @@ function isEnded(trial: EndedTrial, now: Date): boolean {
  * A failed send is released and retried on the next pass.
  */
 export async function sweepTrialEnded(deps: EndedSweepDeps): Promise<EndedSweepSummary> {
-  const now = deps.now();
   let sent = 0;
   let skipped = 0;
   let failed = 0;
   for (const trial of await deps.trials()) {
-    if (!isEnded(trial, now) || trial.customerEmail === null) {
+    if (!isEnded(trial) || trial.customerEmail === null) {
       skipped += 1;
       continue;
     }
