@@ -78,6 +78,8 @@ export interface ShellOptions<S> extends OidcClient {
   readonly pageTheme?: PageTheme;
   /** Given, the header shows this mark and these words instead of the title. */
   readonly headerBrand?: PageBrand;
+  /** The build a signed-in page shows in its footer; absent, no footer is shown. */
+  readonly version?: string;
   /**
    * Runs once, at sign-in, with the organisation the verified token carries.
    * What it returns is kept in the session and handed to `landing`; null
@@ -390,6 +392,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
         body,
         theme: options.pageTheme,
         brand: options.headerBrand,
+        version: options.version,
       })
     );
   }

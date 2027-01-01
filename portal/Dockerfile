@@ -87,6 +87,10 @@ RUN --mount=type=secret,id=node_auth_token \
 
 WORKDIR /app/portal/apps
 
+# The semantic version from portal/apps/package.json, passed in by the image build; the portal shows it as "Version v<semver>" in each signed-in page's footer.
+ARG PORTAL_VERSION=
+ENV PORTAL_VERSION=$PORTAL_VERSION
+
 # A numeric uid, as CON-4 requires; uid 1000 is the `node` user of the base.
 USER 1000
 

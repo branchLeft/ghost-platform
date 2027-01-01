@@ -141,9 +141,16 @@ export function loadFrontDoorConfig(
         'FRONTDOOR_ACCOUNTS=everyone and FRONTDOOR_AUDIENCE=public are refused until the check is on'
     );
   }
+  const demoZone = requireEnv(env, 'FRONTDOOR_DEMO_ZONE');
+  const trialSignIn = parseTrialSignIn(env, read);
+  // One zone: the page shows the site address under the demo zone, and the button goes to the
+  // trial zone. If they differ the customer is shown one host and sent to another.
+  if (trialSignIn !== undefined && trialSignIn.zone !== demoZone) {
+    throw new ConfigError('FRONTDOOR_TRIAL_ZONE must equal FRONTDOOR_DEMO_ZONE');
+  }
   return {
     publicOrigin: origin.origin,
-    demoZone: requireEnv(env, 'FRONTDOOR_DEMO_ZONE'),
+    demoZone,
     secureCookies: origin.secureCookies,
     issuer: requireEnv(env, 'FRONTDOOR_ISSUER_URL'),
     clientId: outputs.prospectClientId,
@@ -158,7 +165,7 @@ export function loadFrontDoorConfig(
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
     pictureCheck,
     problemEmail: parseProblemEmail(env['FRONTDOOR_PROBLEM_EMAIL']),
-    trialSignIn: parseTrialSignIn(env, read),
+    trialSignIn,
     ...(alphaOwnerSubject === undefined ? {} : { alphaOwnerSubject }),
   };
 }
