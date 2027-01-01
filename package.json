@@ -12,7 +12,7 @@
     "lint:check": "eslint infra services render-core --ext .ts",
     "format": "prettier --write . --ignore-path .gitignore --ignore-path .prettierignore --ignore-path node_modules/@branchleft/prettier-config/prettierignore",
     "format:check": "prettier --check . --ignore-path .gitignore --ignore-path .prettierignore --ignore-path node_modules/@branchleft/prettier-config/prettierignore",
-    "test": "node --test *.test.js",
+    "test": "node --test test/repo/*.test.js",
     "prepare": "[ \"$CI\" = \"true\" ] || [ \"$(git rev-parse --path-format=absolute --git-common-dir)\" != \"$(git rev-parse --path-format=absolute --git-dir)\" ] || pre-commit install",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },

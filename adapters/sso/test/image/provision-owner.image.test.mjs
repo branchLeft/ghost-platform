@@ -16,7 +16,7 @@ import {
   reservePort,
   runStep,
   sleep,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 import { decodeMail, SmtpSink } from '../helpers/smtp-sink.mjs';
 import { OwnerProvisionRefusedError, provisionOwner } from '../../scripts/provision-owner.mjs';
 

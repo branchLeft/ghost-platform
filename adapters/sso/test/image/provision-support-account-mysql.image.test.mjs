@@ -13,7 +13,7 @@ import {
   reservePort,
   runStep,
   sleep,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 import {
   PartialRowMismatchError,
   provisionSupportAccount,

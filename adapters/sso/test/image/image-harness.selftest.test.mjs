@@ -1,4 +1,4 @@
-// Self-test of test-support/image-harness.mjs. It needs no IMAGE and no
+// Self-test of test/test-support/image-harness.mjs. It needs no IMAGE and no
 // Docker (the docker it meets is a stub on PATH), and it lives here because
 // the required `docker build` job runs every file in this directory on every
 // pull request, whereas the SSO adapter's own workflow is path-filtered.
@@ -21,12 +21,12 @@ import {
   releasePort,
   runStep,
   untilSignedIn,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 import { RecordingDouble } from '../../../scanning-storage/test/helpers/docker-ghost.mjs';
 
 const FIXTURES = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
-  '../../../../test-support/fixtures'
+  '../../../../test/test-support/fixtures'
 );
 const SIGNATURE = 'Promise resolution is still pending but the event loop has already resolved';
 

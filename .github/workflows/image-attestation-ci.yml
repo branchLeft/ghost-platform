@@ -12,9 +12,9 @@ on:
       - scripts/verify-image-attestation.sh
       - scripts/prove-wrong-identity-rejected.sh
       - scripts/test-verify-image-attestation.sh
-      - workflow-image-attestation.test.js
-      - workflow-image-scan-before-attest.test.js
-      - test-support/publish-job-checks.mjs
+      - test/repo/workflow-image-attestation.test.js
+      - test/repo/workflow-image-scan-before-attest.test.js
+      - test/test-support/publish-job-checks.mjs
       - .github/workflows/registry-push.yml
       - .github/workflows/portal-apps-image.yml
       - .github/workflows/demo-edge-image.yml
@@ -34,9 +34,9 @@ on:
       - scripts/verify-image-attestation.sh
       - scripts/prove-wrong-identity-rejected.sh
       - scripts/test-verify-image-attestation.sh
-      - workflow-image-attestation.test.js
-      - workflow-image-scan-before-attest.test.js
-      - test-support/publish-job-checks.mjs
+      - test/repo/workflow-image-attestation.test.js
+      - test/repo/workflow-image-scan-before-attest.test.js
+      - test/test-support/publish-job-checks.mjs
       - .github/workflows/registry-push.yml
       - .github/workflows/portal-apps-image.yml
       - .github/workflows/demo-edge-image.yml
@@ -80,4 +80,4 @@ jobs:
         run: ./scripts/test-probe-tokenless-attestation.sh
 
       - name: Lint the image workflows and their scan and attest jobs
-        run: node --test workflow-image-attestation.test.js workflow-image-scan-before-attest.test.js
+        run: node --test test/repo/workflow-image-attestation.test.js test/repo/workflow-image-scan-before-attest.test.js

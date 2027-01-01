@@ -18,7 +18,7 @@ import {
   runStep,
   sleep,
   untilSignedIn,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 import {
   defaultDeps,
   expire,

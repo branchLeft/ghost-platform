@@ -10,7 +10,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { docker, pollHttp200, reservePort, runStep } from '../../test-support/image-harness.mjs';
+import {
+  docker,
+  pollHttp200,
+  reservePort,
+  runStep,
+} from '../../test/test-support/image-harness.mjs';
 import {
   BODY_SETTING,
   fontThemeSettings,

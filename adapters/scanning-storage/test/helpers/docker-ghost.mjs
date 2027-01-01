@@ -17,7 +17,7 @@ import {
   reservePort,
   runStep,
   sleep,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 
 export { docker, sleep };
 

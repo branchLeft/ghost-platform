@@ -216,7 +216,7 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     ("themes/manifest.json", False, "theme list"),
     ("themes/verify.mjs", False, "theme scan"),
     ("adapters/scanning-storage/test/fixtures/bad.png", False, "fixture"),
-    ("digest-line-scope.test.js", False, "test of a gate"),
+    ("test/repo/digest-line-scope.test.js", False, "test of a gate"),
     ("scripts/assert-image-refs-on-mirror.py", False, "image gate"),
     ("scripts/verify-image-attestation.sh", False, "attestation verifier"),
     ("scripts/demo-edge-pins.mjs", False, "gate script"),
