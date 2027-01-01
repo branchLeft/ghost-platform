@@ -217,7 +217,8 @@ export const zResourceCaps = z.object({
  */
 export const zSafetySpec = z.object({
     exact: z.boolean(),
-    near: z.boolean()
+    near: z.boolean(),
+    verdictSource: z.enum(["none", "production", "trusted-pictures"]).optional()
 });
 
 /**

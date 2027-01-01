@@ -306,6 +306,10 @@ export type ResourceCaps = {
 export type SafetySpec = {
     exact: boolean;
     near: boolean;
+    /**
+     * Which verdict source the images feature is given. Absent means none. trusted-pictures stores pictures only, for an approved-list owner (workspace#6248).
+     */
+    verdictSource?: "none" | "production" | "trusted-pictures";
 };
 
 /**

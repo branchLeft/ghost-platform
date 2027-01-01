@@ -1369,6 +1369,10 @@ components:
           type: boolean
         exact:
           type: boolean
+        verdictSource:
+          description: "Which verdict source the images feature is given. Absent means none. trusted-pictures stores pictures only, for an approved-list owner (workspace#6248)."
+          type: string
+          enum: [none, production, trusted-pictures]
       additionalProperties: false
     BreakGlassSpec:
       description: "The break-glass triple: the broker's Ed25519 public key, the tenant name a token's audience must equal, and the identity the adapter may produce a session for."
