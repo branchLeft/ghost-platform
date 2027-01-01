@@ -26,8 +26,8 @@ const READY_TEXT = [
   `Start writing: ${SITE}/ghost`,
   'Yours until: Tuesday 29 December 2026',
   '',
-  'After that date the site is deleted.',
-  `TRIAL_PAGE_LINK_TEXT: ${TRIAL_PAGE}`,
+  'Keep it on our Essentials plan from your portal, or it is deleted after that date.',
+  `Your portal: ${TRIAL_PAGE}`,
   '',
   'PublicPress, operated by BRANCHLEFT LTD',
 ].join('\n');
