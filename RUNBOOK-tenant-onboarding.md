@@ -281,24 +281,11 @@ tenant's stack.
 
 ### 5. Create the tenant's database and DB user, on `db1`
 
-`db1` has no public address, so this goes through `edge1`:
-
-```bash
-EDGE1_IPV4=$(hcloud server ip edge1)
-DB1_PRIVATE_IP=$(hcloud server describe db1 -o format='{{(index .PrivateNet 0).IP}}')
-JUMP="ssh -i ~/.ssh/id_ed25519_hetzner -W %h:%p root@$EDGE1_IPV4"
-ssh -t -i ~/.ssh/id_ed25519_hetzner -o ProxyCommand="$JUMP" root@"$DB1_PRIVATE_IP" \
-  'read -rs MYSQL_PWD; export MYSQL_PWD; python3 /opt/branchleft/db/provision/provision_tenant_db.py <slug>; unset MYSQL_PWD'
-```
-
-The command has no password in it: `read -rs` on db1 prompts for the MySQL root
-password, so type it at the prompt. Nothing lands in your shell history, in the
-remote process list, or in the remote shell's argv.
-
-It prints `password=<value>` **once**, and prints nothing about it on a re-run —
-`CREATE USER IF NOT EXISTS` is a no-op against an existing account. Capture it
-before the terminal scrolls; the recovery if you lose it is a password reset,
-not a lookup.
+Nothing to do by hand. The provisioning controller creates the tenant's database
+and DB user on `db-t1` through the forced command of the `db_t1_tenant_entry`
+role, and hands the password to app-t1 without a person touching it. No step in
+this runbook runs a command against `db1` for a tenant. The controller's run
+record is where that account creation is seen.
 
 ### 6. Create this tenant's media bucket, credential and bucket policy
 
