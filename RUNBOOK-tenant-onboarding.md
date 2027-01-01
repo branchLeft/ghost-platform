@@ -12,7 +12,7 @@ and for taking it off again.
 | `db1` | `10.20.1.20` | the private network only |
 | `app1`, private | `10.20.1.100` | the private network; this is what a tenant's published port binds |
 | `app1`, public | `pulumi stack output app1PublicIpv4 --stack production` from `infra/hosts` | the internet; this is what CI deploys to |
-| `edge1` | `46.225.95.167` | the internet |
+| `edge1` | `pulumi stack output edge1PublicIpv4 --stack production` from `hetzner/estate` in `shared-infra` | the internet |
 
 The two `app1` addresses are the pair most easily conflated, and conflating them
 fails in opposite directions: a stack that binds the public one publishes a
