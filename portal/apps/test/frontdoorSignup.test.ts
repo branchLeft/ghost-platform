@@ -74,7 +74,7 @@ describe('the sign-up route', () => {
     }
   });
 
-  it('shows a signed-in visitor a form of three inputs, only the tagline optional, and records nothing on a GET', async () => {
+  it('shows a signed-in visitor a form of four inputs, only the name and publication required, and records nothing on a GET', async () => {
     const d = deps();
     const response = await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, d);
     expect(response.status).toBe(200);
@@ -87,6 +87,7 @@ describe('the sign-up route', () => {
     expect(inputs).toEqual([
       ['name', '64', true],
       ['publicationName', '100', true],
+      ['byline', '100', false],
       ['tagline', '200', false],
     ]);
     expect(d.asked).toEqual([]);
@@ -126,7 +127,7 @@ describe('the sign-up route', () => {
       d
     );
     expect(d.asked).toEqual([{ subject: SUBJECT, name: 'nice-name', site: NO_WORDS }]);
-    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'tagline']);
+    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'byline', 'tagline']);
   });
 
   it('answers a repeat exactly as the first sign-up', async () => {
@@ -164,6 +165,7 @@ describe('the sign-up route', () => {
     const fields = { name: 'nice-name', publicationName: 'refused-word', tagline: 'refused-word' };
     for (const [field, message] of [
       ['publicationName', words['paid-publication.bad']],
+      ['byline', words['paid-byline.bad']],
       ['tagline', words['paid-tagline.bad']],
     ] as const) {
       const response = await handleSignup(

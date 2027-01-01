@@ -210,7 +210,7 @@ describe('who can reach the words', () => {
               has_function_privilege('portal_tenant', p.oid, 'EXECUTE') AS tenant,
               has_any_column_privilege('portal_prospect', 'portal.tenant_register', 'SELECT, UPDATE') AS reads,
               p.prosecdef AS definer
-         FROM pg_proc p WHERE p.oid = 'portal.accept_signup(text, text, text, text, text)'::regprocedure`
+         FROM pg_proc p WHERE p.oid = 'portal.accept_signup(text, text, text, text, text, text)'::regprocedure`
     );
     expect(result.rows).toEqual([{ front_door: true, tenant: false, reads: false, definer: true }]);
   });

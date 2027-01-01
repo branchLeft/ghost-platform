@@ -126,6 +126,8 @@ const NAME_INVALID_REASON =
   'and ending with a letter or a number.';
 const PUBLICATION_NAME_INVALID_REASON = `Your publication needs a name of ${String(PUBLICATION_NAME_MAX)} characters or fewer.`;
 const TAGLINE_INVALID_REASON = 'That line is too long. Shorten it, or leave it out.';
+// Owner's words (workspace#3806, decision prose-w2, 31 Dec 2026); also in test/fixtures/approvedPageWords.json.
+const BYLINE_INVALID_REASON = 'That byline is too long. Shorten it, or leave it out.';
 const NAME_UNAVAILABLE_REASON = 'That name is not available. Try another.';
 const ALREADY_OPEN =
   '<h1>You have already signed up.</h1><p>Your sign-up is with us and your name is held. There is nothing more to do here.</p>';
@@ -185,9 +187,10 @@ export async function handleSignup(
           body: form(problemEmail, SIGNUP_PUBLICATION_NAME_FIELD, PUBLICATION_NAME_INVALID_REASON),
         };
       }
-      // A byline and a tagline are both refused with the tagline's words, which say the length.
-      const field = error.field === 'byline' ? SIGNUP_BYLINE_FIELD : SIGNUP_TAGLINE_FIELD;
-      return { status: 422, body: form(problemEmail, field, TAGLINE_INVALID_REASON) };
+      if (error.field === 'byline') {
+        return { status: 422, body: form(problemEmail, SIGNUP_BYLINE_FIELD, BYLINE_INVALID_REASON) };
+      }
+      return { status: 422, body: form(problemEmail, SIGNUP_TAGLINE_FIELD, TAGLINE_INVALID_REASON) };
     }
     if (
       error instanceof TenantNameTakenError ||
