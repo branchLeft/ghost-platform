@@ -12,9 +12,9 @@ export function portalRefusalPage(options: {
   return (code) => {
     const lead =
       code === 'SIGN_IN_REFUSED'
-        ? '<p>That log-in does not match this site. Check the address you used, then start again.</p>'
+        ? '<p>Go back to the front page and ask for a new log-in.</p>'
         : code === 'NO_SITE_FOR_LOGIN'
-          ? '<p>There is no site on this log-in now. If you think that is wrong, email us at contact@branchleft.co.uk.</p>'
+          ? '<p>There is no site on this log-in any more.</p>'
           : '';
     return renderPage({
       title: options.title,
