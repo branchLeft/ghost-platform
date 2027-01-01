@@ -54,8 +54,9 @@ Each fails loudly rather than silently when it has not been done:
 
 1. **The database.** Created by the provisioning controller on `db-t1`; no person
    runs a command for it. The password the controller generates is the
-   component's `secrets.databasePassword` input and belongs in the tenant stack's
-   own encrypted config, never in a plain config value.
+   password is delivered only to the host's secrets file, by the same path as the
+   other secrets in step 3. It is never held in the tenant stack's config, which
+   holds no secret value since component 8.0.0.
 2. **The volumes.** `provision_tenant_volume.py --uid <uid> <slug>` on the app
    host, as root. `--list-claims` reports which UIDs that host has already
    handed out. The rendered stack declares both volumes `external`, so a tenant

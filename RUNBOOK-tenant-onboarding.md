@@ -619,7 +619,7 @@ export AWS_SECRET_ACCESS_KEY='<Hetzner S3 secret access key>'
 pulumi login "$(gh variable get PULUMI_BACKEND_URL --repo branchLeft/ghost-tenant-<slug>)"
 
 # No `pulumi config set --secret` here, and no salt: from component 8.0.0 the
-# stack holds no secret value. The database password (step 5), the media key
+# stack holds no secret value. The database password (from the controller), the media key
 # pair (step 6) and the rest reach the host in step 8b, never this stack.
 python3 scripts/assert-no-committed-pulumi-secrets.py --scan-tree .
 ```
@@ -666,7 +666,7 @@ ssh -i ~/.ssh/id_ed25519_hetzner root@"$APP1_IPV4" \
 pulumi stack output secretsEnvTemplate --stack <slug> \
   | ssh -i ~/.ssh/id_ed25519_hetzner root@"$APP1_IPV4" \
       "cat > /root/platform-provision/<slug>.secrets.template"
-read -rs GHOST_DB_PASSWORD && export GHOST_DB_PASSWORD                 # step 5
+read -rs GHOST_DB_PASSWORD && export GHOST_DB_PASSWORD                 # from the provisioning controller, not a person (step 5 has no command)
 read -rs GHOST_S3_ACCESS_KEY_ID && export GHOST_S3_ACCESS_KEY_ID      # step 6
 read -rs GHOST_S3_SECRET_ACCESS_KEY && export GHOST_S3_SECRET_ACCESS_KEY
 read -rs GHOST_MAIL_PASSWORD && export GHOST_MAIL_PASSWORD
