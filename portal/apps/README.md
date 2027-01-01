@@ -717,6 +717,10 @@ In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit
 - **The `429` page here is not the sign-in's.** That one says to wait a few minutes; this one
   says 24 hours, the longest wait there can be. The `retry-after` header has the seconds left.
 
+`FRONTDOOR_TRIAL_MAIL_TRUST` is optional: the mail trust a new trial gets, `trusted` or
+`untrusted`. Unset, it is `trusted`, or `untrusted` while `FRONTDOOR_ACCOUNTS=everyone` or
+`FRONTDOOR_AUDIENCE=public`. `trusted` with either of those stops the process at start.
+
 `FRONTDOOR_PROBLEM_EMAIL` is optional: one e-mail address where a person reports a problem.
 The sign-up form shows it beside the trial note. Unset, the line does not render; set to
 anything that is not one plain address, the process stops at start.
