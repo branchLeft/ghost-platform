@@ -146,7 +146,7 @@ describe('buildDemoDescriptor — break-glass from the worker settings', () => {
 
 describe('buildDemoDescriptor — trial mail trust', () => {
   it.each(['trusted', 'untrusted'] as const)('carries %s into mail.trust', (mailTrust) => {
-    expect(build('3', { mailTrust }).mail.trust).toBe(mailTrust);
+    expect(build('3', { mailTrust })).toMatchObject({ mail: { trust: mailTrust } });
   });
 
   it('names no trust when none is given', () => {
