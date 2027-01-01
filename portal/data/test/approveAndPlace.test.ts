@@ -490,7 +490,10 @@ describe('twenty approvals at once for five places', () => {
     const results = await Promise.all(
       Array.from({ length: 20 }, () => owner.approveAndPlace(approval, settings))
     );
-    for (const result of results) expect(result).toEqual(results[0]);
+    // Exactly one call wrote the approval row; the rest were told it was there.
+    expect(results.filter((result) => result.inserted)).toHaveLength(1);
+    const unflagged = results.map((result) => ({ ...result, inserted: false }));
+    for (const result of unflagged) expect(result).toEqual(unflagged[0]);
     expect(results[0]?.placement?.slot).toBe(1);
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
   });
