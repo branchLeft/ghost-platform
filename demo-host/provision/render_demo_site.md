@@ -110,7 +110,9 @@ visitor's own slot header is not removed` (both spellings) are in
   refused, and the refusal message never echoes the directive because a
   refused one may be a literal token. The renderer cannot see the file: Caddy's
   `validate` passes with a missing or empty token file, so provisioning the
-  file is the host's step.
+  file is the host's step. The block also sets `propagation_delay 2m`: Caddy takes the
+  challenge record as published once the first of the zone's name servers has it, and
+  the certificate authority may ask another that does not have it yet.
 - **`--tls`, proof-only.** One `tls ...` line, for `scripts/test-demo-edge.sh`
   to pass `tls internal`. That is Caddy's local CA, whose root is trusted by
   the proof's client alone; no visitor's browser would trust it, and it

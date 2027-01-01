@@ -572,6 +572,12 @@ def render_slot_handle(slot: str, edge: Mapping[str, Any], base: str, trial_form
     ]
 
 
+# Caddy takes the challenge record as published once the first of the zone's name
+# servers has it, and asks for validation at once. The certificate authority may ask
+# another that does not have it yet. This wait comes before Caddy's own check.
+DNS_PROPAGATION_DELAY = "2m"
+
+
 def _checked_dns_directive(directive: str) -> str:
     """Raises InvalidDnsDirective unless `directive` is one provider with one
     placeholder argument. The message never echoes it: a refused one may be a
@@ -600,7 +606,12 @@ def render_tls_lines(tls: str | None, dns_directive: str | None) -> list[str]:
         return [f"\t{tls}"]
     if tls is not None:
         raise InvalidTlsSource("two TLS sources given: pass a DNS directive or a tls line, not both")
-    return ["\ttls {", f"\t\t{_checked_dns_directive(dns_directive)}", "\t}"]
+    return [
+        "\ttls {",
+        f"\t\t{_checked_dns_directive(dns_directive)}",
+        f"\t\tpropagation_delay {DNS_PROPAGATION_DELAY}",
+        "\t}",
+    ]
 
 
 def _render_slot_handles(base: str, sites: Sequence[tuple[str, Mapping[str, Any]]], trial_form_url: str) -> list[str]:

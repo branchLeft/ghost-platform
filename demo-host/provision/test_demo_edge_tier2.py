@@ -508,7 +508,9 @@ class RealCaPoweredTests(unittest.TestCase):
         out.chmod(0o777)
         directive = f"dns {PROVIDER} {{file.{runner.path_in_run(work, 'wildcard/dns-token')}}}"
         cls.caddyfiles = {
-            "wildcard": wildcard.render_wildcard_caddyfile(dns_directive=directive),
+            # The local DNS server publishes at once, so the proof does not sit out the real wait.
+            "wildcard": wildcard.render_wildcard_caddyfile(dns_directive=directive).replace(
+                "propagation_delay 2m", "propagation_delay 1s"),
             "per-host": per_host_caddyfile(runner.path_in_run(work, "per-host/dns-token")),
         }
         write_case(work, "wildcard", cls.caddyfiles["wildcard"], 1)
