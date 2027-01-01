@@ -124,20 +124,20 @@ describe('with the estate settings', () => {
     expect(reply.status).toBe(303);
     expect(reply.location).toBe('/requests/waiting/no-free-place');
     expect((await browser.request(reply.location ?? '')).body).toContain(
-      'APPROVAL_WAITING_NO_FREE_PLACE'
+      'Approved. It goes ahead by itself once a server place is free.'
     );
     expect(await owner.approvalsOf(TENANT_A)).toEqual([]);
     expect((await placementOf(TENANT_A))?.host).toBeNull();
 
     // Opening the queue tries again, and the owner is told it is still waiting for a place.
     const waiting = await browser.request('/requests');
-    expect(waiting.body).toContain('APPROVALS_WAITING_NO_FREE_PLACE 1');
-    expect(waiting.body).not.toContain('APPROVALS_NOT_RECORDED');
+    expect(waiting.body).toContain('Approved, waiting for a server place: 1');
+    expect(waiting.body).not.toContain('Approvals not yet recorded');
     expect((await placementOf(TENANT_A))?.host).toBeNull();
 
     await owner.setPlacement(TENANT_B, { ring: null, host: null, slot: null }, 'test');
     const healed = await browser.request('/requests');
-    expect(healed.body).not.toContain('APPROVALS_WAITING');
+    expect(healed.body).not.toContain('Approved, waiting for');
     // Number 0 was held and given up: the next is one above the highest ever, which is 0.
     expect(await placementOf(TENANT_A)).toEqual({ ring: 'entry', host: 'app-t1', slot: 1 });
     expect(await owner.approvalsOf(TENANT_A)).toHaveLength(1);
@@ -172,9 +172,9 @@ describe('without the estate settings', () => {
     const r = await unset();
     const browser = await r.ownerBrowser();
     const page = (await browser.request('/requests')).body;
-    expect(page).toContain('PAYMENT_UNPAID');
-    expect(page).toContain('PLACE_NOT_ALLOCATED');
-    expect(page).toContain('<button type="submit" disabled>APPROVE</button>');
+    expect(page).toContain('<td>Not paid</td>');
+    expect(page).toContain('<td>Not assigned here</td>');
+    expect(page).toContain('<button type="submit" disabled>Approve</button>');
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.location).toBe('/requests/blocked/not-paid');
     expect(r.approveCalls).toEqual([]);

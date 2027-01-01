@@ -75,9 +75,17 @@ export function createAdmission(reader: AdmissionReader, options: AdmissionOptio
     verifier: {
       verify: async (token) => {
         const customer = await confirmed.verify(token);
-        const verdict = customer.ok ? customer : await byOrganisation.verify(token);
-        // The address has done its work here; the portal keeps none in its sessions.
-        return verdict.ok ? { ok: true, orgId: verdict.orgId, subject: verdict.subject } : verdict;
+        if (customer.ok) {
+          // The address has done its work here; the portal keeps none in its sessions.
+          return { ok: true, orgId: customer.orgId, subject: customer.subject };
+        }
+        const organisation = await byOrganisation.verify(token);
+        if (organisation.ok) {
+          return { ok: true, orgId: organisation.orgId, subject: organisation.subject };
+        }
+        // Refused by both: keep the customer's refusal, so its reason (an unconfirmed
+        // address) is the one logged, not the organisation check's.
+        return customer;
       },
     },
     bind: ({ orgId, subject }) =>

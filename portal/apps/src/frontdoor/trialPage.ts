@@ -8,7 +8,7 @@ import { escapeHtml } from '../shell/html.js';
 
 /** The three facts and the start, as the customer's read supplies them. */
 export interface TrialView {
-  /** The site's label, the address the trial is at. */
+  /** The site's label: the first part of the web address the trial is at. */
   readonly label: string;
   /** When the trial started. */
   readonly startsAt: Date;
@@ -19,6 +19,17 @@ export interface TrialView {
   readonly endsAt: Date | null;
   /** The newest state event's state, as the database stores it. */
   readonly state: string;
+}
+
+/** The answer for a customer whose request has no lease yet: the trial has not started. */
+export const NOT_STARTED = 'NOT_STARTED';
+
+/** What the customer's read gives back: a trial, a request not yet started, or no request. */
+export type TrialReading = TrialView | typeof NOT_STARTED | undefined;
+
+/** The address a trial's site is at: its label under the demo zone, as a web address. */
+export function siteAddress(label: string, demoZone: string): string {
+  return `https://${label}.${demoZone}`;
 }
 
 /** A date as a person writes it, in UK English and UTC, so the page is the same everywhere. */
@@ -46,37 +57,60 @@ export function elapsedShare(
 }
 
 /** The words for each state. A state with no words yet shows the placeholder below. */
-export const TRIAL_STATE_WORDS: Readonly<Record<string, string>> = {};
+export const TRIAL_STATE_WORDS: Readonly<Record<string, string>> = {
+  WAITING: 'In the queue',
+  PROVISIONING: 'Being set up',
+  LIVE: 'Running',
+  EXTENDED: 'Extended',
+  EXPIRING: 'Ending soon',
+  REBUILDING: 'Being rebuilt',
+  PROMOTING: 'Moving to your plan',
+  PROMOTED: 'Now on your plan',
+  FAILED: 'Set-up failed',
+  KILLED: 'Ended',
+  PURGED: 'Ended',
+  FROZEN: 'Paused',
+};
 
 /** The words for a state the page has no words for. */
-export const TRIAL_STATE_UNKNOWN = 'TRIAL_STATE_UNKNOWN';
+export const TRIAL_STATE_UNKNOWN = 'Unknown';
 
 /** The answer to a customer with no trial: a plain message, not an error. */
 export const NO_TRIAL =
-  '<h1>NO_TRIAL_HEADING</h1><p>NO_TRIAL_BODY</p>' + '<p><a href="/">ACCOUNT_LINK</a></p>';
+  '<h1>No trial yet.</h1><p>There is no trial on this log-in.</p>' +
+  '<p><a href="/request">Request a trial</a></p>';
+
+/** The answer to a customer whose request is in but whose site has no lease yet. */
+export const NOT_STARTED_PAGE =
+  '<h1>Not started yet.</h1>' +
+  '<p>We have your request. Your trial starts once your site is ready.</p>';
 
 /**
- * The page for a signed-in customer. With no trial it shows `NO_TRIAL`. With a trial it
- * shows the address, the end date, the state and a bar of the time gone by at `now`.
+ * The page for a signed-in customer. With no trial it shows `NO_TRIAL`; with a request not yet
+ * started, `NOT_STARTED_PAGE`. With a trial it shows the web address of the site under
+ * `demoZone`, the end date, the state and a bar of the time gone by at `now`.
  */
-export function renderTrialPage(trial: TrialView | undefined, now: Date): string {
-  if (trial === undefined) return NO_TRIAL;
+export function renderTrialPage(reading: TrialReading, now: Date, demoZone: string): string {
+  if (reading === undefined) return NO_TRIAL;
+  if (reading === NOT_STARTED) return NOT_STARTED_PAGE;
+  const trial = reading;
+  const address = escapeHtml(siteAddress(trial.label, demoZone));
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
   if (trial.endsAt === null) {
     return (
-      '<h1>TRIAL_HEADING</h1>' +
-      `<dl><dt>TRIAL_ADDRESS</dt><dd>${escapeHtml(trial.label)}</dd>` +
-      `<dt>TRIAL_ENDS</dt><dd>TRIAL_NO_END_DATE</dd>` +
-      `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>`
+      '<h1>Your trial</h1>' +
+      `<dl><dt>Address</dt><dd>${address}</dd>` +
+      `<dt>Ends</dt><dd>No end date</dd>` +
+      `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>`
     );
   }
   const share = elapsedShare({ startsAt: trial.startsAt, endsAt: trial.endsAt }, now);
   const percent = Math.round(share * 100);
   return (
-    '<h1>TRIAL_HEADING</h1>' +
-    `<dl><dt>TRIAL_ADDRESS</dt><dd>${escapeHtml(trial.label)}</dd>` +
-    `<dt>TRIAL_ENDS</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
-    `<dt>TRIAL_STATE</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
-    `<progress value="${percent}" max="100" aria-label="TRIAL_PROGRESS_LABEL">${percent}%</progress>`
+    '<h1>Your trial</h1>' +
+    `<dl><dt>Address</dt><dd>${address}</dd>` +
+    `<dt>Ends</dt><dd>${escapeHtml(formatTrialDate(trial.endsAt))}</dd>` +
+    `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
+    `<progress value="${percent}" max="100" aria-label="Time used">${percent}%</progress>`
   );
 }

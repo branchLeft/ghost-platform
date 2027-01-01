@@ -6,24 +6,23 @@ import type { StepId } from './plan.js';
  * The adapter for the app host's tenant entry point, the program the host
  * runs for the controller's key (the `tenant_entry` role in
  * branchLeft/shared-infra holds its verbs, order and exit codes). It serves
- * three plan steps and passes every other step to the entry point the
- * deployment configured for it:
+ * the plan steps below and passes every other step to the configured entry point.
  *
  * - `render-host-secrets`: `claim`, then `secrets`.
  * - `render-compose-file`: `stack`, with parameters only. The host builds the
- *   compose file itself from its own template, the claim's uid and ports and
- *   these parameters, judges it, and writes it. The controller never sends
- *   compose text and never an image pin: the first pin is written by
- *   `branchleft-deploy`, after it has verified the image's attestation, in the
- *   plan's `first-deploy` step.
+ *   compose file from its own template and judges it. The controller never
+ *   sends compose text or an image pin; `branchleft-deploy` writes the first pin.
  * - `create-app-host-slot`: `enable`, then `key`.
- * - `create-owner-account`: `owner`, once the unit is enabled: display name, site title,
- *   tagline and address, and colour, never the owner's address (the host's script reads that from the secrets
- *   file; see the README, "The owner"). A run again is answered as already set up.
+ * - `release-mail`: `restack`, with the stack's parameters and SMTP as
+ *   `mail__transport`. Only a move's site has a held stack; the host releases
+ *   the transport only once its import passed.
+ * - `create-owner-account`: `owner`, once the unit is enabled. The owner's
+ *   address is read by the host's script from the secrets file, never sent
+ *   (see the README, "The owner"). A rerun is answered as already set up.
  *
- * Every step first asks the host how far the slug has got (`status`) and sends only what is
- * left, so a step run again after the host took effect sends nothing twice. The host enforces
- * its own order; this adapter also refuses to enable a unit whose stack is not in place.
+ * Every step first asks the host how far the slug has got (`status`) and sends
+ * only what is left. The host enforces its own order; this adapter also refuses
+ * to enable a unit whose stack is not in place.
  */
 
 /** The verbs the host program accepts. */
@@ -37,6 +36,8 @@ export const ENTRY_VERBS = [
   'owner',
   // A promotion's site only (shared-infra#1661): writes the awaiting-import record before the stack.
   'await-import',
+  // A move's site only: turns its held mail transport to SMTP (shared-infra restack, workspace#5366).
+  'restack',
 ] as const;
 export type EntryVerb = (typeof ENTRY_VERBS)[number];
 
@@ -163,6 +164,7 @@ export interface SlugStatus {
 }
 
 const SERVED: ReadonlySet<StepId> = new Set<StepId>([
+  'release-mail',
   'render-host-secrets',
   'render-compose-file',
   'create-app-host-slot',
@@ -299,6 +301,8 @@ export class TenantEntryHost implements HostEntryPoint {
         return this.renderComposeFile(request, slug);
       case 'create-owner-account':
         return this.createOwnerAccount(request, slug);
+      case 'release-mail':
+        return this.releaseMail(request, slug);
       default:
         return this.createAppHostSlot(request, slug);
     }
@@ -343,6 +347,25 @@ export class TenantEntryHost implements HostEntryPoint {
       size: parameters.size,
       mail: parameters.mail,
       environment: parameters.environment,
+    });
+  }
+
+  /**
+   * Releases a move's held mail: the same parameters its stack was built from, with the transport
+   * set to SMTP. Every other setting is identical, so the host's frozen-setting rule holds.
+   */
+  private async releaseMail(request: StepRequest, slug: string): Promise<void> {
+    const status = await this.status(slug);
+    if (!status.claimed || status.claim === null || !status.stack || !status.enabled) {
+      throw new PermanentStepError('the stack is not in place on the host; no mail is released');
+    }
+    const held = await this.options.inputs.stack(request, status.claim);
+    // A site with no mail has no transport to release.
+    if (!held.mail) return;
+    await this.call('restack', slug, {
+      size: held.size,
+      mail: held.mail,
+      environment: { ...held.environment, mail__transport: 'SMTP' },
     });
   }
 
