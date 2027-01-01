@@ -218,9 +218,22 @@ async function accountForRegistration(
   const [created] = await tx
     .insert(account)
     .values({ identityOrgId: zitadelOrgId })
+    .onConflictDoNothing({ target: account.identityOrgId })
     .returning({ accountId: account.accountId });
-  if (created === undefined) throw new Error('the account insert returned no row');
-  return created.accountId;
+  if (created !== undefined) return created.accountId;
+  // A concurrent first claim for this organisation inserted the account first and has now
+  // committed (the conflicting insert waits for it). A DEMO claim reuses that account, so the
+  // register's own one-active-demo rule decides the second claim with the named refusal.
+  // Any other kind keeps the unique violation, as before.
+  if (kind === 'DEMO') {
+    const [winner] = await tx
+      .select({ accountId: tenantRegister.accountId })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.zitadelOrgId, zitadelOrgId))
+      .limit(1);
+    if (winner !== undefined) return winner.accountId;
+  }
+  throw new Error('the account insert returned no row');
 }
 
 export { InvalidTenantNameError, TenantNameTakenError } from '../tenantName.js';
