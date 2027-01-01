@@ -38,12 +38,6 @@ describe('tilesFor', () => {
     expect(tiles[2]).toEqual({ kind: 'taken', sharePassed: null, dueDay: null });
   });
 
-  it('gives a free place no time at all', () => {
-    expect(tilesFor([{ kind: 'free' }], NOW)).toEqual([
-      { kind: 'free', sharePassed: null, dueDay: null },
-    ]);
-  });
-
   it('rounds the share to a whole percentage', () => {
     const [tile] = tilesFor([held(START, END)], new Date('2026-12-02T08:00:00.000Z'));
     expect(tile?.sharePassed).toBe(0.19);
@@ -78,7 +72,7 @@ describe('renderWaitingPage', () => {
   });
 
   it('says the approved trial limit once, on the way in', () => {
-    const html = renderWaitingPage({ position: 1, places: [{ kind: 'free' }], now: NOW });
+    const html = renderWaitingPage({ position: 1, places: [held(START, END)], now: NOW });
     expect(html.split(DEMO_EXPLAINER_WORDING)).toHaveLength(2);
     expect(html).toContain(DEMO_EXPLAINER_WORDING);
   });

@@ -13,11 +13,10 @@ import { DEMO_EXPLAINER_WORDING } from './demoRequestPage.js';
 
 export type PlaceInput =
   | { readonly kind: 'held'; readonly termStart: Date; readonly termEnd: Date }
-  | { readonly kind: 'opaque' }
-  | { readonly kind: 'free' };
+  | { readonly kind: 'opaque' };
 
 export interface PlaceTile {
-  readonly kind: 'taken' | 'free';
+  readonly kind: 'taken';
   /** Whole-number share of the term passed, as a fraction 0 to 1; null when no time is shown. */
   readonly sharePassed: number | null;
   /** The UTC day the term is due to end, YYYY-MM-DD; null when no time is shown. */
@@ -65,14 +64,12 @@ export function tilesFor(places: readonly PlaceInput[], now: Date): PlaceTile[] 
     .map((entry) => entry.tile);
   const rest = places.flatMap((place): PlaceTile[] => {
     if (place.kind === 'held') return [];
-    if (place.kind === 'free') return [{ kind: 'free', sharePassed: null, dueDay: null }];
     return [{ kind: 'taken', sharePassed: null, dueDay: null }];
   });
   return [...held, ...rest];
 }
 
 function renderTile(tile: PlaceTile): string {
-  if (tile.kind === 'free') return '<li data-place="free">PLACE_FREE_LABEL</li>';
   if (tile.sharePassed === null || tile.dueDay === null) {
     return '<li data-place="taken">PLACE_TAKEN_LABEL</li>';
   }
