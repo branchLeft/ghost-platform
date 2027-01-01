@@ -735,9 +735,9 @@ colour? }`, read only by the owner step, and the site address it sends is the st
   hyphens as underscores, the name the db host creates. The site address is `https://` and the
   row's one host name, and the owner is colour `a`, named by the row's slug. The site's title is
   the publication name the customer gave at sign-up. A sign-up row with no publication name is
-  refused by name, so no slug stands in as a title. A promoted trial (`fromTrial`) with no
-  publication name is titled with its slug until the promotion writes the name, since the controller
-  role cannot read it from the trial. Their tagline is sent when the row holds one. Neither is a plan input or in a log line. The
+  refused by name, so no slug stands in as a title. A promoted trial (`fromTrial`) takes
+  the trial's publication name when its register row is tied to the trial (migration 0055); a
+  `fromTrial` row with none is still titled with its slug. Their tagline is sent when the row holds one. Neither is a plan input or in a log line. The
   stack file's `stack` and `owner` are not read then. An error names the path, the slot and the
   field, never anything the file held, and not the parser's message.
 - **Trusted files** (`src/trustedFile.ts`): the configuration, the approvals
