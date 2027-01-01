@@ -115,11 +115,15 @@ export function renderProfessionalForm(): string {
 }
 
 export function renderProfessionalSent(): string {
-  return '<h1>ENQUIRY_SENT</h1>';
+  return '<h1>ENQUIRY_SENT</h1>' + '<p><a href="/site">BACK_TO_SITE_LINK</a></p>';
 }
 
 export function renderProfessionalLimited(): string {
-  return '<h1>ENQUIRY_LIMIT_REACHED</h1>';
+  return (
+    '<h1>ENQUIRY_LIMIT_REACHED</h1>' +
+    '<p>ENQUIRY_LIMIT_TRY_AGAIN</p>' +
+    '<p><a href="/site">BACK_TO_SITE_LINK</a></p>'
+  );
 }
 
 /** What a tenant that is not a demo sees where a form would be. */
