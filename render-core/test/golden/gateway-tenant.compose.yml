@@ -129,6 +129,7 @@ services:
       - 'ghost-gw-co-content:/var/lib/ghost/content'
       - 'ghost-gw-co-adapters:/var/lib/ghost/content/adapters:ro'
       - 'ghost-gw-co-metrics:/var/lib/ghost/metrics'
+      - 'ghost-gw-co-gateway-ca:/var/lib/ghost/gateway-ca:ro'
     healthcheck:
       test:
         - 'CMD'
@@ -260,6 +261,7 @@ services:
       - 'ghost-gw-co-content:/var/lib/ghost/content'
       - 'ghost-gw-co-adapters:/var/lib/ghost/content/adapters:ro'
       - 'ghost-gw-co-metrics:/var/lib/ghost/metrics'
+      - 'ghost-gw-co-gateway-ca:/var/lib/ghost/gateway-ca:ro'
     healthcheck:
       test:
         - 'CMD'
@@ -284,4 +286,6 @@ volumes:
   ghost-gw-co-adapters:
     external: true
   ghost-gw-co-metrics:
+    external: true
+  ghost-gw-co-gateway-ca:
     external: true
