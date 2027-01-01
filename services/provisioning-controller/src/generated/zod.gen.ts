@@ -335,6 +335,15 @@ export const zApproveDeparturePath = z.object({
  */
 export const zApproveDepartureResponse = zDeparture;
 
+export const zGetOpenPromotionRequestPath = z.object({
+    tenant: zUuid
+});
+
+/**
+ * The tenant's open request.
+ */
+export const zGetOpenPromotionRequestResponse = zPromotionRequest;
+
 export const zCreatePromotionRequestBody = zCreatePromotionRequest;
 
 export const zCreatePromotionRequestPath = z.object({

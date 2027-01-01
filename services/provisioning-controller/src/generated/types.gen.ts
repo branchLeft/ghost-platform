@@ -529,6 +529,48 @@ export type ApproveDepartureResponses = {
 
 export type ApproveDepartureResponse = ApproveDepartureResponses[keyof ApproveDepartureResponses];
 
+export type GetOpenPromotionRequestData = {
+    body?: never;
+    path: {
+        /**
+         * The platform tenant id, taken from the scope bound at sign-in, never from a request field.
+         */
+        tenant: Uuid;
+    };
+    query?: never;
+    url: '/tenants/{tenant}/promotion-requests';
+};
+
+export type GetOpenPromotionRequestErrors = {
+    /**
+     * The request does not match this spec (a path, query or body the spec forbids). Answered by the generated server before any handler runs.
+     */
+    400: ProblemBody;
+    /**
+     * No credential, or one nobody issued (`unauthenticated`).
+     */
+    401: ErrorBody;
+    /**
+     * A real credential of the wrong kind for this call, or a tenant credential on another tenant's path (`forbidden`).
+     */
+    403: ErrorBody;
+    /**
+     * The tenant has no open request (`request-not-found`).
+     */
+    404: ErrorBody;
+};
+
+export type GetOpenPromotionRequestError = GetOpenPromotionRequestErrors[keyof GetOpenPromotionRequestErrors];
+
+export type GetOpenPromotionRequestResponses = {
+    /**
+     * The tenant's open request.
+     */
+    200: PromotionRequest;
+};
+
+export type GetOpenPromotionRequestResponse = GetOpenPromotionRequestResponses[keyof GetOpenPromotionRequestResponses];
+
 export type CreatePromotionRequestData = {
     body: CreatePromotionRequest;
     path: {
