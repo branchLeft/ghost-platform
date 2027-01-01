@@ -286,8 +286,7 @@ describe('the header From check in the collector loop', () => {
       route: 'mx1',
       sitesParent: PARENT,
     });
-    const fromSite = (id: string, from: string, domain: string) =>
-      withFrom(id, from, { domain });
+    const fromSite = (id: string, from: string, domain: string) => withFrom(id, from, { domain });
 
     // This is the test that proves the per-site check. It goes red if collectorLoop
     // passes target.sendingDomain again (none on this host, so every message is
