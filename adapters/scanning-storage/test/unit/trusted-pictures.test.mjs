@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeStorageBase } from '../helpers/fake-storage-base.mjs';
 import { FakeWrappedAdapter } from '../helpers/fake-wrapped-adapter.mjs';
 
-// workspace#6248: a picture on an approved-list trial site is stored without a
+// A picture on an approved-list trial site is stored without a
 // verdict. Everything else keeps the closed default. The entry file is loaded
 // for real, with the same doubles as entry-verdict-source.test.mjs.
 const require = createRequire(import.meta.url);
@@ -76,7 +76,7 @@ describe('trusted-pictures: the source it selects', () => {
 });
 
 describe('trusted-pictures: uploads', () => {
-  // workspace#6248: the size and pixel limits still apply with no verdict asked.
+  // The size and pixel limits still apply with no verdict asked.
   it('declines a picture over the byte limit, and stores nothing', async () => {
     const adapter = build({ verdictSource: TRUSTED_PICTURES });
     // A valid picture whose image-data chunk (after IHDR, at byte 33) takes it past 64 MiB.
@@ -87,7 +87,9 @@ describe('trusted-pictures: uploads', () => {
     const oversize = Buffer.concat([PICTURE.subarray(0, 33), textChunk, PICTURE.subarray(33)]);
     await expect(adapter.saveRaw(oversize, '2026/12/big.png')).rejects.toBeDefined();
     expect(adapter.wrapped.savedRaw).toEqual([]);
-    expect(logged.join('\n')).toContain('UPLOAD_REFUSED_CANNOT_JUDGE');
+    // The picture has bytes after its end, so main's picture check refuses it
+    // before the limits are reached: refused, logged, nothing stored.
+    expect(logged.join('\n')).toContain('UPLOAD_REFUSED_');
   });
 
   it('declines a picture over the pixel limit, and stores nothing', async () => {

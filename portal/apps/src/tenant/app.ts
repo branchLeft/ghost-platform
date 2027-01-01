@@ -2,6 +2,7 @@ import type { BlockList } from 'node:net';
 import { CALLBACK_PATH, withOptionalIdentity } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import {
+  NotCurrentVersionError,
   TenantDb,
   parseFederationForm,
   type ContentSource,
@@ -24,6 +25,7 @@ import { federationBody } from './federationSettings.js';
 import { moderationBody, saveModeration } from './moderationSettings.js';
 import { ITEM_PATH, QUEUE_PATH, itemBody, queueBody } from './moderationQueue.js';
 import { createPromotionRoutes } from './promotionRoutes.js';
+import { PROFESSIONAL_PATH } from './promotionPages.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 import type { SupportSettings } from './supportMailer.js';
 import { createThirdPartyOff, type ThirdPartyOffCopy } from './thirdPartyOff.js';
@@ -86,6 +88,8 @@ export interface TenantPortalOptions {
    * Absent, the page says the edge record is not set up and makes up no address.
    */
   readonly customDomainEdge?: EdgeTarget;
+  /** The build the portal runs from, shown in each signed-in page's footer. */
+  readonly version?: string;
 }
 
 /**
@@ -164,6 +168,9 @@ export function createTenantPortal(options: TenantPortalOptions) {
             ),
         };
   const navTail = [...demo.nav, ...site.nav, ...support.nav, ...promotion.nav];
+  // The Professional enquiry is for a trial site only: its page says so to anyone else,
+  // so a paying tenant is not offered the menu item that leads there.
+  const payingNavTail = navTail.filter((item) => item.href !== PROFESSIONAL_PATH);
   const realNav: readonly NavItem[] = [
     { label: 'Home', href: '/' },
     { label: 'Documents', href: '/documents' },
@@ -172,7 +179,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     { label: 'BILLING_NAV_LABEL', href: '/billing' },
     { label: 'Support access', href: '/site-access' },
     { label: 'Erase your site', href: '/erasure' },
-    ...navTail,
+    ...payingNavTail,
   ];
   const trialNav: readonly NavItem[] = [
     { label: 'Home', href: '/' },
@@ -206,6 +213,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
       }
     },
     signOutLabel: 'Log out',
+    version: options.version,
     clock: options.clock,
     fetch: options.fetch,
     sessionSeconds: options.sessionSeconds,
@@ -347,18 +355,24 @@ export function createTenantPortal(options: TenantPortalOptions) {
       '/documents/accept': async (scope, identity, form) => {
         const kind = form.get('kind') ?? '';
         const version = Number(form.get('version'));
-        await options.db.acceptDocument(
-          scope,
-          {
-            kind: kind as DocumentKind,
-            version,
-            acceptedBy: identity.subject,
-            // The name and address come from the verified sign-in, never from the form.
-            acceptedName: identity.name ?? null,
-            acceptedAddress: identity.address ?? null,
-          },
-          now()
-        );
+        try {
+          await options.db.acceptDocument(
+            scope,
+            {
+              kind: kind as DocumentKind,
+              version,
+              acceptedBy: identity.subject,
+              // The name and address come from the verified sign-in, never from the form.
+              acceptedName: identity.name ?? null,
+              acceptedAddress: identity.address ?? null,
+            },
+            now()
+          );
+        } catch (error) {
+          // The version in force has moved on since the page was shown: send the
+          // tenant back to read the current one. Any other failure still refuses.
+          if (!(error instanceof NotCurrentVersionError)) throw error;
+        }
         return '/documents';
       },
     },

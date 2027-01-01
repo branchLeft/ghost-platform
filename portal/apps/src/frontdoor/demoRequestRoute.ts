@@ -143,5 +143,7 @@ export async function handleDemoRequest(
     if (error instanceof DemoRequestErasureOwedError) return { status: 409, body: ERASURE_OWED };
     throw error;
   }
+  // A new request is never waiting yet: the provisioner admits it later. Its place in line is shown
+  // on the trial page (GET /trial), which a waiting visitor reaches from here or from REQUEST_EXISTS.
   return { status: 200, body: REQUEST_RECEIVED };
 }

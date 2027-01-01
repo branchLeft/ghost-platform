@@ -38,6 +38,9 @@ loaded image is tagged by the reference the host pins"), with:
   both settings. Unset, `/__gate/start` and `/__gate/enter` answer 404 and the passphrase form
   is the only way in. Each demo's own key comes from its slots entry (`arrivalPublicKey`,
   written by the broker when the demo's break-glass is enabled).
+- `GATE_TRIAL_PAGE_URL`, only when the launcher's own environment sets it to a
+  non-empty value. Unset, it is not passed and the gate's notices are as before;
+  the gate itself checks the value and refuses to start on a bad one.
 
 ## Reading the broker's files: the broker's group, mounted narrowly
 

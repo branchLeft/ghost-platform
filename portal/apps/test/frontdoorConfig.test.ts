@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { loadFrontDoorConfig } from '../src/frontdoor/config.js';
 import { ConfigError } from '../src/shell/config.js';
@@ -17,6 +18,9 @@ const files: Record<string, string> = {
   '/outputs-no-client.json': outputs({ prospectOrgId: 'org-prospect' }),
   '/outputs-blank-org.json': outputs({ prospectOrgId: '' }, { prospect: 'client-prospect' }),
   '/db-url': 'postgres://login@db/portal\n',
+  '/trial-key': generateKeyPairSync('ed25519')
+    .privateKey.export({ format: 'pem', type: 'pkcs8' })
+    .toString(),
 };
 const read = (path: string): string => {
   const content = files[path];
@@ -86,6 +90,20 @@ describe('the front door configuration', () => {
     expect(loadFrontDoorConfig(BASE, read).demoZone).toBe('demo.example.test');
     const { FRONTDOOR_DEMO_ZONE: _zone, ...withoutZone } = BASE;
     expect(() => loadFrontDoorConfig(withoutZone, read)).toThrow(ConfigError);
+  });
+
+  it('refuses a trial zone that differs from the demo zone, so the page and its button name one host', () => {
+    const trial = {
+      ...BASE,
+      FRONTDOOR_TRIAL_SIGN_IN_KEY_FILE: '/trial-key',
+    };
+    expect(
+      loadFrontDoorConfig({ ...trial, FRONTDOOR_TRIAL_ZONE: 'demo.example.test' }, read).trialSignIn
+        ?.zone
+    ).toBe('demo.example.test');
+    expect(() =>
+      loadFrontDoorConfig({ ...trial, FRONTDOOR_TRIAL_ZONE: 'trials.example.test' }, read)
+    ).toThrow('FRONTDOOR_TRIAL_ZONE must equal FRONTDOOR_DEMO_ZONE');
   });
 
   it('marks cookies Secure for https, and not for a loopback origin over plain HTTP', () => {

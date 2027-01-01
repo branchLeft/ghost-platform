@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createOwnerMailer, type OwnerMailerOptions } from '../src/lifecycle/ownerMailer.js';
 import {
   trialReadyEmail,
+  trialEndedEmail,
   trialReminderEmail,
   TrialEmailError,
   type TrialEmail,
@@ -200,5 +201,33 @@ describe('the trial emails go out through the owner mailer', () => {
     expect(raw).toContain('text/html');
     expect(raw).toMatch(/content-id: <publicpress-wordmark>/i);
     expect(raw).toContain('image/png');
+  });
+});
+
+describe('the ended email carries the approved words', () => {
+  const ENDED_TEXT = [
+    'Your trial has ended.',
+    '',
+    'Thank you for trying PublicPress. Your trial site is being deleted.',
+    'If you would like a paid site, we would love to hear from you: contact@branchleft.co.uk',
+    '',
+    'PublicPress, operated by BRANCHLEFT LTD',
+  ].join('\n');
+
+  it('has the subject and the exact plain text, with the address as the contact line', () => {
+    const email = trialEndedEmail();
+    expect(email.subject).toBe('Your trial site has ended');
+    expect(email.text).toBe(ENDED_TEXT);
+  });
+
+  it('makes the address a mailto link whose text is the address', () => {
+    const email = trialEndedEmail();
+    expect(hrefs(email.html)).toContain('mailto:contact@branchleft.co.uk');
+    expect(email.html).toContain('>contact@branchleft.co.uk</a>');
+  });
+
+  it('never mentions the admin console', () => {
+    const email = trialEndedEmail();
+    expect(`${email.text}${email.html}`.toLowerCase()).not.toContain('admin');
   });
 });
