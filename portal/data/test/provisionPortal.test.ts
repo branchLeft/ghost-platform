@@ -151,6 +151,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0056_demo_reminder',
       'applied migration 0057_own_request_queue',
       'applied migration 0058_signup_byline',
+      'applied migration 0059_demo_ended_mail',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
