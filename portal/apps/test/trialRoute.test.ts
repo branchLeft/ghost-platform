@@ -97,12 +97,10 @@ describe('the signed-in trial route', () => {
   });
 
   it('shows a waiting request its own place once every place is taken', async () => {
-    const reply = await ask(
-      () => Promise.resolve(NOT_STARTED),
-      SIGNED_IN,
-      'GET',
-      { ownRequest: () => Promise.resolve(WAITING_REQUEST), ownQueue: () => Promise.resolve(FULL) }
-    );
+    const reply = await ask(() => Promise.resolve(NOT_STARTED), SIGNED_IN, 'GET', {
+      ownRequest: () => Promise.resolve(WAITING_REQUEST),
+      ownQueue: () => Promise.resolve(FULL),
+    });
     expect(reply.status).toBe(200);
     expect(reply.body).toContain('Your position in the queue 2');
   });

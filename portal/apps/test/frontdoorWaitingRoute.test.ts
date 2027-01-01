@@ -32,8 +32,7 @@ const ports = new Proxy(
     ownQueue: () => Promise.resolve({ position: 2, places: [true, true, true, true, true] }),
   } as Record<string, unknown>,
   {
-    get: (target, key: string) =>
-      key in target ? target[key] : () => Promise.resolve(undefined),
+    get: (target, key: string) => (key in target ? target[key] : () => Promise.resolve(undefined)),
   }
 ) as unknown as FrontDoorOptions['demo'];
 
