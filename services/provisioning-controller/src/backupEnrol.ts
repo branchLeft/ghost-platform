@@ -74,9 +74,21 @@ export interface BackupResult {
 /** The request and result files for the base directory the controller owns. */
 export interface BackupRequests {
   currentId(slug: string): Promise<string | undefined>;
-  writeRequest(slug: string): Promise<string>;
+  writeRequest(slug: string, media?: MediaFolder): Promise<string>;
   result(slug: string): Promise<BackupResult | undefined>;
 }
+
+/**
+ * Where a tenant's media lives, carried on the request when the root side needs it to write the
+ * tenant-folders file. Absent from a request unless the caller passes it, so the pinned request
+ * shape (`{id, slug}`, the golden contract) is unchanged for every caller that does not.
+ */
+export interface MediaFolder {
+  readonly bucket: string;
+  readonly folder: string;
+}
+
+const MEDIA_KEYS = ['bucket', 'folder'] as const;
 
 /** The exchange on disk: requests under the controller's state, results the root side writes. */
 export class FileBackupRequests implements BackupRequests {
@@ -93,8 +105,14 @@ export class FileBackupRequests implements BackupRequests {
   async currentId(slug: string): Promise<string | undefined> {
     const raw = await readOptional(join(this.requestsDir, `${slug}.json`));
     if (raw === undefined) return undefined;
-    const parsed = parseObject(raw, ['id', 'slug']);
-    if (parsed === undefined || parsed['slug'] !== slug || !isId(parsed['id'])) {
+    const parsed = parseObject(raw, ['id', 'slug'], MEDIA_KEYS);
+    if (
+      parsed === undefined ||
+      parsed['slug'] !== slug ||
+      !isId(parsed['id']) ||
+      (parsed['bucket'] !== undefined && typeof parsed['bucket'] !== 'string') ||
+      (parsed['folder'] !== undefined && typeof parsed['folder'] !== 'string')
+    ) {
       throw new PermanentStepError(
         `the backup request for ${slug} is malformed; the owner must look`
       );
@@ -102,14 +120,16 @@ export class FileBackupRequests implements BackupRequests {
     return parsed['id'];
   }
 
-  async writeRequest(slug: string): Promise<string> {
+  async writeRequest(slug: string, media?: MediaFolder): Promise<string> {
     const id = randomBytes(16).toString('hex');
+    const body =
+      media === undefined ? { id, slug } : { id, slug, bucket: media.bucket, folder: media.folder };
     // The requests directory is made by the root side, with this account as its owner. The
     // controller never makes it: it does not own the directory above it.
     const finalPath = join(this.requestsDir, `${slug}.json`);
     const tmp = join(this.requestsDir, `.${slug}.json.tmp`);
     try {
-      await writeFile(tmp, `${JSON.stringify({ id, slug })}\n`, { mode: 0o600 });
+      await writeFile(tmp, `${JSON.stringify(body)}\n`, { mode: 0o600 });
       await rename(tmp, finalPath);
     } catch (cause) {
       if ((cause as { code?: unknown }).code === 'ENOENT') {
