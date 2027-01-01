@@ -281,24 +281,11 @@ tenant's stack.
 
 ### 5. Create the tenant's database and DB user, on `db1`
 
-`db1` has no public address, so this goes through `edge1`:
-
-```bash
-EDGE1_IPV4=$(hcloud server ip edge1)
-DB1_PRIVATE_IP=$(hcloud server describe db1 -o format='{{(index .PrivateNet 0).IP}}')
-JUMP="ssh -i ~/.ssh/id_ed25519_hetzner -W %h:%p root@$EDGE1_IPV4"
-ssh -t -i ~/.ssh/id_ed25519_hetzner -o ProxyCommand="$JUMP" root@"$DB1_PRIVATE_IP" \
-  'read -rs MYSQL_PWD; export MYSQL_PWD; python3 /opt/branchleft/db/provision/provision_tenant_db.py <slug>; unset MYSQL_PWD'
-```
-
-The command has no password in it: `read -rs` on db1 prompts for the MySQL root
-password, so type it at the prompt. Nothing lands in your shell history, in the
-remote process list, or in the remote shell's argv.
-
-It prints `password=<value>` **once**, and prints nothing about it on a re-run —
-`CREATE USER IF NOT EXISTS` is a no-op against an existing account. Capture it
-before the terminal scrolls; the recovery if you lose it is a password reset,
-not a lookup.
+Nothing to do by hand. The provisioning controller creates the tenant's database
+and DB user on `db-t1` through the forced command of the `db_t1_tenant_entry`
+role, and hands the password to app-t1 without a person touching it. No step in
+this runbook runs a command against `db1` for a tenant. The controller's run
+record is where that account creation is seen.
 
 ### 6. Create this tenant's media bucket, credential and bucket policy
 
@@ -632,7 +619,7 @@ export AWS_SECRET_ACCESS_KEY='<Hetzner S3 secret access key>'
 pulumi login "$(gh variable get PULUMI_BACKEND_URL --repo branchLeft/ghost-tenant-<slug>)"
 
 # No `pulumi config set --secret` here, and no salt: from component 8.0.0 the
-# stack holds no secret value. The database password (step 5), the media key
+# stack holds no secret value. The database password (from the controller), the media key
 # pair (step 6) and the rest reach the host in step 8b, never this stack.
 python3 scripts/assert-no-committed-pulumi-secrets.py --scan-tree .
 ```
@@ -679,7 +666,7 @@ ssh -i ~/.ssh/id_ed25519_hetzner root@"$APP1_IPV4" \
 pulumi stack output secretsEnvTemplate --stack <slug> \
   | ssh -i ~/.ssh/id_ed25519_hetzner root@"$APP1_IPV4" \
       "cat > /root/platform-provision/<slug>.secrets.template"
-read -rs GHOST_DB_PASSWORD && export GHOST_DB_PASSWORD                 # step 5
+read -rs GHOST_DB_PASSWORD && export GHOST_DB_PASSWORD                 # from the provisioning controller, not a person (step 5 has no command)
 read -rs GHOST_S3_ACCESS_KEY_ID && export GHOST_S3_ACCESS_KEY_ID      # step 6
 read -rs GHOST_S3_SECRET_ACCESS_KEY && export GHOST_S3_SECRET_ACCESS_KEY
 read -rs GHOST_MAIL_PASSWORD && export GHOST_MAIL_PASSWORD

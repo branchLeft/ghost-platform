@@ -296,6 +296,39 @@ describe('FileBackupRequests', () => {
     await new FileBackupRequests(base).writeRequest('demo-tenant');
     expect((await readdir(join(base, 'requests'))).sort()).toEqual(['demo-tenant.json']);
   });
+
+  it('keeps the pinned request shape when no media is given', async () => {
+    const id = await new FileBackupRequests(base).writeRequest('demo-tenant');
+    const raw = JSON.parse(await readFile(join(base, 'requests', 'demo-tenant.json'), 'utf8'));
+    expect(Object.keys(raw).sort()).toEqual(['id', 'slug']);
+    expect(raw.id).toBe(id);
+  });
+
+  it('carries the bucket and folder on the request when given, and reads the id back', async () => {
+    const requests = new FileBackupRequests(base);
+    const id = await requests.writeRequest('demo-tenant', {
+      bucket: 'media-eu-1',
+      folder: 'demo-tenant-media-opaque',
+    });
+    const raw = JSON.parse(await readFile(join(base, 'requests', 'demo-tenant.json'), 'utf8'));
+    expect(raw).toEqual({
+      id,
+      slug: 'demo-tenant',
+      bucket: 'media-eu-1',
+      folder: 'demo-tenant-media-opaque',
+    });
+    expect(await requests.currentId('demo-tenant')).toBe(id);
+  });
+
+  it('refuses a request whose bucket is not text: malformed, owner must look', async () => {
+    await writeFile(
+      join(base, 'requests', 'demo-tenant.json'),
+      JSON.stringify({ id: '0'.repeat(32), slug: 'demo-tenant', bucket: 1, folder: 'f' })
+    );
+    await expect(new FileBackupRequests(base).currentId('demo-tenant')).rejects.toBeInstanceOf(
+      PermanentStepError
+    );
+  });
 });
 
 describe('FileBackupReceipts', () => {
