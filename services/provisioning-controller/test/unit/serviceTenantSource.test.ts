@@ -285,12 +285,14 @@ describe('the trial a request names is the one the register links, and is never 
     });
   });
 
-  it('a customer the register links to no trial has no demo and cannot ask; nothing is recorded', async () => {
+  it('a customer the register links to no trial has no demo and cannot ask; only the sign-up’s own request is held', async () => {
     await startOn([{ ...unplaced(CUSTOMER), demo_id: null }]);
     expect((await demo()).status).toBe(404);
     const asked = await ask(CUSTOMER, CUSTOMER_CREDENTIAL);
     expect([asked.status, asked.json]).toEqual([404, { code: 'demo-not-found' }]);
-    expect(running.service.store.listRequests(undefined)).toEqual([]);
+    expect(running.service.store.listRequests(undefined)).toMatchObject([
+      { tenant_id: CUSTOMER, state: 'pending', consent: null },
+    ]);
     // It is still a tenant the API serves: its own record answers.
     const own = await raw(running.baseUrl, 'GET', `/tenants/${CUSTOMER}`, {
       headers: t(CUSTOMER_CREDENTIAL),
