@@ -5,6 +5,7 @@ import type { DemoState } from '../src/demoStates.js';
 import { ProspectDb } from '../src/prospect/index.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
 import { tenantRegister } from '../src/schema.js';
+import type { SiteWordsInput } from '../src/siteWords.js';
 import { createFixture, trialRequest, type Fixture } from './helpers.js';
 import { functionText } from './sqlSabotage.js';
 
@@ -18,6 +19,7 @@ const RUNNING = "ARRAY['LIVE', 'REBUILDING', 'EXTENDED', 'EXPIRING']";
 const SAME_PERSON =
   "ON a.signup_key = encode(sha256(convert_to(r.verified_subject, 'UTF8')), 'hex')";
 const EXACTLY_ONE = ') = 1 THEN';
+const WORDS_SIGNUP = 'portal.accept_signup(text, text, text, text)';
 
 let fx: Fixture;
 let prospect: ProspectDb;
@@ -62,29 +64,39 @@ async function tiedAtSignUp(subject: string): Promise<string | null> {
   return row.demoId;
 }
 
-describe('a sign-up tied to a running trial takes the trial\'s publication name', () => {
+/** A sign-up `subject` makes now, and the publication name its register row holds. */
+async function nameAtSignUp(subject: string, site?: SiteWordsInput): Promise<string | null> {
+  const name = `trial-${randomUUID().slice(0, 8)}`;
+  expect(await prospect.signUp(subject, name, site)).toBe('created');
+  const [row] = await fx.adminDb
+    .select({ publicationName: tenantRegister.publicationName })
+    .from(tenantRegister)
+    .where(eq(tenantRegister.tenantName, name));
+  if (row === undefined) throw new Error('the sign-up has no register row');
+  return row.publicationName;
+}
+
+describe('a sign-up tied to a running trial takes the trial\u2019s publication name', () => {
   it('with no name of its own, the register row holds the name the trial was asked with', async () => {
     const subject = person();
     await trialOf(subject);
-    const name = `trial-${randomUUID().slice(0, 8)}`;
-    expect(await prospect.signUp(subject, name)).toBe('created');
-    const [row] = await fx.adminDb
-      .select({ publicationName: tenantRegister.publicationName })
-      .from(tenantRegister)
-      .where(eq(tenantRegister.tenantName, name));
-    expect(row?.publicationName).toBe(trialRequest(subject).publicationName);
+    expect(await nameAtSignUp(subject)).toBe(trialRequest(subject).publicationName);
   });
 
-  it('with a name given at sign-up, that name is kept and the trial’s is not copied over it', async () => {
+  it('with a name given at sign-up, that name is kept', async () => {
     const subject = person();
     await trialOf(subject);
-    const name = `trial-${randomUUID().slice(0, 8)}`;
-    expect(await prospect.signUp(subject, name, { publicationName: 'Own name' })).toBe('created');
-    const [row] = await fx.adminDb
-      .select({ publicationName: tenantRegister.publicationName })
-      .from(tenantRegister)
-      .where(eq(tenantRegister.tenantName, name));
-    expect(row?.publicationName).toBe('Own name');
+    expect(await nameAtSignUp(subject, { publicationName: 'Own name' })).toBe('Own name');
+  });
+
+  it('with the sign-up writing over it, the name is lost: the first test would be red', async () => {
+    const committed = await functionText(fx.admin, WORDS_SIGNUP);
+    const kept = 'COALESCE(p_publication_name, r.publication_name)';
+    expect(committed.split(kept)).toHaveLength(2);
+    await fx.admin.query(committed.replace(kept, 'p_publication_name'));
+    const subject = person();
+    await trialOf(subject);
+    expect(await nameAtSignUp(subject)).toBeNull();
   });
 });
 

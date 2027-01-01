@@ -225,13 +225,12 @@ describe('RegisterTenantEntryInputs: the owner and the file-based inputs', () =>
     );
   });
 
-  it('does not refuse a promoted trial whose register row holds no publication name', async () => {
+  it('refuses a promoted trial with no publication name too, so no slug stands as a title', async () => {
     const row: RegisterEntry = { ...HERALD, fromTrial: true };
     const { inputs } = inputsFor(row);
-    await expect(inputs.owner(requestFor(row, 'create-owner-account'))).resolves.toMatchObject({
-      colour: 'a',
-      name: 'the-herald',
-    });
+    await expect(inputs.owner(requestFor(row, 'create-owner-account'))).rejects.toThrow(
+      /no publication name/
+    );
   });
 
   it('titles the site with the customer’s publication name and passes their tagline', async () => {

@@ -34,7 +34,7 @@ interface Asked {
   site: SiteWordsInput;
 }
 /** What the port is asked when the form carried a site name and neither of the words. */
-const NO_WORDS = { publicationName: '', tagline: undefined };
+const NO_WORDS = { publicationName: '', byline: undefined, tagline: undefined };
 
 /** A port that records what it was asked and answers, or refuses with, `outcome`. */
 function deps(outcome: 'created' | 'repeat' | Error = 'created'): SignupDeps & {
@@ -74,7 +74,7 @@ describe('the sign-up route', () => {
     }
   });
 
-  it('shows a signed-in visitor a form of three inputs, only the tagline optional, and records nothing on a GET', async () => {
+  it('shows a signed-in visitor a form of four inputs, the byline and tagline optional, and records nothing on a GET', async () => {
     const d = deps();
     const response = await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, d);
     expect(response.status).toBe(200);
@@ -87,6 +87,7 @@ describe('the sign-up route', () => {
     expect(inputs).toEqual([
       ['name', '64', true],
       ['publicationName', '100', true],
+      ['byline', '100', false],
       ['tagline', '200', false],
     ]);
     expect(d.asked).toEqual([]);
@@ -126,7 +127,7 @@ describe('the sign-up route', () => {
       d
     );
     expect(d.asked).toEqual([{ subject: SUBJECT, name: 'nice-name', site: NO_WORDS }]);
-    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'tagline']);
+    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'byline', 'tagline']);
   });
 
   it('answers a repeat exactly as the first sign-up', async () => {
