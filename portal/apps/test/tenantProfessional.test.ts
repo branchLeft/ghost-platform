@@ -197,7 +197,7 @@ describe('the Professional enquiry send', () => {
     const browser = await signedIn(app.origin, ORG_B);
     const reply = await postForm(browser, app.origin, '/professional/send', fields);
     expect(reply.status).toBe(400);
-    expect(reply.body).toContain('<a href="/logout">Log out</a>');
+    expect(reply.body).toContain('We could not accept that.');
     expect(mailer.sent).toHaveLength(0);
     expect(errorLines.join('\n')).toContain('SupportTicketError');
   });

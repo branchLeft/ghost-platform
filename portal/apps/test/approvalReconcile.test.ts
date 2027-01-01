@@ -86,7 +86,7 @@ async function approveThenOpenQueue(build?: typeof createOwnerConsole): Promise<
   const browser = await rig.ownerBrowser();
   const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
   expect(reply.status).toBe(400);
-  expect(reply.body).toContain('<a href="/logout">Log out</a>');
+  expect(reply.body).toContain('We could not accept that.');
   const afterApprove = (await rows()).length;
   const queue = await browser.request('/requests');
   return {

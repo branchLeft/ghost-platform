@@ -125,11 +125,11 @@ describe('the owner console request queue', () => {
     const browser = await r.ownerBrowser();
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(400);
-    expect(reply.body).toContain('<a href="/logout">Log out</a>');
+    expect(reply.body).toContain('We could not accept that.');
     expect(r.mock.store.listRequests('approved')).toEqual([]);
     const page = await browser.request('/requests');
     expect(page.status).toBe(500);
-    expect(page.body).toContain('<a href="/logout">Log out</a>');
+    expect(page.body).toContain('Something went wrong on our side.');
     expect(r.errors.every((line) => !line.includes('TEST_WRONG_CREDENTIAL'))).toBe(true);
     expect(OWNER_CREDENTIAL).not.toBe('TEST_WRONG_CREDENTIAL');
   });
@@ -140,10 +140,10 @@ describe('the owner console request queue', () => {
     await r.api.close();
     const page = await browser.request('/requests');
     expect(page.status).toBe(500);
-    expect(page.body).toContain('<a href="/logout">Log out</a>');
+    expect(page.body).toContain('Something went wrong on our side.');
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(400);
-    expect(reply.body).toContain('<a href="/logout">Log out</a>');
+    expect(reply.body).toContain('We could not accept that.');
     expect(r.errors.some((line) => line.includes('ProvisioningError'))).toBe(true);
   });
 
