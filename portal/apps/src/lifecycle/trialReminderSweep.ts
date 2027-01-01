@@ -1,3 +1,5 @@
+import { trialReminderEmail } from './trialEmails.js';
+
 /** The reminder goes two days before a trial site is deleted. */
 export const REMINDER_LEAD_MS = 2 * 24 * 60 * 60 * 1000;
 
@@ -10,12 +12,14 @@ export interface ReminderTrial {
   readonly movingToPlan: boolean;
   /** The owner gave the trial no end date, so there is no ending to remind of. */
   readonly noEndDate: boolean;
+  /** The customer has already extended this trial once. Its reminder takes the second wording. */
+  readonly extended: boolean;
   readonly siteUrl: string;
   readonly portalUrl: string;
   readonly totalDays: number;
 }
 
-/** The mail sent. Every reader-facing word is an ALL_CAPS placeholder until the owner writes it. */
+/** The mail sent. Its words are the owner-approved reminder words. */
 export interface ReminderMail {
   readonly subject: string;
   readonly text: string;
@@ -29,18 +33,25 @@ export function isReminderDue(trial: ReminderTrial, now: Date): boolean {
   return left > 0 && left <= REMINDER_LEAD_MS;
 }
 
+/** The owner-approved words for a trial already extended once. */
+export const EXTENDED_REMINDER_SUBJECT = 'Your extended trial is ending soon';
+export const EXTENDED_REMINDER_BODY =
+  'Your PublicPress trial site is about to end, and you have used your one extension. To keep it, email us at contact@branchleft.co.uk.';
+
+function extendedReminderMail(): ReminderMail {
+  return { subject: EXTENDED_REMINDER_SUBJECT, text: EXTENDED_REMINDER_BODY };
+}
+
+/** The approved reminder words: the first wording, or the extended wording for a trial already extended once. */
 export function reminderMail(trial: ReminderTrial): ReminderMail {
-  const date = trial.endsAt.toISOString().slice(0, 10);
-  const text = [
-    'REMINDER_BODY_PLACEHOLDER',
-    '',
-    `REMINDER_ADDRESS_LABEL_PLACEHOLDER: ${trial.siteUrl}`,
-    `REMINDER_DATE_LABEL_PLACEHOLDER: ${date}`,
-    `REMINDER_PORTAL_LABEL_PLACEHOLDER: ${trial.portalUrl}`,
-    '',
-    'REMINDER_FOOTER_PLACEHOLDER',
-  ].join('\n');
-  return { subject: 'REMINDER_SUBJECT_PLACEHOLDER', text };
+  if (trial.extended) return extendedReminderMail();
+  const mail = trialReminderEmail({
+    siteUrl: trial.siteUrl,
+    endsAt: trial.endsAt,
+    portalUrl: trial.portalUrl,
+    totalDays: trial.totalDays,
+  });
+  return { subject: mail.subject, text: mail.text };
 }
 
 export interface ReminderSweepDeps {

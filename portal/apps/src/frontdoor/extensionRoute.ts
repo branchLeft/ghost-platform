@@ -1,6 +1,6 @@
-import { ExtensionRefusedError, type DemoEventView } from 'ghost-platform-portal-data/provisioner';
 import {
   DemoExtensionExistsError,
+  ExtensionRefusedError,
   InvalidDemoExtensionError,
   NoDemoToExtendError,
   type DemoExtensionInput,
@@ -12,29 +12,30 @@ import {
   parseExtensionForm,
   renderExtensionAlreadyAsked,
   renderExtensionForm,
-  renderExtensionGranted,
   renderExtensionNotGiven,
+  renderExtensionRequested,
   renderNoDemo,
   type ExtensionChoices,
 } from './extensionPage.js';
 
 /**
  * The front door's extension route: `GET /extension` shows the form and
- * `POST /extension` records the request and, with consent recorded, asks for
- * the grant. The two ports are the data layer's: the front door's own role
- * records, the lifecycle worker's role grants, and this module holds neither
- * connection. The response is a status and a page; the entry point that
- * serves it is not in this module.
+ * `POST /extension` records the request. The grant is not made here: the
+ * front door's role may insert the request, and the lifecycle worker's pass
+ * reads it and grants it, as it starts a saved sign-up. This module holds no
+ * connection to the worker's role. The response is a status and a page; the
+ * entry point that serves it is not in this module.
  *
  * Nothing moves without consent: a form without it is answered 422 before
  * either port is called. The wording stored is `EXTENSION_CONSENT_WORDING`,
  * the one the form showed, and never a field the browser sent.
  */
 export interface ExtensionPorts {
-  /** The front door's recording of a request for the address's own demo. */
+  /**
+   * The front door's recording of a request for the address's own demo. The
+   * lifecycle worker grants it on a later pass; nothing is granted here.
+   */
   requestExtension(verifiedAddress: string, input: DemoExtensionInput): Promise<{ demoId: string }>;
-  /** The lifecycle worker's grant: 7 days on the term, refused without consent on record. */
-  grantExtension(demoId: string): Promise<DemoEventView>;
 }
 
 export interface ExtensionRequest {
@@ -91,16 +92,11 @@ export async function handleExtension(
     if (error instanceof DemoExtensionExistsError) {
       return { status: 409, body: renderExtensionAlreadyAsked(contact) };
     }
-    throw error;
-  }
-  try {
-    await ports.grantExtension(demoId);
-  } catch (error) {
-    // The request is on record; the rules gave no extension. Say so, with the call to book.
+    // Not recorded: the demo is not running, so the holder is told no extension is given.
     if (error instanceof ExtensionRefusedError) {
-      return { status: 409, body: renderExtensionNotGiven(contact) };
+      return { status: 200, body: renderExtensionNotGiven(contact) };
     }
     throw error;
   }
-  return { status: 200, body: renderExtensionGranted(contact) };
+  return { status: 200, body: renderExtensionRequested(contact) };
 }
