@@ -313,8 +313,8 @@ const ACCEPT_SIGNUP_WITH_ADDRESS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 const ACCEPT_SIGNUP_WITH_WORDS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
-/** The customer's byline: a nullable column and its check, and the sign-up that takes it (0057). */
-const SIGNUP_BYLINE = '0057_signup_byline';
+/** The customer's byline: a nullable column and its check, and the sign-up that takes it (0058). */
+const SIGNUP_BYLINE = '0058_signup_byline';
 const ACCEPT_SIGNUP_WITH_BYLINE =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 

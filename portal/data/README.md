@@ -143,7 +143,7 @@ checks hold the same rule. A repeat writes nothing, so the first words stay. The
 titles the site with them. Tenant erasure empties both.
 
 The visitor may also give a byline, the name on their posts before they change it (column
-`byline`, migration `0057_signup_byline`, at most 100 characters, the same rule). `signUp`
+`byline`, migration `0058_signup_byline`, at most 100 characters, the same rule). `signUp`
 passes it to a six-argument `accept_signup`, which calls the four-argument one and sets the
 byline in the same transaction. The provisioning manifest grants that six-argument form to the
 prospect role (`portal_prospect`), and no other role (see `provision/manifest.ts`). Tenant
