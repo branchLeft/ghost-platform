@@ -16,12 +16,19 @@ export interface DrainTarget {
   /**
    * The one domain this host's mail may be sent from: a tenant's own sending
    * domain from the descriptor's `mail.identity`, or the shared demo mail
-   * domain for a demo. Always present for a tenant, because a tenant whose
-   * descriptor names none is not a target (see `doRefresh`). Absent for a demo
-   * when no demo mail domain is configured; the header From check then holds
-   * that host's mail.
+   * domain for a demo. Present for a tenant that names one, and absent for a
+   * tenant with `sitesParent` (see below). Absent for a demo when no demo mail
+   * domain is configured; the header From check then holds that host's mail.
    */
   readonly sendingDomain?: string;
+  /**
+   * The parent domain of a host that holds many sites, from the descriptor's
+   * `mail.identity` of `{ "kind": "sites", "parent": "<domain>" }`, normalised.
+   * Set instead of `sendingDomain`: each message is then held to the site that
+   * signed in for it, one label directly under this parent (see `scopeOf` in
+   * headerFromScope.ts). Never set for a demo.
+   */
+  readonly sitesParent?: string;
   /**
    * A demo's own sender local part (the descriptor's `mail.identity.localPart`):
    * the one local part its mail may leave under on the demo mail domain. Only
@@ -219,6 +226,44 @@ function readSendingDomain(
     : undefined;
 }
 
+/**
+ * The parent domain a tenant descriptor's `mail.identity` names for a host
+ * whose sites all send under it: `{ "kind": "sites", "parent": "<domain>" }`,
+ * with exactly those two keys. The parent is normalised, and must be a plain
+ * hostname with at least one dot. Anything else names no parent, and the host
+ * is refused like a tenant with no identity. A demo never has one.
+ */
+function readSitesParent(kind: 'demo' | 'tenant', raw: object): string | undefined {
+  if (kind !== 'tenant') {
+    return undefined;
+  }
+  const mail = (raw as { mail?: unknown }).mail;
+  const identity =
+    typeof mail === 'object' && mail !== null
+      ? (mail as { identity?: unknown }).identity
+      : undefined;
+  if (typeof identity !== 'object' || identity === null || Array.isArray(identity)) {
+    return undefined;
+  }
+  const { kind: identityKind, parent } = identity as { kind?: unknown; parent?: unknown };
+  if (
+    identityKind !== 'sites' ||
+    typeof parent !== 'string' ||
+    Object.keys(identity).length !== 2
+  ) {
+    return undefined;
+  }
+  const normalised = normalizeDomain(parent);
+  if (
+    normalised === null ||
+    !normalised.includes('.') ||
+    normalised.split('.').some((label) => label === '')
+  ) {
+    return undefined;
+  }
+  return normalised;
+}
+
 // The shape render-core accepts for a demo's local part (validate.ts), bounded
 // on both sides of the boundary character.
 const LOCAL_PART_PATTERN = /^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/;
@@ -388,10 +433,11 @@ export class DescriptorTargetStore implements TargetStore {
         continue;
       }
       const sendingDomain = readSendingDomain(raw.kind, raw, this.demoMailDomain);
-      if (raw.kind === 'tenant' && sendingDomain === undefined) {
-        // A tenant with no sending domain can send nothing: every message would
-        // be held at the header From check (`from-scope-unknown`), one quiet
-        // warning per message. Refused here instead, at the one place the
+      const sitesParent = readSitesParent(raw.kind, raw);
+      if (raw.kind === 'tenant' && sendingDomain === undefined && sitesParent === undefined) {
+        // A tenant with no sending domain or sites parent can send nothing: every
+        // message would be held at the header From check (`from-scope-unknown`),
+        // one quiet warning per message. Refused here instead, at the one place the
         // descriptor is read, with an error naming the file and slug; the host
         // is not drained and its mail waits at its spool until the descriptor
         // carries `mail.identity`. See ../README.md#header-from-scope.
@@ -422,6 +468,7 @@ export class DescriptorTargetStore implements TargetStore {
           : { sweegoAllowance: mailRoute.sweegoAllowance }),
         ...(raw.kind === 'demo' ? { demo: true as const } : {}),
         ...(sendingDomain === undefined ? {} : { sendingDomain }),
+        ...(sitesParent === undefined ? {} : { sitesParent }),
         ...readDemoSlot(raw.kind, raw),
       });
     }
