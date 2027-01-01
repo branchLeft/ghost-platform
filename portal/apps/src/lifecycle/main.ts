@@ -17,6 +17,7 @@ import {
 import { BreakGlassKeyError, readBreakGlassPublicKey } from './breakGlassKey.js';
 import { EstateFileError, parseEstate } from './estate.js';
 import { createTrialArrivalSender } from './arrivalMail.js';
+import { prospectWiring } from './prospectWiring.js';
 import { writeDemoBindings } from './demoBindingsFile.js';
 import { createOwnerMailer } from './ownerMailer.js';
 import { fileHoldLedger } from './promotionMail.js';
@@ -86,16 +87,12 @@ async function main(): Promise<number> {
     const ownerMailer = createOwnerMailer(config.smtp);
     // Nothing is passed for a real prospect unless the setting names someone: then
     // a real address is refused before anything is sent.
-    const prospect =
-      config.arrivalAccepts !== undefined && config.trialPageUrl !== undefined
-        ? {
-            sendToProspect: createTrialArrivalSender({
-              mailer: ownerMailer,
-              demoZone: estate.zones.demoZone,
-            }),
-            acceptsProspect: config.arrivalAccepts,
-          }
-        : {};
+    const prospect = prospectWiring(config.arrivalAccepts, () =>
+      createTrialArrivalSender({
+        mailer: ownerMailer,
+        demoZone: estate.zones.demoZone,
+      }),
+    );
     const sendArrival = createSendArrival({
       sink: new FileMailSink(config.sinkDir, Date.now),
       ownerCopy: {
