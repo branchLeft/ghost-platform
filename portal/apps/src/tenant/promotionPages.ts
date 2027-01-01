@@ -40,7 +40,7 @@ export function renderEssentialsForm(wording: ConsentWording, thirdPartyOffLine 
     '<h1>Move to Essentials.</h1>' +
     thirdPartyOffLine +
     `<form method="post" action="${escapeHtml(ESSENTIALS_SEND_PATH)}">` +
-    `<p><label><input type="checkbox" name="consent" value="yes"> ${escapeHtml(wording.sentence)}</label></p>` +
+    `<p><label><input type="checkbox" name="consent" value="yes" required> ${escapeHtml(wording.sentence)}</label></p>` +
     `<p>${escapeHtml(wording.line)}</p>` +
     '<fieldset><legend>How would you like to pay?</legend>' +
     PERIODS.map(

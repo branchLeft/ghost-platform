@@ -103,7 +103,7 @@ describe('Ask for Essentials: the page', () => {
       'We look at every request ourselves, then email you an invoice to pay by bank transfer.'
     );
     expect(page.body.match(/<(input|textarea|select)\b[^>]*>/g)).toEqual([
-      '<input type="checkbox" name="consent" value="yes">',
+      '<input type="checkbox" name="consent" value="yes" required>',
       '<input type="radio" name="period" value="monthly" required>',
       '<input type="radio" name="period" value="yearly" required>',
       '<input type="radio" name="mail" value="ours" required>',
