@@ -164,13 +164,9 @@ export function createEssentialsRoutes(
       // The hold is written before the API is asked, so no sweep can pass the request. A demo that
       // is already ending refuses the request here, and the API is never asked.
       const held = await openHold(reader, scope);
-      // A hold already open means an earlier press was made. Its request is pending, approved, or
-      // failed (a failed one reopens when asked again). The API is asked without a consent, so it
-      // replays the request it holds and no second consent is recorded; a retry of a failed request is allowed.
-      if (!held.created) {
-        const again = await requestPromotion(settings, tenant, 'essentials', undefined, choices);
-        return LANDING[again];
-      }
+      // Every press carries the customer's consent. A press that finds a hold already open is a
+      // retry of a request that may not have been recorded (timeout, 5xx, unreachable), so the API
+      // must receive the consent again: without it a retried first request is never approvable.
       const consent = {
         id: randomUUID(),
         recorded_at: new Date().toISOString(),
