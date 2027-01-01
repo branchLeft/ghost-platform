@@ -70,6 +70,7 @@
 /.github/workflows/registry-push.yml                             @branchLeft/branchleft-admin
 /.github/workflows/release-record.yml                            @branchLeft/branchleft-admin
 /.github/workflows/release-watcher-run.yml                       @branchLeft/branchleft-admin
+/.github/workflows/release.yml                                   @branchLeft/branchleft-admin
 /.github/workflows/render-core-release.yml                       @branchLeft/branchleft-admin
 /.github/workflows/ring-controller-bundle.yml                    @branchLeft/branchleft-admin
 /.github/workflows/ring-controller-release.yml                   @branchLeft/branchleft-admin
