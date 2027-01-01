@@ -23,6 +23,7 @@ import {
 import { MESSAGE_DELIMITER } from './supportContext.js';
 import { SupportLimiter } from './supportLimiter.js';
 import type { SupportMailer, SupportMessage, SupportSettings } from './supportMailer.js';
+import { SupportTicketError } from './supportTicketError.js';
 import { assertHeaderValue, validateContact, validateMessage } from './supportValidation.js';
 import { NO_RECORDER, type TicketRecorder } from './ticketRecorder.js';
 
@@ -73,7 +74,8 @@ export class EnquirySubmitter {
    *
    * @throws {PromotionError} NOT_A_DEMO or READ_FAILED.
    * @throws SupportTicketError INVALID_CONTACT, EMPTY_MESSAGE, MESSAGE_TOO_LONG,
-   *   INVALID_MESSAGE or INVALID_HEADER_VALUE, before anything is recorded or sent.
+   *   INVALID_MESSAGE or INVALID_HEADER_VALUE, before anything is recorded or sent;
+   *   SEND_FAILED when the mail did not go and nothing holds the enquiry.
    */
   async submit(scope: TenantScope, form: URLSearchParams): Promise<string> {
     const contact = validateContact(form.get('contact') ?? '');
@@ -103,13 +105,11 @@ export class EnquirySubmitter {
         })
       );
     }
-    await (this.#options.recorder ?? NO_RECORDER).record(scope.tenantId, 'professional-enquiry', {
-      contact,
-      message,
-    });
-    // A failed mail is shown as a page with a way back, not a refusal, and is
-    // logged by name only. The enquiry is already kept, so the tenant is told the
-    // email did not go rather than being sent back to submit it twice.
+    const held = await (this.#options.recorder ?? NO_RECORDER).record(
+      scope.tenantId,
+      'professional-enquiry',
+      { contact, message }
+    );
     try {
       await this.#options.mailer.send(mail);
     } catch (error) {
@@ -119,7 +119,13 @@ export class EnquirySubmitter {
           error: error instanceof Error ? error.name : typeof error,
         })
       );
-      return PROFESSIONAL_FAILED_PATH;
+      // The saved page is shown only when the ticket is held. Otherwise nothing
+      // keeps the enquiry, so the failure is refused as a send failure is on main.
+      if (held) return PROFESSIONAL_FAILED_PATH;
+      throw new SupportTicketError(
+        'SEND_FAILED',
+        error instanceof Error ? { cause: error } : undefined
+      );
     }
     return PROFESSIONAL_SENT_PATH;
   }
