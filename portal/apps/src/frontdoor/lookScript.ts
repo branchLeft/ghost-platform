@@ -4,6 +4,7 @@
  * The one script of ours on the form's page: it draws a sketch of the visitor's trial site in the
  * "How it looks" step, from the answers already in the form. It only reads the form and writes
  * the sketch; the form works without it. Every visitor word is written with `textContent`.
+ * The sketch's own links and buttons are drawn as empty shapes, with no words in them.
  *
  * The function is written in TypeScript and served as text: `LOOK_SCRIPT` is its own source, so
  * nothing helper-shaped may live outside it.
@@ -43,10 +44,9 @@ export function drawLook(): void {
   };
 
   const draw = (): void => {
-    const name = text('publicationName') || 'Your publication';
+    const name = text('publicationName');
     let say = text('description');
     if (say.length > 90) say = say.slice(0, 88).replace(/\s+\S*$/, '') + '\u2026';
-    say = say || 'What it covers, in your words';
     const typed = text('accentColour');
     const colour = /^#[0-9a-f]{6}$/i.test(typed) ? typed : DEFAULT_COLOUR;
     const casper = /casper/i.test(selectedWords('theme'));
@@ -65,9 +65,9 @@ export function drawLook(): void {
     const head = make('div', 'head', '');
     const top = make('div', 'top', '');
     const links = make('div', 'links', '');
-    links.append(make('span', '', 'Home'), make('span', '', 'About'));
+    links.append(make('span', '', ''), make('span', '', ''));
     const right = make('div', 'right', '');
-    right.append(make('span', '', 'Sign in'), make('span', 'sub', 'Subscribe'));
+    right.append(make('span', '', ''), make('span', 'sub', ''));
     const title = make(casper ? 'b' : 'div', 'name', name);
     top.append(links, casper ? make('div', '', '') : title, right);
     head.append(top);
@@ -81,7 +81,7 @@ export function drawLook(): void {
     if (!casper) {
       const band = make('div', 'say', '');
       const join = make('div', 'join', '');
-      join.append(make('span', '', 'you@example.com'), make('span', 'sub', 'Subscribe'));
+      join.append(make('span', '', ''), make('span', 'sub', ''));
       band.append(make('b', '', say), join);
       parts.push(band);
     }

@@ -12,7 +12,10 @@ import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js
 
 // The provisioning API is replaced: each test says what it answers, and the order of calls is kept.
 const { requestPromotion } = vi.hoisted(() => ({ requestPromotion: vi.fn() }));
-vi.mock('../src/tenant/promotionRequest.js', () => ({ requestPromotion }));
+vi.mock('../src/tenant/promotionRequest.js', () => ({
+  requestPromotion,
+  hasConsentedRequest: async () => false,
+}));
 
 const SCOPE = { tenantId: '11111111-1111-4111-8111-111111111111' } as TenantScope;
 const FORM = new URLSearchParams({ consent: 'yes', period: 'monthly', mail: 'ours' });
