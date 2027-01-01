@@ -14,6 +14,7 @@ const cert = newCertificate();
 const PASSPHRASE = 'amber-lantern-harbour-seven';
 const SITE = 'https://newsroom.trypublicpress.co.uk';
 const PORTAL = 'https://portal.publicpress.co.uk';
+const TRIAL_PAGE = 'https://publicpress.co.uk/trial';
 const WINTER_END = new Date('2026-12-29T12:00:00Z');
 const SUMMER_END = new Date('2026-07-02T23:30:00Z'); // 00:30 on 3 July in London
 
@@ -26,6 +27,7 @@ const READY_TEXT = [
   'Yours until: Tuesday 29 December 2026',
   '',
   'ALPHA_TRIAL_END_PLACEHOLDER',
+  `TRIAL_PAGE_LINK_TEXT: ${TRIAL_PAGE}`,
   '',
   'PublicPress, operated by BRANCHLEFT LTD',
 ].join('\n');
@@ -49,6 +51,7 @@ function ready(overrides: Partial<Parameters<typeof trialReadyEmail>[0]> = {}): 
     siteUrl: SITE,
     passphrase: PASSPHRASE,
     endsAt: WINTER_END,
+    trialPageUrl: TRIAL_PAGE,
     ...overrides,
   });
 }
@@ -94,8 +97,15 @@ describe('the trial emails carry the approved words', () => {
 });
 
 describe('the trial email links and pictures', () => {
-  it('every href is the site, the editor at /ghost, or the portal', () => {
-    const allowed = new Set([SITE, `${SITE}/ghost`, PORTAL]);
+  it('the ready email links the trial page, not the portal', () => {
+    const links = hrefs(ready().html);
+    expect(links).toContain(TRIAL_PAGE);
+    expect(links).not.toContain(PORTAL);
+    expect(ready().text).not.toContain(PORTAL);
+  });
+
+  it('every href is the site, the editor at /ghost, the trial page or the portal', () => {
+    const allowed = new Set([SITE, `${SITE}/ghost`, TRIAL_PAGE, PORTAL]);
     for (const email of [ready(), reminder()]) {
       const links = hrefs(email.html);
       expect(links.length).toBeGreaterThan(0);
