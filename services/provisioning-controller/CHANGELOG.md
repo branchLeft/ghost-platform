@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.6.0
+
+### Minor
+
+- An essentials request now records how often it is paid (monthly or yearly) and where the customer's email is sent from (ours, sweego or mailgun), both with the consent. Both are optional, so earlier requests still read.
+- Each run-state record written to the state file names the tenant's slug when the register holds one, so an operator can tell which customer a stopped step belongs to.
+- A file-built tenant's welcome mail is held until it is released, and a move's held mail is released by a restack step.
+- A tenant can read its own open Essentials request with GET /tenants/{tenant}/promotion-requests, using its own credential. It answers 404 request-not-found when the tenant has no open request, and never another tenant's request.
+- The provisioning service can write the tenant register export the ring controller reads, to the path in REGISTER_EXPORT_PATH. Off unless that variable is set; it lists only placed tenants, as tenant or demo, and refreshes at least hourly.
+- A promotion request keeps at most 50 repeat consents; a repeat past that is refused with `consent-limit` (409) and not kept.
+- The SSH entry transport accepts a `restack` verb, which turns a moved site's held mail transport to SMTP.
+- An Essentials request with null consent cannot be approved, unless its `demo_id` is the nil UUID (a sign-up with no trial); the first consent recorded is kept and never replaced.
+- A site rollout refuses a hold that is not a slug or matches no register site. A paid tenant with no image digest is skipped and counted, and a paid tenant with an approved departure is no longer selected.
+- A customer who came from a trial and has no promotion id is refused before any step, with the named reason `trial-content-would-be-lost`, unless it is listed in the new `emptySiteAllowedFor` config.
+
+### Patch
+
+- Backup enrolment accepts a post-quantum age recipient in the result file, which the controller refused before, so the enrolment could not complete.
+- A bespoke theme is installed only through the ownership guard, so a theme the tenant does not own is never written over an existing one.
+
 ## v0.5.0
 
 ### Minor
