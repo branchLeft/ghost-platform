@@ -5,7 +5,6 @@ import {
   DemoRequestExistsError,
   InvalidDemoRequestError,
   type DemoRequestInput,
-  type OwnRequestView,
 } from 'ghost-platform-portal-data/prospect';
 import {
   DEMO_CONSENT_WORDING,
@@ -73,7 +72,7 @@ function setup(
   options: {
     answer?: (hash: string) => unknown;
     submit?: (input: DemoRequestInput) => Promise<{ demoId: string }>;
-    ownRequest?: (address: string) => Promise<OwnRequestView | undefined>;
+    ownRequestState?: (address: string) => Promise<string | null | undefined>;
   } = {}
 ) {
   const submitted: DemoRequestInput[] = [];
@@ -94,7 +93,7 @@ function setup(
     },
     choices: CHOICES,
     logo: { verdicts: source },
-    ownRequest: options.ownRequest ?? (() => Promise.resolve(undefined)),
+    ownRequestState: options.ownRequestState ?? (() => Promise.resolve(undefined)),
   };
   const signedIn = (
     fields: Record<string, string | undefined>,
@@ -156,23 +155,25 @@ describe('the demo request route', () => {
     expect(response.body).toContain(approved['form-about.1']);
   });
 
-  it('sends a signed-in prospect who already has a request to the trial page, not the form', async () => {
-    const { deps, signedIn } = setup({
-      ownRequest: () =>
-        Promise.resolve({
-          demoId: 'demo-id',
-          publicationName: 'PUBLICATION_NAME',
-          submittedAt: new Date(0),
-        }),
-    });
+  it('sends a signed-in prospect with a requested or active trial to the trial page, not the form', async () => {
+    for (const state of ['REQUESTED', 'LIVE', null]) {
+      const { deps, signedIn } = setup({ ownRequestState: () => Promise.resolve(state) });
+      const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
+      expect(response.status).toBe(302);
+      expect(response.location).toBe('/trial');
+      expect(response.body).toBe('');
+    }
+  });
+
+  it('shows the form again to a prospect whose trial request FAILED', async () => {
+    const { deps, signedIn } = setup({ ownRequestState: () => Promise.resolve('FAILED') });
     const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
-    expect(response.status).toBe(302);
-    expect(response.location).toBe('/trial');
-    expect(response.body).toBe('');
+    expect(response.status).toBe(200);
+    expect(response.location).toBeUndefined();
   });
 
   it('shows the form to a signed-in prospect with no request on record', async () => {
-    const { deps, signedIn } = setup({ ownRequest: () => Promise.resolve(undefined) });
+    const { deps, signedIn } = setup({ ownRequestState: () => Promise.resolve(undefined) });
     const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
     expect(response.status).toBe(200);
     expect(response.location).toBeUndefined();
