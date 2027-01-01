@@ -44,11 +44,11 @@ export interface UpgradeHolds {
 
 export type PromotionPage = (
   scope: TenantScope,
-  identity: { readonly subject: string }
+  identity: { readonly subject: string; readonly address?: string }
 ) => Promise<string>;
 export type PromotionAction = (
   scope: TenantScope,
-  identity: { readonly subject: string },
+  identity: { readonly subject: string; readonly address?: string },
   form: URLSearchParams
 ) => Promise<string>;
 
@@ -135,13 +135,15 @@ export function createEssentialsRoutes(
   settings: ProvisioningSettings | undefined,
   reader: TrialReader & UpgradeHolds,
   thirdPartyOff?: ThirdPartyOff,
-  alphaOwnerSubject?: string
+  alphaOwnerSubject?: string,
+  alphaOwnerAddress?: string
 ): RouteSet {
   if (settings === undefined) return NO_ROUTES;
+  const owner = { subject: alphaOwnerSubject, address: alphaOwnerAddress };
   const pages: Record<string, PromotionPage> = {
     // A non-owner is shown the refusal in place of the form, before the trial is read.
     [ESSENTIALS_PATH]: async (scope, identity) =>
-      !mayUpgradeDuringAlpha(alphaOwnerSubject, identity.subject)
+      !mayUpgradeDuringAlpha(owner, identity)
         ? `<p>${ALPHA_REFUSAL_SENTENCE}</p>`
         : (await hasTrial(reader, scope))
           ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
@@ -153,7 +155,7 @@ export function createEssentialsRoutes(
   const actions: Record<string, PromotionAction> = {
     [ESSENTIALS_SEND_PATH]: async (scope, identity, form) => {
       // Server-side and first: a non-owner is refused before the form, the trial, or the API is read.
-      if (!mayUpgradeDuringAlpha(alphaOwnerSubject, identity.subject)) {
+      if (!mayUpgradeDuringAlpha(owner, identity)) {
         throw new PromotionError('ALPHA_OWNER_ONLY');
       }
       const tenant = scope.tenantId;

@@ -83,6 +83,8 @@ export interface TenantPortalOptions {
   readonly moderationOn?: boolean;
   /** The one subject who may upgrade a trial to Essentials during the alpha; absent, nobody may. */
   readonly alphaOwnerSubject?: string;
+  /** The owner's address: a sign-in whose verified address it is may upgrade too. */
+  readonly alphaOwnerAddress?: string;
   /**
    * Where the edge answers, shown on the custom-domain page as the second record to add.
    * Absent, the page says the edge record is not set up and makes up no address.
@@ -145,7 +147,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
     thirdPartyOff,
     options.onError,
     recorder,
-    options.alphaOwnerSubject
+    options.alphaOwnerSubject,
+    options.alphaOwnerAddress
   );
   const content = options.moderationContent;
   const moderationOn = options.moderationOn !== false;

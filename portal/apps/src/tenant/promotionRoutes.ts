@@ -26,9 +26,16 @@ export function createPromotionRoutes(
   thirdPartyOff?: ThirdPartyOff,
   onError?: (line: string) => void,
   recorder?: TicketRecorder,
-  alphaOwnerSubject?: string
+  alphaOwnerSubject?: string,
+  alphaOwnerAddress?: string
 ): RouteSet {
-  const essentials = createEssentialsRoutes(provisioning, reader, thirdPartyOff, alphaOwnerSubject);
+  const essentials = createEssentialsRoutes(
+    provisioning,
+    reader,
+    thirdPartyOff,
+    alphaOwnerSubject,
+    alphaOwnerAddress
+  );
   const professional = createProfessionalRoutes(
     support,
     reader,

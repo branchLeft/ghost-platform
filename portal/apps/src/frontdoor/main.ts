@@ -7,6 +7,7 @@ import {
   CURATED_PLATFORMS,
   CURATED_THEMES,
 } from 'ghost-platform-portal-data/prospect';
+import { ALPHA_OWNER_ADDRESS_VARIABLE, alphaOwnerAddressWarning } from '../shell/alphaOwner.js';
 import { createPortalPool } from '../shell/pool.js';
 import { createFrontDoor, type FrontDoorSession } from './app.js';
 import { loadFrontDoorConfig } from './config.js';
@@ -17,6 +18,8 @@ import { UNCHECKED_LOGO_VERDICTS, type LogoVerdictSource } from './logoCheck.js'
 
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
 const config = loadFrontDoorConfig(process.env);
+const ownerWarning = alphaOwnerAddressWarning(process.env[ALPHA_OWNER_ADDRESS_VARIABLE]);
+if (ownerWarning !== undefined) writeLine(ownerWarning);
 const pool = createPortalPool({ connectionString: config.databaseUrl, onError: writeLine });
 const prospect = new ProspectDb(pool);
 const signIn = createFrontDoorSignIn(config, { onError: writeLine });
@@ -50,6 +53,9 @@ const frontDoor = createFrontDoor({
   ...(config.alphaOwnerSubject === undefined
     ? {}
     : { alphaOwnerSubject: config.alphaOwnerSubject }),
+  ...(config.alphaOwnerAddress === undefined
+    ? {}
+    : { alphaOwnerAddress: config.alphaOwnerAddress }),
   choices: {
     themes: CURATED_THEMES,
     fonts: CURATED_FONTS,
