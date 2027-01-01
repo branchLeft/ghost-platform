@@ -2,8 +2,8 @@ import { escapeHtml, renderPage } from '../shell/html.js';
 
 /** The owner's copy slots on every refusal page, held here so the placeholder registry can list them. */
 export const REFUSAL_COPY = {
-  homeLink: 'Home',
-  wrongLogin: 'That log-in does not match this site. Check the address you used, then start again.',
+  homeLink: 'Back to the front page',
+  wrongLogin: 'Go back to the front page and ask for a new log-in.',
 } as const;
 
 /** What each refusal says: a heading, then what to do next where there is something to say. */

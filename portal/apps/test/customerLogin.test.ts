@@ -181,7 +181,7 @@ describe('a customer whose tenant is erased while they are signed in', () => {
     const page = await first.request('/');
     expect(page.status).toBe(403);
     expect(page.body).toContain(
-      '<p>There is no site on this log-in now. If you think that is wrong, email us at contact@branchleft.co.uk.</p>'
+      '<p>There is no site on this log-in any more.</p>'
     );
     const form = await second.request('/moderation/save', {
       method: 'POST',
@@ -190,7 +190,7 @@ describe('a customer whose tenant is erased while they are signed in', () => {
     });
     expect(form.status).toBe(403);
     expect(form.body).toContain(
-      '<p>There is no site on this log-in now. If you think that is wrong, email us at contact@branchleft.co.uk.</p>'
+      '<p>There is no site on this log-in any more.</p>'
     );
     await refused(customer(leaver));
   });
