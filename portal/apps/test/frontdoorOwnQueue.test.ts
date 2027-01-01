@@ -10,6 +10,7 @@ import { handleTrial } from '../src/frontdoor/trialRoute.js';
 // The own-request queue function (migration 0055) against the real prospect
 // role: a visitor sees their own place in line and the five places' taken
 // flags, and any other id reads as nothing at all.
+const DEMO_ZONE = 'demo.example.test';
 let fixture: Fixture;
 let prospect: ProspectDb;
 
@@ -70,6 +71,24 @@ async function setState(demoId: string, toState: string, slot?: number): Promise
   }
 }
 
+/** A demo that has been waiting since `recordedAt`: its WAITING event carries that time. */
+async function waitingSince(demoId: string, recordedAt: Date): Promise<void> {
+  await fixture.adminDb.insert(demoStateEvent).values({
+    demoId,
+    sequence: 1,
+    fromState: null,
+    toState: 'VERIFIED',
+  });
+  await fixture.adminDb.insert(demoStateEvent).values({
+    demoId,
+    sequence: 2,
+    previousSequence: 1,
+    fromState: 'VERIFIED',
+    toState: 'WAITING',
+    recordedAt,
+  });
+}
+
 describe('the own-request queue function', () => {
   it('returns the position and the five place states for the signed-in request', async () => {
     const address = addressOf('alone');
@@ -81,6 +100,20 @@ describe('the own-request queue function', () => {
     expect(view?.places.every((taken) => taken === false)).toBe(true);
     // Only the position and the place flags come back: nothing about the visitor.
     expect(Object.keys(view ?? {}).sort()).toEqual(['places', 'position']);
+  });
+
+  it('counts a place held before its slot is bound, so a waiting visitor is not told one is free', async () => {
+    // Four bound holders and one CLAIMED demo with no slot yet: admit counts five holders, so every
+    // place is taken, and a waiting request must see its waiting page rather than a free place.
+    for (let slot = 1; slot <= ADMITTED_DEMOS - 1; slot += 1) {
+      await setState(await request(addressOf(`bound-${slot}`)), 'CLAIMED', slot);
+    }
+    await setState(await request(addressOf('unbound')), 'CLAIMED');
+    const address = addressOf('waiting-unbound');
+    const demoId = await request(address);
+    await setState(demoId, 'WAITING');
+    const view = await prospect.ownQueue(address, demoId);
+    expect(view?.places).toEqual([true, true, true, true, true]);
   });
 
   it('counts a waiting request from 1 and reports every held place as taken', async () => {
@@ -113,6 +146,21 @@ describe('the own-request queue function', () => {
     await request(address);
     expect(await prospect.ownQueue(address, 'not-an-id')).toBeUndefined();
   });
+
+  it('orders the queue by when each request started waiting, not when it was submitted', async () => {
+    const early = addressOf('submitted-first');
+    const earlyDemo = await request(early);
+    const late = addressOf('submitted-second');
+    const lateDemo = await request(late);
+    // The later submission started waiting first: the queue admits in that order (promoteWaiting).
+    await waitingSince(lateDemo, new Date('2026-01-01T00:00:00Z'));
+    await waitingSince(earlyDemo, new Date('2026-06-01T00:00:00Z'));
+    const lateView = await prospect.ownQueue(late, lateDemo);
+    const earlyView = await prospect.ownQueue(early, earlyDemo);
+    expect(lateView?.position).toBeDefined();
+    expect(earlyView?.position).toBeDefined();
+    expect(lateView?.position ?? 0).toBeLessThan(earlyView?.position ?? 0);
+  });
 });
 
 describe('a waiting visitor sees their own place on the trial page, end to end', () => {
@@ -125,7 +173,7 @@ describe('a waiting visitor sees their own place on the trial page, end to end',
     // The visitor's request is submitted (no state yet): the trial page shows no waiting page.
     const before = await handleTrial(
       { method: 'GET', verifiedAddress: address },
-      { ports: prospect, now: () => new Date() }
+      { ports: prospect, now: () => new Date(), demoZone: DEMO_ZONE }
     );
     expect(before.body).not.toContain('WAITING_POSITION_LABEL');
     // The provisioner admits it to the queue: now it is waiting, behind every place taken.
@@ -134,7 +182,7 @@ describe('a waiting visitor sees their own place on the trial page, end to end',
     expect(view?.position).toBeGreaterThanOrEqual(1);
     const after = await handleTrial(
       { method: 'GET', verifiedAddress: address },
-      { ports: prospect, now: () => new Date() }
+      { ports: prospect, now: () => new Date(), demoZone: DEMO_ZONE }
     );
     expect(after.status).toBe(200);
     expect(after.body).toContain(`WAITING_POSITION_LABEL ${view?.position ?? 0}`);

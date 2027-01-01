@@ -53,6 +53,14 @@ describe('the signed-in trial route', () => {
     expect(reply.body).toContain('8 January 2027');
   });
 
+  it('shows a request with no lease the waiting page once every place is taken (ownTrial answers NOT_STARTED)', async () => {
+    const reply = await ask(() => Promise.resolve(NOT_STARTED), SIGNED_IN, 'GET', {
+      ownRequest: () => Promise.resolve(WAITING_REQUEST),
+      ownQueue: () => Promise.resolve(FULL),
+    });
+    expect(reply.body).toContain('WAITING_POSITION_LABEL 2');
+  });
+
   it('shows the not-started message, not the no-trial one, when the request has no lease yet', async () => {
     const reply = await ask(() => Promise.resolve(NOT_STARTED), SIGNED_IN);
     expect(reply).toEqual({ status: 200, body: NOT_STARTED_PAGE });
@@ -90,7 +98,7 @@ describe('the signed-in trial route', () => {
 
   it('shows a waiting request its own place once every place is taken', async () => {
     const reply = await ask(
-      () => Promise.resolve(undefined),
+      () => Promise.resolve(NOT_STARTED),
       SIGNED_IN,
       'GET',
       { ownRequest: () => Promise.resolve(WAITING_REQUEST), ownQueue: () => Promise.resolve(FULL) }
@@ -101,7 +109,7 @@ describe('the signed-in trial route', () => {
 
   it('asks for the queue of the request the address owns, and no other', async () => {
     const asked: string[] = [];
-    await ask(() => Promise.resolve(undefined), SIGNED_IN, 'GET', {
+    await ask(() => Promise.resolve(NOT_STARTED), SIGNED_IN, 'GET', {
       ownRequest: () => Promise.resolve(WAITING_REQUEST),
       ownQueue: (address, demoId) => {
         asked.push(`${address} ${demoId}`);
@@ -112,19 +120,19 @@ describe('the signed-in trial route', () => {
   });
 
   it('shows the placeholder, not the waiting page, while a place is free', async () => {
-    const reply = await ask(() => Promise.resolve(undefined), SIGNED_IN, 'GET', {
+    const reply = await ask(() => Promise.resolve(NOT_STARTED), SIGNED_IN, 'GET', {
       ownRequest: () => Promise.resolve(WAITING_REQUEST),
       ownQueue: () => Promise.resolve({ position: 2, places: [true, true, true, true, false] }),
     });
-    expect(reply.body).toBe(NO_TRIAL);
+    expect(reply.body).toBe(NOT_STARTED_PAGE);
   });
 
   it('shows the placeholder when the request is not waiting', async () => {
-    const reply = await ask(() => Promise.resolve(undefined), SIGNED_IN, 'GET', {
+    const reply = await ask(() => Promise.resolve(NOT_STARTED), SIGNED_IN, 'GET', {
       ownRequest: () => Promise.resolve(WAITING_REQUEST),
       ownQueue: () => Promise.resolve({ position: null, places: [true, true, true, true, true] }),
     });
-    expect(reply.body).toBe(NO_TRIAL);
+    expect(reply.body).toBe(NOT_STARTED_PAGE);
   });
 
   it('never reads the queue when the address has a trial', async () => {

@@ -53,7 +53,12 @@ const TRIALS = new Map([
   [OWNER, trial('owners-site')],
   [OTHER, trial('others-site')],
 ]);
-const ports = { ownTrial: (address: string) => Promise.resolve(TRIALS.get(address)) };
+const ports = {
+  ownTrial: (address: string) => Promise.resolve(TRIALS.get(address)),
+  // The waiting view is not under test here: no request is waiting.
+  ownRequest: () => Promise.resolve(undefined),
+  ownQueue: () => Promise.resolve(undefined),
+};
 const settings = parseTrialSignIn(
   { FRONTDOOR_TRIAL_ZONE: ZONE, FRONTDOOR_TRIAL_SIGN_IN_KEY_FILE: '/key' },
   () => PEM
@@ -115,7 +120,7 @@ describe('who gets a sign-in link', () => {
     expect((await open('nobody@example.invalid')).status).toBe(403);
     for (const state of ['PROVISIONING', 'EXPIRING', 'PURGED', 'KILLED', 'FROZEN', 'PROMOTED']) {
       const reply = await open(OWNER, query(`owners-site.${ZONE}`), {
-        ports: { ownTrial: () => Promise.resolve(trial('owners-site', state)) },
+        ports: { ...ports, ownTrial: () => Promise.resolve(trial('owners-site', state)) },
       });
       expect(reply.status).toBe(403);
       expect(reply.location).toBeUndefined();
@@ -178,7 +183,7 @@ describe('the button on the trial page', () => {
       await handleTrial(
         { method: 'GET', verifiedAddress: OWNER },
         {
-          ports: { ownTrial: () => Promise.resolve(trial('owners-site', state)) },
+          ports: { ...ports, ownTrial: () => Promise.resolve(trial('owners-site', state)) },
           demoZone: ZONE,
           zone,
         }

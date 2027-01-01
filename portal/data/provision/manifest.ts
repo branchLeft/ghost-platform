@@ -1841,7 +1841,7 @@ export const FUNCTIONS: Record<
     since: OWN_REQUEST_QUEUE,
     definer: true,
     fingerprint:
-      'src=bc788a91abe38451c54ef28d4f23a888fd09381b0eb8d13bd3f33096901b9294 lang=sql ' +
+      'src=10aa162c39120fe35472da5392b2801eadc5013ef3f674c27dc7c923bb6a7f96 lang=sql ' +
       'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
