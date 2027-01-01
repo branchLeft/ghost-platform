@@ -332,7 +332,7 @@ when none is configured.
   is asked and the deploy proceeds as before. Turn it on only for hosts that answer `image=`.
   `prefetchTenantImage` sends the `prefetch` verb with the image line; nothing in the plan calls it,
   so creating a site never fetches an image.
-- **The offline attestation check (off by default; workspace#3133).** Set
+- **The offline attestation check (off by default).** Set
   `"offlineAttestation": {"endpoint": "https://...", "bucket": "...", "region": "...",
 "credentialsFile": "/abs/path"}` in the `sshEntry` section to turn it on. `credentialsFile` is an
   AWS-format file whose `[default]` profile holds the reader key; the controller reads nothing else

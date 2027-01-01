@@ -11,8 +11,8 @@ import {
 import { renderPage } from '../src/shell/html.js';
 import { OWNER_ORG } from './idp.js';
 
-// Page B: the owner console's wording, as the owner approved it on 31 Dec 2026 (workspace#3806,
-// the twelve cards answered on the plan page). Each expectation is the approved text verbatim.
+// Page B: the owner console's wording, as the owner approved it: the twelve cards
+// answered on the plan page. Each expectation is the approved text verbatim.
 // The owner's note on the console's look: a dark theme, black, with a neon-green reverse pilcrow
 // and ADMIN CONSOLE in monospace at the top, and no switch.
 

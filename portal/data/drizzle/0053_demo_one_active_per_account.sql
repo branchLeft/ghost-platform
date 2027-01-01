@@ -1,4 +1,4 @@
--- An account holds at most one active demo slot (workspace#4346). A demo is active while the
+-- An account holds at most one active demo slot. A demo is active while the
 -- latest state recorded for its demo_id is not PURGED, PROMOTED, KILLED or FAILED; a demo with
 -- no state yet is active. The rule reads state, so a partial unique index cannot express it: a
 -- BEFORE trigger on tenant_register refuses a second DEMO row on an account that already holds

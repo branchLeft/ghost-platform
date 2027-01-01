@@ -152,7 +152,7 @@ ROWS: tuple[Row, ...] = (
         CRED_RUN_TOKEN,
         "digest lookup from the newest publish run, before the attestation check; "
         "the token request carries the run's token (GH_TOKEN) as basic auth; this "
-        "job has no packages: read, so a private image's read is branchLeft/workspace#5766's",
+        "job has no packages: read, so a private image's read is granted by the pull-table change that introduced it",
         pull_site=_RESOLVE_READ,
     ),
     Row(

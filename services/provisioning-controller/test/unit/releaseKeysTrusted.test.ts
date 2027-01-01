@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { loadTrustedKeys, TrustedKeysError } from '../../src/releaseSource.js';
 
 /**
- * Review of 9e2744d9 (workspace#6140): the trusted release keys are read through the trusted-file
+ * Review of 9e2744d9: the trusted release keys are read through the trusted-file
  * check, like every other file the controller takes orders from. Red before that change: the key
  * file was read with a plain read, so a file another user could write was accepted.
  */

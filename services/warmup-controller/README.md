@@ -15,7 +15,7 @@ Python because the controller is a timer-run script on ops1 (the `warmup_control
 | `warmup_controller/store.py` | The two state files and the ledger. |
 | `warmup_controller/runner.py` | `run_once`: decide, append the ledger row, then write both state files. |
 | `warmup_controller/evidence_writer.py` | Writes the day's evidence file, the inverse of the shell's reader. A feed with no reading is written as null. A file the shell would refuse is never written. |
-| `warmup_controller/postmaster.py` | The Gmail spam-rate reader (`branchLeft/workspace#4251`). Takes a `PostmasterSource`; tests use `RecordedPostmaster`, a test double. The metric name and response shape are unverified until a live response is recorded. A source error raises and writes nothing; a successful no-data answer writes null with no time. |
+| `warmup_controller/postmaster.py` | The Gmail spam-rate reader. Takes a `PostmasterSource`; tests use `RecordedPostmaster`, a test double. The metric name and response shape are unverified until a live response is recorded. A source error raises and writes nothing; a successful no-data answer writes null with no time. |
 | `warmup_controller/shell.py` | The thin shell: reads the day's evidence file and the owner's cards file strictly, calls `run_once`, exits 0 (decided), 2 (refused, nothing written) or 3 (ledger not written, nothing changed). `python3 -m warmup_controller --help`. |
 
 ## The files

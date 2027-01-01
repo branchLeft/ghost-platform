@@ -54,7 +54,7 @@ export interface ServiceOptions {
   /** Id source; a test passes a counter. */
   readonly newId?: () => string;
   /**
-   * Approval signing (workspace#5359). Given, each approval is signed with the key at `keyPath`,
+   * Approval signing. Given, each approval is signed with the key at `keyPath`,
    * and names the tenant's site name and the demo's own id, both read at the approval. Left out, nothing is
    * signed and nothing is read.
    */

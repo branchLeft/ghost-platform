@@ -5,7 +5,7 @@ import { AccountHasActiveDemoError } from '../src/demoAccount.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { createFixture, type Fixture } from './helpers.js';
 
-// Issue workspace#4346: an account holds at most one active demo. The rule is a trigger on the
+// An account holds at most one active demo. The rule is a trigger on the
 // register (migration 0052), so these run against the migrated database in CI: the claim path
 // (`OwnerDb.registerTenant`) must reach it and map its refusal to AccountHasActiveDemoError.
 

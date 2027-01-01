@@ -36,7 +36,7 @@ export const ENTRY_VERBS = [
   'owner',
   // A promotion's site only (shared-infra#1661): writes the awaiting-import record before the stack.
   'await-import',
-  // A move's site only: turns its held mail transport to SMTP (shared-infra restack, workspace#5366).
+  // A move's site only: turns its held mail transport to SMTP (shared-infra restack).
   'restack',
 ] as const;
 export type EntryVerb = (typeof ENTRY_VERBS)[number];

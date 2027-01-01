@@ -265,7 +265,7 @@ RUN set -eux; \
     cd /; rm -rf /tmp/dep-fix
 
 # Two findings the base carries that no Ghost 6.x release has fixed yet
-# (workspace#5200), fixed here on top of the base. Each retires itself.
+# fixed here on top of the base. Each retires itself.
 # - node 22.23.5 (four High CVEs, fixed in 22.24.0) is a binary under
 #   /usr/local/bin, not an apk package. The official glibc build does not run on
 #   Alpine, so this is the musl build from unofficial-builds.nodejs.org, pinned by

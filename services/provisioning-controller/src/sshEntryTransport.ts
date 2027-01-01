@@ -21,7 +21,7 @@ export const SSH_ENTRY_VERBS = [
   'owner',
   'prefetch',
   'await-import',
-  // A move's site only: turns its held mail transport to SMTP (workspace#5366, as ENTRY_VERBS).
+  // A move's site only: turns its held mail transport to SMTP (as ENTRY_VERBS).
   'restack',
 ] as const;
 

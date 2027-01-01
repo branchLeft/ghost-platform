@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * The portal's signature on a promotion approval (workspace#5359, "Who signs what"). The owner's
+ * The portal's signature on a promotion approval. The owner's
  * approval names the request, the approval, the demo and the new site's slug, and expires. The
  * portal signs exactly those five fields; the recipient key is not known yet and is signed by the
  * tenant host instead.
