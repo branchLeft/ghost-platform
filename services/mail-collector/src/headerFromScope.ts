@@ -212,40 +212,6 @@ export function scopeOf(
 }
 
 /**
- * The scope a message's header From must be in, for a target, or the refusal
- * that ends the message. A host that holds many sites (`sitesParent`) scopes
- * each message to the site that signed in for it: the message's credential name,
- * normalised, when it is exactly one label directly under the parent. Any other
- * credential name is refused as `credential-out-of-scope`, never held: a held
- * message would be re-offered every lease and take the spool's throttle. Any
- * other host scopes to its `sendingDomain`, and has no scope (held as
- * `from-scope-unknown`) when it has none.
- */
-export type ScopeVerdict =
-  | { readonly ok: true; readonly scope: string }
-  | { readonly ok: false; readonly reason: 'credential-out-of-scope' | 'from-scope-unknown' };
-
-export function scopeOf(
-  target: { readonly sendingDomain?: string; readonly sitesParent?: string },
-  message: { readonly domain?: unknown }
-): ScopeVerdict {
-  if (target.sitesParent === undefined) {
-    return target.sendingDomain === undefined
-      ? { ok: false, reason: 'from-scope-unknown' }
-      : { ok: true, scope: target.sendingDomain };
-  }
-  const site = typeof message.domain === 'string' ? normalizeDomain(message.domain) : null;
-  if (site !== null) {
-    const suffix = `.${target.sitesParent}`;
-    const label = site.endsWith(suffix) ? site.slice(0, site.length - suffix.length) : '';
-    if (label !== '' && !label.includes('.')) {
-      return { ok: true, scope: site };
-    }
-  }
-  return { ok: false, reason: 'credential-out-of-scope' };
-}
-
-/**
  * Whether a drained message may be submitted for a target whose sending domain
  * is `sendingDomain`: the header From names exactly one mailbox and its domain
  * is that domain exactly (case, trailing dot and internationalised spelling
