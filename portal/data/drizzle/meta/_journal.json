@@ -407,6 +407,13 @@
       "when": 1798401400000,
       "tag": "0058_signup_byline",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798401403000,
+      "tag": "0059_demo_ended_mail",
+      "breakpoints": true
     }
   ]
 }
