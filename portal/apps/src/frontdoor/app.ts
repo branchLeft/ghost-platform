@@ -72,6 +72,8 @@ export interface FrontDoorOptions {
   readonly onError?: (line: string) => void;
   /** Set by `PORTAL_ALPHA_OWNER_SUBJECT`: the one subject who may sign up with no trial during the alpha. */
   readonly alphaOwnerSubject?: string;
+  /** Set by `PORTAL_ALPHA_OWNER_ADDRESS`: the verified address that may too. */
+  readonly alphaOwnerAddress?: string;
 }
 
 /** Sign-in links one address may have in ten minutes. */
@@ -346,6 +348,9 @@ export function createFrontDoor(options: FrontDoorOptions) {
                     ...(options.alphaOwnerSubject === undefined
                       ? {}
                       : { alphaOwnerSubject: options.alphaOwnerSubject }),
+                    ...(options.alphaOwnerAddress === undefined
+                      ? {}
+                      : { alphaOwnerAddress: options.alphaOwnerAddress }),
                   }
                 )
               : isEnd

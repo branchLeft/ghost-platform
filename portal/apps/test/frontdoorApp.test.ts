@@ -264,6 +264,22 @@ describe('the end route through the server', () => {
   });
 });
 
+describe('the alpha owner by verified address, through the server', () => {
+  it.each([
+    [SIGNED_IN.address, 200],
+    ['other@example.test', 403],
+  ])('answers /signup with the owner address %s with %i', async (alphaOwnerAddress, status) => {
+    const { alphaOwnerSubject: _unused, ...rest } = options(origin);
+    const before = handler;
+    handler = createFrontDoor({ ...rest, alphaOwnerAddress });
+    try {
+      expect((await send('GET', '/signup')).status).toBe(status);
+    } finally {
+      handler = before;
+    }
+  });
+});
+
 describe('the sign-up route through the server', () => {
   const FORM_TYPE = { 'content-type': 'application/x-www-form-urlencoded' };
   const postSignup = (headers: Record<string, string>, body: string) =>

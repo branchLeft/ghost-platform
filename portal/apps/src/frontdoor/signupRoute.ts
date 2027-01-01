@@ -72,8 +72,9 @@ export interface SignupDeps {
   readonly limit: (address: string) => Counted | TooMany;
   /** Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`; undefined leaves the line out. */
   readonly problemEmail?: string | undefined;
-  /** During the alpha, the one subject who may sign up with no trial; absent, nobody may. */
+  /** During the alpha, the owner's subject and verified address: only they may sign up with no trial. */
   readonly alphaOwnerSubject?: string;
+  readonly alphaOwnerAddress?: string;
 }
 
 /** The form's fields: the site name, the publication's name, and the optional tagline. */
@@ -145,7 +146,8 @@ export async function handleSignup(
     return { status: 401, body: SIGN_IN_REQUIRED };
   }
   // Server-side and first: during the alpha a sign-up with no trial is the alpha owner's only.
-  if (!mayUpgradeDuringAlpha(deps.alphaOwnerSubject, verifiedSubject)) {
+  const owner = { subject: deps.alphaOwnerSubject, address: deps.alphaOwnerAddress };
+  if (!mayUpgradeDuringAlpha(owner, { subject: verifiedSubject, address: verifiedAddress })) {
     return { status: 403, body: ALPHA_OWNER_ONLY };
   }
   const problemEmail = deps.problemEmail;

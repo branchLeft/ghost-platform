@@ -1,5 +1,10 @@
 import { parseAcceptance } from '../shell/acceptance.js';
-import { ALPHA_OWNER_VARIABLE, parseAlphaOwnerSubject } from '../shell/alphaOwner.js';
+import {
+  ALPHA_OWNER_ADDRESS_VARIABLE,
+  ALPHA_OWNER_VARIABLE,
+  comparableAddress,
+  parseAlphaOwnerSubject,
+} from '../shell/alphaOwner.js';
 import {
   ConfigError,
   parseOrigin,
@@ -40,8 +45,10 @@ export interface FrontDoorConfig {
   readonly allowPlaceholderCopy: boolean;
   /** Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`; undefined leaves the line out. */
   readonly problemEmail: string | undefined;
-  /** Set by `PORTAL_ALPHA_OWNER_SUBJECT`: the one subject who may sign up with no trial during the alpha. Absent, nobody may. */
+  /** Set by `PORTAL_ALPHA_OWNER_SUBJECT`: the one subject who may sign up with no trial during the alpha. Absent, only the owner address counts. */
   readonly alphaOwnerSubject?: string;
+  /** Set by `PORTAL_ALPHA_OWNER_ADDRESS`: the owner's verified address, which admits them too. */
+  readonly alphaOwnerAddress?: string;
   /**
    * The image check switch, `STORAGE_GATEWAY_PICTURE_CHECK`, the same variable the
    * storage gateway reads. Off: a logo is let through unchecked. On: it is checked.
@@ -128,6 +135,7 @@ export function loadFrontDoorConfig(
   // Required, unlike the portal's: without it every visitor would count as one.
   const trustedProxies = parseTrustedProxyList(env, 'FRONTDOOR_TRUSTED_PROXIES');
   const alphaOwnerSubject = parseAlphaOwnerSubject(env[ALPHA_OWNER_VARIABLE]);
+  const alphaOwnerAddress = comparableAddress(env[ALPHA_OWNER_ADDRESS_VARIABLE]);
   if (trustedProxies === undefined) {
     throw new ConfigError('FRONTDOOR_TRUSTED_PROXIES is required');
   }
@@ -160,5 +168,6 @@ export function loadFrontDoorConfig(
     problemEmail: parseProblemEmail(env['FRONTDOOR_PROBLEM_EMAIL']),
     trialSignIn: parseTrialSignIn(env, read),
     ...(alphaOwnerSubject === undefined ? {} : { alphaOwnerSubject }),
+    ...(alphaOwnerAddress === undefined ? {} : { alphaOwnerAddress }),
   };
 }

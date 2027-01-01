@@ -81,10 +81,10 @@ describe('the alpha owner gate on the Essentials upgrade', () => {
   });
 
   it('treats a blank or absent owner as no owner', () => {
-    expect(mayUpgradeDuringAlpha(undefined, '')).toBe(false);
-    expect(mayUpgradeDuringAlpha('', '')).toBe(false);
-    expect(mayUpgradeDuringAlpha(OWNER, OWNER)).toBe(true);
-    expect(mayUpgradeDuringAlpha(OWNER, OTHER)).toBe(false);
+    expect(mayUpgradeDuringAlpha({}, { subject: '' })).toBe(false);
+    expect(mayUpgradeDuringAlpha({ subject: '' }, { subject: '' })).toBe(false);
+    expect(mayUpgradeDuringAlpha({ subject: OWNER }, { subject: OWNER })).toBe(true);
+    expect(mayUpgradeDuringAlpha({ subject: OWNER }, { subject: OTHER })).toBe(false);
   });
 
   it('reads the owner from PORTAL_ALPHA_OWNER_SUBJECT, trimmed, and nothing when blank', () => {
