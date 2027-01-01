@@ -36,7 +36,7 @@ test('it refuses any ref other than main before it does anything', () => {
 });
 
 test('no input or event field is spliced into a script', () => {
-  const runs = [...text.matchAll(/run: \|\n((?: {10}.*\n|\n)+)/g)].map((m) => m[1]);
+  const runs = [...text.matchAll(/run: \|\n((?: {10}.*\n|\n)+)/g)].map((m) => m[1] ?? '');
   assert.ok(runs.length >= 5, 'the workflow has its run blocks');
   for (const body of runs) {
     assert.doesNotMatch(body, /\$\{\{/, 'run blocks read values only through env');
@@ -50,7 +50,7 @@ test('it dispatches promote-candidate.yml on main with the policy file', () => {
 });
 
 test('every action is pinned to a full commit SHA', () => {
-  const uses = [...text.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+  const uses = [...text.matchAll(/uses: (\S+)/g)].map((m) => m[1] ?? '');
   assert.equal(uses.length, 3);
   for (const ref of uses) {
     assert.match(ref, /@[0-9a-f]{40}$/, `${ref} is pinned by SHA`);
