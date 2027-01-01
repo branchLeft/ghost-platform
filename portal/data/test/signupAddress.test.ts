@@ -69,4 +69,18 @@ describe("a sign-up's address", () => {
     ]);
     expect(left.rowCount).toBe(0);
   });
+
+  it('goes when the tenant erasure is recorded as key-destroyed', async () => {
+    await prospects.signUp('subject-address-4', 'address-four', words, 'erased@example.test');
+    const tenantId = await tenantNamed('address-four');
+    await fx.admin.query('INSERT INTO portal.tenant_erasure_request (tenant_id) VALUES ($1)', [
+      tenantId,
+    ]);
+    expect(await owner.recordKeyDestroyed(tenantId)).toBe(true);
+    expect(await owner.signupAddressOf(tenantId)).toBeUndefined();
+    const left = await fx.admin.query('SELECT 1 FROM portal.signup_address WHERE tenant_id = $1', [
+      tenantId,
+    ]);
+    expect(left.rowCount).toBe(0);
+  });
 });
