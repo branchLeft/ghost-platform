@@ -167,9 +167,12 @@ export function createFrontDoor(options: FrontDoorOptions) {
     }
   ): void {
     if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
-    if (result.status === 302 && result.location !== undefined) {
-      response.writeHead(302, { ...HEADERS, location: result.location });
-      return response.end();
+    const redirectTo =
+      'location' in result && typeof result.location === 'string' ? result.location : undefined;
+    if (result.status === 302 && redirectTo !== undefined) {
+      response.writeHead(302, { ...HEADERS, location: redirectTo });
+      response.end();
+      return;
     }
     if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
       response.setHeader('retry-after', String(result.retryAfterSeconds));
