@@ -2,6 +2,7 @@ import type { BlockList } from 'node:net';
 import { CALLBACK_PATH, withOptionalIdentity } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import {
+  NotCurrentVersionError,
   TenantDb,
   parseFederationForm,
   type ContentSource,
@@ -354,18 +355,24 @@ export function createTenantPortal(options: TenantPortalOptions) {
       '/documents/accept': async (scope, identity, form) => {
         const kind = form.get('kind') ?? '';
         const version = Number(form.get('version'));
-        await options.db.acceptDocument(
-          scope,
-          {
-            kind: kind as DocumentKind,
-            version,
-            acceptedBy: identity.subject,
-            // The name and address come from the verified sign-in, never from the form.
-            acceptedName: identity.name ?? null,
-            acceptedAddress: identity.address ?? null,
-          },
-          now()
-        );
+        try {
+          await options.db.acceptDocument(
+            scope,
+            {
+              kind: kind as DocumentKind,
+              version,
+              acceptedBy: identity.subject,
+              // The name and address come from the verified sign-in, never from the form.
+              acceptedName: identity.name ?? null,
+              acceptedAddress: identity.address ?? null,
+            },
+            now()
+          );
+        } catch (error) {
+          // The version in force has moved on since the page was shown: send the
+          // tenant back to read the current one. Any other failure still refuses.
+          if (!(error instanceof NotCurrentVersionError)) throw error;
+        }
         return '/documents';
       },
     },
