@@ -194,9 +194,10 @@ describe('resolveRolloutSites', () => {
       slug,
       ...(imageDigest !== undefined && { imageDigest }),
     }) as RegisterEntry;
-  const register = (entries: RegisterEntry[]): ListableRegister => ({
+  const register = (entries: RegisterEntry[], paid: string[] = []): ListableRegister => ({
     read: async () => undefined,
     list: async () => entries,
+    paidSlugs: async () => paid,
   });
 
   it('keeps the configured order and takes the tenant and first digest from the register', async () => {
@@ -208,6 +209,86 @@ describe('resolveRolloutSites', () => {
       { slug: 'site-a', tenantId: 'ta', status: 'ready', firstDigest: F0 },
       { slug: 'site-b', tenantId: 'tb', status: 'ready', firstDigest: F0 },
     ]);
+  });
+
+  it('with no sites listed, moves every paid tenant in register order, less the hold list', async () => {
+    const sites = await resolveRolloutSites(
+      register(
+        [entry('site-c', 'tc', F0), entry('site-a', 'ta', F0), entry('site-b', 'tb', F0)],
+        ['site-c', 'site-a', 'site-b']
+      ),
+      undefined,
+      ['site-b']
+    );
+    expect(sites).toEqual([
+      { slug: 'site-c', tenantId: 'tc', status: 'ready', firstDigest: F0 },
+      { slug: 'site-a', tenantId: 'ta', status: 'ready', firstDigest: F0 },
+    ]);
+  });
+
+  it('a held site is left off even when it is listed explicitly', async () => {
+    const sites = await resolveRolloutSites(
+      register([entry('site-a', 'ta', F0), entry('site-b', 'tb', F0)]),
+      ['site-a', 'site-b'],
+      ['site-a']
+    );
+    expect(sites).toEqual([{ slug: 'site-b', tenantId: 'tb', status: 'ready', firstDigest: F0 }]);
+  });
+
+  it('refuses a hold that matches no site the register lists, so nothing moves', async () => {
+    const known = register([entry('site-a', 'ta', F0), entry('site-b', 'tb', F0)], ['site-b']);
+    for (const typo of ['sit-b', 'Site-B']) {
+      await expect(resolveRolloutSites(known, undefined, [typo])).rejects.toThrow(
+        'a held site matches no site'
+      );
+      await expect(resolveRolloutSites(known, ['site-b'], [typo])).rejects.toThrow(
+        'a held site matches no site'
+      );
+    }
+  });
+
+  it('leaves a paid tenant with no image digest out, names it, and the others still move', async () => {
+    const left: string[] = [];
+    const sites = await resolveRolloutSites(
+      register([entry('site-new', 'tn'), entry('site-a', 'tenant-a', F0)], ['site-new', 'site-a']),
+      undefined,
+      [],
+      (slug) => left.push(slug)
+    );
+    expect(left).toEqual(['site-new']);
+    const world = new World();
+    const lines: string[] = [];
+    const result = await runLoggedRolloutPass(
+      { now: T0, sites, settings: SETTINGS, leftOut: left },
+      {
+        host: world,
+        state: new Store(),
+        now: () => new Date(T0).toISOString(),
+        newestRelease: async () => RELEASE,
+        writerProblem: async () => undefined,
+        keysProblem: async () => undefined,
+      },
+      (l) => lines.push(l)
+    );
+    expect(world.deploys).toEqual(['site-a:new']);
+    expect(result.skipped).toEqual([{ slug: 'site-new', reason: 'no-first-digest' }]);
+    expect(lines[0]).toContain('state=moving reason=- moved=1 skipped=1 ');
+    expect(lines.join('')).not.toContain('site-new');
+
+    const alone: string[] = [];
+    await runRolloutOnly(
+      { now: T0, sites: [], settings: SETTINGS, leftOut: left },
+      {
+        host: world,
+        state: new Store(),
+        now: () => new Date(T0).toISOString(),
+        newestRelease: async () => RELEASE,
+        writerProblem: async () => undefined,
+        keysProblem: async () => undefined,
+      },
+      (l) => alone.push(l)
+    );
+    expect(alone).toEqual(['rollout state=idle reason=- moved=0 skipped=1 release=-']);
   });
 
   it('marks a slug the register does not list as erased: it never refuses to start', async () => {
@@ -232,6 +313,25 @@ describe('parseRolloutConfig', () => {
       parseRolloutConfig({ enabled: true, sites: ['site-a'], controllerUid: 990 }, problems)
     ).toEqual({ sites: ['site-a'], controllerUid: 990 });
     expect(problems).toEqual([]);
+  });
+
+  it('reads a hold list with no sites as all paid sites, less the held ones', () => {
+    const problems: string[] = [];
+    expect(
+      parseRolloutConfig({ enabled: true, holdSites: ['site-b'], controllerUid: 990 }, problems)
+    ).toEqual({ holdSites: ['site-b'], controllerUid: 990 });
+    expect(problems).toEqual([]);
+  });
+
+  it('refuses a hold that is not a site slug', () => {
+    for (const held of ['Site-B', 'site.b', 'site_b', 'site-b-', 'a'.repeat(27)]) {
+      const problems: string[] = [];
+      expect(
+        parseRolloutConfig({ enabled: true, holdSites: [held], controllerUid: 990 }, problems),
+        held
+      ).toBeUndefined();
+      expect(problems).toEqual(['rollout.holdSites is not a list of site slugs']);
+    }
   });
 
   it('names each unusable setting by its key', () => {

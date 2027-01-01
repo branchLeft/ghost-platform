@@ -7,6 +7,9 @@ const SLUG = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
 const MAX_SLUG_LENGTH = 26;
 const IMAGE_DIGEST = /^sha256:[0-9a-f]{64}$/;
 
+export const isSiteSlug = (slug: string): boolean =>
+  SLUG.test(slug) && slug.length <= MAX_SLUG_LENGTH;
+
 /**
  * A state prefix must not name the tenant: it may not be the tenant id, the
  * slot, the media folder, or contain the slot's name. The register assigns a
@@ -41,11 +44,6 @@ export function invalidFields(entry: RegisterEntry): string[] {
   if (entry.imageDigest !== undefined && !IMAGE_DIGEST.test(entry.imageDigest)) {
     bad.push('imageDigest');
   }
-  if (
-    entry.slug !== undefined &&
-    !(SLUG.test(entry.slug) && entry.slug.length <= MAX_SLUG_LENGTH)
-  ) {
-    bad.push('slug');
-  }
+  if (entry.slug !== undefined && !isSiteSlug(entry.slug)) bad.push('slug');
   return bad;
 }

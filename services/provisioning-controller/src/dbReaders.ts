@@ -267,6 +267,26 @@ export class DbRegisterReader implements TenantRegisterReader {
     return row === undefined ? undefined : asEntry(row);
   }
 
+  /**
+   * The slugs of the paid tenants (a tier is set) with no approved departure, in register order. Read
+   * by the site rollout only. An erasure request is not excluded here: the controller role cannot
+   * read that table.
+   */
+  async paidSlugs(): Promise<string[]> {
+    const rows = await this.reader.read((query) =>
+      query(
+        `SELECT r.tenant_name FROM portal.tenant_register r
+          WHERE r.tier IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM portal.approval a
+                             WHERE a.tenant_id = r.tenant_id AND 'departure' = ANY (a.scopes))
+          ORDER BY r.tenant_id`
+      )
+    );
+    return rows
+      .map((row) => row['tenant_name'])
+      .filter((name): name is string => typeof name === 'string');
+  }
+
   /** Every tenant the register holds, each read through `read`. Used to find a site by its slug. */
   async list(): Promise<RegisterEntry[]> {
     const ids = await this.reader.read((query) =>
