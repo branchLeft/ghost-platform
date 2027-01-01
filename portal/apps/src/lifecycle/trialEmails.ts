@@ -131,6 +131,9 @@ function page(subject: string, inner: string): string {
   ].join('\n');
 }
 
+/** The approved words of the link to the trial page; the arrow is U+2192. */
+const TRIAL_PAGE_LINK_TEXT = 'Manage your trial \u2192';
+
 function readyHtml(site: string, trialPage: string, passphrase: string, date: string): string {
   const ghost = `${site}/ghost`;
   return [
@@ -148,7 +151,7 @@ function readyHtml(site: string, trialPage: string, passphrase: string, date: st
     '<div style="max-width:416px;margin:12px auto 24px;padding:20px 0 0;border-top:2px solid #000000;">',
     `<p style="${P}margin-bottom:10px;">Yours until <b>${escapeHtml(date)}</b></p>`,
     `<p style="${P}">After that date the site is deleted.</p>`,
-    `<p style="${P}"><a href="${escapeHtml(trialPage)}" style="${LINK}">Your trial</a></p>`,
+    `<p style="${P}"><a href="${escapeHtml(trialPage)}" style="${LINK}">${TRIAL_PAGE_LINK_TEXT}</a></p>`,
     '</div>',
     `<p style="${SMALL}">${FOOTER}</p>`,
   ].join('\n');
@@ -206,7 +209,7 @@ export function trialReadyEmail(input: TrialReadyInput): TrialEmail {
     `Yours until: ${date}`,
     '',
     'After that date the site is deleted.',
-    `Your trial: ${trialPage}`,
+    `${TRIAL_PAGE_LINK_TEXT} ${trialPage}`,
     '',
     FOOTER,
   ].join('\n');
