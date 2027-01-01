@@ -6,16 +6,16 @@ import { portalRefusalPage } from '../src/shell/portalRefusalPage.js';
 describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
   it('every front door refusal links home, under Home', () => {
     for (const code of ['NOT_FOUND', 'FAILED', 'SIGN_IN_REFUSED', 'FORBIDDEN']) {
-      expect(refusalPage(code)).toContain('<a href="/">Home</a>');
+      expect(refusalPage(code)).toContain('<a href="/">Back to the front page</a>');
     }
   });
 
-  it('a wrong log-in on the front door says so, under That log-in does not match this site. Check the address you used, then start again.', () => {
+  it('a wrong log-in on the front door says so, under Go back to the front page and ask for a new log-in.', () => {
     expect(refusalPage('SIGN_IN_REFUSED')).toContain(
-      '<p>That log-in does not match this site. Check the address you used, then start again.</p>'
+      '<p>Go back to the front page and ask for a new log-in.</p>'
     );
     expect(refusalPage('NOT_FOUND')).not.toContain(
-      'That log-in does not match this site. Check the address you used, then start again.'
+      'Go back to the front page and ask for a new log-in.'
     );
   });
 
@@ -27,13 +27,9 @@ describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
   it('console and tenant refusals say wrong log-in and give a log-out link', () => {
     const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
     const refused = page('SIGN_IN_REFUSED');
-    expect(refused).toContain(
-      'That log-in does not match this site. Check the address you used, then start again.'
-    );
+    expect(refused).toContain('Go back to the front page and ask for a new log-in.');
     expect(refused).toContain('<a href="/logout">Log out</a>');
-    expect(page('NOT_FOUND')).not.toContain(
-      'That log-in does not match this site. Check the address you used, then start again.'
-    );
+    expect(page('NOT_FOUND')).not.toContain('Go back to the front page and ask for a new log-in.');
   });
 
   it('console and tenant refusals print no bare code above the words', () => {
@@ -55,8 +51,6 @@ describe('refusal pages reach a way out (dead ends A7 to A11)', () => {
 
   it('a holder with no site left is told so, under the approved no-site words', () => {
     const page = portalRefusalPage({ title: 'T', signOutLabel: 'Log out' });
-    expect(page('NO_SITE_FOR_LOGIN')).toContain(
-      '<p>There is no site on this log-in now. If you think that is wrong, email us at contact@branchleft.co.uk.</p>'
-    );
+    expect(page('NO_SITE_FOR_LOGIN')).toContain('<p>There is no site on this log-in any more.</p>');
   });
 });
