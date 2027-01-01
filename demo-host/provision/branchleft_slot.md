@@ -444,8 +444,8 @@ What it never does:
   up`. Only what is inside `_data` goes; `_data` itself stays.
 - It never touches the adapters volume (`ghost-<slug>-adapters`). That is
   read-only platform code, not tenant state. The adapters name is not computed
-  anywhere in this file, and a test pins that a marker in a fake adapters
-  volume survives a reset.
+  anywhere in this file, and a test pins that a reset never names the
+  adapters volume in any call it makes.
 - The emptying never uses the Docker CLI or socket. The volumes are emptied by direct
   filesystem access under `DOCKER_VOLUME_ROOT`, the same way
   `_data_directory` is already read.
