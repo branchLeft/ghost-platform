@@ -53,6 +53,13 @@ describe('the alpha owner by verified address', () => {
     expect(mayUpgradeDuringAlpha(owner, { subject: 'anyone', address })).toBe(false);
   });
 
+  it('does not let another character that lower-cases to one of the letters stand in for it', () => {
+    const lookalike = '\u212Aeeper@example.invalid';
+    expect(lookalike.toLowerCase()).toBe('keeper@example.invalid');
+    const person = { subject: 'anyone', address: lookalike };
+    expect(mayUpgradeDuringAlpha({ address: 'keeper@example.invalid' }, person)).toBe(false);
+  });
+
   it('ignores a tag and case on the configured side too', () => {
     const owner = { address: ' Owner+Signin@Example.invalid ' };
     expect(mayUpgradeDuringAlpha(owner, { subject: 'anyone', address: OWNER_ADDRESS })).toBe(true);
