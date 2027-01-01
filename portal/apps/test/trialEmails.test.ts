@@ -28,7 +28,6 @@ const READY_TEXT = [
   'Yours until: Tuesday 29 December 2026',
   '',
   'After that date the site is deleted.',
-  `Your trial: ${TRIAL_PAGE}`,
   '',
   'PublicPress, operated by BRANCHLEFT LTD',
 ].join('\n');
@@ -41,7 +40,6 @@ function ready(overrides: Partial<Parameters<typeof trialReadyEmail>[0]> = {}): 
     siteUrl: SITE,
     passphrase: PASSPHRASE,
     endsAt: WINTER_END,
-    trialPageUrl: TRIAL_PAGE,
     ...overrides,
   });
 }
@@ -86,9 +84,9 @@ describe('the trial emails carry the approved words', () => {
 });
 
 describe('the trial email links and pictures', () => {
-  it('the ready email links the trial page, not the portal', () => {
+  it('the ready email links neither the trial page nor the portal', () => {
     const links = hrefs(ready().html);
-    expect(links).toContain(TRIAL_PAGE);
+    expect(links).not.toContain(TRIAL_PAGE);
     expect(links).not.toContain(PORTAL);
     expect(ready().text).not.toContain(PORTAL);
   });

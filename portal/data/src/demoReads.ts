@@ -244,7 +244,7 @@ export interface ExpiredTermRow {
  * ends. An EXPIRING demo is due as soon as `lease_ends_at` has passed, so a
  * trial its customer ended goes at once. One expression, used by both reads.
  */
-function termPassedSql(leaseEndsAt: SQLWrapper, toState: SQLWrapper): SQL {
+export function termPassedSql(leaseEndsAt: SQLWrapper, toState: SQLWrapper): SQL {
   return sql`(CASE WHEN ${toState} = 'EXPIRING' THEN ${leaseEndsAt} <= now() ELSE (date_trunc('day', ${leaseEndsAt} AT TIME ZONE 'Europe/London') + interval '1 day') AT TIME ZONE 'Europe/London' <= now() END)`;
 }
 

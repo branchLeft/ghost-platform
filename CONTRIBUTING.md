@@ -18,24 +18,22 @@ pnpm install --frozen-lockfile                      # root: lint/format tooling 
 pnpm --dir infra/tenant install --frozen-lockfile
 ```
 
-## Checks CI runs on every PR
+## Checks CI runs
 
-These are exactly what [.github/workflows](.github/workflows) runs:
+[.github/workflows](.github/workflows) holds them; which ones run depends on the paths a pull request changes. The commands to start with:
 
 ```bash
-# build.yml
+# build.yml, which also runs further checks on the built image
 docker build -t ghost-platform:local .
 ./scripts/smoke-test.sh ghost-platform:local
 ./scripts/test-storage-guard.sh ghost-platform:local
 
-# infra-tenant-ci.yml  (job: Tenant type check)
-pnpm --dir infra/tenant install --frozen-lockfile && pnpm --dir infra/tenant exec tsc --noEmit
+# infra-tenant-ci.yml
+cd infra/tenant && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run test:unit
 
-# infra-provisioning-scripts-ci.yml  (job: Scripts unit tests)
-python3 -m unittest discover -s infra/provisioning/scripts -p 'test_*.py' -v
+# repository scripts
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
 ```
-
-**Fork PRs run all of these.** `build.yml` holds no credentials and neither type-check job requests `id-token`, so nothing in the PR path needs secrets. Only the deploy and image-push jobs authenticate, and both are gated on pushes to `main`.
 
 ## Pre-commit hooks
 
