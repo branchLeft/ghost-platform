@@ -8,7 +8,18 @@ const message = (from: unknown, headers: Record<string, string> = {}) => ({
   headers,
 });
 
-const COMPETING_NAMES = ['Sender', 'Return-Path', 'Resent-From', 'Resent-Sender'];
+const COMPETING_NAMES = [
+  'Sender',
+  'Return-Path',
+  'Resent-From',
+  'Resent-Sender',
+  'To',
+  'Cc',
+  'Bcc',
+  'Resent-To',
+  'Resent-Cc',
+  'Resent-Bcc',
+];
 
 /** Puts `insert` in the middle of `name`, so it sits inside the key, not at an end. */
 const withinKey = (name: string, insert: string) => {
@@ -128,6 +139,15 @@ describe('checkHeaderFrom: the header From must name exactly one mailbox in the 
       'return-path',
       'Resent-From',
       'Resent-Sender',
+      'To',
+      'to',
+      'Cc',
+      'CC',
+      'Bcc',
+      'bcc',
+      'Resent-To',
+      'Resent-Cc',
+      'Resent-Bcc',
     ])('a competing identity header (%s) is refused even when the From is in scope', (name) => {
       expect(
         checkHeaderFrom(message('hello@scope.example', { [name]: 'x@scope.example' }), SCOPE)

@@ -3,6 +3,7 @@ import type { WireMessage } from './drainClient.js';
 import { laneReturnPath, type Mx1LaneReturnPaths } from './mx1Lane.js';
 import { signOutcomeMessageId } from './outcomeId.js';
 import { mailClassOf } from './sendingTarget.js';
+import { singleRecipientEnvelope } from './singleRecipient.js';
 
 export interface DeliveryClientOptions {
   host: string;
@@ -22,9 +23,9 @@ export interface DeliveryClientOptions {
    * success, failure and delay. `returnPath` is the envelope sender (where mx1
    * sends delivery status notifications), required without `lanes` and refused
    * beside it: two settings must not name the one envelope sender. Unset, a
-   * submission is exactly what it was before this option existed. The
-   * Message-ID is signed with `messageIdKey` (HMAC, bound to the recipient), so
-   * a bounce that quotes it can be told from a forgery.
+   * submission has no such Message-ID and no DSN request. The Message-ID is
+   * signed with `messageIdKey` (HMAC, bound to the recipient), so a bounce that
+   * quotes it can be told from a forgery.
    */
   outcomes?: { returnPath?: string; messageIdKey: string };
   transporterFactory?: (opts: DeliveryClientOptions) => Transporter;
@@ -73,8 +74,6 @@ export function createDeliveryClient(opts: DeliveryClientOptions): DeliveryClien
       : opts.outcomes && targetId !== undefined
         ? opts.outcomes.returnPath
         : undefined;
-    const envelopeFields =
-      sender !== undefined ? { envelope: { from: sender, to: message.to } } : {};
     const outcomeFields =
       opts.outcomes && targetId !== undefined
         ? {
@@ -92,7 +91,7 @@ export function createDeliveryClient(opts: DeliveryClientOptions): DeliveryClien
           }
         : {};
     await transporter.sendMail({
-      ...envelopeFields,
+      envelope: singleRecipientEnvelope(sender ?? message.from, message.to),
       ...outcomeFields,
       from: message.from,
       to: message.toName ? { name: message.toName, address: message.to } : message.to,
