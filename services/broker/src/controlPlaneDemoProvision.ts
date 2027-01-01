@@ -192,7 +192,7 @@ async function attemptOnce(
     passphrase = issued.passphrase;
     descriptor = buildDemoDescriptor(
       {
-        mailTrust: trust,
+        mailTrust,
         slot,
         label,
         ownerEmail,
