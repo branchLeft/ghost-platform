@@ -124,3 +124,13 @@ describe('buildDemoDescriptor — break-glass from the worker settings', () => {
     expect(validate(descriptor, ZONES_WITH_ADAPTER)).toBe(descriptor);
   });
 });
+
+describe('buildDemoDescriptor — trial mail trust', () => {
+  it.each(['trusted', 'untrusted'] as const)('carries %s into mail.trust', (mailTrust) => {
+    expect(build('3', { mailTrust }).mail.trust).toBe(mailTrust);
+  });
+
+  it('names no trust when none is given', () => {
+    expect(build().mail).not.toHaveProperty('trust');
+  });
+});
