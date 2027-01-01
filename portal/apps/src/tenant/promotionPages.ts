@@ -28,6 +28,7 @@ export const ESSENTIALS_UNAVAILABLE_PATH = '/essentials/unavailable';
 export const PROFESSIONAL_PATH = '/professional';
 export const PROFESSIONAL_SEND_PATH = '/professional/send';
 export const PROFESSIONAL_SENT_PATH = '/professional/sent';
+export const PROFESSIONAL_FAILED_PATH = '/professional/failed';
 export const PROFESSIONAL_LIMITED_PATH = '/professional/limited';
 
 /**
@@ -116,6 +117,15 @@ export function renderProfessionalForm(): string {
 
 export function renderProfessionalSent(): string {
   return '<h1>ENQUIRY_SENT</h1>';
+}
+
+/** The enquiry was kept but its email did not go: the tenant can go back to the form. */
+export function renderProfessionalFailed(): string {
+  return (
+    '<h1>ENQUIRY_NOT_SENT_TITLE</h1>' +
+    '<p>ENQUIRY_NOT_SENT_BODY</p>' +
+    `<p><a href="${escapeHtml(PROFESSIONAL_PATH)}">ENQUIRY_TRY_AGAIN_LINK</a></p>`
+  );
 }
 
 export function renderProfessionalLimited(): string {
