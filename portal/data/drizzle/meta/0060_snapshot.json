@@ -582,6 +582,89 @@
       "checkConstraints": {},
       "isRLSEnabled": true
     },
+    "portal.demo_ended_mail": {
+      "name": "demo_ended_mail",
+      "schema": "portal",
+      "columns": {
+        "demo_id": {
+          "name": "demo_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "claimed_at": {
+          "name": "claimed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "demo_ended_mail_demo_id_demo_request_demo_id_fk": {
+          "name": "demo_ended_mail_demo_id_demo_request_demo_id_fk",
+          "tableFrom": "demo_ended_mail",
+          "tableTo": "demo_request",
+          "schemaTo": "portal",
+          "columnsFrom": [
+            "demo_id"
+          ],
+          "columnsTo": [
+            "demo_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "demo_ended_mail_demo_id_ends_at_pk": {
+          "name": "demo_ended_mail_demo_id_ends_at_pk",
+          "columns": [
+            "demo_id",
+            "ends_at"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "provisioner_read": {
+          "name": "provisioner_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "portal_provisioner"
+          ],
+          "using": "true"
+        },
+        "provisioner_insert": {
+          "name": "provisioner_insert",
+          "as": "PERMISSIVE",
+          "for": "INSERT",
+          "to": [
+            "portal_provisioner"
+          ],
+          "withCheck": "true"
+        },
+        "provisioner_delete": {
+          "name": "provisioner_delete",
+          "as": "PERMISSIVE",
+          "for": "DELETE",
+          "to": [
+            "portal_provisioner"
+          ],
+          "using": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
     "portal.demo_extension_request": {
       "name": "demo_extension_request",
       "schema": "portal",
