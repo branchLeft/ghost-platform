@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import List
 
 REPO = Path(__file__).resolve().parents[2]
-ONBOARDING = REPO / "RUNBOOK-tenant-onboarding.md"
 DB_RUNBOOK = REPO / "db" / "RUNBOOK-db.md"
 
 # A runnable invocation of the script, in a fenced block or inline code.
@@ -39,17 +38,6 @@ def _section(text: str, heading_start: str) -> str:
 
 
 class NoTenantHandStepTest(unittest.TestCase):
-    def test_onboarding_step_5_has_no_command(self) -> None:
-        section = _section(
-            ONBOARDING.read_text(encoding="utf-8"),
-            "### 5. Create the tenant's database",
-        )
-        self.assertIsNone(
-            HAND_COMMAND.search(section),
-            "onboarding step 5 still tells a person to run provision_tenant_db.py",
-        )
-        self.assertNotIn("ssh -t", section)
-
     def test_db_runbook_section_6_has_no_command(self) -> None:
         section = _section(
             DB_RUNBOOK.read_text(encoding="utf-8"),

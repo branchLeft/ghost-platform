@@ -11,10 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-const RUNBOOK_PATHS = [
-  'db/RUNBOOK-db.md',
-  'services/broker/RUNBOOK-broker-deploy.md',
-];
+const RUNBOOK_PATHS = ['db/RUNBOOK-db.md', 'services/broker/RUNBOOK-broker-deploy.md'];
 
 // Fences that show what a command printed, not what to run. Any other tag,
 // including none, is scanned. See runbook-literal-placeholders.md ("Which
