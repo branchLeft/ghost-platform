@@ -229,6 +229,10 @@ export type MailSpec = {
     estateCeiling: number;
     identity: SendingIdentitySpec;
     route?: MailRouteSpec;
+    /**
+     * Demos only. Whether the trial's mail may go to addresses other than its owner's. Absent means the owner's address alone.
+     */
+    trust?: 'trusted' | 'untrusted';
 };
 
 export type MediaHashItem = {

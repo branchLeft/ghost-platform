@@ -68,6 +68,8 @@ export interface DemoDescriptorInput {
    * pictures without the verdict check. Only ever true for such an owner.
    */
   readonly trustedPictures?: boolean;
+  /** Whether this trial may send mail to other addresses. Absent: the owner's address only. */
+  readonly mailTrust?: 'trusted' | 'untrusted';
 }
 
 /**
@@ -120,6 +122,7 @@ export function buildDemoDescriptor(
       ceiling: estate.mail.ceiling,
       estateCeiling: estate.mail.estateCeiling,
       identity: { kind: 'demo', localPart: slotDirName },
+      ...(input.mailTrust === undefined ? {} : { trust: input.mailTrust }),
     },
     hostname: { kind: 'ours', sub: input.label, gated: true },
     gate: { kind: 'passphrase', argon2idHash: input.argon2idHash },

@@ -261,6 +261,8 @@ const OPEN_TERM_FRONT_DOOR = '0054_open_term_front_door_read';
 const DEMO_REMINDER = '0056_demo_reminder';
 /** The front door reads its own request's queue place and the five places' taken flags (0057). */
 const OWN_REQUEST_QUEUE = '0057_own_request_queue';
+/** Whether a trial may send mail to addresses other than its creator's (0059). */
+const DEMO_MAIL_TRUST = '0059_demo_mail_trust';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -1369,6 +1371,11 @@ export function manifest(major: number, database: string): readonly ManifestObje
           grants: [
             { grantee: 'prospectRole', privileges: ['SELECT'], columns: ['verified_address'] },
           ],
+        },
+        // The front door says why an untrusted trial's mail is not sent.
+        {
+          since: DEMO_MAIL_TRUST,
+          grants: [{ grantee: 'prospectRole', privileges: ['SELECT'], columns: ['mail_trust'] }],
         },
         // The lifecycle worker clears claim_open, and only that: the column grant
         // and the row policy's WITH CHECK (claim_open = false) allow nothing else.
@@ -3513,6 +3520,14 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         lines: [
           'trigger demo_request_erasure_owed CREATE TRIGGER demo_request_erasure_owed BEFORE INSERT ON ' +
             'portal.demo_request FOR EACH ROW EXECUTE FUNCTION portal.demo_request_erasure_owed()',
+        ],
+      },
+      {
+        since: DEMO_MAIL_TRUST,
+        lines: [
+          `column mail_trust text notnull=true ${PLAIN}`,
+          "default mail_trust 'trusted'::text",
+          "constraint demo_request_mail_trust CHECK ((mail_trust = ANY (ARRAY['trusted'::text, 'untrusted'::text])))",
         ],
       },
       {
