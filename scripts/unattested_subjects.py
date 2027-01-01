@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final, TypedDict
 
@@ -19,6 +20,8 @@ SIGNER: Final = f"{REPO}/.github/workflows/image-mirror.yml"
 PATHS: Final[tuple[tuple[str, ...], ...]] = (("--bundle-from-oci",), ())
 CALL_SECONDS: Final = 60
 TOTAL_SECONDS: Final = 360
+# One at a time, a list of this size does not fit the budget: a check takes about 11 seconds.
+WORKERS: Final = 8
 
 
 class Subject(TypedDict):
@@ -49,7 +52,21 @@ def unattested(
 ) -> list[Subject]:
     """The subjects to attest. Those not reached before the time budget ends are kept."""
     deadline = clock() + TOTAL_SECONDS
-    return [s for s in subjects if clock() >= deadline or not is_attested(s, run)]
+    unreached: list[Subject] = []
+
+    def keep(subject: Subject) -> bool:
+        if clock() >= deadline:
+            unreached.append(subject)
+            return True
+        return not is_attested(subject, run)
+
+    # The first check runs alone, so that it fills gh's trust-root cache before the rest share it.
+    decisions = [keep(s) for s in subjects[:1]]
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        decisions += pool.map(keep, subjects[1:])
+    if unreached:
+        print(f"::warning::{len(unreached)} images not checked in time", file=sys.stderr)
+    return [s for s, kept in zip(subjects, decisions, strict=True) if kept]
 
 
 def main() -> int:

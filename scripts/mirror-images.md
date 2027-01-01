@@ -41,7 +41,7 @@ developer machine is not part of the design.
 attestation; a host refuses an image without one. Before signing,
 `unattested_subjects.py` runs `verify-image-attestation.sh` on each digest, both
 from the registry bundle and through the GitHub API, and drops it from the list
-only if both pass. A refusal, an error, a timeout, or running out of time keeps
+only if both pass. Eight images are checked at a time. A refusal, an error, a timeout, or running out of time keeps
 it on the list. Each image left gets its own `Attest` job; none left, no job.
 The jobs are not merged into one loop: the shared action signs one image per
 step, and a looping job would need a second copy of it.

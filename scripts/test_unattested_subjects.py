@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import subprocess
+import threading
+import time
 import unittest
 
-from unattested_subjects import TOTAL_SECONDS, Runner, Subject, unattested
+from unattested_subjects import TOTAL_SECONDS, WORKERS, Runner, Subject, unattested
 
 SUBJECT: Subject = {"name": "caddy", "digest": "sha256:" + "a" * 64}
 
@@ -46,6 +49,29 @@ class SkipConditionTests(unittest.TestCase):
         other: Subject = {"name": "alpine", "digest": "sha256:" + "b" * 64}
         run: Runner = lambda argv: 1 if "/alpine@" in argv[2] else 0
         self.assertEqual(unattested([SUBJECT, other], run), [other])
+
+    def test_a_full_list_fits_the_time_budget(self) -> None:
+        images, seconds_each = 100, 12
+        self.assertLess(math.ceil(images / WORKERS) * seconds_each, TOTAL_SECONDS)
+
+    def test_images_are_checked_side_by_side(self) -> None:
+        subjects: list[Subject] = [
+            {"name": f"image{n}", "digest": "sha256:" + "c" * 64} for n in range(47)
+        ]
+        lock = threading.Lock()
+        running: list[int] = [0, 0]  # now, peak
+
+        def run(argv: list[str]) -> int:
+            with lock:
+                running[0] += 1
+                running[1] = max(running)
+            time.sleep(0.02)
+            with lock:
+                running[0] -= 1
+            return 0
+
+        self.assertEqual(unattested(subjects, run), [])
+        self.assertEqual(running[1], WORKERS)
 
 
 if __name__ == "__main__":
