@@ -30,8 +30,13 @@ const env = {
 
 describe('the build version in the page footer', () => {
   it('shows the version in a footer after the main area, escaped', () => {
+    const html = renderPage({ ...page, version: '1.2.3' });
+    expect(html).toContain('</main><footer>Version v1.2.3</footer>');
+  });
+
+  it('escapes the version in the footer', () => {
     const html = renderPage({ ...page, version: 'abc<b>"' });
-    expect(html).toContain('</main><footer>PORTAL_VERSION_LABEL abc&lt;b&gt;&quot;</footer>');
+    expect(html).toContain('<footer>Version vabc&lt;b&gt;&quot;</footer>');
     expect(html).not.toContain('abc<b>');
   });
 
@@ -39,9 +44,9 @@ describe('the build version in the page footer', () => {
     expect(renderPage(page)).not.toContain('<footer>');
   });
 
-  it('reads PORTAL_VERSION, cut to its first 12 characters', () => {
-    const config = loadTenantConfig({ ...env, PORTAL_VERSION: '0123456789abcdef' }, read);
-    expect(config.version).toBe('0123456789ab');
+  it('reads PORTAL_VERSION as the semantic version, whole', () => {
+    const config = loadTenantConfig({ ...env, PORTAL_VERSION: '10.20.30-rc.1' }, read);
+    expect(config.version).toBe('10.20.30-rc.1');
   });
 
   it('omits the version when PORTAL_VERSION is unset or empty', () => {
@@ -85,13 +90,13 @@ describe('the version on a signed-in page', () => {
   }
 
   it('reaches the footer of a signed-in page', async () => {
-    const app = await appWith('abc123def456');
+    const app = await appWith('1.2.3');
     try {
       const browser = new Browser(app.origin);
       await browser.finish(issuer.issue(token()));
       const reply = await browser.request('/');
       expect(reply.status).toBe(200);
-      expect(reply.body).toContain('<footer>PORTAL_VERSION_LABEL abc123def456</footer>');
+      expect(reply.body).toContain('<footer>Version v1.2.3</footer>');
     } finally {
       await app.close();
     }
