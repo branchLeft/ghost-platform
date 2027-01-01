@@ -115,6 +115,7 @@ describe('the Professional enquiry page', () => {
     const page = await browser.request('/professional');
     expect(page.body).toContain('This page is for trial sites.');
     expect(page.body).not.toContain('/professional/send');
+    expect((await browser.request('/')).body).not.toContain('>Professional</a>');
   });
 
   it.each([

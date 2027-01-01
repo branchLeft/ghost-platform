@@ -24,6 +24,7 @@ import { federationBody } from './federationSettings.js';
 import { moderationBody, saveModeration } from './moderationSettings.js';
 import { ITEM_PATH, QUEUE_PATH, itemBody, queueBody } from './moderationQueue.js';
 import { createPromotionRoutes } from './promotionRoutes.js';
+import { PROFESSIONAL_PATH } from './promotionPages.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 import type { SupportSettings } from './supportMailer.js';
 import { createThirdPartyOff, type ThirdPartyOffCopy } from './thirdPartyOff.js';
@@ -166,6 +167,9 @@ export function createTenantPortal(options: TenantPortalOptions) {
             ),
         };
   const navTail = [...demo.nav, ...site.nav, ...support.nav, ...promotion.nav];
+  // The Professional enquiry is for a trial site only: its page says so to anyone else,
+  // so a paying tenant is not offered the menu item that leads there.
+  const payingNavTail = navTail.filter((item) => item.href !== PROFESSIONAL_PATH);
   const realNav: readonly NavItem[] = [
     { label: 'Home', href: '/' },
     { label: 'Documents', href: '/documents' },
@@ -174,7 +178,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     { label: 'BILLING_NAV_LABEL', href: '/billing' },
     { label: 'Support access', href: '/site-access' },
     { label: 'Erase your site', href: '/erasure' },
-    ...navTail,
+    ...payingNavTail,
   ];
   const trialNav: readonly NavItem[] = [
     { label: 'Home', href: '/' },
