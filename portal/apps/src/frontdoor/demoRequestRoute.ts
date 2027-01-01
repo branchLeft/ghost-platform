@@ -3,6 +3,7 @@ import {
   DemoRequestExistsError,
   InvalidDemoRequestError,
   type DemoRequestInput,
+  type OwnRequestView,
 } from 'ghost-platform-portal-data/prospect';
 import { shownSentences, type GatedSentence } from './factGates.js';
 import { checkLogo, LogoRefusedError, type LogoCheckOptions } from './logoCheck.js';
@@ -34,6 +35,9 @@ export interface DemoRequestPorts {
   submit(input: DemoRequestInput): Promise<{ demoId: string }>;
 }
 
+/** Where a signed-in prospect who already has a request is sent instead of the form. */
+export const TRIAL_PAGE_PATH = '/trial';
+
 export interface DemoRequestRequest {
   readonly method: string;
   /** The identity service's subject; undefined when nobody is signed in. */
@@ -48,12 +52,19 @@ export interface DemoRequestResponse {
   readonly status: number;
   /** Already-escaped markup. */
   readonly body: string;
+  /** With a 302: where to send the visitor. */
+  readonly location?: string;
 }
 
 export interface DemoRequestDeps {
   readonly ports: DemoRequestPorts;
   readonly choices: DemoRequestChoices;
   readonly logo: LogoCheckOptions;
+  /**
+   * The request on record for the signed-in address, if any. A GET from a signed-in prospect
+   * who has one (requested or active) is sent to the trial page instead of the form.
+   */
+  readonly ownRequest?: (verifiedAddress: string) => Promise<OwnRequestView | undefined>;
 }
 
 /**
@@ -92,6 +103,9 @@ export async function handleDemoRequest(
     return { status: 401, body: SIGN_IN_REQUIRED };
   }
   if (request.method === 'GET') {
+    if (deps.ownRequest !== undefined && (await deps.ownRequest(verifiedAddress)) !== undefined) {
+      return { status: 302, body: '', location: TRIAL_PAGE_PATH };
+    }
     return { status: 200, body: renderDemoRequestForm(deps.choices) };
   }
   if (request.method !== 'POST') return { status: 405, body: '' };
