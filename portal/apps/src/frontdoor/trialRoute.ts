@@ -63,7 +63,8 @@ export async function handleTrial(request: TrialRequest, deps: TrialDeps): Promi
   if (request.method !== 'GET') return { status: 405, body: '' };
   const trial = await deps.ports.ownTrial(request.verifiedAddress);
   const now = deps.now ?? (() => new Date());
-  if (trial === undefined) {
+  // A waiting request has no lease, so ownTrial answers NOT_STARTED for it, not undefined.
+  if (trial === undefined || trial === NOT_STARTED) {
     const waiting = await waitingPageFor(request.verifiedAddress, deps.ports, now());
     if (waiting !== undefined) return { status: 200, body: waiting };
   }

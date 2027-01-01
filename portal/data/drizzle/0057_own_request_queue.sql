@@ -10,14 +10,19 @@
 -- own_request row policy uses. Any other request, and an unbound session,
 -- yields no row at all, so a caller learns nothing about another visitor's id.
 --
--- What it returns is the request's queue position, from 1 in submit order among
--- the requests waiting for a place, or null when it is not waiting; and for
--- places 1 to 5 (ADMITTED_DEMOS in portal/data/src/demoStates.ts) whether each
--- is taken. Nothing else: no label, no address, no other demo id.
+-- What it returns is the request's queue position, from 1 in the order the
+-- WAITING event was recorded (the order promoteWaiting admits in,
+-- waitingDemoIdsOldestFirst), or null when it is not waiting; and, for places
+-- 1 to 5 (ADMITTED_DEMOS in portal/data/src/demoStates.ts), whether each is
+-- taken. The taken flags are the admission count of places held, the same
+-- count admit and promoteWaiting use: a demo in CLAIMED or PROVISIONING holds a
+-- place before its slot is bound, so the count, not the bound slots, decides
+-- whether a place is free. The front door reads only whether all five are
+-- taken. Nothing else: no label, no address, no other demo id.
 --
--- The holding rule is the one heldDemoBindings in portal/data/src/demoReads.ts
--- applies: the latest state is a slot-holding state, or FAILED while its
--- hostname is still registered and not retired.
+-- The holding rule is the one countDemosIn and countFailedHoldingSlot apply:
+-- the latest state is a slot-holding state, or FAILED while its hostname is
+-- still registered and not retired.
 CREATE FUNCTION "portal"."own_request_queue"("p_demo_id" uuid)
 RETURNS TABLE ("queue_position" integer, "places" boolean[])
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -27,26 +32,36 @@ AS $$
       FROM portal.demo_state_event AS e
      ORDER BY e.demo_id, e.sequence DESC
   ),
+  entered AS (
+    SELECT e.demo_id, min(e.recorded_at) AS entered_at
+      FROM portal.demo_state_event AS e
+     WHERE e.to_state = 'WAITING'
+     GROUP BY e.demo_id
+  ),
   waiting AS (
-    SELECT r.demo_id,
-           row_number() OVER (ORDER BY r.submitted_at, r.demo_id)::integer AS rn
-      FROM portal.demo_request AS r
-      JOIN latest AS l ON l.demo_id = r.demo_id
+    SELECT w.demo_id,
+           row_number() OVER (ORDER BY w.entered_at, w.demo_id)::integer AS rn
+      FROM entered AS w
+      JOIN latest AS l ON l.demo_id = w.demo_id
      WHERE l.to_state = 'WAITING'
   ),
-  held AS (
-    SELECT b.slot
-      FROM portal.demo_slot_binding AS b
-      JOIN latest AS l ON l.demo_id = b.demo_id
-      LEFT JOIN portal.hostname_register AS h ON h.demo_id = b.demo_id
-      LEFT JOIN portal.hostname_retirement AS t ON t.label = h.label
+  holding AS (
+    SELECT l.demo_id
+      FROM latest AS l
      WHERE l.to_state IN ('CLAIMED', 'PROVISIONING', 'LIVE', 'EXTENDED',
                           'EXPIRING', 'REBUILDING', 'PROMOTING')
-        OR (l.to_state = 'FAILED' AND h.label IS NOT NULL AND t.retired_at IS NULL)
+        OR (l.to_state = 'FAILED' AND EXISTS (
+              SELECT 1
+                FROM portal.hostname_register AS h
+                LEFT JOIN portal.hostname_retirement AS t ON t.label = h.label
+               WHERE h.demo_id = l.demo_id AND t.label IS NULL))
+  ),
+  held AS (
+    SELECT count(*)::integer AS n FROM holding
   )
   SELECT w.rn,
          ARRAY(
-           SELECT EXISTS (SELECT 1 FROM held AS h WHERE h.slot = s.n)
+           SELECT s.n <= (SELECT n FROM held)
              FROM generate_series(1, 5) AS s(n)
             ORDER BY s.n
          )
