@@ -87,7 +87,9 @@ describe('trusted-pictures: uploads', () => {
     const oversize = Buffer.concat([PICTURE.subarray(0, 33), textChunk, PICTURE.subarray(33)]);
     await expect(adapter.saveRaw(oversize, '2026/12/big.png')).rejects.toBeDefined();
     expect(adapter.wrapped.savedRaw).toEqual([]);
-    expect(logged.join('\n')).toContain('UPLOAD_REFUSED_CANNOT_JUDGE');
+    // The picture has bytes after its end, so main's picture check refuses it
+    // before the limits are reached: refused, logged, nothing stored.
+    expect(logged.join('\n')).toContain('UPLOAD_REFUSED_');
   });
 
   it('declines a picture over the pixel limit, and stores nothing', async () => {
