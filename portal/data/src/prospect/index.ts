@@ -96,6 +96,7 @@ export {
   signupKeyFor,
 } from '../signup.js';
 export {
+  BYLINE_MAX,
   InvalidSiteWordsError,
   PUBLICATION_NAME_MAX,
   TAGLINE_MAX,
@@ -369,10 +370,12 @@ export class ProspectDb {
     const tagline = words?.tagline ?? null;
     const address =
       verifiedAddress === undefined ? undefined : parseVerifiedAddress(verifiedAddress);
+    const byline = words?.byline ?? null;
+    // With neither an address nor a byline the four-argument form is the one called, as before.
     const call =
-      address === undefined
+      address === undefined && byline === null
         ? sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text) AS outcome`
-        : sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text, ${address}::text) AS outcome`;
+        : sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text, ${address ?? null}::text, ${byline}::text) AS outcome`;
     try {
       return await this.run(async (tx) => {
         const result = await tx.execute(call);

@@ -10,6 +10,8 @@
  */
 export const PUBLICATION_NAME_MAX = 100;
 export const TAGLINE_MAX = 200;
+/** The byline on the customer's own posts before they change their name: a person's name, so the same cap as the publication's. */
+export const BYLINE_MAX = 100;
 
 /**
  * One line, in any script: no control character, no line or paragraph separator, no
@@ -25,17 +27,20 @@ const UNSTORABLE = /[\0\p{Cs}]/u;
 export interface SiteWordsInput {
   readonly publicationName: string;
   readonly tagline?: string | undefined;
+  readonly byline?: string | undefined;
 }
 
 export interface SiteWords {
   readonly publicationName: string;
   /** Null when the customer gave none: the site opens with an empty tagline. */
   readonly tagline: string | null;
+  /** Null when the customer gave none: the first posts carry no byline until they name one. */
+  readonly byline: string | null;
 }
 
 /** A name or tagline the table would refuse. Names the field and never the value. */
 export class InvalidSiteWordsError extends Error {
-  constructor(readonly field: 'publicationName' | 'tagline') {
+  constructor(readonly field: 'publicationName' | 'tagline' | 'byline') {
     super(`sign-up: ${field} is missing or malformed`);
     this.name = 'InvalidSiteWordsError';
   }
@@ -47,12 +52,19 @@ function usable(value: string, max: number): boolean {
 
 /** The words as the register holds them: outer space removed, nothing else changed. */
 export function parseSiteWords(input: SiteWordsInput): SiteWords {
-  const { publicationName, tagline = '' } = input;
+  const { publicationName, tagline = '', byline = '' } = input;
   if (typeof publicationName !== 'string') throw new InvalidSiteWordsError('publicationName');
   if (typeof tagline !== 'string') throw new InvalidSiteWordsError('tagline');
+  if (typeof byline !== 'string') throw new InvalidSiteWordsError('byline');
   const name = publicationName.trim();
   const line = tagline.trim();
+  const author = byline.trim();
   if (!usable(name, PUBLICATION_NAME_MAX)) throw new InvalidSiteWordsError('publicationName');
   if (line !== '' && !usable(line, TAGLINE_MAX)) throw new InvalidSiteWordsError('tagline');
-  return { publicationName: name, tagline: line === '' ? null : line };
+  if (author !== '' && !usable(author, BYLINE_MAX)) throw new InvalidSiteWordsError('byline');
+  return {
+    publicationName: name,
+    tagline: line === '' ? null : line,
+    byline: author === '' ? null : author,
+  };
 }
