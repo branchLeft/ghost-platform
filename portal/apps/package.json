@@ -16,7 +16,8 @@
     "start:console": "node dist/console/main.js",
     "start:lifecycle": "node dist/lifecycle/main.js",
     "start:demo-stop": "node dist/lifecycle/stopMain.js",
-    "start:trial-reminder": "node dist/lifecycle/reminderMain.js"
+    "start:trial-reminder": "node dist/lifecycle/reminderMain.js",
+    "start:trial-ended": "node dist/lifecycle/endedMain.js"
   },
   "dependencies": {
     "ghost-platform-broker": "link:../../services/broker",
