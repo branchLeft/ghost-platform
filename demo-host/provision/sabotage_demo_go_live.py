@@ -23,7 +23,8 @@ REPO = HERE.parents[1]
 PROVISION = "demo-host/provision"
 GO_LIVE = f"{PROVISION}/demo_go_live.py"
 EVIDENCE = f"{PROVISION}/demo_verdict_evidence.py"
-BROKER_FILES = ("services/broker/openapi.yaml", "services/broker/src/app.ts")
+READ_FILES = (
+    "services/broker/openapi.yaml", "services/broker/src/app.ts", "render-core/test/golden/demo.edge.json")
 
 # (name, old text, new text[, repo-relative file]) -- the file defaults to
 # demo_go_live.py.
@@ -120,6 +121,8 @@ SABOTAGES: list[tuple[str, ...]] = [
     ("the reader accepts a front-door match whose header names another slot",
      "if named != value or named not in SLOT_NAMES:",
      "if named not in SLOT_NAMES:"),
+    ("the reader does not know the wait in the production tls block (the real config is refused)",
+     '"propagation_delay", ', ''),
     ("the reader names no directive it does not write (php_fastcgi to a slot passes)",
      '        raise _unplaced(number, f"names directive {first}, which the renderer does not write")',
      "        pass"),
@@ -172,7 +175,7 @@ def run_suite(root: pathlib.Path) -> bool:
 def mirror(root: pathlib.Path) -> None:
     """The files the suite reads, at their repository paths under `root`."""
     shutil.copytree(HERE, root / PROVISION, ignore=shutil.ignore_patterns("__pycache__"))
-    for relative in BROKER_FILES:
+    for relative in READ_FILES:
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / relative, target)

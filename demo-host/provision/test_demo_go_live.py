@@ -19,6 +19,7 @@ import unittest
 import demo_go_live as dgl
 import demo_verdict_evidence as dve
 import render_demo_edge as rde
+import render_demo_site as rds
 
 CLEAN = {
     "slot": "0", "phase": "running", "healthy": True, "notReal": [], "interim": [],
@@ -65,6 +66,16 @@ def front_door_caddyfile(*slots):
 
 
 RENDERED = front_door_caddyfile()
+GOLDEN_EDGE = pathlib.Path(__file__).resolve().parents[2] / "render-core/test/golden/demo.edge.json"
+
+
+def production_caddyfile() -> str:
+    """What render_demo_site itself writes for one slot with the production TLS source."""
+    edge = json.loads(GOLDEN_EDGE.read_text(encoding="utf-8"))
+    edge["displayHostname"] = "demo-0.base.example"
+    return rds.render_caddyfile(
+        "base.example", [("0", edge)], tls=None, dns_directive="dns hetzner {file./etc/demo-edge/dns-token}",
+        trial_form_url="https://trial-form.example.test/start-form")
 
 
 class GoLiveTests(unittest.TestCase):
@@ -81,6 +92,9 @@ class GoLiveTests(unittest.TestCase):
     def test_clean_broker_opens_the_demo(self):
         self.attempt(serve())
         self.assertEqual(self.dest.read_text(encoding="utf-8"), RENDERED)
+
+    def test_the_reader_knows_every_line_of_the_production_tls_block(self):
+        self.assertEqual(dgl.routed_slots(production_caddyfile()), frozenset({"0"}))
 
     def test_a_stand_in_refuses_and_writes_nothing(self):
         with self.assertRaisesRegex(dgl.GoLiveRefused, "noop-admin-api"):
