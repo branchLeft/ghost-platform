@@ -79,12 +79,21 @@ export function isValidGhostEmailId(value: string): boolean {
 }
 
 /**
- * The two header names nodemailer's own normalisation folds a tenant-
- * supplied `h:*` key into that this shim never stores, on any spelling —
- * see the doc comment at the drop's call site for why both are dropped
- * unconditionally rather than checked.
+ * The header names nodemailer's own normalisation folds a tenant-supplied
+ * `h:*` key into that this shim never stores, on any spelling: the sender is
+ * the checked `from` field, and the recipients are the `to` fields. See the
+ * drop's call site for why they are dropped unconditionally, not checked.
  */
-const IDENTITY_HEADER_NAMES = new Set(['Sender', 'From']);
+const NEVER_STORED_HEADER_NAMES = new Set([
+  'Sender',
+  'From',
+  'To',
+  'Cc',
+  'Bcc',
+  'Resent-To',
+  'Resent-Cc',
+  'Resent-Bcc',
+]);
 
 export interface ParsedMessageFields {
   to: string[];
@@ -319,10 +328,11 @@ export function parseMailgunMessageFields(req: Request): Promise<ParsedMessageFi
             reject(new Error(`h:${fieldName} value contains a CR, LF or NUL character`));
             return;
           }
-          // Sender and From are dropped on any spelling nodemailer folds into them;
-          // From is the one checked identity, and nothing legitimate is lost.
-          // See mailgunFields.md#sender-and-from-are-never-taken-from-the-tenant.
-          if (IDENTITY_HEADER_NAMES.has(normalizeMailHeaderKey(fieldName))) {
+          // Sender, From and every header that names a recipient are dropped on any
+          // spelling nodemailer folds into them; nothing legitimate is lost. See
+          // mailgunFields.md#sender-and-from-are-never-taken-from-the-tenant and
+          // mailgunFields.md#a-header-never-names-a-recipient.
+          if (NEVER_STORED_HEADER_NAMES.has(normalizeMailHeaderKey(fieldName))) {
             continue;
           }
           headers[fieldName] = headerValue;
