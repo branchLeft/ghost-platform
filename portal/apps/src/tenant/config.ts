@@ -10,7 +10,12 @@ import {
   type FileReader,
 } from '../shell/config.js';
 import { loadProvisioningSettings, type ProvisioningSettings } from './provisioningSettings.js';
-import { ALPHA_OWNER_VARIABLE, parseAlphaOwnerSubject } from '../shell/alphaOwner.js';
+import {
+  ALPHA_OWNER_ADDRESS_VARIABLE,
+  ALPHA_OWNER_VARIABLE,
+  comparableAddress,
+  parseAlphaOwnerSubject,
+} from '../shell/alphaOwner.js';
 
 export interface TenantPortalConfig {
   readonly issuer: string;
@@ -33,6 +38,8 @@ export interface TenantPortalConfig {
    * trial to Essentials during the alpha. Absent, nobody may upgrade.
    */
   readonly alphaOwnerSubject?: string;
+  /** Set by `PORTAL_ALPHA_OWNER_ADDRESS`: the owner's verified address, which admits them too. */
+  readonly alphaOwnerAddress?: string;
   /** Set by `PORTAL_MODERATION_ON=1`; otherwise /moderation is the coming-soon page and the settings, queue and held items are not served. */
   readonly moderationOn: boolean;
   /** Set by `PORTAL_VERSION` (the semantic version, e.g. 1.2.3); absent, no page shows a version. */
@@ -66,6 +73,7 @@ export function loadTenantConfig(
   const provisioning = loadProvisioningSettings(env, read);
   const alphaOwnerSubject = parseAlphaOwnerSubject(env[ALPHA_OWNER_VARIABLE]);
   const version = env['PORTAL_VERSION'] || undefined;
+  const alphaOwnerAddress = comparableAddress(env[ALPHA_OWNER_ADDRESS_VARIABLE]);
   return {
     issuer: requireEnv(env, 'PORTAL_ISSUER_URL'),
     clientId: outputs.clientIds.portal,
@@ -79,6 +87,7 @@ export function loadTenantConfig(
     moderationOn: parseSwitch('PORTAL_MODERATION_ON', env['PORTAL_MODERATION_ON']),
     ...(alphaOwnerSubject === undefined ? {} : { alphaOwnerSubject }),
     ...(version === undefined ? {} : { version }),
+    ...(alphaOwnerAddress === undefined ? {} : { alphaOwnerAddress }),
     ...(trustedProxies === undefined ? {} : { trustedProxies }),
     ...(provisioning === undefined ? {} : { provisioning }),
   };

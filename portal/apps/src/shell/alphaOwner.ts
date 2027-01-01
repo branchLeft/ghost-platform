@@ -1,25 +1,56 @@
 /**
- * The alpha owner: the one sign-in subject that may upgrade a trial to Essentials and make a
- * sign-up with no trial, while the alpha runs. It is read from configuration
- * (`PORTAL_ALPHA_OWNER_SUBJECT`), never from a name in code. Default refusing: with no owner
- * configured, nobody may.
+ * The alpha owner: the one person who may upgrade a trial to Essentials and make a sign-up with no
+ * trial, while the alpha runs. They are known by sign-in subject (`PORTAL_ALPHA_OWNER_SUBJECT`) or
+ * by the address the sign-in service has verified (`PORTAL_ALPHA_OWNER_ADDRESS`), both read from
+ * configuration, never from a name in code. Default refusing: with neither configured, nobody may.
  */
 export const ALPHA_OWNER_VARIABLE = 'PORTAL_ALPHA_OWNER_SUBJECT';
+export const ALPHA_OWNER_ADDRESS_VARIABLE = 'PORTAL_ALPHA_OWNER_ADDRESS';
 
-/** The alpha owner's subject, trimmed; unset or blank is absent, so nobody may. */
+export interface AlphaOwner {
+  readonly subject?: string | undefined;
+  readonly address?: string | undefined;
+}
+
+/** The alpha owner's subject, trimmed; unset or blank is absent. */
 export function parseAlphaOwnerSubject(value: string | undefined): string | undefined {
   const subject = value?.trim() ?? '';
   return subject === '' ? undefined : subject;
 }
 
-/** Whether the signed-in subject is the configured alpha owner. */
+/**
+ * An address in the form it is compared in: trimmed, lower case, without a `+tag` on the local
+ * part. Anything but exactly one `@` between a non-empty local part and domain, all printable
+ * ASCII with no space, is no address. ASCII only, so lower-casing cannot fold another character
+ * into one of the owner's.
+ */
+export function comparableAddress(value: string | undefined): string | undefined {
+  const parts = (value?.trim() ?? '').split('@');
+  if (parts.length !== 2 || !parts.every((part) => /^[!-~]+$/.test(part))) return undefined;
+  const [local = '', domain = ''] = parts.map((part) => part.toLowerCase());
+  const mailbox = local.split('+', 1)[0] ?? '';
+  return mailbox === '' ? undefined : `${mailbox}@${domain}`;
+}
+
+/** The line to log when the address setting is set but unreadable. It never holds the value. */
+export function alphaOwnerAddressWarning(value: string | undefined): string | undefined {
+  if ((value?.trim() ?? '') === '' || comparableAddress(value) !== undefined) return undefined;
+  return `${ALPHA_OWNER_ADDRESS_VARIABLE} is not an e-mail address; it is treated as unset`;
+}
+
+/**
+ * Whether the signed-in person is the configured alpha owner. `person.address` must be one the
+ * sign-in service has verified.
+ */
 export function mayUpgradeDuringAlpha(
-  alphaOwnerSubject: string | undefined,
-  subject: string
+  owner: AlphaOwner,
+  person: { readonly subject: string; readonly address?: string | undefined }
 ): boolean {
-  return (
-    alphaOwnerSubject !== undefined && alphaOwnerSubject !== '' && subject === alphaOwnerSubject
-  );
+  if (owner.subject !== undefined && owner.subject !== '' && person.subject === owner.subject) {
+    return true;
+  }
+  const address = comparableAddress(owner.address);
+  return address !== undefined && comparableAddress(person.address) === address;
 }
 
 /** What a refused person reads, word for word, from the owner. Shown in place of the refused page. */

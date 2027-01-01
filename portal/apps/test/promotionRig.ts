@@ -158,7 +158,7 @@ export const signedInAsCustomer = (origin: string, subject: string): Promise<Bro
     emailVerified: true,
   });
 
-async function signedInWith(
+export async function signedInWith(
   origin: string,
   who: Omit<TokenSpec, 'client' | 'exp'>
 ): Promise<Browser> {
