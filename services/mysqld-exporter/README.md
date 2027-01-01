@@ -7,7 +7,7 @@ line as the upstream image: same entrypoint, same port, same unprivileged user.
 
 ## What is pinned
 
-Everything the build trusts is a literal in `Dockerfile`, and `workflow-mysqld-exporter-image.test.js` fails if any of it loosens.
+Everything the build trusts is a literal in `Dockerfile`, and `test/repo/workflow-mysqld-exporter-image.test.js` fails if any of it loosens.
 
 | Input | How it is pinned |
 | --- | --- |
@@ -40,6 +40,6 @@ newer.
    (`go mod download -json github.com/prometheus/mysqld_exporter@vX.Y.Z` prints `Sum` and `Origin.Hash`), and update `EXPORTER_VERSION`, `EXPORTER_COMMIT` and `EXPORTER_MODULE_SUM` together.
 2. Read the new image digests from the registry for the Go and Alpine tags, and update tag and digest together.
 3. Run `govulncheck ./...` against the new source with the module pins applied. Drop a module pin once the upstream `go.mod` already requires a patched release.
-4. Run `node --test workflow-mysqld-exporter-image.test.js`.
+4. Run `node --test test/repo/workflow-mysqld-exporter-image.test.js`.
 
 The workflow publishes `ghcr.io/branchleft/mysqld-exporter@sha256:...` on a merge to `main`, behind the shared image scan. The stack pins that digest once the scan and the attestation have both passed.

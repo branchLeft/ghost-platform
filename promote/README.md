@@ -51,7 +51,7 @@ path. Three jobs, so the one that can sign installs nothing:
 2. `decide` reads Ghost's migrations at both tags, runs the classifier and builds the predicate. Installs the classifier's one dependency. Cannot sign.
 3. `attest` checks the predicate, signs it, verifies it, and proves a wrong signer is refused. Installs nothing. The only job with `id-token`, `attestations` and `packages: write` (the last stores the signed bundle beside the image; nothing is pushed).
 
-`workflow-promote-candidate.test.js` pins these properties as text.
+`test/repo/workflow-promote-candidate.test.js` pins these properties as text.
 
 ## Not claimed
 

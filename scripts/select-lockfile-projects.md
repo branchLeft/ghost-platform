@@ -22,4 +22,4 @@ rather than a silent cut.
 
 ## Tested
 
-`workflow-refresh-lockfile.test.js` runs it against a fixture tree.
+`test/repo/workflow-refresh-lockfile.test.js` runs it against a fixture tree.

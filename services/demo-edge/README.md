@@ -50,7 +50,7 @@ module `v2.0.1`, three `--replace` module versions (`golang.org/x/net` v0.64.0,
 which drops `go-jose/v3` from the binary) and the Alpine `zlib` 1.4-r0 package. The Alpine OpenSSL and BusyBox packages are upgraded to
 the current 3.24 release at build, which the scan of the built image checks.
 `test_demo_edge_base_pin.py` holds the digests and these pins to the values the
-image scan was run against. `workflow-demo-edge-image.test.js` fails when a digest or the
+image scan was run against. `test/repo/workflow-demo-edge-image.test.js` fails when a digest or the
 module version is missing, when the three Caddy spellings disagree, and when the
 built binary reports anything other than what the `Dockerfile` says. To bump,
 change every spelling together and re-read the digests.

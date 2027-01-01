@@ -6,7 +6,7 @@
 // Usage: node scripts/mail-gate/mail-gate.mjs <candidate-image>   (exit 0 = pass)
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { docker, pollHttp200, reservePort, sleep } from '../../test-support/image-harness.mjs';
+import { docker, pollHttp200, reservePort, sleep } from '../../test/test-support/image-harness.mjs';
 import {
   GhostContainer,
   LABEL,

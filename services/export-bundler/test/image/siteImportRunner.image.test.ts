@@ -14,9 +14,9 @@ import { join } from 'node:path';
 import netModule from 'node:net';
 import http from 'node:http';
 import zlib from 'node:zlib';
-import { docker, reservePort } from '../../../../test-support/image-harness.mjs';
-import { GhostAdmin } from '../../../../test-support/ghost-admin.mjs';
-import { GhostContainer } from '../../../../test-support/ghost-container.mjs';
+import { docker, reservePort } from '../../../../test/test-support/image-harness.mjs';
+import { GhostAdmin } from '../../../../test/test-support/ghost-admin.mjs';
+import { GhostContainer } from '../../../../test/test-support/ghost-container.mjs';
 import { TABLES_GHOST_WRITES_ITSELF } from '../../src/siteImportState.ts';
 
 /** A plain ustar archive of regular files: the test does not import the package's TypeScript modules at run time. */

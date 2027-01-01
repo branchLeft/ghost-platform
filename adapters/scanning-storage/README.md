@@ -732,7 +732,7 @@ directory had become the container user's.
 and network the image tests make carries `branchleft.component=<test>` and
 `branchleft.run=<pid>` labels, and every container is removed with
 `docker rm -f -v` through `removeContainerProven`
-(`test-support/image-harness.mjs`): it reads the container's anonymous volumes
+(`test/test-support/image-harness.mjs`): it reads the container's anonymous volumes
 first, removes it, then asks Docker for the container and each volume and
 fails naming any that remain. The last test of each file fails if anything
 labelled for the run is left. The storage contract test runs its teardown as

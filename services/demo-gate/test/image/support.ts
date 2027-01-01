@@ -16,7 +16,7 @@ import {
   removeContainerProven,
   reservePort,
   runStep,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 
 const execFileAsync = promisify(execFile);
 

@@ -25,9 +25,9 @@ on:
     branches: [main]
     paths:
       - rollback-proof/**
-      - test-support/image-harness.mjs
-      - test-support/ghost-admin.mjs
-      - test-support/ghost-container.mjs
+      - test/test-support/image-harness.mjs
+      - test/test-support/ghost-admin.mjs
+      - test/test-support/ghost-container.mjs
       - .github/workflows/rollback-proof-ci.yml
       - Dockerfile
       - scripts/ghost_pins.py
@@ -35,9 +35,9 @@ on:
     branches: [main]
     paths:
       - rollback-proof/**
-      - test-support/image-harness.mjs
-      - test-support/ghost-admin.mjs
-      - test-support/ghost-container.mjs
+      - test/test-support/image-harness.mjs
+      - test/test-support/ghost-admin.mjs
+      - test/test-support/ghost-container.mjs
       - .github/workflows/rollback-proof-ci.yml
       - Dockerfile
       - scripts/ghost_pins.py

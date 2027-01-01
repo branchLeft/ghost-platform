@@ -35,7 +35,7 @@ name.
 The guard cannot hold a list of customer names, because that would be the leak. It
 refuses everything except what is known to be public.
 
-The proof is `register-no-customer-names.test.js`: an ALL_CAPS placeholder placed
+The proof is `test/repo/register-no-customer-names.test.js`: an ALL_CAPS placeholder placed
 in the register (as a `tenant` or an `infrastructure` entry), in each generated
 package copy and in another package source file makes it exit non-zero. The same
 placements pass a copy of the guard with its two allowlist checks removed.
