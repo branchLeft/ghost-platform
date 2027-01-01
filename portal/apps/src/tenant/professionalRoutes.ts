@@ -103,13 +103,15 @@ export class EnquirySubmitter {
         })
       );
     }
-    await (this.#options.recorder ?? NO_RECORDER).record(scope.tenantId, 'professional-enquiry', {
-      contact,
-      message,
-    });
-    // A failed mail is shown as a page with a way back, not a refusal, and is
-    // logged by name only. The enquiry is already kept, so the tenant is told the
-    // email did not go rather than being sent back to submit it twice.
+    const held = await (this.#options.recorder ?? NO_RECORDER).record(
+      scope.tenantId,
+      'professional-enquiry',
+      { contact, message }
+    );
+    // A failed mail is shown as the failed page, with a way back, only when the
+    // ticket was held: then the enquiry is kept and the tenant is told the email
+    // did not go. When nothing was held, the failure is a refusal as before, so no
+    // page claims a saved enquiry that is not saved.
     try {
       await this.#options.mailer.send(mail);
     } catch (error) {
@@ -119,7 +121,11 @@ export class EnquirySubmitter {
           error: error instanceof Error ? error.name : typeof error,
         })
       );
-      return PROFESSIONAL_FAILED_PATH;
+      if (held) return PROFESSIONAL_FAILED_PATH;
+      throw new SupportTicketError(
+        'SEND_FAILED',
+        error instanceof Error ? { cause: error } : undefined
+      );
     }
     return PROFESSIONAL_SENT_PATH;
   }

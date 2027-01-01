@@ -52,15 +52,16 @@ export class TicketRecordError extends Error {
 
 /**
  * Holds one contact request the tenant raised, for the owner to see. It never
- * throws: the mail has gone by the time it is called and stays the delivery, so
- * a ticket that could not be recorded is a logged line and not a failed request.
+ * throws. It resolves `true` when the ticket is held and `false` when it is not
+ * (a failure is logged by `onError`), so a caller that must not claim a saved
+ * enquiry without a held ticket can check.
  */
 export interface TicketRecorder {
-  record(tenantId: string, kind: RecordedKind, text: TicketText): Promise<void>;
+  record(tenantId: string, kind: RecordedKind, text: TicketText): Promise<boolean>;
 }
 
 /** The recorder when there is no provisioning API: nothing is held. */
-export const NO_RECORDER: TicketRecorder = { record: () => Promise.resolve() };
+export const NO_RECORDER: TicketRecorder = { record: () => Promise.resolve(false) };
 
 /**
  * Asks the provisioning API, through the generated client, to record one ticket
@@ -130,8 +131,10 @@ export function createTicketRecorder(
     record: async (tenantId, kind, text) => {
       try {
         await recordTicket(settings, tenantId, kind, text);
+        return true;
       } catch (error) {
         onError?.(portalErrorLine('handler', error));
+        return false;
       }
     },
   };

@@ -262,7 +262,7 @@ describe('the Professional enquiry send', () => {
     ]);
     const failed = await browser.request('/professional/failed');
     expect(failed.status).toBe(200);
-    expect(failed.body).toContain('ENQUIRY_NOT_SENT_TITLE');
+    expect(failed.body).toContain('Your enquiry is saved, but the email did not go.');
     expect(failed.body).toContain('href="/professional"');
   });
 
