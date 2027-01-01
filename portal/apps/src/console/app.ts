@@ -88,7 +88,7 @@ export interface OwnerConsoleOptions {
  * shell and the sign-in plumbing.
  */
 /** The page for a log-in with no site left, with the owner's approved words. */
-const noSiteRefusalPage = portalRefusalPage({ title: 'OWNER_CONSOLE', signOutLabel: 'Log out' });
+const mainRefusalPage = portalRefusalPage({ title: 'OWNER_CONSOLE', signOutLabel: 'Log out' });
 
 export function createOwnerConsole(options: OwnerConsoleOptions) {
   const verifier = createTokenVerifier({
@@ -200,7 +200,10 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'console',
     refusalPage: (code) =>
-      code === 'NO_SITE_FOR_LOGIN' ? noSiteRefusalPage(code) : approvedRefusalPage(code, { kind: 'console', customerPortalUrl: options.customerPortalOrigin }),
+      code === 'NO_SITE_FOR_LOGIN' || code === 'SIGN_IN_REFUSED'
+        // Main's page, with the sign-in refusal and the Log out label, until the owner settles the wording of these two.
+        ? mainRefusalPage(code)
+        : approvedRefusalPage(code, { kind: 'console', customerPortalUrl: options.customerPortalOrigin }),
     // The sign-in service reuses a browser's single open session without asking, whatever
     // organisation it belongs to. Naming the owner's organisation makes it pass over every other
     // one and ask for the owner's log-in, so a customer's session cannot shut the owner out.

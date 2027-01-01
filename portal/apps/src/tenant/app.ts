@@ -105,7 +105,7 @@ export interface TenantPortalOptions {
  * module imports only the tenant entry point of the data layer.
  */
 /** The page for a log-in with no site left, with the owner's approved words. */
-const noSiteRefusalPage = portalRefusalPage({ title: 'PublicPress', signOutLabel: 'Log out' });
+const mainRefusalPage = portalRefusalPage({ title: 'PublicPress', signOutLabel: 'Log out' });
 
 export function createTenantPortal(options: TenantPortalOptions) {
   const admission = createAdmission(options.db, {
@@ -204,7 +204,10 @@ export function createTenantPortal(options: TenantPortalOptions) {
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'portal',
     refusalPage: (code) =>
-      code === 'NO_SITE_FOR_LOGIN' ? noSiteRefusalPage(code) : approvedRefusalPage(code, { kind: 'portal' }),
+      code === 'NO_SITE_FOR_LOGIN' || code === 'SIGN_IN_REFUSED'
+        // Main's page, with the sign-in refusal and the Log out label, until the owner settles the wording of these two.
+        ? mainRefusalPage(code)
+        : approvedRefusalPage(code, { kind: 'portal' }),
     unboundCode: 'NO_SITE_FOR_LOGIN',
     verifier,
     secureCookies: options.secureCookies,
