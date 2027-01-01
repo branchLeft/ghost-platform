@@ -199,7 +199,7 @@ export class ProspectDb {
    * The queue position of the signed-in address's own request, and whether each of the five admitted
    * places is taken (`true`), in place order 1 to 5. The position is null when the request is not
    * waiting. Undefined when the demo id is not this address's request, or is not a demo id at all:
-   * the function of migration 0055 returns no row then, so another visitor's id reads as nothing.
+   * the function of migration 0057 returns no row then, so another visitor's id reads as nothing.
    *
    * @throws InvalidDemoRequestError when the address is not one the table could hold
    */

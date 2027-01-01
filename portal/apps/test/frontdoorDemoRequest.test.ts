@@ -89,7 +89,6 @@ function setup(
         submitted.push(input);
         return submit(input);
       },
-      ownQueue: () => Promise.resolve(undefined),
     },
     choices: CHOICES,
     logo: { verdicts: source },
