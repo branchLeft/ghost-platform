@@ -3,6 +3,13 @@ import type { Tx } from './db.js';
 import { termPassedSql } from './demoReads.js';
 import { demoEndedMail } from './schema.js';
 
+/**
+ * How long after the reaper purges a trial the ended mail may still go out. A trial purged longer
+ * ago than this is no longer announced: the mail says its site "is being deleted", which is false
+ * once the deletion is past.
+ */
+export const PURGED_MAIL_WINDOW_DAYS = 30;
+
 /** One trial the ended sweep may mail. Its address is the customer's, never a copy. */
 export interface EndedCandidate {
   readonly demoId: string;
@@ -28,15 +35,17 @@ interface CandidateRow {
 
 /**
  * The trials the ended sweep may mail: every demo whose latest state is LIVE, EXTENDED or EXPIRING
- * with a term end, and every demo the reaper has already PURGED, whose term end is the lease end of
- * its last slot-holding state (the sweep must still see a trial the reaper purged before its pass).
+ * with a term end, and every demo the reaper purged within PURGED_MAIL_WINDOW_DAYS, whose term end is
+ * the lease end of its last slot-holding state (the sweep must still see a trial the reaper purged
+ * before its pass). A demo with an open upgrade hold is left out: it is not ending for mail purposes.
+ * `noEndDate` applies only when the last slot-holding state is LIVE or EXTENDED, as the reaper reads it.
  * `termPassed` is the reaper's own rule (`termPassedSql`), so the mail and the site agree on the day
  * a trial ends. A read in the caller's transaction; it writes nothing.
  */
 export async function endedCandidates(tx: Tx): Promise<EndedCandidate[]> {
   const result = await tx.execute(sql`
     WITH latest AS (
-      SELECT DISTINCT ON (e.demo_id) e.demo_id, e.to_state, e.lease_ends_at
+      SELECT DISTINCT ON (e.demo_id) e.demo_id, e.to_state, e.lease_ends_at, e.recorded_at
         FROM portal.demo_state_event AS e
        ORDER BY e.demo_id, e.sequence DESC
     ),
@@ -54,12 +63,12 @@ export async function endedCandidates(tx: Tx): Promise<EndedCandidate[]> {
       SELECT s.demo_id, s.to_state AS state, s.lease_ends_at
         FROM latest AS l
         JOIN last_slot AS s ON s.demo_id = l.demo_id
-       WHERE l.to_state = 'PURGED'
+       WHERE l.to_state = 'PURGED' AND l.recorded_at >= now() - make_interval(days => ${PURGED_MAIL_WINDOW_DAYS})
     )
     SELECT x.demo_id,
            x.lease_ends_at AS ends_at,
            r.verified_address AS customer_email,
-           (o.demo_id IS NOT NULL) AS no_end_date,
+           (o.demo_id IS NOT NULL AND x.state IN ('LIVE', 'EXTENDED')) AS no_end_date,
            (q.demo_id IS NOT NULL) AS asked_to_end,
            EXISTS (SELECT 1 FROM portal.move_approval AS m
                     WHERE m.demo_id = x.demo_id AND m.state = 'live') AS moving_to_plan,
@@ -68,6 +77,11 @@ export async function endedCandidates(tx: Tx): Promise<EndedCandidate[]> {
       JOIN portal.demo_request AS r ON r.demo_id = x.demo_id
       LEFT JOIN portal.demo_end_request AS q ON q.demo_id = x.demo_id
       LEFT JOIN portal.demo_open_term AS o ON o.demo_id = x.demo_id
+     WHERE NOT EXISTS (
+       SELECT 1 FROM portal.demo_upgrade_hold AS h
+        WHERE h.demo_id = x.demo_id AND h.kind = 'held'
+          AND NOT EXISTS (SELECT 1 FROM portal.demo_upgrade_hold AS r
+                           WHERE r.hold_id = h.hold_id AND r.kind = 'released'))
   `);
   // Raw SQL returns timestamps as text, so the term end is read back as a Date here.
   return (result.rows as unknown as CandidateRow[]).map((row) => ({

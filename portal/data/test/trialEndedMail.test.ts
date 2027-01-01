@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProspectDb } from '../src/prospect/index.js';
+import { eq } from 'drizzle-orm';
 import { ProvisionerDb } from '../src/provisioner/index.js';
-import { demoStateEvent } from '../src/schema.js';
+import { demoOpenTerm, demoStateEvent, demoUpgradeHold, tenantRegister } from '../src/schema.js';
 import { createFixture, trialRequest, type Fixture } from './helpers.js';
 
 // The ended-trial sweep's candidate read and once-per-end-date claim, against a real database
@@ -115,5 +116,140 @@ describe('ProvisionerDb.claimEndedMail', () => {
     expect(await provisioner.claimEndedMail(demoId, new Date('2027-01-19T12:00:00.000Z'))).toBe(
       true
     );
+  });
+});
+
+/** A tenant's LIVE trial whose term ended a day ago, with the sign-up linked to it. */
+async function passedTenantTrial(name: string): Promise<{ tenantId: string; demoId: string }> {
+  const subject = `ended-tenant-${randomUUID()}`;
+  const prospect = new ProspectDb(fx.prospect);
+  const { demoId } = await prospect.submit(trialRequest(subject));
+  await provisioner.beginDemo(demoId);
+  await provisioner.transition(demoId, 'CLAIMED');
+  const end = new Date(Date.now() - DAY);
+  const issued = new Date(end.getTime() - 7 * DAY);
+  await fx.adminDb.insert(demoStateEvent).values({
+    demoId,
+    sequence: 3,
+    previousSequence: 2,
+    fromState: 'CLAIMED',
+    toState: 'PROVISIONING',
+    leaseIssuedAt: issued,
+    leaseEndsAt: end,
+    recordedAt: issued,
+  });
+  await provisioner.transition(demoId, 'LIVE');
+  await prospect.signUp(subject, name);
+  const [row] = await fx.adminDb
+    .select({ tenantId: tenantRegister.tenantId })
+    .from(tenantRegister)
+    .where(eq(tenantRegister.tenantName, name));
+  if (row === undefined) throw new Error('the sign-up was not linked to its trial');
+  return { tenantId: row.tenantId, demoId };
+}
+
+async function openHoldOn(tenantId: string, demoId: string): Promise<string> {
+  const holdId = randomUUID();
+  await fx.adminDb.insert(demoUpgradeHold).values({
+    holdEventId: holdId,
+    holdId,
+    demoId,
+    tenantId,
+    kind: 'held',
+    reason: null,
+  });
+  return holdId;
+}
+
+async function releaseHoldOn(tenantId: string, demoId: string, holdId: string): Promise<void> {
+  await fx.adminDb.insert(demoUpgradeHold).values({
+    holdEventId: randomUUID(),
+    holdId,
+    demoId,
+    tenantId,
+    kind: 'released',
+    reason: 'controller-not-recorded',
+  });
+}
+
+const candidateOf = async (demoId: string) =>
+  (await provisioner.endedCandidates()).find((c) => c.demoId === demoId);
+
+describe('ProvisionerDb.endedCandidates: an open upgrade hold', () => {
+  it('leaves out a passed trial with an open hold, and lists it again once the hold is released', async () => {
+    const name = `ended-hold-${randomUUID().slice(0, 8)}`;
+    const { tenantId, demoId } = await passedTenantTrial(name);
+    expect((await candidateOf(demoId))?.termPassed).toBe(true);
+    const holdId = await openHoldOn(tenantId, demoId);
+    expect(await candidateOf(demoId)).toBeUndefined();
+    await releaseHoldOn(tenantId, demoId, holdId);
+    expect((await candidateOf(demoId))?.termPassed).toBe(true);
+  });
+});
+
+describe('ProvisionerDb.endedCandidates: a trial with no end date', () => {
+  it('still offers a trial the customer ended: its last slot-holding state is EXPIRING, not LIVE', async () => {
+    const end = new Date(Date.now() - DAY);
+    const demoId = await liveWithTermEndingAt(end);
+    await fx.adminDb.insert(demoOpenTerm).values({ demoId });
+    const issued = new Date(end.getTime() - 7 * DAY);
+    await fx.adminDb.insert(demoStateEvent).values({
+      demoId,
+      sequence: 5,
+      previousSequence: 4,
+      fromState: 'LIVE',
+      toState: 'EXPIRING',
+      leaseIssuedAt: issued,
+      leaseEndsAt: end,
+    });
+    await fx.adminDb.insert(demoStateEvent).values({
+      demoId,
+      sequence: 6,
+      previousSequence: 5,
+      fromState: 'EXPIRING',
+      toState: 'PURGED',
+      leaseIssuedAt: issued,
+      leaseEndsAt: end,
+    });
+    const found = await candidateOf(demoId);
+    expect(found).toBeDefined();
+    expect(found?.noEndDate).toBe(false);
+  });
+
+  it('leaves a LIVE trial with no end date out of the candidates', async () => {
+    const demoId = await liveWithTermEndingAt(new Date(Date.now() - DAY));
+    await fx.adminDb.insert(demoOpenTerm).values({ demoId });
+    const found = await candidateOf(demoId);
+    expect(found?.noEndDate).toBe(true);
+  });
+});
+
+describe('ProvisionerDb.endedCandidates: the PURGED window', () => {
+  it('leaves out a trial the reaper purged longer ago than the window', async () => {
+    const end = new Date(Date.now() - 60 * DAY);
+    const demoId = await liveWithTermEndingAt(end);
+    const issued = new Date(end.getTime() - 7 * DAY);
+    const purgedAt = new Date(Date.now() - 60 * DAY);
+    await fx.adminDb.insert(demoStateEvent).values({
+      demoId,
+      sequence: 5,
+      previousSequence: 4,
+      fromState: 'LIVE',
+      toState: 'EXPIRING',
+      leaseIssuedAt: issued,
+      leaseEndsAt: end,
+      recordedAt: purgedAt,
+    });
+    await fx.adminDb.insert(demoStateEvent).values({
+      demoId,
+      sequence: 6,
+      previousSequence: 5,
+      fromState: 'EXPIRING',
+      toState: 'PURGED',
+      leaseIssuedAt: issued,
+      leaseEndsAt: end,
+      recordedAt: purgedAt,
+    });
+    expect(await candidateOf(demoId)).toBeUndefined();
   });
 });
