@@ -82,6 +82,8 @@ describe('the Essentials site screen', () => {
     expect(tenant.hostnames.length).toBeGreaterThan(0);
     for (const hostname of tenant.hostnames) expect(page.body).toContain(hostname);
     expect(page.body).toContain('>Your site</a>');
+    expect(page.body).toContain(`href="https://${tenant.hostnames[0] ?? ''}/ghost/"`);
+    expect(page.body).toContain('Go to your site admin');
   });
 
   it('shows every hostname the API returns when there are several', async () => {
@@ -104,6 +106,7 @@ describe('the Essentials site screen', () => {
     expect(page.status).toBe(200);
     expect(page.body).toContain('SITE_STATE_PROVISIONING');
     expect(page.body).toContain('SITE_NO_INVOICE_YET');
+    expect(page.body).not.toContain('Go to your site admin');
   });
 
   it('shows a placeholder when the API lists no hostname', async () => {
