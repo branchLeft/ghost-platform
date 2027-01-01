@@ -716,13 +716,17 @@ const EXEMPTION_KEYS = [
   'vulnerability',
   'package',
   'image',
+  'digest',
   'reason',
   'granted',
   'expires',
   'approved-by',
   'held-by',
 ];
-const EXEMPTION_REQUIRED = EXEMPTION_KEYS.filter((k) => k !== 'approved-by' && k !== 'held-by');
+// digest is checked for its shape when present; the Percona checker requires it.
+const EXEMPTION_REQUIRED = EXEMPTION_KEYS.filter(
+  (k) => k !== 'approved-by' && k !== 'held-by' && k !== 'digest'
+);
 const HELD_KEYS = ['product', 'version', 'package-version', 'checked', 'evidence'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -794,6 +798,9 @@ export function exemptionProblems(source) {
         found.push(`an exemption has no ${key}`);
       }
     }
+    if (typeof entry.digest === 'string' && !/^sha256:[0-9a-f]{64}$/.test(entry.digest)) {
+      found.push('an exemption digest is not sha256 with 64 lowercase hex digits');
+    }
     if ('approved-by' in entry && String(entry['approved-by']).trim() === '') {
       found.push('an exemption has a blank approved-by');
     }
@@ -829,6 +836,7 @@ test('the checker reports each way the exemption file can be malformed', () => {
     vulnerability: 'CVE-2026-0001',
     package: 'libexample',
     image: PUBLISHERS['demo-edge-image.yml'],
+    digest: `sha256:${'a'.repeat(64)}`,
     reason: 'a reason',
     granted: '2026-11-10',
     expires: '2026-12-10',
