@@ -264,3 +264,12 @@ export type {
   LedgerSinkFailure,
   LedgerWriterCredentials,
 } from './ledgerS3Sink.js';
+export {
+  FAILED_UNSAFE_GAUGE_FILE_NAME,
+  FailedUnsafeGaugeConfigError,
+  clearFailedUnsafe,
+  markFailedUnsafe,
+  renderFailedUnsafeGauge,
+  withFailedUnsafeGauge,
+} from './failedUnsafeGauge.js';
+export type { FailedUnsafePageOptions } from './failedUnsafeGauge.js';
