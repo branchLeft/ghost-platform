@@ -1,4 +1,5 @@
 import { escapeHtml } from '../shell/html.js';
+import { echoed } from './placeholderGuard.js';
 
 /**
  * The page where a signed-in customer reads their own trial: its address, when it
@@ -111,7 +112,7 @@ export function renderTrialPage(
   if (reading === undefined) return NO_TRIAL;
   if (reading === NOT_STARTED) return NOT_STARTED_PAGE;
   const trial = reading;
-  const address = escapeHtml(siteAddress(trial.label, demoZone));
+  const address = echoed(siteAddress(trial.label, demoZone));
   const stateWords = TRIAL_STATE_WORDS[trial.state] ?? TRIAL_STATE_UNKNOWN;
   const link =
     openUrl === undefined ? '' : `<p><a href="${escapeHtml(openUrl)}">Open your site</a></p>`;
