@@ -18,7 +18,7 @@ import { parseProspectContact, type ProspectContact } from './provisionPage.js';
  * It is the server's constant and never a browser field, so what is recorded
  * is what was shown. A PLACEHOLDER until the owner authorises the wording.
  */
-export const EXTENSION_CONSENT_WORDING = 'EXTENSION_CONSENT_WORDING';
+export const EXTENSION_CONSENT_WORDING = 'Contact me about my request.';
 
 /** The form's field names. */
 export const FIELDS = {
@@ -97,9 +97,9 @@ function options(choices: readonly Choice[]): string {
 export function renderContactBlock(contact: ProspectContact): string {
   const checked = parseProspectContact(contact);
   return (
-    `<p>EXTENSION_BOOK_CALL_PROMPT <a href="${escapeHtml(checked.bookingUrl)}">` +
-    'EXTENSION_BOOK_CALL_LABEL</a></p>' +
-    `<p>EXTENSION_ADDRESS_LABEL <a href="mailto:${escapeHtml(checked.address)}">` +
+    `<p>Prefer to talk? <a href="${escapeHtml(checked.bookingUrl)}">` +
+    'Book a call</a></p>' +
+    `<p>Or write to us at <a href="mailto:${escapeHtml(checked.address)}">` +
     `${escapeHtml(checked.address)}</a></p>`
   );
 }
@@ -117,21 +117,21 @@ export function renderExtensionForm(
     refused === undefined
       ? ''
       : refused === 'consent'
-        ? '<p role="alert">EXTENSION_CONSENT_REQUIRED_MESSAGE</p>'
-        : '<p role="alert">EXTENSION_FIELD_REFUSED_MESSAGE</p>';
+        ? '<p role="alert">Tick the box to say we may contact you.</p>'
+        : '<p role="alert">Check the answers marked and send again.</p>';
   return (
-    '<h1>EXTENSION_HEADING</h1><p>EXTENSION_BODY</p>' +
+    '<h1>Ask for more time.</h1><p>You can ask for more time on your trial once. Tell us where things stand.</p>' +
     refusal +
     '<form method="post" action="/extension">' +
-    `<label>EXTENSION_EVALUATING_LABEL <textarea name="${FIELDS.stillEvaluating}" required maxlength="500"></textarea></label>` +
-    `<label>EXTENSION_MISSING_LABEL <textarea name="${FIELDS.whatIsMissing}" maxlength="500"></textarea></label>` +
-    `<label>EXTENSION_AUDIENCE_LABEL <select name="${FIELDS.audienceSize}" required>${options(choices.audienceSizes)}</select></label>` +
-    `<fieldset><legend>EXTENSION_CHARGES_LABEL</legend>` +
-    `<label><input type="radio" name="${FIELDS.chargesReaders}" value="yes" required> EXTENSION_CHARGES_YES_LABEL</label>` +
-    `<label><input type="radio" name="${FIELDS.chargesReaders}" value="no"> EXTENSION_CHARGES_NO_LABEL</label></fieldset>` +
-    `<label>EXTENSION_MOVE_LABEL <select name="${FIELDS.moveWhen}" required>${options(choices.moveWhen)}</select></label>` +
+    `<label>What are you still evaluating? <textarea name="${FIELDS.stillEvaluating}" required maxlength="500"></textarea></label>` +
+    `<label>What is missing? <textarea name="${FIELDS.whatIsMissing}" maxlength="500"></textarea></label>` +
+    `<label>How large is your audience? <select name="${FIELDS.audienceSize}" required>${options(choices.audienceSizes)}</select></label>` +
+    `<fieldset><legend>Do you charge your readers?</legend>` +
+    `<label><input type="radio" name="${FIELDS.chargesReaders}" value="yes" required> Yes</label>` +
+    `<label><input type="radio" name="${FIELDS.chargesReaders}" value="no"> No</label></fieldset>` +
+    `<label>When would you move, or start? <select name="${FIELDS.moveWhen}" required>${options(choices.moveWhen)}</select></label>` +
     `<label><input type="checkbox" name="${FIELDS.consent}" value="yes"> ${escapeHtml(EXTENSION_CONSENT_WORDING)}</label>` +
-    '<button type="submit">EXTENSION_SUBMIT_LABEL</button></form>' +
+    '<button type="submit">Send my request</button></form>' +
     renderContactBlock(contact)
   );
 }
@@ -139,14 +139,14 @@ export function renderExtensionForm(
 /** The page after an extension was granted. */
 export function renderExtensionGranted(contact: ProspectContact): string {
   return (
-    '<h1>EXTENSION_GRANTED_HEADING</h1><p>EXTENSION_GRANTED_BODY</p>' + renderContactBlock(contact)
+    '<h1>Your trial has more time.</h1><p>Your new end date is on your trial page.</p>' + renderContactBlock(contact)
   );
 }
 
 /** The page when the request is recorded: the extension is given on the worker's next pass. */
 export function renderExtensionRequested(contact: ProspectContact): string {
   return (
-    '<h1>EXTENSION_REQUESTED_HEADING</h1><p>EXTENSION_REQUESTED_BODY</p>' +
+    '<h1>We have your request.</h1><p>You do not need to send it again.</p>' +
     renderContactBlock(contact)
   );
 }
@@ -154,7 +154,7 @@ export function renderExtensionRequested(contact: ProspectContact): string {
 /** The page when no extension was given and nothing was recorded (the demo is not running, or it is spent). */
 export function renderExtensionNotGiven(contact: ProspectContact): string {
   return (
-    '<h1>EXTENSION_NOT_GIVEN_HEADING</h1><p>EXTENSION_NOT_GIVEN_BODY</p>' +
+    '<h1>We cannot give you more time on this trial.</h1><p>Write to us if you have a question.</p>' +
     renderContactBlock(contact)
   );
 }
@@ -162,13 +162,13 @@ export function renderExtensionNotGiven(contact: ProspectContact): string {
 /** The page when this demo already has an extension request. */
 export function renderExtensionAlreadyAsked(contact: ProspectContact): string {
   return (
-    '<h1>EXTENSION_ALREADY_HEADING</h1><p>EXTENSION_ALREADY_BODY</p>' + renderContactBlock(contact)
+    '<h1>You have already asked for more time.</h1><p>There is nothing more to do here.</p>' + renderContactBlock(contact)
   );
 }
 
 /** The page when the signed-in address has no demo to extend. */
 export function renderNoDemo(contact: ProspectContact): string {
   return (
-    '<h1>EXTENSION_NO_DEMO_HEADING</h1><p>EXTENSION_NO_DEMO_BODY</p>' + renderContactBlock(contact)
+    '<h1>There is no trial to extend on this log-in.</h1><p>Check that you are signed in with the email address you used for your trial.</p>' + renderContactBlock(contact)
   );
 }

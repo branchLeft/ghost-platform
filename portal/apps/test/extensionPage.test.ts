@@ -11,8 +11,8 @@ import { ContactConfigError } from '../src/frontdoor/provisionPage.js';
 
 const CONTACT = { address: 'hello@example.test', bookingUrl: 'https://book.example.test/call' };
 const CHOICES: ExtensionChoices = {
-  audienceSizes: [{ slug: 'audience-small', label: 'AUDIENCE_SMALL_LABEL' }],
-  moveWhen: [{ slug: 'move-soon', label: 'MOVE_SOON_LABEL' }],
+  audienceSizes: [{ slug: 'audience-small', label: 'Small' }],
+  moveWhen: [{ slug: 'move-soon', label: 'Soon' }],
 };
 
 const FULL = {
@@ -76,7 +76,7 @@ describe('renderExtensionForm', () => {
     expect(page).toContain(EXTENSION_CONSENT_WORDING);
     expect(page).toContain('href="https://book.example.test/call"');
     expect(page).toContain('href="mailto:hello@example.test"');
-    expect(page).toContain('EXTENSION_BOOK_CALL_LABEL');
+    expect(page).toContain('Book a call');
   });
 
   it('leaves the consent box unchecked and carries no copy that is not a placeholder', () => {
@@ -93,10 +93,10 @@ describe('renderExtensionForm', () => {
 
   it('says a refusal with a placeholder and shows no answer back', () => {
     expect(renderExtensionForm(CONTACT, CHOICES, 'consent')).toContain(
-      'EXTENSION_CONSENT_REQUIRED_MESSAGE'
+      'Tick the box to say we may contact you.'
     );
     expect(renderExtensionForm(CONTACT, CHOICES, 'moveWhen')).toContain(
-      'EXTENSION_FIELD_REFUSED_MESSAGE'
+      'Check the answers marked and send again.'
     );
   });
 
