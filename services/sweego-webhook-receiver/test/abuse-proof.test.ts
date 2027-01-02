@@ -15,12 +15,7 @@ import {
   SECRET_B,
   type Harness,
 } from './helpers/harness.js';
-import {
-  inContainer,
-  killContainer,
-  receiverImage,
-  runContainer,
-} from './helpers/container.js';
+import { inContainer, killContainer, receiverImage, runContainer } from './helpers/container.js';
 
 // Abuse proof for the public receiver, case by case (design section 6).
 // Cases 1-5 and 1b run against the receiver as its own process. By default that
