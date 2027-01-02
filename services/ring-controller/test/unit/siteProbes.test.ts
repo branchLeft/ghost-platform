@@ -44,7 +44,10 @@ function siteBody(overrides: Record<string, unknown> = {}): string {
   });
 }
 
-function probesWith(fake: ReturnType<typeof fakeFetch>, locate?: () => { host: string; uid: number }) {
+function probesWith(
+  fake: ReturnType<typeof fakeFetch>,
+  locate?: () => { host: string; uid: number }
+) {
   return createSiteProbes({
     locate: locate ?? (() => ({ host: 'probe-host-a', uid: UID })),
     addresses: new Map([['probe-host-a', '192.0.2.10']]),
@@ -212,9 +215,7 @@ describe('siteProbes reportedErrors', () => {
       'reader answered 404'
     );
     const wrong = fakeFetch({ body: siteBody({ uid: 1 }) });
-    await expect(probesWith(wrong).reportedErrors('t', SINCE_MS)).rejects.toThrow(
-      'another uid'
-    );
+    await expect(probesWith(wrong).reportedErrors('t', SINCE_MS)).rejects.toThrow('another uid');
   });
 
   it('throws on an unreadable body and on a negative or non-finite window', async () => {
