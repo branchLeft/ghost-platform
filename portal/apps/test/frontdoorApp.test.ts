@@ -507,7 +507,7 @@ describe('the form page: its own policy, and one script of ours', () => {
 
   it('carries exactly one script tag, and it names our own file', async () => {
     const reply = await getWithHeaders('/request');
-    const tags = [...reply.body.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]);
+    const tags = [...reply.body.matchAll(/<script\b[^>]*>/gi)].map((match) => match[0]);
     expect(tags).toEqual(['<script src="/request-look.js" defer>']);
   });
 

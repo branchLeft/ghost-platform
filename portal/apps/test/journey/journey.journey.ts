@@ -157,7 +157,9 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     expect(step.problems).toContain('missing Your site.');
     expect(step.problems).toContain('shows This is still a trial site.');
     expect(step.screenshot).toMatch(/essentials-site-FAILED\.png$/);
-    expect(await context.pages.tenant.locator('body').innerText()).toContain('This is still a trial site.');
+    expect(await context.pages.tenant.locator('body').innerText()).toContain(
+      'This is still a trial site.'
+    );
   });
 
   it('control: with placeholders not allowed, no screen shows the third-party-off copy, the form and the site still stand, and the portal says what it withholds', async () => {

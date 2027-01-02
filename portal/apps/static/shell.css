@@ -842,7 +842,6 @@ form:not(:has([data-own-words]:checked)) .own-words {
   animation: from-right 0.9s cubic-bezier(0.2, 1.4, 0.4, 1) 1.15s both;
 }
 
-
 #welcome-say > #welcome-title {
   position: relative;
   display: inline-block;
