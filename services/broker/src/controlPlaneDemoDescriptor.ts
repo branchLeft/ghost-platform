@@ -14,6 +14,7 @@ import {
   validateInstant,
   validatePort,
   validatePrivateIpV4,
+  validateSiteTitle,
   validateSlug,
   validateTenantUid,
   type ResourceCaps,
@@ -60,6 +61,8 @@ export interface DemoDescriptorInput {
   readonly label: string;
   /** The address the identity service verified; the one address Ghost creates the owner account for. */
   readonly ownerEmail: string;
+  /** The publication name from the trial form, exactly as typed: the title the site opens with. */
+  readonly siteTitle?: string;
   /** The end of the term the database issued on entering PROVISIONING. Never computed here. */
   readonly expiresAt: Date;
   readonly argon2idHash: string;
@@ -100,6 +103,7 @@ export function buildDemoDescriptor(
     siteUrl: validateAbsoluteUrl(`https://${input.label}.${estate.zones.demoZone}`),
     image: validateDigestPinnedRef(estate.image),
     ownerEmail,
+    ...(input.siteTitle === undefined ? {} : { siteTitle: validateSiteTitle(input.siteTitle) }),
     uid: validateTenantUid(allocation.uid),
     ports: {
       a: validatePort(allocation.ports.a, 'ports.a'),

@@ -179,7 +179,10 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
   }
 
   /** The one time a password exists: it never leaves this function. */
-  async function firstBuild(target: Target, ownerEmail: string): Promise<string> {
+  async function firstBuild(
+    target: Target,
+    { ownerEmail, siteTitle }: TenantDescriptor
+  ): Promise<string> {
     const password = newPassword();
     const origin = { Origin: `https://${target.siteHost}` };
     expectStatus(
@@ -190,7 +193,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
               name: OWNER_NAME_PLACEHOLDER,
               email: ownerEmail,
               password,
-              blogTitle: SITE_TITLE_PLACEHOLDER,
+              blogTitle: siteTitle ?? SITE_TITLE_PLACEHOLDER,
             },
           ],
         },
@@ -401,7 +404,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
         // A fresh site: anything stored for this slot belongs to a tenancy
         // whose data is gone, so it is dropped before a new token exists.
         await options.keyStore.remove(slot);
-        const key = await firstBuild(target, descriptor.ownerEmail);
+        const key = await firstBuild(target, descriptor);
         await options.keyStore.write(slot, key);
         await applySettings(target, slot, key, descriptor, true);
         if (choices !== undefined) await applyChoices(target, key, choices);

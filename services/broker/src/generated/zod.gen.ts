@@ -399,6 +399,7 @@ export const zTenantDescriptor = z.object({
     ownerEmail: z.string().max(254),
     ports: zPortTriple,
     safety: zSafetySpec,
+    siteTitle: z.string().min(1).optional(),
     siteUrl: z.string(),
     slug: z.string().max(63).regex(/^[a-z]([a-z0-9-]*[a-z0-9])?$/),
     transport: zTransportSpec,

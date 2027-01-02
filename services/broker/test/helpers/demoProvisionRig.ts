@@ -15,6 +15,7 @@ import type { TestBroker } from './testBroker.js';
 
 export const DEMO_ID = '0b9f3a52-6a1c-4c53-9f7e-2b1d5f0c8e11';
 export const OWNER = 'owner@example.com';
+export const PUBLICATION = 'The Example Gazette';
 export const LEASE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const ESTATE: DemoEstate = {
@@ -81,7 +82,7 @@ export function fakeStore(clockMs: () => number, startState = 'CLAIMED'): FakeSt
       return event();
     },
     async request() {
-      return { verifiedAddress: OWNER };
+      return { verifiedAddress: OWNER, publicationName: PUBLICATION };
     },
     async hostname() {
       return label;

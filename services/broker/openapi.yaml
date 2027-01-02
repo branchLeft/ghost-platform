@@ -1447,6 +1447,13 @@ components:
           type: string
           pattern: '^[a-z]([a-z0-9-]*[a-z0-9])?$'
           maxLength: 63
+        siteTitle:
+          type: string
+          minLength: 1
+          description: >-
+            The title a new trial site opens with: the publication name its
+            owner typed. Optional; absent, the site opens with the
+            placeholder. render-core's own `validateSiteTitle` judges it.
         siteUrl:
           type: string
           description: >-
@@ -1463,7 +1470,7 @@ components:
           type: string
           maxLength: 254
           description: >-
-            The one piece of prospect data this schema carries -- the address
+            Prospect data, as `siteTitle` is -- the address
             Ghost creates the owner account with. Its form is judged by
             render-core's own `validateEmailAddress` (one `@`, no whitespace, a
             dotted domain), not by this schema, because that is deliberately
