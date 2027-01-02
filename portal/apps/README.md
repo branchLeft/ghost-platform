@@ -700,12 +700,13 @@ In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit
 | the email domain they signed in by | not counted             | 10, then `429`  |
 
 - **An inbox past its limit gets the same page as any other**, so the page still tells
-  nobody anything. A `+` part, and the dots in a Gmail name, do not make a new inbox.
+  nobody anything. The dots in a Gmail name do not make a new inbox; a `+` part does, so
+  `person+tag@` is counted as its own inbox.
 - **A request for an account is not counted by email domain**, because anybody can type any
   address: a few made-up ones would shut a whole newsroom out.
 - **A sign-up counts by domain because its address is confirmed.** Sub-domains count with
   the domain they belong to. At a shared mail service (a list in the file) each inbox
-  counts on its own, `+` parts included in it.
+  counts on its own; a `+` tag makes a different inbox from its base address.
 - **No one place, /48 or domain can take the 500 places.** A sign-up nobody approves waits
   30 days, so the largest sign-up limit, 15 a day, holds 465 at most. A test reads both
   numbers from the migrations and fails if a limit outgrows them.
