@@ -66,7 +66,9 @@ export {
   type OwnRequestView,
 } from '../demoRequest.js';
 export {
+  CURATED_AUDIENCE_SIZES,
   CURATED_FONTS,
+  CURATED_MOVE_WHEN,
   CURATED_OUTLET_TYPES,
   CURATED_PLATFORMS,
   CURATED_THEMES,

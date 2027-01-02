@@ -20,8 +20,8 @@ let provisioner: ProvisionerDb;
 let deps: ExtensionDeps;
 
 const CHOICES: ExtensionChoices = {
-  audienceSizes: [{ slug: 'audience-small', label: 'AUDIENCE_SMALL_LABEL' }],
-  moveWhen: [{ slug: 'move-soon', label: 'MOVE_SOON_LABEL' }],
+  audienceSizes: [{ slug: 'audience-small', label: 'Small' }],
+  moveWhen: [{ slug: 'move-soon', label: 'Soon' }],
 };
 const CONTACT = { address: 'hello@example.test', bookingUrl: 'https://book.example.test/call' };
 
@@ -110,10 +110,10 @@ describe('POST /extension', () => {
     const before = (await provisioner.history(demoId)).length;
     const response = await handleExtension(post(address), deps);
     expect(response.status).toBe(200);
-    expect(response.body).toContain('EXTENSION_REQUESTED_HEADING');
+    expect(response.body).toContain('We have your request.');
     expect(response.body).toContain('href="https://book.example.test/call"');
     const stored = await provisioner.extensionRequest(demoId);
-    expect(stored?.consentWording).toBe('EXTENSION_CONSENT_WORDING');
+    expect(stored?.consentWording).toBe('Contact me about my request.');
     expect(stored?.consentedAt).toBeInstanceOf(Date);
     // Recorded, not granted: the route moves no term.
     expect((await provisioner.currentState(demoId))?.toState).toBe('LIVE');
@@ -145,7 +145,7 @@ describe('POST /extension', () => {
         deps
       );
       expect(response.status).toBe(422);
-      expect(response.body).toContain('EXTENSION_CONSENT_REQUIRED_MESSAGE');
+      expect(response.body).toContain('Tick the box to say we may contact you.');
     }
     expect(await provisioner.extensionRequest(demoId)).toBeUndefined();
     expect(await provisioner.history(demoId)).toEqual(history);
@@ -158,7 +158,7 @@ describe('POST /extension', () => {
       deps
     );
     expect((await provisioner.extensionRequest(demoId))?.consentWording).toBe(
-      'EXTENSION_CONSENT_WORDING'
+      'Contact me about my request.'
     );
   });
 
@@ -177,7 +177,7 @@ describe('POST /extension', () => {
     await handleExtension(post(address), deps);
     const again = await handleExtension(post(address), deps);
     expect(again.status).toBe(409);
-    expect(again.body).toContain('EXTENSION_ALREADY_HEADING');
+    expect(again.body).toContain('You have already asked for more time.');
     // The fixture is shared: other tests leave requests behind, so count this demo only.
     const ours = (await provisioner.extensionRequestsToGrant()).filter((id) => id === demoId);
     expect(ours).toEqual([demoId]);
@@ -188,8 +188,8 @@ describe('POST /extension', () => {
     await provisioner.transition(demoId, 'FROZEN');
     const response = await handleExtension(post(address), deps);
     expect(response.status).toBe(200);
-    expect(response.body).toContain('EXTENSION_NOT_GIVEN_HEADING');
-    expect(response.body).toContain('EXTENSION_BOOK_CALL_LABEL');
+    expect(response.body).toContain('We cannot give you more time on this trial.');
+    expect(response.body).toContain('Book a call');
     expect(await provisioner.extensionRequestsToGrant()).not.toContain(demoId);
     expect((await provisioner.currentState(demoId))?.toState).toBe('FROZEN');
   });

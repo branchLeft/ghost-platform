@@ -2,7 +2,9 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { CALLBACK_PATH } from 'ghost-platform-identity/dist/index.js';
 import {
   ProspectDb,
+  CURATED_AUDIENCE_SIZES,
   CURATED_FONTS,
+  CURATED_MOVE_WHEN,
   CURATED_OUTLET_TYPES,
   CURATED_PLATFORMS,
   CURATED_THEMES,
@@ -50,6 +52,16 @@ const frontDoor = createFrontDoor({
   allowPlaceholderCopy: config.allowPlaceholderCopy,
   problemEmail: config.problemEmail,
   trialSignIn: config.trialSignIn,
+  // Mounted only when the contact is configured: /extension answers 404 without it.
+  ...(config.extensionContact === undefined
+    ? {}
+    : {
+        extension: {
+          ports: prospect,
+          contact: config.extensionContact,
+          choices: { audienceSizes: CURATED_AUDIENCE_SIZES, moveWhen: CURATED_MOVE_WHEN },
+        },
+      }),
   ...(config.alphaOwnerSubject === undefined
     ? {}
     : { alphaOwnerSubject: config.alphaOwnerSubject }),
