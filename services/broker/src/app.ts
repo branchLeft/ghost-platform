@@ -57,7 +57,12 @@ import { type SlotLock } from './slotLock.js';
 import { slotAllocation, slotPort } from './slotPorts.js';
 import { publishSlotRecords, SLOT_RECORDS_FILE, type SlotRecordsConfig } from './slotRecords.js';
 import { compareParsed } from './parsedDifference.js';
-import { HostConflictError, hostHeldByAnotherSlot, hostOfSlotEntry } from './slotsFile.js';
+import {
+  HostConflictError,
+  hostHeldByAnotherSlot,
+  hostOfSlotEntry,
+  slotEntryOf,
+} from './slotsFile.js';
 import {
   assertHashRotated,
   errorStateOf,
@@ -268,8 +273,6 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
   // inside the closure below: TypeScript's narrowing of the `GateSpec`
   // union above does not carry into a nested function.
   const argon2idHash: string = descriptor.gate.argon2idHash;
-  const newHashId = hashIdOf(argon2idHash);
-  const hash = descriptorHash(descriptor);
   const host = hostOf(descriptor, deps.zones.demoZone);
 
   // Refuse a descriptor whose ports or uid disagree with this slot's own
@@ -307,6 +310,11 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
   }
   try {
     const state = await readSlotState(deps.stateDir, slot);
+    if (body.keepPassphrase === true) {
+      return await giveSlotItsKey(deps, slot, state, descriptor, host, body.demoId);
+    }
+    const newHashId = hashIdOf(argon2idHash);
+    const hash = descriptorHash(descriptor);
 
     // Idempotent replay: LLD-2 §04. No side effect runs a second time for
     // an identical (slot, descriptorHash) pair.
@@ -488,6 +496,56 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
   } finally {
     deps.slotLock.release(slot);
   }
+}
+
+/**
+ * A reconcile with `keepPassphrase`: a demo made before the break-glass key
+ * existed gets it, by the same colour swap any new descriptor takes. Only this
+ * host holds the demo's passphrase hash, so the caller's is replaced with the
+ * slot's own before anything is rendered: the passphrase, the lease and every
+ * reader's cookie stay good. Runs under the slot lock its caller holds.
+ * See app.md#giveslotitskey.
+ */
+async function giveSlotItsKey(
+  deps: BrokerDeps,
+  slot: SlotName,
+  state: SlotState,
+  descriptor: TenantDescriptor,
+  host: string,
+  demoId: string | undefined
+): Promise<ReconcileResult> {
+  const key = arrivalPublicKeyOf(descriptor);
+  if (key === undefined) {
+    return reply(400, { error: 'keepPassphrase needs a descriptor that enables break-glass' });
+  }
+  const entry = await slotEntryOf(deps.leaseStoreConfig.slotsPath, slot);
+  // Exact matches only: a slot that is not running this very demo, on this
+  // host, is never given the key, and nothing about it changes.
+  if (
+    state.phase !== 'running' ||
+    state.colour === undefined ||
+    demoId === undefined ||
+    state.demoId !== demoId ||
+    entry?.host !== host
+  ) {
+    return reply(409, { error: `slot "${slot}" is not running this demo` });
+  }
+  if (entry.arrivalPublicKey === key) {
+    return reply(200, { slot, phase: 'running', colour: state.colour });
+  }
+  const { argon2idHash } = entry.gate;
+  const kept: TenantDescriptor = { ...descriptor, gate: { kind: 'passphrase', argon2idHash } };
+  return await attemptColourSwap(
+    deps,
+    slot,
+    state,
+    kept,
+    host,
+    argon2idHash,
+    descriptorHash(kept),
+    hashIdOf(argon2idHash),
+    demoId
+  );
 }
 
 /**

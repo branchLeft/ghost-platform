@@ -1,0 +1,21 @@
+# controlPlaneDemoKey.ts
+
+A demo's description carries the public half of the break-glass key from the day
+it is made. A demo made while the switch was off has none, so the button on its
+owner's trial page opens nothing. This step closes that gap by itself: nobody
+asks for the trial again and nobody touches the host.
+
+Each pass, after provisioning, sends every `LIVE` or `EXTENDED` demo a reconcile
+marked `keepPassphrase` (`app.md#giveslotitskey`). The broker moves the demo to
+its second copy with the key in place. The demo's data, address and passphrase
+do not change.
+
+- **Repeats are free.** The broker answers 200 without a deploy once the slot
+  holds the key.
+- **The first copy is stopped.** After a move both copies run against one
+  database, the first one drained. `/stop` ends it, and the broker refuses that
+  until the new copy has served a real request. So the step asks on every pass.
+- **A failure changes nothing.** The demo goes on running as it was. The line in
+  the log names the slot and a reason code, and the next pass asks again.
+- **An older broker refuses the field**, so a worker ahead of its broker cannot
+  change a passphrase by mistake.

@@ -100,6 +100,21 @@ export interface DemoBroker {
   demoUndrain(slot: SlotName, hostname: string, promotionId: string): Promise<DemoUndrainReply>;
 }
 
+/** What a key reconcile said. `given`: the slot carries the key, whether this call put it there or not. */
+export type GiveKeyReply = 'given' | 'locked' | 'refused' | 'failed' | 'unanswered';
+
+/** The calls that give a demo made before the break-glass key existed its key. */
+export interface DemoKeyBroker {
+  /** The broker keeps the slot's own passphrase hash and ignores the descriptor's. */
+  giveKey(slot: SlotName, descriptor: TenantDescriptor, demoId: string): Promise<GiveKeyReply>;
+  /**
+   * Stops the copy a finished swap left running, drained. True once it is
+   * stopped. False for every other answer: the broker refuses until the new
+   * copy has served a real request, so the caller asks again on a later pass.
+   */
+  stopOldColour(slot: SlotName): Promise<boolean>;
+}
+
 export interface TunnelBrokerOptions {
   /** The local end of the tunnel: loopback, or a private address ops1's containers reach it on. */
   readonly baseUrl: string;
@@ -176,7 +191,7 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
+export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker & DemoKeyBroker {
   const baseUrl = assertTunnelAddress(options.baseUrl);
   const send = options.fetch ?? globalThis.fetch;
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
@@ -230,6 +245,31 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
       }
       if (isLockedConflict(response.status, body)) return { kind: 'locked' };
       return { kind: 'refused', status: response.status };
+    },
+
+    async giveKey(slot, descriptor, demoId) {
+      const response = await signedPost('/reconcile', {
+        slot,
+        descriptor,
+        demoId,
+        keepPassphrase: true,
+      });
+      if (response === undefined) return 'unanswered';
+      const body = await readJson(response);
+      if (response.status === 200) {
+        return isRecord(body) && body['phase'] === 'running' && body['slot'] === slot
+          ? 'given'
+          : 'refused';
+      }
+      if (response.status === 503) return 'failed';
+      return isLockedConflict(response.status, body) ? 'locked' : 'refused';
+    },
+
+    async stopOldColour(slot) {
+      const response = await signedPost('/stop', { slot });
+      if (response?.status !== 200) return false;
+      const body = await readJson(response);
+      return isRecord(body) && body['phase'] === 'running' && body['slot'] === slot;
     },
 
     async reset(slot) {

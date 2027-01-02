@@ -122,6 +122,20 @@ directions is that a new colour always boots drained, combined with Caddy's
   `a` moves traffic — which is exactly why the refusal check guards this
   branch and no other.
 
+## giveSlotItsKey
+
+A reconcile with `keepPassphrase: true`. A demo made while the break-glass
+switch was off carries no key, so its owner has no way into its admin. The
+worker cannot send that demo an ordinary new descriptor: the passphrase hash is
+held only on this host, and a different hash would change the passphrase the
+owner was sent.
+
+So the descriptor's own hash is ignored and the slot's stored one is used. The
+rest is an ordinary colour swap, and a failed swap leaves the slot as it was.
+It is refused unless the slot is running the very demo named, on the
+descriptor's host. Once the slot's entry holds the key, the answer is 200 and
+nothing is deployed, so the worker may send it on every pass.
+
 ## attemptStopOldColour
 
 Stops the colour a completed swap left running, drained, for the whole bake

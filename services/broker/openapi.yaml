@@ -770,6 +770,15 @@ components:
             gets a reconcile; that slot's record has no `demo_id`, and an export
             of it refuses by name.
           pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        keepPassphrase:
+          type: boolean
+          description: >-
+            Gives a running demo its break-glass key and changes nothing else a
+            visitor sees. The descriptor's passphrase hash is ignored: the slot
+            keeps the hash it already holds. Refused unless the slot is running
+            this `demoId` on this descriptor's host and the descriptor enables
+            break-glass. Answers 200 without a deploy when the slot already
+            carries that key.
       additionalProperties: false
     SlotColourPhase:
       type: object
