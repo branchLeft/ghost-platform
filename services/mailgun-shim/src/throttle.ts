@@ -1,17 +1,28 @@
 import { readFileSync, statSync } from 'node:fs';
 import type { Logger } from './log.js';
+import type { MailClass } from './mailClass.js';
 
 export interface ThrottleOptions {
   /** Re-read on mtime change (see reload()) — takes precedence over envMessagesPerHour when present. */
   configPath?: string;
   envMessagesPerHour: number;
+  /**
+   * Messages per hour held back for sign-in mail (`transactional`): a bulk
+   * (newsletter) message is refused while the bucket holds no more than this
+   * many tokens, so newsletters cannot starve a sign-in link. The total is
+   * unchanged. Defaults to SIGN_IN_RESERVED_PER_HOUR.
+   */
+  signInReservedPerHour?: number;
   now?: () => number;
   log?: Logger;
 }
 
 export interface Throttle {
-  /** Consumes one token if available. Never blocks — a caller with no token waits for a later call. */
-  tryTake(): boolean;
+  /**
+   * Consumes one token if available. Never blocks — a caller with no token waits for a later call.
+   * A `bulk` message may take a token only while more than the sign-in reserve remains.
+   */
+  tryTake(messageClass?: MailClass): boolean;
   /** Re-reads configPath if its mtime changed since the last reload; a no-op otherwise. */
   reload(): void;
   currentRate(): number;
@@ -19,6 +30,9 @@ export interface Throttle {
 
 const DEFAULT_MESSAGES_PER_HOUR = 50;
 const SECONDS_PER_HOUR = 3600;
+
+/** Sign-in mail's share of the hourly total, kept back from newsletters. See throttle.md. */
+export const SIGN_IN_RESERVED_PER_HOUR = 10;
 
 /**
  * Token bucket in messages/hour, starting with exactly one grace token:
@@ -29,6 +43,10 @@ export function createThrottle(opts: ThrottleOptions): Throttle {
   const now = opts.now ?? (() => Date.now() / 1000);
   let messagesPerHour =
     opts.envMessagesPerHour > 0 ? opts.envMessagesPerHour : DEFAULT_MESSAGES_PER_HOUR;
+  const signInReserved = Math.max(
+    0,
+    Math.min(opts.signInReservedPerHour ?? SIGN_IN_RESERVED_PER_HOUR, messagesPerHour)
+  );
   let tokens = Math.min(1, messagesPerHour);
   let lastRefillAt = now();
   let lastMtimeMs: number | undefined;
@@ -78,9 +96,10 @@ export function createThrottle(opts: ThrottleOptions): Throttle {
   }
 
   return {
-    tryTake() {
+    tryTake(messageClass: MailClass = 'transactional') {
       refill();
-      if (tokens >= 1) {
+      const floor = messageClass === 'bulk' ? signInReserved : 0;
+      if (tokens - 1 >= floor) {
         tokens -= 1;
         return true;
       }
