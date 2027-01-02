@@ -19,9 +19,12 @@ still be detected and reported, not read as "wrote nothing".
 three in-process -- including its `Table_map` and `Query`/`Rotate`
 event-header shapes -- rather than proving only that this module's argv
 construction looks right. The real `mysqlbinlog` binary is exercised
-separately, against a real MySQL instance in Docker, per
-`db/RUNBOOK-db.md`'s restore drill; that is not a unit test and does not
-belong in this file's fast, hermetic run.
+separately, against a real MySQL instance in Docker, by
+`tenant_binlog_pitr_proof.py`: two tenants written interleaved on a real
+mysqld, tenant A restored to an instant, A's later post absent and no tenant B
+row arriving. Its sabotage (`--sabotage drop-filter`) drops the `--database=`
+filter and must go red. That proof is not a unit test and does not belong in
+this file's fast, hermetic run.
 
 ## FakeMysqlbinlog
 
