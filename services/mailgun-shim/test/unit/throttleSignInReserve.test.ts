@@ -93,7 +93,7 @@ describe('throttle sign-in reserve: the drain wiring', () => {
     let clock = 0;
     const t = createThrottle({ envMessagesPerHour: 50, now: () => clock });
     clock += 3600;
-    // Same callback as routes/drain.ts: it passes each row's class through.
+    // Mirrors the callback in routes/drain.ts; that file is pinned by drainPassesSignInClass.test.ts.
     const take = (messageClass: MailClass) => t.tryTake(messageClass);
 
     const bulk = Array.from({ length: 60 }, (_, i) => `news-${i}@example.com`);
