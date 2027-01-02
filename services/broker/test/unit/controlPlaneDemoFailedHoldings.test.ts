@@ -1,81 +1,100 @@
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import { describe, expect, it } from 'vitest';
 import { runLifecyclePass } from '../../src/controlPlaneDemoLifecycle.js';
-import type { ResetReply } from '../../src/controlPlaneDemoBroker.js';
 import { lifecycleRig } from '../helpers/lifecycleRig.js';
 
 const FAILED = 'demo-failed';
 const OTHER = 'demo-other';
+const HELD = 'lifecycle: failed demo slot not seen free, not reset, place held for a person';
 
-/** A rig in which FAILED holds slot 2 under hostname `label`, and each reset is answered by `reply`. */
-async function failedHolding(reply: ResetReply | ((slot: string) => ResetReply)) {
+type Reading = { phase: string; healthy: boolean } | undefined;
+
+const FREE: Reading = { phase: 'free', healthy: false };
+const SERVING: Reading = { phase: 'running', healthy: true };
+
+/** A rig in which FAILED holds a hostname and, unless `slot` is undefined, is bound to it. */
+async function failedHolding(slot: number | undefined, readings: Record<string, Reading> = {}) {
   const rig = lifecycleRig([], { slots: [0, 1, 2] });
   rig.store.states.set(FAILED, 'FAILED');
   const label = await rig.store.allocateHostname(FAILED);
-  rig.store.bindings.set(FAILED, 2);
+  if (slot !== undefined) rig.store.bindings.set(FAILED, slot);
   const resets: string[] = [];
-  rig.broker.reset = async (slot: SlotName) => {
-    resets.push(slot);
-    return typeof reply === 'function' ? reply(slot) : reply;
+  rig.broker.reset = async (name: SlotName) => {
+    resets.push(name);
+    return 'free';
   };
-  return { rig, label, resets };
+  rig.broker.status = async (name: SlotName) => (name in readings ? readings[name] : FREE) as never;
+  return { rig, label, resets, readings };
 }
 
-describe('a failed trial that still holds its hostname', () => {
-  it('releases its place once its slot resets free: the slot is reset, the hostname retired', async () => {
-    const { rig, label, resets } = await failedHolding('free');
-    await runLifecyclePass(rig.deps);
-    expect(resets).toEqual(['2']);
-    expect(rig.store.retired).toEqual([label]);
-    expect(rig.store.states.get(FAILED)).toBe('FAILED');
-  });
-
-  it('is left holding its place, and its hostname unretired, when the reset does not answer free', async () => {
-    for (const reply of ['locked', 'refused', 'unanswered'] as const) {
-      const { rig, resets } = await failedHolding(reply);
+describe('a failed trial whose site may have been handed to a person', () => {
+  it('is never reset by a later pass, and its place stays held and logged', async () => {
+    const notFree: Reading[] = [
+      SERVING,
+      { phase: 'running', healthy: false },
+      { phase: 'error', healthy: false },
+      { phase: 'preparing', healthy: false },
+      undefined,
+    ];
+    for (const reading of notFree) {
+      const { rig, resets } = await failedHolding(2, { '2': reading });
       await runLifecyclePass(rig.deps);
-      expect(resets).toEqual(['2']);
+      expect(resets).toEqual([]);
       expect(rig.store.retired).toEqual([]);
-      expect(await rig.store.failedHoldings()).toHaveLength(1);
-      expect(rig.logs).toContain(
-        `lifecycle: failed demo slot reset answered ${reply}, held for the next pass`
-      );
+      expect(rig.logs).toContain(HELD);
     }
   });
+});
 
-  it('is retried by a later pass, and released only when that reset answers free', async () => {
-    let answer: ResetReply = 'locked';
-    const { rig, label, resets } = await failedHolding(() => answer);
+describe('a failed trial whose slot reads free', () => {
+  it('releases its place, with nothing reset', async () => {
+    const { rig, label, resets } = await failedHolding(2);
     await runLifecyclePass(rig.deps);
-    expect(rig.store.retired).toEqual([]);
-    answer = 'free';
-    await runLifecyclePass(rig.deps);
-    expect(resets).toEqual(['2', '2']);
+    expect(resets).toEqual([]);
     expect(rig.store.retired).toEqual([label]);
   });
 
-  it('is never reset when its slot is now held by another demo as well: a late retry cannot wipe another trial', async () => {
-    const { rig, resets } = await failedHolding('free');
-    rig.store.states.set(OTHER, 'LIVE');
+  it('is released by a later pass, once the slot has been freed', async () => {
+    const { rig, label, readings } = await failedHolding(2, { '2': SERVING });
+    await runLifecyclePass(rig.deps);
+    expect(rig.store.retired).toEqual([]);
+    readings['2'] = FREE;
+    await runLifecyclePass(rig.deps);
+    expect(rig.store.retired).toEqual([label]);
+  });
+
+  it('is released though an ended demo still has a binding to the same slot', async () => {
+    const { rig, label } = await failedHolding(2);
+    rig.store.states.set(OTHER, 'KILLED');
     rig.store.bindings.set(OTHER, 2);
     await runLifecyclePass(rig.deps);
+    expect(rig.store.retired).toEqual([label]);
+  });
+});
+
+describe('a failed trial with no recorded slot', () => {
+  it('releases its place when every slot no demo holds reads free', async () => {
+    const { rig, label, resets } = await failedHolding(undefined, { '1': SERVING });
+    rig.store.states.set(OTHER, 'LIVE');
+    rig.store.bindings.set(OTHER, 1);
+    await runLifecyclePass(rig.deps);
     expect(resets).toEqual([]);
-    expect(rig.store.retired).toEqual([]);
-    expect(rig.logs).toContain('lifecycle: failed demo slot is no longer its own, not reset');
+    expect(rig.store.retired).toEqual([label]);
   });
 
-  it('with no recorded slot, is left alone: nothing is reset and the hostname stays', async () => {
-    const { rig, resets } = await failedHolding('free');
-    rig.store.bindings.delete(FAILED);
+  it('keeps its place while a slot no demo holds may still be running it', async () => {
+    const { rig, resets } = await failedHolding(undefined, { '1': SERVING });
     await runLifecyclePass(rig.deps);
     expect(resets).toEqual([]);
     expect(rig.store.retired).toEqual([]);
+    expect(rig.logs).toContain(HELD);
   });
+});
 
-  it("a reset that throws is that demo's, logged by name, and the pass still ends", async () => {
-    const { rig, resets } = await failedHolding('free');
-    rig.broker.reset = async (slot: SlotName) => {
-      resets.push(slot);
+describe('a status read that throws', () => {
+  it("is that demo's, logged by name, and the pass still ends", async () => {
+    const { rig } = await failedHolding(2);
+    rig.broker.status = async () => {
       throw new Error('broker unreachable');
     };
     const report = await runLifecyclePass(rig.deps);

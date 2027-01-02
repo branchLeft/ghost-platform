@@ -2,4 +2,4 @@
 'ghost-platform-broker': patch
 ---
 
-A failed trial's slot is reset again, and its place released once the reset answers clean, so five failed trials no longer close the trials.
+A failed trial's place is released once its slot reads free. A slot that is not free is left as it is, logged, and held for a person.

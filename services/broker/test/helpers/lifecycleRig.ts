@@ -172,9 +172,6 @@ export function memoryWorkerStore(
     async boundSlot(demoId) {
       return bindings.get(demoId);
     },
-    async demosBoundToSlot(slot) {
-      return [...bindings].filter(([, bound]) => bound === slot).map(([id]) => id);
-    },
     async sweepStaleProvisioning(seconds) {
       calls.push('sweep');
       store.sweepAsked.push(seconds);

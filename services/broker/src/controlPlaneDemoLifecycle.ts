@@ -63,12 +63,10 @@ export interface LifecycleWorkerStore extends LifecycleStore {
   boundSlots(): Promise<readonly number[]>;
   /** Moves each demo stuck in PROVISIONING for longer than `staleAfterSeconds` to FAILED; returns their ids. */
   sweepStaleProvisioning(staleAfterSeconds: number): Promise<readonly string[]>;
-  /** The FAILED demos whose hostname is not retired, with that hostname: each still holds its slot. Read only. */
+  /** The FAILED demos whose hostname is not retired, with that hostname: each still holds a place. Read only. */
   failedHoldings(): Promise<readonly { readonly demoId: string; readonly label: string }[]>;
   /** The slot a demo's binding names; undefined when none was recorded. Read only. */
   boundSlot(demoId: string): Promise<number | undefined>;
-  /** Every demo whose binding names this slot. Read only. */
-  demosBoundToSlot(slot: number): Promise<readonly string[]>;
   /**
    * Runs `work` while no other pass does. Resolves undefined, without running
    * `work`, when another pass holds the guard.
@@ -180,34 +178,31 @@ export async function countUnhealthySlots(
   return unhealthy;
 }
 
+/** Whether the broker answers that the slot is free; any other answer, or none, is not. */
+async function readsFree(broker: Pick<DemoBroker, 'status'>, slot: number): Promise<boolean> {
+  return (await broker.status(String(slot) as SlotName))?.phase === 'free';
+}
+
 /**
- * Retries the slot reset for each FAILED demo that still holds its hostname,
- * and releases the place (retires the hostname) only when the reset answers
- * `free`. Before every reset the slot is confirmed to be that same demo's, and
- * the demo is confirmed still FAILED, so a late retry can never reset a slot
- * another demo now holds. Any other answer leaves the hostname, and so the
- * place, held for a later pass. Returns how many places were released.
+ * Releases the place (retires the hostname) of each FAILED demo whose site is
+ * seen to be gone: its own slot reads free, or, with no slot recorded, every
+ * slot no demo holds does. Nothing is reset here: nothing recorded says whether
+ * the passphrase was mailed, so a running site may be a person's. Returns how
+ * many places were released.
  */
-async function retryFailedHoldings(deps: LifecycleDeps): Promise<number> {
+async function releaseFailedHoldings(deps: LifecycleDeps): Promise<number> {
   const { store, log } = deps;
+  const { broker } = deps.provision;
   let released = 0;
   for (const { demoId, label } of await store.failedHoldings()) {
     try {
-      const slot = await store.boundSlot(demoId);
-      if (slot === undefined) {
-        log('lifecycle: failed demo holds no recorded slot, left for a person');
-        continue;
-      }
-      const holders = await store.demosBoundToSlot(slot);
-      if (holders.length !== 1 || holders[0] !== demoId) {
-        log('lifecycle: failed demo slot is no longer its own, not reset');
-        continue;
-      }
-      const state = await store.currentState(demoId);
-      if (state?.toState !== 'FAILED') continue;
-      const reply = await deps.provision.broker.reset(String(slot) as SlotName);
-      if (reply !== 'free') {
-        log(`lifecycle: failed demo slot reset answered ${reply}, held for the next pass`);
+      const bound = await store.boundSlot(demoId);
+      const held = bound === undefined ? new Set(await store.boundSlots()) : undefined;
+      const slots = held === undefined ? [bound!] : deps.slots.filter((slot) => !held.has(slot));
+      let free = true;
+      for (const slot of slots) free &&= await readsFree(broker, slot);
+      if (!free) {
+        log('lifecycle: failed demo slot not seen free, not reset, place held for a person');
         continue;
       }
       try {
@@ -237,7 +232,7 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
     const swept = (await store.sweepStaleProvisioning(staleSeconds)).length;
     if (swept > 0) log(`lifecycle: swept ${swept} stale provisioning`);
     // Before the promotion, so a place released here is filled from the waiting list in this pass.
-    const released = await retryFailedHoldings(deps);
+    const released = await releaseFailedHoldings(deps);
     if (released > 0) log(`lifecycle: released ${released} failed places`);
     const promoted = (await store.promoteWaiting(deps.slots.length)).length;
     if (promoted > 0) log(`lifecycle: promoted ${promoted} waiting to CLAIMED`);
