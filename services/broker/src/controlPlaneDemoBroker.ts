@@ -105,7 +105,11 @@ export type GiveKeyReply = 'given' | 'locked' | 'refused' | 'failed' | 'unanswer
 
 /** The calls that give a demo made before the break-glass key existed its key. */
 export interface DemoKeyBroker {
-  /** The broker keeps the slot's own passphrase hash and ignores the descriptor's. */
+  /**
+   * The slot keeps its own passphrase hash. The descriptor's is emptied before
+   * it is sent, so a broker too old to know this call refuses it: one that was
+   * sent any hash would deploy it.
+   */
   giveKey(slot: SlotName, descriptor: TenantDescriptor, demoId: string): Promise<GiveKeyReply>;
   /**
    * Stops the copy a finished swap left running, drained. True once it is
@@ -250,7 +254,7 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker & D
     async giveKey(slot, descriptor, demoId) {
       const response = await signedPost('/reconcile', {
         slot,
-        descriptor,
+        descriptor: { ...descriptor, gate: { kind: 'passphrase', argon2idHash: '' } },
         demoId,
         keepPassphrase: true,
       });

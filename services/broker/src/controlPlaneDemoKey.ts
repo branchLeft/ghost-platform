@@ -13,9 +13,9 @@ import type { LifecycleStore } from './controlPlaneDemoProvision.js';
 const RUNNING_STATES: ReadonlySet<string> = new Set(['LIVE', 'EXTENDED']);
 
 /**
- * Fills the descriptor's passphrase field, which the contract requires. The
- * broker ignores it and keeps the slot's own hash. It is no passphrase's hash:
- * its digest is all zero bytes.
+ * Fills the descriptor's passphrase field while it is built, which `validate`
+ * requires. It is never sent: `giveKey` empties the field. It is no
+ * passphrase's hash: its digest is all zero bytes.
  */
 export const IGNORED_HASH =
   '$argon2id$v=19$m=65536,t=3,p=4$' + 'A'.repeat(22) + '$' + 'A'.repeat(43);

@@ -18,5 +18,7 @@ do not change.
 - **A failure leaves the demo running** on its first copy, with its passphrase
   and data. The line in the log names the slot and a reason code. The next pass
   asks again, and the broker tries again an hour after the failure.
-- **An older broker refuses the field**, so a worker ahead of its broker cannot
-  change a passphrase by mistake.
+- **No hash is sent.** A broker too old to know `keepPassphrase` drops the field
+  without a word and would deploy any hash it was given. The passphrase field is
+  therefore empty, which every broker version refuses, so a worker ahead of its
+  broker changes nothing.

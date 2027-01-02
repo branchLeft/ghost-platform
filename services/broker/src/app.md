@@ -135,7 +135,10 @@ worker cannot send that demo an ordinary new descriptor: the passphrase hash is
 held only on this host, and a different hash would change the passphrase the
 owner was sent.
 
-So the descriptor's own hash is ignored and the slot's stored one is used. The
+So the descriptor must carry an empty hash, and the slot's stored one is used.
+Empty is what makes this safe against an older broker: a broker that does not
+know `keepPassphrase` drops it and carries on, and would deploy any hash it was
+sent, locking the demo's visitors out. Every version refuses an empty one. The
 rest is an ordinary colour swap. It is refused unless the slot is running the
 very demo named, on the descriptor's host.
 

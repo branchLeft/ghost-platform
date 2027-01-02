@@ -283,7 +283,7 @@ export type ReconcileRequest = {
     demoId?: string;
     descriptor: TenantDescriptor;
     /**
-     * Gives a running demo its break-glass key and changes nothing else a visitor sees. The descriptor's passphrase hash is ignored: the slot keeps the hash it already holds. Refused unless the slot is running this `demoId` on this descriptor's host and the descriptor enables break-glass. Answers 200 without a deploy when the slot already carries that key.
+     * Gives a running demo its break-glass key and changes nothing else a visitor sees. The descriptor's passphrase hash must be empty: the slot keeps the hash it already holds. Refused unless the slot is running this `demoId` on this descriptor's host and the descriptor enables break-glass. Answers 200 without a deploy when the slot already carries that key.
      */
     keepPassphrase?: boolean;
     slot: SlotName;

@@ -250,9 +250,19 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
   // re-derived here only to get its branded type back.
   const slot: SlotName = validateSlotLiteral(body.slot, deps.slotLiterals);
 
+  let sent = body.descriptor as unknown as TenantDescriptor;
+  if (body.keepPassphrase === true) {
+    // The hash must be empty. A broker older than this field drops the field
+    // and would deploy whatever hash it was sent; an empty one it refuses.
+    if (sent.gate.kind !== 'passphrase' || sent.gate.argon2idHash !== '') {
+      return reply(400, { error: 'keepPassphrase needs an empty gate.argon2idHash' });
+    }
+    // Only so that `validate` can judge the rest: `giveSlotItsKey` replaces it.
+    sent = { ...sent, gate: { kind: 'passphrase', argon2idHash: 'kept-by-the-slot' } };
+  }
   let descriptor: TenantDescriptor;
   try {
-    descriptor = validate(body.descriptor as unknown as TenantDescriptor, deps.zones);
+    descriptor = validate(sent, deps.zones);
   } catch (err) {
     return reply(400, { error: (err as Error).message });
   }
@@ -657,7 +667,9 @@ async function attemptColourSwap(
 
   // An earlier swap's old colour may still be up, and this swap ends it before
   // starting its own. Never mid-send: the same refusal `/stop` makes.
-  const oldColourMayBeUp = state.trafficBaseline !== undefined && state.oldColourStopped !== true;
+  const oldColourMayBeUp =
+    state.otherColourMayBeUp === true ||
+    (state.trafficBaseline !== undefined && state.oldColourStopped !== true);
   if (oldColourMayBeUp && (await deps.emailBatchChecker.hasSubmittingBatch(slot))) {
     return reply(503, {
       slot,
@@ -685,6 +697,7 @@ async function attemptColourSwap(
     // the same database that `/stop` refuses, as no swap completed.
     // Each step is tried whatever the other did, and neither hides the failure
     // that led here.
+    let ended = true;
     for (const end of [
       () => deps.drainFlags.set(slot, target),
       () => deps.wrapper.stop(slot, target),
@@ -692,6 +705,7 @@ async function attemptColourSwap(
       try {
         await end();
       } catch (err) {
+        ended = false;
         deps.log(
           `slot "${slot}": colour "${target}" not ended cleanly after a failed swap: ${errorLogText(err)}`
         );
@@ -702,6 +716,7 @@ async function attemptColourSwap(
       colour: liveColour,
       descriptorHash: state.descriptorHash,
       lastHashId: state.lastHashId,
+      ...(!ended && { otherColourMayBeUp: true }),
     });
   }
   await writeSlotState(deps.stateDir, slot, {

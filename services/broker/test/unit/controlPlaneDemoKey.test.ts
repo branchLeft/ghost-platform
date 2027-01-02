@@ -229,6 +229,14 @@ describe('giving a running demo its key', () => {
     });
     expect(await state()).toMatchObject({ phase: 'running', colour: 'a' });
 
+    // The copy the crash left up may be sending an email: it is not ended then.
+    broker.emailBatchChecker.setSubmitting(SLOT, true);
+    const calls = await readFile(broker.wrapperLogPath, 'utf8');
+    await giveRunningDemosTheKey(step());
+    expect(await readFile(broker.wrapperLogPath, 'utf8')).toBe(calls);
+    broker.emailBatchChecker.setSubmitting(SLOT, false);
+    broker.setNowMs(broker.nowMs() + KEY_RETRY_DELAY_MS);
+
     const deployed = broker.renderer.calls.length;
     await giveRunningDemosTheKey(step());
     expect(broker.renderer.calls).toHaveLength(deployed + 1);
@@ -260,6 +268,14 @@ describe('giving a running demo its key', () => {
     expect(calls.at(-1)).toMatch(/a.*start/);
     expect(await state()).toMatchObject({ phase: 'running', colour: 'a' });
     expect((await slotsEntry()).arrivalPublicKey).toBe(nextKey);
+  });
+
+  it('does not ask about email for a demo that never had a second copy', async () => {
+    await madeBeforeTheSwitch();
+    broker.emailBatchChecker.setSubmitting(SLOT, true);
+    await giveRunningDemosTheKey(step());
+    expect(logs).toEqual([]);
+    expect(await state()).toMatchObject({ phase: 'running', colour: 'b' });
   });
 
   it('never ends a copy that is part-way through sending an email', async () => {
@@ -363,7 +379,48 @@ describe('giving a running demo its key', () => {
   });
 });
 
+/** What the worker puts on the wire for the key call. */
+async function sentForTheKey(): Promise<Record<string, unknown>> {
+  const sent: Record<string, unknown>[] = [];
+  const recording = tunnelTo(broker, {
+    fetch: async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response('{}', { status: 409 });
+    },
+  });
+  await giveRunningDemosTheKey({ ...step(), broker: recording });
+  logs.length = 0;
+  expect(sent).toHaveLength(1);
+  return sent[0]!;
+}
+
+describe('a broker that does not know keepPassphrase', () => {
+  it('refuses the call and changes nothing, because no hash is sent', async () => {
+    await madeBeforeTheSwitch();
+    const before = { entry: await slotsEntry(), lease: await lease(), state: await state() };
+    const { keepPassphrase, ...asAnOlderBrokerReadsIt } = await sentForTheKey();
+    expect(keepPassphrase).toBe(true);
+    const res = await broker.signedFetch('POST', '/reconcile', asAnOlderBrokerReadsIt);
+    expect(res.status).toBe(400);
+    expect({ entry: await slotsEntry(), lease: await lease(), state: await state() }).toEqual(
+      before
+    );
+  });
+});
+
 describe('the broker’s side of it', () => {
+  it('refuses keepPassphrase beside a hash, which an older broker would deploy', async () => {
+    await madeBeforeTheSwitch();
+    const sent = await sentForTheKey();
+    const descriptor = {
+      ...(sent['descriptor'] as object),
+      gate: { kind: 'passphrase', argon2idHash: IGNORED_HASH },
+    };
+    const res = await broker.signedFetch('POST', '/reconcile', { ...sent, descriptor });
+    expect(res.status).toBe(400);
+    expect(await state()).toMatchObject({ phase: 'running', colour: 'a' });
+  });
+
   it('refuses keepPassphrase on a descriptor that enables no break-glass', async () => {
     await madeBeforeTheSwitch();
     const descriptor = buildDemoDescriptor(
@@ -372,11 +429,12 @@ describe('the broker’s side of it', () => {
     );
     const res = await broker.signedFetch('POST', '/reconcile', {
       slot: SLOT,
-      descriptor,
+      descriptor: { ...descriptor, gate: { kind: 'passphrase', argon2idHash: '' } },
       demoId: DEMO,
       keepPassphrase: true,
     });
     expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: expect.stringContaining('break-glass') });
     expect((await slotsEntry()).gate.argon2idHash).toBe(SENT_HASH);
   });
 

@@ -75,6 +75,12 @@ export interface SlotState {
    * `demoId`.
    */
   readonly keyed?: { readonly descriptorHash: string; readonly publicKey: string };
+  /**
+   * Set where no completed swap records it but the other colour may still be
+   * up, and so may be sending an email: after a crash mid-swap, or a stop that
+   * failed. Not carried forward: the next completed deploy drops it.
+   */
+  readonly otherColourMayBeUp?: boolean;
   /** Epoch ms before which a failed key reconcile is not tried again. */
   readonly keyRetryAt?: number;
   /** Set only in `swapping`: the demo and hostname the swap is deploying into. */
@@ -331,6 +337,7 @@ export async function recoverSwapInFlight(
       lastHashId: state.swapHashId ?? state.lastHashId,
       demoId: state.swapDemoId,
       hostname: state.swapHostname,
+      otherColourMayBeUp: true,
     });
   }
   async function revertToSource(): Promise<void> {
@@ -347,6 +354,7 @@ export async function recoverSwapInFlight(
       colour: source,
       descriptorHash: state.descriptorHash,
       lastHashId: state.lastHashId,
+      otherColourMayBeUp: true,
     });
   }
   async function failClosed(): Promise<void> {
