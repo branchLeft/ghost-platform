@@ -82,7 +82,8 @@ describe('the front door records a demo request', () => {
       { ports: prospect }
     );
     expect(own.status).toBe(200);
-    expect(own.body).toContain('PUBLICATION_NAME');
+    // The typed name is echoed with its underscore as a character reference.
+    expect(own.body).toContain('PUBLICATION&#95;NAME');
   });
 
   it('a post without the box ticked writes the record with no consent', async () => {
