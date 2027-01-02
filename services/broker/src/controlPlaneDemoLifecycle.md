@@ -14,7 +14,12 @@ decide; it picks the order and the slot. In order:
 2. `store.sweepStaleProvisioning(seconds)` (default 1800, `staleProvisioningSeconds`
    to change it): a demo left in PROVISIONING by a killed process is moved to FAILED
    before anything new is claimed. Its hostname stays unretired, so its slot stays
-   held until a person frees it.
+   held until its slot reads free.
+   Then each FAILED demo still holding its hostname (`store.failedHoldings()`) is
+   released, by retiring the hostname, only when the broker answers that its slot
+   is free; with no recorded slot, only when every slot no demo holds is free.
+   This step never resets a slot: nothing recorded says whether the passphrase
+   was mailed. Any other answer is logged and the place stays held for a person.
 3. `store.promoteWaiting(places)` gives free places to the longest-waiting requests.
 4. `store.unadmittedRequests()`, oldest submission first: each open request with no
    state is begun (`beginDemo`), and each at VERIFIED is admitted (`admit`), to

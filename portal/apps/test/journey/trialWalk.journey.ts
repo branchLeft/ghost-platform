@@ -68,12 +68,33 @@ const ESTATE = {
 interface BrokerCall {
   readonly path: string;
   readonly body: Record<string, unknown>;
+  /** A reconcile that put a copy on the slot. A key step for a slot that already serves its key is not one. */
+  readonly deployed: boolean;
 }
 
-/** The demo host's broker as its client documents it: it runs what it is sent, and frees a slot. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+/** The break-glass public key a reconcile's descriptor carries, when it enables break-glass. */
+function keyOf(body: Record<string, unknown>): string | undefined {
+  const descriptor = body['descriptor'];
+  if (!isRecord(descriptor)) return undefined;
+  const breakGlass = descriptor['breakGlass'];
+  if (!isRecord(breakGlass) || breakGlass['kind'] !== 'enabled') return undefined;
+  const publicKey = breakGlass['publicKey'];
+  return typeof publicKey === 'string' ? publicKey : undefined;
+}
+
+/**
+ * The demo host's broker as its client documents it: it runs what it is sent, and frees a slot.
+ * As the real broker does (its `giveSlotItsKey`), a key step for a slot that already serves that
+ * key is answered 200 with no deploy, and a deploy of a descriptor with a key leaves the slot
+ * serving it. `deployed` says which calls put a copy on a slot; every call is in `calls`.
+ */
 async function startBroker(): Promise<{ server: Server; url: string; calls: BrokerCall[] }> {
   const calls: BrokerCall[] = [];
   const running = new Set<string>();
+  const served = new Map<string, string>();
   const server = createServer((request, response) => {
     const answer = (status: number, body: unknown): void => {
       response.writeHead(status, { 'content-type': 'application/json' });
@@ -89,14 +110,26 @@ async function startBroker(): Promise<{ server: Server; url: string; calls: Brok
     request.on('data', (chunk: string) => (text += chunk));
     request.on('end', () => {
       const body = JSON.parse(text) as Record<string, unknown>;
-      calls.push({ path, body });
       const slot = String(body['slot']);
+      const key = keyOf(body);
+      const replay =
+        path === '/reconcile' &&
+        body['keepPassphrase'] === true &&
+        running.has(slot) &&
+        key !== undefined &&
+        served.get(slot) === key;
+      calls.push({ path, body, deployed: path === '/reconcile' && !replay });
       if (path === '/reconcile') {
-        running.add(slot);
+        if (!replay) {
+          running.add(slot);
+          if (key === undefined) served.delete(slot);
+          else served.set(slot, key);
+        }
         return answer(200, { phase: 'running', slot, colour: 'a' });
       }
       if (path === '/reset') {
         running.delete(slot);
+        served.delete(slot);
         return answer(200, { phase: 'free', slot });
       }
       return answer(409, { reason: 'nothing-to-freeze' });
@@ -205,6 +238,8 @@ describe.skipIf(target.kind !== 'dist')('a trial, from the first page to its end
       .map((message) => readable(message.raw))
       .filter((text) => new RegExp(`^To: .*${address}`, 'm').test(text));
   const sent = (path: string): BrokerCall[] => broker.calls.filter((call) => call.path === path);
+  /** The calls that put a copy on a slot: the worker's key step on a demo that has its key is not one. */
+  const deployed = (): BrokerCall[] => broker.calls.filter((call) => call.deployed);
 
   beforeAll(async () => {
     const adminUrl = process.env['PORTAL_TEST_DATABASE_URL'];
@@ -349,9 +384,14 @@ describe.skipIf(target.kind !== 'dist')('a trial, from the first page to its end
   it('makes the site and mails its address and passphrase to that person', async () => {
     const pass = await run('main');
     expect(pass.code, pass.log).toBe(0);
-    const [made, ...more] = sent('/reconcile');
+    const [made, ...more] = deployed();
     expect(made, pass.log).toBeDefined();
     expect(more).toHaveLength(0);
+    // The same pass then gives the demo its key: the broker answers it with no deploy, as the
+    // descriptor it was made from already carried the key.
+    const [, keyStep] = sent('/reconcile');
+    expect(keyStep?.body['keepPassphrase'], pass.log).toBe(true);
+    expect(keyStep?.deployed).toBe(false);
     const description = JSON.stringify(made?.body);
     expect(description).toContain(LISTED);
     expect(description).toContain(publicKey);
@@ -400,11 +440,17 @@ describe.skipIf(target.kind !== 'dist')('a trial, from the first page to its end
     });
   });
 
-  it('a second pass makes nothing and mails nobody again', async () => {
-    const calls = sent('/reconcile').length;
+  it('a second pass deploys nothing and mails nobody again', async () => {
+    const copies = deployed().length;
+    const asked = sent('/reconcile').length;
     const mails = mail.delivered.length;
     expect((await run('main')).code).toBe(0);
-    expect(sent('/reconcile')).toHaveLength(calls);
+    // The worker asks for the key on every pass; the broker answers it with no deploy.
+    const again = sent('/reconcile').slice(asked);
+    expect(again).toHaveLength(1);
+    expect(again[0]?.body['keepPassphrase']).toBe(true);
+    expect(again[0]?.deployed).toBe(false);
+    expect(deployed()).toHaveLength(copies);
     expect(mail.delivered).toHaveLength(mails);
   });
 
