@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { SlotName } from '@branchleft/ghost-platform-render-core';
+import { validateSiteTitle, type SlotName } from '@branchleft/ghost-platform-render-core';
 import { zReconcileRequest } from '../src/generated/zod.gen.js';
 import { demoDescriptor, descriptorForSlot } from '../test/helpers/fixtures.js';
 
@@ -21,6 +21,12 @@ describe('the generated request schema agrees with render-core on the fixture de
       const verdict = zReconcileRequest.safeParse(body);
       expect(verdict.success, JSON.stringify(verdict.error?.issues)).toBe(true);
     }
+  });
+
+  it("keeps a trial's site title", () => {
+    const descriptor = demoDescriptor({ siteTitle: validateSiteTitle('The Example Gazette') });
+    const verdict = zReconcileRequest.safeParse({ slot: '0', descriptor });
+    expect(verdict.data?.descriptor).toMatchObject({ siteTitle: 'The Example Gazette' });
   });
 
   it('takes an absent mail route, mx1 and sweego, and refuses every other route', () => {

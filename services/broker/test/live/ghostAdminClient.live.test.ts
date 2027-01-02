@@ -11,7 +11,11 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { EmailAddress, SlotName } from '@branchleft/ghost-platform-render-core';
+import {
+  validateSiteTitle,
+  type EmailAddress,
+  type SlotName,
+} from '@branchleft/ghost-platform-render-core';
 import { makeTempDir } from '../../src/atomicFile.js';
 import { AdminAccessLostError, createGhostAdminClient } from '../../src/ghostAdmin/client.js';
 import { createAdminKeyStore } from '../../src/ghostAdmin/keyStore.js';
@@ -42,7 +46,7 @@ function docker(args: string[]): { status: number | null; out: string } {
 
 const canRun = docker(['info']).status === 0 && docker(['image', 'inspect', IMAGE]).status === 0;
 
-const descriptor = demoDescriptor();
+const descriptor = demoDescriptor({ siteTitle: validateSiteTitle('The Example Gazette') });
 const siteHost = new URL(descriptor.siteUrl).host;
 
 function ensureVolume(): void {
@@ -145,7 +149,7 @@ describe.skipIf(!canRun)('LIVE — the admin client against the shipped Ghost im
     expect(settings.get('codeinjection_head') ?? '').toBe('');
     expect(settings.get('codeinjection_foot') ?? '').toBe('');
     expect(settings.get('members_support_address')).toBe(`demo-1@${TEST_ZONES.demoMailDomain}`);
-    expect(settings.get('title')).toBe('ALL_CAPS_PLACEHOLDER_SITE_TITLE');
+    expect(settings.get('title')).toBe('The Example Gazette');
   }, 240_000);
 
   it('swap: a second colour on the same data re-applies all three settings with the stored token', async () => {
