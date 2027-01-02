@@ -254,7 +254,12 @@ export class Browser {
     return [...this.jar.keys()];
   }
 
-  async request(method: string, path: string, form?: Record<string, string>): Promise<Reply> {
+  async request(
+    method: string,
+    path: string,
+    form?: Record<string, string>,
+    json?: unknown
+  ): Promise<Reply> {
     const headers: Record<string, string> = { host: this.host, origin: `https://${this.host}` };
     if (this.jar.size > 0) {
       headers.cookie = [...this.jar].map(([name, value]) => `${name}=${value}`).join('; ');
@@ -263,6 +268,9 @@ export class Browser {
     if (form) {
       body = new URLSearchParams(form).toString();
       headers['content-type'] = 'application/x-www-form-urlencoded';
+    } else if (json !== undefined) {
+      body = JSON.stringify(json);
+      headers['content-type'] = 'application/json';
     }
     const reply = await call(this.edgePort, method, path, headers, body);
     for (const cookie of reply.setCookies) {
