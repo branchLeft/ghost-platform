@@ -275,42 +275,22 @@ describe('ensureProspectLogins', () => {
   });
 
   it.each(['owner-org', 'tenant-org'])(
-    'gives an address that is already a login in %s its derived +signup login, not the address',
+    'refuses an address that is already a login in %s: no login made, no invitation, no grant, and no other address',
     async (orgId) => {
       const fake = new FakeInviteClient();
       fake.users.set(LISTED, { id: 'console', orgId, email: LISTED, state: 'USER_STATE_ACTIVE' });
       const actions = await ensureProspectLogins(fake, SCOPE, [LISTED]);
-      expect(actions.map((a) => a.status)).toEqual(['created']);
-      expect(fake.calls.find((c) => c.op === 'createInvitableUser')?.args[1]).toMatchObject({
-        username: 'owner+signup@example.test',
-      });
-      expect(fake.opCount('createInvitableUser')).toBe(1);
-      expect(fake.opCount('sendInvite')).toBe(1);
+      expect(actions.map((a) => [a.status, a.detail])).toEqual([
+        ['unchanged', 'already a login in another organisation: no prospect login made, not invited'],
+      ]);
+      expect(fake.opCount('createInvitableUser')).toBe(0);
+      expect(fake.opCount('sendInvite')).toBe(0);
+      expect(fake.opCount('createUserGrant')).toBe(0);
+      expect(fake.calls.some((c) => c.args.includes('owner+signup@example.test'))).toBe(false);
     }
   );
 
-  it('gives a listed address that is a login elsewhere its derived +signup login, invited once with the prospect role', async () => {
-    const fake = new FakeInviteClient();
-    fake.users.set(LISTED, {
-      id: 'console',
-      orgId: 'owner-org',
-      email: LISTED,
-      state: 'USER_STATE_ACTIVE',
-    });
-    const derived = 'owner+signup@example.test';
-    const actions = await ensureProspectLogins(fake, SCOPE, [LISTED]);
-    expect(actions.map((a) => a.status)).toEqual(['created']);
-    expect(fake.opCount('createInvitableUser')).toBe(1);
-    expect(fake.calls.find((c) => c.op === 'createInvitableUser')?.args).toEqual([
-      'prospect-org',
-      expect.objectContaining({ username: derived, email: derived }),
-    ]);
-    expect(fake.opCount('sendInvite')).toBe(1);
-    expect(fake.opCount('createUserGrant')).toBe(1);
-    expect(fake.users.get(LISTED)?.orgId).toBe('owner-org');
-  });
-
-  it('is idempotent for the derived login: a second run changes nothing and sends no invite', async () => {
+  it('refuses the same listed address on every run and changes nothing', async () => {
     const fake = new FakeInviteClient();
     fake.users.set(LISTED, {
       id: 'console',
@@ -327,7 +307,7 @@ describe('ensureProspectLogins', () => {
     expect(fake.opCount('createUserGrant')).toBe(0);
   });
 
-  it('leaves the address alone when its derived +signup address is a login elsewhere too', async () => {
+  it('refuses a listed address taken elsewhere even when a +signup form of it is also taken', async () => {
     const fake = new FakeInviteClient();
     fake.users.set(LISTED, {
       id: 'console',
@@ -348,7 +328,7 @@ describe('ensureProspectLogins', () => {
     expect(fake.opCount('createUserGrant')).toBe(0);
   });
 
-  it('derives only from listed addresses, never from an unlisted one', async () => {
+  it('makes no +signup login for any address, and invites only a listed address that is free', async () => {
     const fake = new FakeInviteClient();
     fake.users.set('stranger@example.test', {
       id: 'stranger',
@@ -356,12 +336,16 @@ describe('ensureProspectLogins', () => {
       email: 'stranger@example.test',
       state: 'USER_STATE_ACTIVE',
     });
-    await ensureProspectLogins(fake, SCOPE, [LISTED]);
-    expect(fake.calls.some((c) => c.args.includes('stranger+signup@example.test'))).toBe(false);
+    await ensureProspectLogins(fake, SCOPE, [LISTED, 'stranger@example.test']);
+    expect(fake.calls.some((c) => c.args.some((a) => String(a).includes('+signup')))).toBe(false);
     expect(fake.opCount('createInvitableUser')).toBe(1);
+    expect(fake.calls.find((c) => c.op === 'createInvitableUser')?.args).toEqual([
+      'prospect-org',
+      expect.objectContaining({ username: LISTED, email: LISTED }),
+    ]);
   });
 
-  it('drifts a derived login whose address differs, and never names the derived address in an action', async () => {
+  it('refuses, and names no +signup address, when a listed address is a login elsewhere and its +signup form belongs to someone else', async () => {
     const fake = new FakeInviteClient();
     fake.users.set(LISTED, {
       id: 'console',
@@ -376,7 +360,7 @@ describe('ensureProspectLogins', () => {
       state: 'USER_STATE_ACTIVE',
     });
     const actions = await ensureProspectLogins(fake, SCOPE, [LISTED]);
-    expect(actions.map((a) => a.status)).toEqual(['drift']);
+    expect(actions.map((a) => a.status)).toEqual(['unchanged']);
     expect(fake.opCount('sendInvite')).toBe(0);
     expect(JSON.stringify(actions)).not.toContain('signup');
     expect(JSON.stringify(actions)).not.toContain(LISTED);

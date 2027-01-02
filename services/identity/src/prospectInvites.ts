@@ -31,16 +31,6 @@ export interface InviteScope {
 }
 
 const ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-/**
- * The sign-up address derived from a listed address when that address already belongs to a login
- * in another organisation: the same mailbox with `+signup` added to the local part. Only listed
- * addresses are ever derived, and the front door admits this one for its listed address alone.
- */
-export function signupAddress(address: string): string {
-  const at = address.lastIndexOf('@');
-  return `${address.slice(0, at)}+signup${address.slice(at)}`;
-}
-
 /** Zitadel states in which a login must not be given a new invitation or grant. */
 const BLOCKED_STATES = new Set(['USER_STATE_LOCKED', 'USER_STATE_INACTIVE', 'USER_STATE_DELETED']);
 
@@ -91,10 +81,8 @@ async function invited(client: InviteClient, userId: string): Promise<boolean> {
  * set. A login that is blocked, not a human, or whose address differs is drift.
  * Zitadel refuses an invitation to a login that already has a password: that login is reported
  * and the run carries on. It is never granted the role; one with no grant is drift.
- * An address that is a login in any other organisation gets its derived sign-up address
- * (`signupAddress`) as the prospect login instead, with the same treatment. Only if that
- * derived address is also a login elsewhere is the address left alone: reported as satisfied,
- * with no grant and no invitation.
+ * An address that is already a login in another organisation is refused: reported as
+ * satisfied, with no login made, no grant and no invitation. No other address is derived from it.
  */
 export async function ensureProspectLogins(
   client: InviteClient,
@@ -114,16 +102,9 @@ export async function ensureProspectLogins(
   }
   for (const [index, address] of addresses.entries()) {
     const name = `prospect login ${String(index + 1)}`;
-    // The login made for this address: the address itself, or its derived sign-up address when the
-    // address is already a login in another organisation. Never derived from anything else.
-    let login = address;
-    let existing = await client.findUser(scope.prospectOrgId, login);
-    if (!existing && (await client.usernameTaken(address))) {
-      login = signupAddress(address);
-      existing = await client.findUser(scope.prospectOrgId, login);
-    }
+    const existing = await client.findUser(scope.prospectOrgId, address);
     if (existing) {
-      if (!existing.isHuman || BLOCKED_STATES.has(existing.state) || existing.email !== login) {
+      if (!existing.isHuman || BLOCKED_STATES.has(existing.state) || existing.email !== address) {
         actions.push({
           kind: 'user',
           name,
@@ -172,10 +153,11 @@ export async function ensureProspectLogins(
       );
       continue;
     }
-    if (await client.usernameTaken(login)) {
+    if (await client.usernameTaken(address)) {
       // Zitadel keeps user names unique across the instance, and the front door admits only
       // the prospect organisation, so this login cannot sign up here and no role would help.
-      // Nothing is changed on it, and the apply is not failed for it.
+      // Nothing is changed on it, no other address is derived from it, and the apply is not
+      // failed for it.
       actions.push({
         kind: 'user',
         name,
@@ -186,10 +168,10 @@ export async function ensureProspectLogins(
     }
     // No password: Zitadel never sees one, and the invitation lets the person set their own.
     const created = await client.createInvitableUser(scope.prospectOrgId, {
-      username: login,
+      username: address,
       givenName: 'Prospect',
       familyName: 'Visitor',
-      email: login,
+      email: address,
     });
     await client.sendInvite(created.id);
     await client.createUserGrant(

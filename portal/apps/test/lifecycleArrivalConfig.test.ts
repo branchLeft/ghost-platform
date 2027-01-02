@@ -112,8 +112,10 @@ describe('trusted pictures: the approved list only', () => {
       },
       files('listed@example.com\n').read
     );
-    expect(config.trustedPicturesAccepts?.('listed+signup@example.com')).toBe(true);
-    expect(config.trustedPicturesAccepts?.('LISTED+SIGNUP@example.com')).toBe(true);
+    expect(config.trustedPicturesAccepts?.('listed@example.com')).toBe(true);
+    expect(config.trustedPicturesAccepts?.('LISTED@example.com')).toBe(true);
+    expect(config.trustedPicturesAccepts?.('listed+signup@example.com')).toBe(false);
+    expect(config.trustedPicturesAccepts?.('LISTED+SIGNUP@example.com')).toBe(false);
     expect(config.trustedPicturesAccepts?.('unlisted+signup@example.com')).toBe(false);
     expect(config.trustedPicturesAccepts?.('listed+other@example.com')).toBe(false);
     expect(config.trustedPicturesAccepts?.('listed+signup+signup@example.com')).toBe(false);
@@ -175,7 +177,8 @@ describe('LIFECYCLE_ARRIVAL_ACCOUNTS = listed', () => {
       },
       files('listed@example.com\n').read
     );
-    expect(config.arrivalAccepts?.('listed+signup@example.com')).toBe(true);
+    expect(config.arrivalAccepts?.('listed@example.com')).toBe(true);
+    expect(config.arrivalAccepts?.('listed+signup@example.com')).toBe(false);
     expect(config.arrivalAccepts?.('unlisted+signup@example.com')).toBe(false);
     expect(config.arrivalAccepts?.('listed+other@example.com')).toBe(false);
   });

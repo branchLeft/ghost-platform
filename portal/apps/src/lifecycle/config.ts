@@ -1,6 +1,5 @@
 import { isAbsolute } from 'node:path';
 import { SLOT_COUNT } from 'ghost-platform-portal-data/provisioner';
-import { listedAccepts } from '../frontdoor/audience.js';
 import { parseAcceptance } from '../shell/acceptance.js';
 import { parsePort, readText, type FileReader } from '../shell/config.js';
 import { assertHeaderValue, validateContact } from '../tenant/supportValidation.js';
@@ -172,7 +171,7 @@ function arrivalAcceptsOf(
   accepts: ((address: string) => boolean) | undefined
 ): ((address: string) => boolean) | undefined {
   if (accepts === undefined) return undefined;
-  return (address) => listedAccepts(address.trim().toLowerCase(), accepts);
+  return (address) => accepts(address.trim().toLowerCase());
 }
 
 /** The mail domain of an address `addressOf` accepted, in lower case. */
