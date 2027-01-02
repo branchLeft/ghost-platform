@@ -166,6 +166,9 @@ export function createEssentialsRoutes(
       // The hold is written before the API is asked, so no sweep can pass the request. A demo that
       // is already ending refuses the request here, and the API is never asked.
       const held = await openHold(reader, scope);
+      // A hold that was already open means a request is with the owner (pending) or approved.
+      // A second press asks nothing new and records no second consent: it lands on the sent page.
+      if (!held.created) return ESSENTIALS_SENT_PATH;
       const consent = {
         id: randomUUID(),
         recorded_at: new Date().toISOString(),

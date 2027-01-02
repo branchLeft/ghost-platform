@@ -21,12 +21,11 @@ describe('the Essentials welcome', () => {
     expect(html).toContain('<h1>Your request.</h1>');
   });
 
-  it('draws the logo from the design: three layers of the P mark', () => {
-    for (const id of ['logo-yellow', 'logo-pink', 'logo-paper']) {
+  it('draws the logo from the design: the P mark in pink and paper', () => {
+    for (const id of ['logo-pink', 'logo-paper']) {
       expect(html).toContain(`<svg id="${id}"`);
     }
     expect(html).toContain('fill="#ff48b0"');
-    expect(html).toContain('fill="#ffe800"');
     expect(html).toContain('fill="#fafaf7"');
   });
 
@@ -48,5 +47,37 @@ describe('the Essentials welcome', () => {
     expect(css).toMatch(
       /@media \(prefers-reduced-motion: reduce\) \{\s*#welcome > i \{\s*display: none;/
     );
+  });
+});
+
+describe('the submit splash follows the current design: no yellow shadow, a yellow underline', () => {
+  const html = renderEssentialsSent();
+  const css = readFileSync(STYLESHEET, 'utf8');
+
+  it('draws the P in two layers, with no yellow offset layer behind it', () => {
+    expect(html).not.toContain('id="logo-yellow"');
+    expect(html).not.toContain('fill="#ffe800"');
+    expect(html).toContain('<svg id="logo-pink"');
+    expect(html).toContain('<svg id="logo-paper"');
+  });
+
+  it('has a yellow underline under the title that animates in', () => {
+    expect(css).toMatch(/#welcome-title::after \{[^}]*background: var\(--yellow\)/);
+    expect(css).toMatch(/#welcome-title::after \{[^}]*transform: scaleX\(0\)/);
+    expect(css).toMatch(/#welcome-title::after \{[^}]*animation: underline-in/);
+    expect(css).toMatch(/@keyframes underline-in \{\s*to \{\s*transform: scaleX\(1\);/);
+  });
+
+  it('shows the underline in its final place under reduced motion', () => {
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*#welcome-title::after \{\s*transform: none;\s*animation: none;/
+    );
+  });
+
+  it('has no yellow box-shadow anywhere in the splash', () => {
+    const welcomeRules = css.match(/#welcome[^{]*\{[^}]*\}/g) ?? [];
+    for (const rule of welcomeRules) {
+      expect(rule).not.toMatch(/box-shadow:[^;]*var\(--yellow\)/);
+    }
   });
 });
