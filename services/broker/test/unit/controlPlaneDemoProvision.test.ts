@@ -12,6 +12,7 @@ import {
   DEMO_ID,
   LEASE_MS,
   OWNER,
+  PUBLICATION,
   SLOT,
   controllableHealth,
   countingGate,
@@ -76,7 +77,7 @@ async function statusOf(
 describe('provisionDemo against the real broker', () => {
   it('a request becomes a running slot: PROVISIONING issues the seven-day term, the descriptor expires with it, LIVE follows a healthy answer', async () => {
     const b = await started();
-    const { store, deps, gate, mailer, stateAtMail } = setup(b);
+    const { store, deps, gate, logs, mailer, stateAtMail } = setup(b);
 
     const outcome = await provisionDemo(deps, DEMO_ID, SLOT);
 
@@ -104,6 +105,8 @@ describe('provisionDemo against the real broker', () => {
     expect(b.renderer.calls).toHaveLength(1);
     const rendered = b.renderer.calls[0]!;
     expect(rendered.ownerEmail).toBe(OWNER);
+    expect(rendered.siteTitle).toBe(PUBLICATION);
+    expect(logs.join('\n')).not.toContain(PUBLICATION);
     expect(rendered.hostname).toEqual({ kind: 'ours', sub: outcome.hostname, gated: true });
     expect(Date.parse(rendered.expiresAt as string)).toBe(outcome.expiresAt.getTime());
     expect(outcome.expiresAt.getTime()).toBe(1_700_000_100_000 + LEASE_MS);

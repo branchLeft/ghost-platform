@@ -23,6 +23,12 @@ export interface StoredEvent {
   readonly leaseEndsAt: Date | null;
 }
 
+/** What a site's build takes from its trial request. Both are the visitor's own data: never logged. */
+export interface DemoOwnerRequest {
+  readonly verifiedAddress: string;
+  readonly publicationName: string;
+}
+
 /**
  * The part of the lifecycle store this step uses. The portal data layer's
  * `ProvisionerDb` (the insert-only `portal_provisioner` role) has these
@@ -31,7 +37,7 @@ export interface StoredEvent {
  */
 export interface LifecycleStore {
   currentState(demoId: string): Promise<StoredEvent | undefined>;
-  request(demoId: string): Promise<{ readonly verifiedAddress: string } | undefined>;
+  request(demoId: string): Promise<DemoOwnerRequest | undefined>;
   hostname(demoId: string): Promise<string | null>;
   allocateHostname(demoId: string): Promise<string>;
   transition(demoId: string, to: ProvisionState): Promise<StoredEvent>;
@@ -173,9 +179,10 @@ async function attemptOnce(
   demoId: string,
   slot: SlotName,
   label: string,
-  ownerEmail: string,
+  owner: DemoOwnerRequest,
   expiresAt: Date
 ): Promise<AttemptResult> {
+  const ownerEmail = owner.verifiedAddress;
   let descriptor: TenantDescriptor;
   let passphrase: string;
   try {
@@ -186,6 +193,7 @@ async function attemptOnce(
         slot,
         label,
         ownerEmail,
+        siteTitle: owner.publicationName,
         expiresAt,
         argon2idHash: issued.argon2idHash,
         trustedPictures: deps.trustedPictures?.(ownerEmail) === true,
@@ -318,15 +326,7 @@ export async function provisionDemo(
 
   const progress = { attempts: 1 as 1 | 2 };
   try {
-    return await runAttempts(
-      deps,
-      demoId,
-      slot,
-      label,
-      request.verifiedAddress,
-      entered.leaseEndsAt,
-      progress
-    );
+    return await runAttempts(deps, demoId, slot, label, request, entered.leaseEndsAt, progress);
   } catch (error) {
     return await failAfterThrow(deps, demoId, slot, label, progress.attempts, error);
   }
@@ -373,12 +373,12 @@ async function runAttempts(
   demoId: string,
   slot: SlotName,
   label: string,
-  ownerEmail: string,
+  owner: DemoOwnerRequest,
   expiresAt: Date,
   progress: { attempts: 1 | 2 }
 ): Promise<ProvisionOutcome> {
   const { store } = deps;
-  let result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt);
+  let result = await attemptOnce(deps, demoId, slot, label, owner, expiresAt);
   let slotNeedsAttention = false;
 
   if (!result.ok && result.retryable) {
@@ -389,7 +389,7 @@ async function runAttempts(
     );
     if ((await resetSlot(deps, slot)) === 'free') {
       progress.attempts = 2;
-      result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt);
+      result = await attemptOnce(deps, demoId, slot, label, owner, expiresAt);
     } else {
       result = { ok: false, reason: 'reset-failed', retryable: false, ours: true };
       slotNeedsAttention = true;
