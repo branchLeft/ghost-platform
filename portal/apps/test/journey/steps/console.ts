@@ -19,6 +19,13 @@ export const approvalQueue: JourneyStep = {
     await pages.owner.waitForURL(`${consoleOrigin}/`);
     await pages.owner.getByRole('link', { name: 'Approvals', exact: true }).click();
     await pages.owner.waitForURL(/\/requests$/);
+    // A click scrolls to the button first, so only its place on the page shows that it can be seen.
+    const button = pages.owner.getByRole('button', { name: 'Approve', exact: true });
+    const place = await button.boundingBox();
+    const list = await pages.owner.getByRole('table').boundingBox();
+    if (place === null || list === null || place.x + place.width > list.x + list.width) {
+      throw new Error('the Approve button is past the edge of the list, where nobody sees it');
+    }
   },
   expect: ['Waiting for your approval.', 'Reference', 'Essentials', 'Approve'],
   forbid: ['Nothing is waiting.'],
