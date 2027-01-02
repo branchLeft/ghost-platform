@@ -218,13 +218,30 @@ describe('RegisterTenantEntryInputs: the stack comes from the customer’s own r
 });
 
 describe('RegisterTenantEntryInputs: the owner and the file-based inputs', () => {
-  it('names the owner for the customer’s slug, colour a, at the same site address', async () => {
+  it('refuses a title for a sign-up row with no publication name: no slug stands in as a placeholder title', async () => {
     const { inputs } = inputsFor(HERALD);
-    await expect(inputs.owner(requestFor(HERALD, 'create-owner-account'))).resolves.toEqual({
+    await expect(inputs.owner(requestFor(HERALD, 'create-owner-account'))).rejects.toThrow(
+      /no publication name/
+    );
+  });
+
+  it('does not refuse a promoted trial whose register row holds no publication name', async () => {
+    const row: RegisterEntry = { ...HERALD, fromTrial: true };
+    const { inputs } = inputsFor(row);
+    await expect(inputs.owner(requestFor(row, 'create-owner-account'))).resolves.toMatchObject({
       colour: 'a',
       name: 'the-herald',
       siteTitle: 'the-herald',
-      siteUrl: 'https://the-herald.sites.publicpress.co.uk',
+    });
+  });
+
+  it('titles a promoted trial with the publication name its row holds, not the slug', async () => {
+    const row: RegisterEntry = { ...HERALD, fromTrial: true, publicationName: 'The Herald' };
+    const { inputs } = inputsFor(row);
+    await expect(inputs.owner(requestFor(row, 'create-owner-account'))).resolves.toMatchObject({
+      colour: 'a',
+      name: 'the-herald',
+      siteTitle: 'The Herald',
     });
   });
 
