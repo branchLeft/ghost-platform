@@ -220,6 +220,18 @@ describe('the demo owner arrives from the emailed link', () => {
     expect(await ghost.adapterLines()).toContain(
       'break-glass: token accepted for the configured identity'
     );
+
+    // They publish. They see the post on their site; a visitor with no passphrase does not.
+    const title = 'The first story';
+    const posted = await owner.request('POST', '/ghost/api/admin/posts/', undefined, {
+      posts: [{ title, slug: 'first-story', status: 'published' }],
+    });
+    expect(posted.status, posted.text).toBe(201);
+    const story = await owner.request('GET', '/first-story/');
+    expect(story.status).toBe(200);
+    expect(story.text).toContain(title);
+    const visitor = new Browser(realEdge.port, HOST);
+    expect((await visitor.request('GET', '/first-story/')).text).not.toContain(title);
   });
 
   it('refuses a replayed link at the gate, and a replay straight at Ghost’s adapter', async () => {
