@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createRegisterExportWriter,
+  DatabaseExportSource,
   renderRegisterExport,
   REGISTER_EXPORT_MAX_AGE_MS,
   type RegisterExportRow,
@@ -23,10 +24,29 @@ const ID_1 = '00000000-0000-4000-8000-000000000001';
 const ID_2 = '00000000-0000-4000-8000-000000000002';
 const ID_3 = '00000000-0000-4000-8000-000000000003';
 
-/** Rows as the real source returns them: they carry `placed` and `demoId`, which must never reach the file. */
+// The same bytes the ring controller's reader test pins; the two packages cannot import each other.
+const PINNED_EXPORT = `[
+  {
+    "tenantId": "00000000-0000-4000-8000-0000000000aa",
+    "kind": "demo",
+    "tier": null,
+    "host": "app-t1",
+    "uid": 20003
+  },
+  {
+    "tenantId": "00000000-0000-4000-8000-0000000000bb",
+    "kind": "tenant",
+    "tier": "ESSENTIAL",
+    "host": "app-t1",
+    "uid": 20001
+  }
+]
+`;
+
+/** Rows as the real source returns them: tier, host and uid are written; placed decides who is written. */
 const ROWS: readonly RegisterExportRow[] = [
-  { tenantId: ID_2, kind: 'REAL', placed: true, demoId: ID_1 },
-  { tenantId: ID_1, kind: 'DEMO', placed: true, demoId: null },
+  { tenantId: ID_2, kind: 'REAL', placed: true, tier: 'PROFESSIONAL', host: 'app-t2', uid: 20002 },
+  { tenantId: ID_1, kind: 'DEMO', placed: true, tier: null, host: 'app-t1', uid: 20001 },
 ];
 
 /** A source whose rows the test can change between ticks. */
@@ -37,24 +57,33 @@ function sourceOf(rows: { current: readonly RegisterExportRow[] }) {
 }
 
 describe('renderRegisterExport', () => {
-  it('writes only tenantId and kind, with REAL as tenant and DEMO as demo, sorted by id', () => {
-    const parsed = JSON.parse(renderRegisterExport(ROWS)) as unknown;
-    expect(parsed).toEqual([
-      { tenantId: ID_1, kind: 'demo' },
-      { tenantId: ID_2, kind: 'tenant' },
+  it('writes tenantId, kind, tier, host and uid, with REAL as tenant and DEMO as demo, sorted by id', () => {
+    expect(JSON.parse(renderRegisterExport(ROWS))).toEqual([
+      { tenantId: ID_1, kind: 'demo', tier: null, host: 'app-t1', uid: 20001 },
+      { tenantId: ID_2, kind: 'tenant', tier: 'PROFESSIONAL', host: 'app-t2', uid: 20002 },
     ]);
   });
 
-  it('writes no field beyond tenantId and kind, even when the rows carry placed and demoId', () => {
-    for (const entry of JSON.parse(renderRegisterExport(ROWS)) as Record<string, unknown>[]) {
-      expect(Object.keys(entry).sort()).toEqual(['kind', 'tenantId']);
+  it('writes exactly the five keys, even when the row carries more', () => {
+    const wide = [{ ...ROWS[0]!, slug: 'placeholder-alpha', demoId: ID_1 }] as unknown as RegisterExportRow[];
+    for (const entry of JSON.parse(renderRegisterExport(wide)) as Record<string, unknown>[]) {
+      expect(Object.keys(entry).sort()).toEqual(['host', 'kind', 'tenantId', 'tier', 'uid']);
     }
   });
 
-  it('leaves out a row with no host and slot, so a tenant with no site cannot hold a rollout', () => {
+  it('leaves out an unplaced row, so a tenant with no site cannot hold a rollout', () => {
     const rows: RegisterExportRow[] = [
       ...ROWS,
-      { tenantId: ID_3, kind: 'REAL', placed: false, demoId: null },
+      { tenantId: ID_3, kind: 'REAL', placed: false, tier: 'ESSENTIAL', host: null, uid: null },
+    ];
+    const parsed = JSON.parse(renderRegisterExport(rows)) as { tenantId: string }[];
+    expect(parsed.map((e) => e.tenantId)).toEqual([ID_1, ID_2]);
+  });
+
+  it('leaves out a row that has a host but no uid yet, so one unaddressable site cannot hold the rings', () => {
+    const rows: RegisterExportRow[] = [
+      ...ROWS,
+      { tenantId: ID_3, kind: 'REAL', placed: true, tier: 'ESSENTIAL', host: 'app-t1', uid: null },
     ];
     const parsed = JSON.parse(renderRegisterExport(rows)) as { tenantId: string }[];
     expect(parsed.map((e) => e.tenantId)).toEqual([ID_1, ID_2]);
@@ -64,34 +93,12 @@ describe('renderRegisterExport', () => {
     expect(renderRegisterExport([])).toBe('[]\n');
   });
 
-  it('writes the exact bytes the ring controller round-trip test reads back', () => {
-    // Pinned here and in the ring controller's round-trip test, which cannot import this source.
+  it('writes the pinned bytes the ring controller reads back', () => {
     const rows: readonly RegisterExportRow[] = [
-      {
-        tenantId: '00000000-0000-4000-8000-0000000000bb',
-        kind: 'REAL',
-        placed: true,
-        demoId: null,
-      },
-      {
-        tenantId: '00000000-0000-4000-8000-0000000000aa',
-        kind: 'DEMO',
-        placed: true,
-        demoId: null,
-      },
+      { tenantId: '00000000-0000-4000-8000-0000000000bb', kind: 'REAL', placed: true, tier: 'ESSENTIAL', host: 'app-t1', uid: 20001 },
+      { tenantId: '00000000-0000-4000-8000-0000000000aa', kind: 'DEMO', placed: true, tier: null, host: 'app-t1', uid: 20003 },
     ];
-    expect(renderRegisterExport(rows)).toBe(
-      '[\n' +
-        '  {\n' +
-        '    "tenantId": "00000000-0000-4000-8000-0000000000aa",\n' +
-        '    "kind": "demo"\n' +
-        '  },\n' +
-        '  {\n' +
-        '    "tenantId": "00000000-0000-4000-8000-0000000000bb",\n' +
-        '    "kind": "tenant"\n' +
-        '  }\n' +
-        ']\n'
-    );
+    expect(renderRegisterExport(rows)).toBe(PINNED_EXPORT);
   });
 
   it('refuses a duplicate id rather than writing a file the reader would refuse', () => {
@@ -135,11 +142,11 @@ describe('createRegisterExportWriter', () => {
     ).toThrow(/absolute/);
   });
 
-  it('writes the export on the first tick, with mode 0600 and no temporary file left', async () => {
+  it('writes the export on the first tick, with mode 0640 and no temporary file left', async () => {
     const path = join(dir, 'register.json');
     const writer = createRegisterExportWriter({ path, source: sourceOf({ current: ROWS }) });
     expect(await writer.tick()).toBe('written');
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(statSync(path).mode & 0o777).toBe(0o640);
     expect((await readdir(dir)).filter((n) => n.endsWith('.tmp'))).toEqual([]);
   });
 
@@ -161,7 +168,7 @@ describe('createRegisterExportWriter', () => {
     const rows = { current: ROWS };
     const writer = createRegisterExportWriter({ path, source: sourceOf(rows) });
     await writer.tick();
-    rows.current = [...ROWS, { tenantId: ID_3, kind: 'REAL', placed: true, demoId: null }];
+    rows.current = [...ROWS, { tenantId: ID_3, kind: 'REAL', placed: true, tier: null, host: 'app-t1', uid: 20004 }];
     expect(await writer.tick()).toBe('written');
     expect(JSON.parse(readFileSync(path, 'utf8'))).toHaveLength(3);
   });
@@ -196,5 +203,31 @@ describe('createRegisterExportWriter', () => {
     expect(await writer.tick()).toBe('failed');
     expect(problems).toEqual(['register-unreadable']);
     expect(readFileSync(path, 'utf8')).toBe('[]\n');
+  });
+});
+
+describe('DatabaseExportSource', () => {
+  const reader = (rows: Record<string, unknown>[]) =>
+    ({ read: async () => rows }) as unknown as import('../../src/dbReaders.js').PortalDbReader;
+
+  it('reads each register row into the writer row, placed when it holds a host and a slot', async () => {
+    const source = new DatabaseExportSource(
+      reader([
+        { tenant_id: ID_1, kind: 'DEMO', host: 'app-t1', slot: 0, tier: null, app_host_uid: 20001 },
+        { tenant_id: ID_2, kind: 'REAL', host: null, slot: null, tier: 'ESSENTIAL', app_host_uid: null },
+      ])
+    );
+    const { rows } = await source.snapshot();
+    expect(rows).toEqual([
+      { tenantId: ID_1, kind: 'DEMO', placed: true, tier: null, host: 'app-t1', uid: 20001 },
+      { tenantId: ID_2, kind: 'REAL', placed: false, tier: 'ESSENTIAL', host: null, uid: null },
+    ]);
+  });
+
+  it('refuses a row whose tier is not known, rather than writing it', async () => {
+    const source = new DatabaseExportSource(
+      reader([{ tenant_id: ID_1, kind: 'REAL', host: 'app-t1', slot: 1, tier: 'GOLD', app_host_uid: 20002 }])
+    );
+    await expect(source.snapshot()).rejects.toThrow(/tier/);
   });
 });

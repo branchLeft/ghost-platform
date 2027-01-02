@@ -8,16 +8,15 @@ import { RING_ORDER, type RingName } from './rings.js';
 import type { RingControllerDependencies, RingMember } from './ringController.js';
 
 /**
- * Ring membership computed each tick from the records that own the facts
- * (a rule over the register's `kind` alone, with a tier field to come, plus a
- * completeness rule):
+ * Ring membership computed each tick from the register the portal writes
+ * (a rule over the register's `kind` and `tier`, plus a completeness rule):
  *
  * - ring 0 (`slot-0`) is the committed list of canaries: demo slot 0 and
  *   tenant zero, as opaque ids;
  * - ring 1 (`demos`) is every other demo slot;
- * - ring 2 (`entry`) is every other paying tenant, entry and professional
- *   together, because the register has no tier field yet;
- * - ring 3 (`professional`) is empty until it has one.
+ * - ring 2 (`entry`) is every other paying tenant on ESSENTIAL;
+ * - ring 3 (`professional`) is every paying tenant on PROFESSIONAL, so it moves last;
+ * - a paying tenant with no known tier holds the tick.
  *
  * Two controls close the holes a list on the host leaves open. Every tenant the
  * register holds must land in exactly one ring or the tick holds, so a new
@@ -32,10 +31,24 @@ import type { RingControllerDependencies, RingMember } from './ringController.js
 /** What the register says a tenant is. The register's `REAL` and `DEMO` become `tenant` and `demo` in its export. */
 export type TenantKind = 'demo' | 'tenant';
 
-/** One register entry as this adapter needs it: an opaque id and a kind. */
+/** The owner's tier for a paying tenant; null for a demo slot, and for a paying tenant not yet set. */
+export type TenantTier = 'ESSENTIAL' | 'PROFESSIONAL' | null;
+
+/** One register entry as this adapter needs it: an opaque id, a kind, a tier, and where the tenant runs. */
 export interface RegisterTenant {
   readonly tenantId: string;
   readonly kind: TenantKind;
+  readonly tier: TenantTier;
+  /** The host's short name, or null until placed. */
+  readonly host: string | null;
+  /** The app host uid the tenant's site runs as, or null until placed. */
+  readonly uid: number | null;
+}
+
+/** Where a placed tenant runs: what the probe reader is asked with. */
+export interface PlacementAddress {
+  readonly host: string;
+  readonly uid: number;
 }
 
 /**
@@ -99,6 +112,9 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const isPlainId = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() !== '' && value === value.trim();
 
+const REGISTER_FIELDS: readonly string[] = ['tenantId', 'kind', 'tier', 'host', 'uid'];
+const TIERS: readonly unknown[] = ['ESSENTIAL', 'PROFESSIONAL'];
+
 /**
  * The register export, strictly: a non-empty list of `{ tenantId, kind }`, an id
  * once, a kind that is one of the two. An empty list is refused because a
@@ -116,11 +132,11 @@ export function parseRegister(input: unknown): readonly RegisterTenant[] {
       throw new RingAssignmentError('a register entry is not an object');
     }
     for (const key of Object.keys(entry)) {
-      if (key !== 'tenantId' && key !== 'kind') {
+      if (!REGISTER_FIELDS.includes(key)) {
         throw new RingAssignmentError(`a register entry has a field '${key}' that is not known`);
       }
     }
-    const { tenantId, kind } = entry;
+    const { tenantId, kind, tier, host, uid } = entry;
     if (!isPlainId(tenantId)) {
       throw new RingAssignmentError('a register entry has a tenant id that is not a plain string');
     }
@@ -129,11 +145,28 @@ export function parseRegister(input: unknown): readonly RegisterTenant[] {
         "a register entry has a kind that is neither 'demo' nor 'tenant'"
       );
     }
+    if (tier !== null && !TIERS.includes(tier)) {
+      throw new RingAssignmentError('a register entry has a tier that is neither a known tier nor null');
+    }
+    if (host !== null && !isPlainId(host)) {
+      throw new RingAssignmentError('a register entry has a host that is not a plain string or null');
+    }
+    if (uid !== null && !(Number.isInteger(uid) && (uid as number) >= 0)) {
+      throw new RingAssignmentError('a register entry has a uid that is not a whole number or null');
+    }
     if (seen.has(tenantId)) {
       throw new RingAssignmentError('a tenant appears twice in the register export');
     }
     seen.add(tenantId);
-    parsed.push(Object.freeze({ tenantId, kind }));
+    parsed.push(
+      Object.freeze({
+        tenantId,
+        kind,
+        tier: tier as TenantTier,
+        host: host as string | null,
+        uid: uid as number | null,
+      })
+    );
   }
   return Object.freeze(parsed);
 }
@@ -187,7 +220,35 @@ export function checkCanaries(
  */
 export type RingRule = (tenant: RegisterTenant) => readonly RingName[];
 
-export const ringByKind: RingRule = (tenant) => (tenant.kind === 'demo' ? ['demos'] : ['entry']);
+export const ringByKind: RingRule = (tenant) => {
+  if (tenant.kind === 'demo') return ['demos'];
+  if (tenant.tier === 'PROFESSIONAL') return ['professional'];
+  // A paying site on ESSENTIAL, or with no tier set, goes to entry: the same rule as the portal's approval.
+  if (tenant.tier === 'ESSENTIAL' || tenant.tier === null) return ['entry'];
+  // A tier this reader does not know is not placed on a guess: the tick holds.
+  throw new RingAssignmentError('a paying site has a tier this reader does not know, so the tick holds');
+};
+
+/**
+ * Where a tenant runs, from the same register read. Throws when the tenant is
+ * not in the register or is not placed, so the caller holds rather than
+ * addresses a site it cannot reach.
+ */
+export type Locate = (tenantId: string) => Promise<PlacementAddress>;
+
+export function createLocate(readRegister: ReadRegister): Locate {
+  return async (tenantId) => {
+    const register = parseRegister(await readRegister());
+    const found = register.find((t) => t.tenantId === tenantId);
+    if (found === undefined) {
+      throw new RingCompletenessError('a tenant asked for is not in the register');
+    }
+    if (found.host === null || found.uid === null) {
+      throw new RingAssignmentError('a tenant asked for is not placed on a host');
+    }
+    return Object.freeze({ host: found.host, uid: found.uid });
+  };
+}
 
 /**
  * The completeness rule. Every register tenant is counted across every ring:

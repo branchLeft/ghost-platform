@@ -338,6 +338,28 @@ export async function readRegisterRows(
 }
 
 /**
+ * The register rows the ring controller's export is written from: the tenant, its kind, its tier,
+ * the host and slot it runs in, and its app host uid. A tenant with an approved departure is left
+ * out here, in the statement, so the export never names a site the portal has let go. The erasure
+ * request is not readable by this role, so an erased tenant is not excluded here (see the export's
+ * notes). One fixed statement with no value in it; the same limit rule as `readRegisterRows`.
+ */
+export async function readRegisterExportRows(
+  reader: PortalDbReader,
+  limit: number
+): Promise<readonly Record<string, unknown>[]> {
+  if (!Number.isInteger(limit) || limit < 1) throw unexpected('the register read limit');
+  return reader.read((query) =>
+    query(
+      `SELECT r.tenant_id, r.kind, r.host, r.slot, r.tier, r.app_host_uid FROM portal.tenant_register r
+        WHERE NOT EXISTS (SELECT 1 FROM portal.approval a
+                           WHERE a.tenant_id = r.tenant_id AND 'departure' = ANY (a.scopes))
+        ORDER BY r.tenant_id LIMIT ${String(limit + 1)}`
+    )
+  );
+}
+
+/**
  * Every approval row the controller role can read, in id order, for the read-only plan mode. The
  * same four columns `DbApprovalLedger.find` takes, and each row is checked the same way.
  */

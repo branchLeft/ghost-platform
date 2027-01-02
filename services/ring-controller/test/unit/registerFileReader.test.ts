@@ -32,8 +32,8 @@ describe('createFileRegisterReader', () => {
     const path = write(
       'ok.json',
       JSON.stringify([
-        { tenantId: 'a1', kind: 'demo' },
-        { tenantId: 'b2', kind: 'tenant' },
+        { tenantId: 'a1', kind: 'demo', tier: null, host: null, uid: null },
+        { tenantId: 'b2', kind: 'tenant', tier: 'ESSENTIAL', host: null, uid: null },
       ])
     );
     const read = createFileRegisterReader(path);

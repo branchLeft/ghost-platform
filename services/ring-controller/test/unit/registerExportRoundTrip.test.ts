@@ -10,17 +10,24 @@ import { parseRegister } from '../../src/registerRingMembership.js';
  * The provisioning side pins the same bytes in its own test, so the two halves of the
  * contract are checked without this package importing the other service's source.
  */
-const WRITER_OUTPUT_FOR_ROWS =
-  '[\n' +
-  '  {\n' +
-  '    "tenantId": "00000000-0000-4000-8000-0000000000aa",\n' +
-  '    "kind": "demo"\n' +
-  '  },\n' +
-  '  {\n' +
-  '    "tenantId": "00000000-0000-4000-8000-0000000000bb",\n' +
-  '    "kind": "tenant"\n' +
-  '  }\n' +
-  ']\n';
+// The same bytes the provisioning controller's writer test pins; the two packages cannot import each other.
+const WRITER_OUTPUT_FOR_ROWS = `[
+  {
+    "tenantId": "00000000-0000-4000-8000-0000000000aa",
+    "kind": "demo",
+    "tier": null,
+    "host": "app-t1",
+    "uid": 20003
+  },
+  {
+    "tenantId": "00000000-0000-4000-8000-0000000000bb",
+    "kind": "tenant",
+    "tier": "ESSENTIAL",
+    "host": "app-t1",
+    "uid": 20001
+  }
+]
+`;
 
 let dir: string;
 beforeAll(() => {
@@ -36,8 +43,8 @@ describe('register export round trip', () => {
     writeFileSync(path, WRITER_OUTPUT_FOR_ROWS);
     const parsed = parseRegister(await createFileRegisterReader(path)());
     expect(parsed).toEqual([
-      { tenantId: '00000000-0000-4000-8000-0000000000aa', kind: 'demo' },
-      { tenantId: '00000000-0000-4000-8000-0000000000bb', kind: 'tenant' },
+      { tenantId: '00000000-0000-4000-8000-0000000000aa', kind: 'demo', tier: null, host: 'app-t1', uid: 20003 },
+      { tenantId: '00000000-0000-4000-8000-0000000000bb', kind: 'tenant', tier: 'ESSENTIAL', host: 'app-t1', uid: 20001 },
     ]);
   });
 
