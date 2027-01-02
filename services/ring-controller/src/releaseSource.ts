@@ -105,7 +105,7 @@ export function compareVersions(a: string, b: string): number {
 
 /** Reads every PEM public key in the file. Each must be Ed25519, and there must be at least one. */
 export async function loadTrustedKeys(file: string): Promise<KeyObject[]> {
-  const text = await readTrustedText(file, { secret: false });
+  const text = await readTrustedText(file);
   const blocks = text.match(/-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/g) ?? [];
   if (blocks.length === 0) throw new TrustedFileError(file, 'it holds no public key');
   return blocks.map((pem) => {
@@ -211,14 +211,25 @@ export function createReadRelease(config: ReleaseSourceConfig): () => Promise<Re
         : { status: 'none' };
     }
 
-    good.sort((a, b) => compareVersions(a.record.ghostVersion, b.record.ghostVersion));
+    // Newest by version; within one version, the record accepted last (a hand re-release), as the
+    // provisioning controller orders them. Only two records with the same version and time are ambiguous.
+    good.sort(
+      (a, b) =>
+        compareVersions(a.record.ghostVersion, b.record.ghostVersion) ||
+        (a.record.acceptedAt < b.record.acceptedAt
+          ? -1
+          : a.record.acceptedAt > b.record.acceptedAt
+            ? 1
+            : 0)
+    );
     const newest = good[good.length - 1] as Good;
     const previous = good.length > 1 ? (good[good.length - 2] as Good) : undefined;
     if (
       previous !== undefined &&
-      compareVersions(previous.record.ghostVersion, newest.record.ghostVersion) === 0
+      compareVersions(previous.record.ghostVersion, newest.record.ghostVersion) === 0 &&
+      previous.record.acceptedAt === newest.record.acceptedAt
     )
-      return refused('newest-ambiguous', 'two release records name the same version');
+      return refused('newest-ambiguous', 'two release records name the same version and time');
 
     // A refused object that names a version at or above the newest good one could be a newer release:
     // the offer waits for it to be read. An unreadable name is treated the same way.

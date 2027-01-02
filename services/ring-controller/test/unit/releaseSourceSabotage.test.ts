@@ -80,8 +80,8 @@ describe('release reader sabotage pairs', () => {
       ),
     ]);
     const onSabotaged = await tamperedRun(sabotaged);
-    expect(onSabotaged.urls.some((u) => u.includes('github.com'))).toBe(true);
+    expect(onSabotaged.urls.some((u) => new URL(u).hostname === 'github.com')).toBe(true);
     const onReal = await tamperedRun(real);
-    expect(onReal.urls.some((u) => u.includes('github.com'))).toBe(false);
+    expect(onReal.urls.some((u) => new URL(u).hostname === 'github.com')).toBe(false);
   });
 });

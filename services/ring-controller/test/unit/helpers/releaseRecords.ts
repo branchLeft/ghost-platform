@@ -76,6 +76,8 @@ export interface FakeStore {
   fail: Set<string>;
   /** Makes the listing answer 500. */
   failListing: boolean;
+  /** Listing answers taken in order, before the default listing. */
+  listingPages: string[];
 }
 
 /** A fake store: answers ListObjectsV2 and GetObject for the bucket, and records every request. */
@@ -86,6 +88,7 @@ export function makeFakeStore(): FakeStore {
     unsigned: [],
     fail: new Set(),
     failListing: false,
+    listingPages: [],
     fetch: undefined as unknown as typeof fetch,
   };
   store.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -97,6 +100,8 @@ export function makeFakeStore(): FakeStore {
     }
     if (url.searchParams.get('list-type') === '2') {
       if (store.failListing) return new Response('down', { status: 500 });
+      const scripted = store.listingPages.shift();
+      if (scripted !== undefined) return new Response(scripted, { status: 200 });
       const prefix = url.searchParams.get('prefix') ?? '';
       const keys = [...store.objects.keys()].filter((key) => key.startsWith(prefix)).sort();
       const body = `<?xml version="1.0"?><ListBucketResult><IsTruncated>false</IsTruncated>${keys

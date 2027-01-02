@@ -13,15 +13,13 @@ export class TrustedFileError extends Error {
 }
 
 const GROUP_OR_OTHER_WRITE = 0o022;
-const GROUP_OR_OTHER_ANY = 0o077;
 
 /**
  * Reads a text file under the trusted-file checks, on the opened handle so nothing can be swapped in
  * after the check: a symbolic link, anything that is not a regular file, a file another user owns and
- * a file another user could write are refused. With `secret`, a file another user could read is
- * refused too. Never echoes the file's text.
+ * a file another user could write are refused. Never echoes the file's text.
  */
-export async function readTrustedText(path: string, options: { secret: boolean }): Promise<string> {
+export async function readTrustedText(path: string): Promise<string> {
   let file: Awaited<ReturnType<typeof open>>;
   try {
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -40,9 +38,6 @@ export async function readTrustedText(path: string, options: { secret: boolean }
     }
     if ((info.mode & GROUP_OR_OTHER_WRITE) !== 0) {
       throw new TrustedFileError(path, 'other users can write it');
-    }
-    if (options.secret && (info.mode & GROUP_OR_OTHER_ANY) !== 0) {
-      throw new TrustedFileError(path, 'other users can read it');
     }
     return await file.readFile('utf8');
   } finally {

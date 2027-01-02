@@ -20,6 +20,7 @@ import {
   type Signer,
 } from './helpers/releaseRecords.js';
 import { removeAll } from './helpers/chainFixtures.js';
+import { RECORD_PREFIX } from '../../src/releaseRecord.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = join(here, '..', '..', 'src');
@@ -259,7 +260,7 @@ describe('no request to GitHub, no child process', () => {
     expect(s.store.urls.length).toBeGreaterThan(0);
     for (const url of s.store.urls) {
       expect(new URL(url).origin).toBe(ENDPOINT);
-      expect(url).not.toMatch(/github\.com/);
+      expect(new URL(url).hostname).not.toBe('github.com');
     }
     expect(s.store.unsigned).toEqual([]);
   });
@@ -284,5 +285,208 @@ describe('no request to GitHub, no child process', () => {
     expect(compareVersions('v1.10.0', 'v1.9.0')).toBeGreaterThan(0);
     expect(compareVersions('v2.0.0', 'v1.99.99')).toBeGreaterThan(0);
     expect(compareVersions('v1.0.0', 'v1.0.0')).toBe(0);
+  });
+});
+
+describe('same version, hand re-release, and the listing', () => {
+  it('offers the later-accepted record of a version that was released twice', async () => {
+    const signer = makeSigner();
+    const s = await setup(
+      [
+        signedEntry('v1.4.0', DIGEST_A, signer, '2026-12-20T10:00:00Z'),
+        signedEntry('v1.4.0', DIGEST_B, signer, '2026-12-28T10:00:00Z'),
+      ],
+      { signer }
+    );
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'release',
+      release: { digest: DIGEST_B, version: 'v1.4.0' },
+    });
+  });
+
+  it('offers nothing for a version already taken, even when re-released', async () => {
+    const signer = makeSigner();
+    const s = await setup(
+      [
+        signedEntry('v1.4.0', DIGEST_A, signer, '2026-12-20T10:00:00Z'),
+        signedEntry('v1.4.0', DIGEST_B, signer, '2026-12-28T10:00:00Z'),
+      ],
+      { signer, taken: 'v1.4.0' }
+    );
+    expect(await createReadRelease(s.config)()).toEqual({ status: 'none' });
+  });
+
+  it('refuses a stray object that is not a record alongside good ones, but not when alone', async () => {
+    const signer = makeSigner();
+    const good = signedEntry('v1.4.0', DIGEST_A, signer);
+    const withStray = await setup([good, { key: `${RECORD_PREFIX}notes.txt`, body: 'x' }], {
+      signer,
+    });
+    expect(await createReadRelease(withStray.config)()).toMatchObject({ status: 'release' });
+    const alone = await setup([{ key: `${RECORD_PREFIX}notes.txt`, body: 'x' }], { signer });
+    expect(await createReadRelease(alone.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+  });
+
+  it('refuses when a refused record has a name the reader cannot place', async () => {
+    const signer = makeSigner();
+    const s = await setup(
+      [signedEntry('v1.4.0', DIGEST_A, signer), { key: `${RECORD_PREFIX}junk.json`, body: 'x' }],
+      { signer }
+    );
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+  });
+
+  it('refuses an object that is too large, and one the store does not serve', async () => {
+    const signer = makeSigner();
+    const good = signedEntry('v1.4.0', DIGEST_A, signer);
+    const big = await setup(
+      [{ key: `${RECORD_PREFIX}v9.0.0-${'e'.repeat(64)}.json`, body: 'x'.repeat(70 * 1024) }, good],
+      { signer }
+    );
+    expect(await createReadRelease(big.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+    const missing = await setup([good], { signer });
+    missing.store.fail.add(good.key);
+    expect(await createReadRelease(missing.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+  });
+
+  it('refuses a listing the network cannot answer', async () => {
+    const signer = makeSigner();
+    const s = await setup([], { signer });
+    const config = {
+      ...s.config,
+      fetch: (() => Promise.reject(new Error('no route'))) as typeof fetch,
+    };
+    expect(await createReadRelease(config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-unreadable',
+    });
+  });
+
+  it('reads a listing across pages, and refuses one with a bad continuation token', async () => {
+    const signer = makeSigner();
+    const good = signedEntry('v1.4.0', DIGEST_A, signer);
+    const page1 = `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>tok1</NextContinuationToken></ListBucketResult>`;
+    const page2 = `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>${good.key}</Key></Contents></ListBucketResult>`;
+    const paged = await setup([good], { signer });
+    paged.store.listingPages.push(page1, page2);
+    expect(await createReadRelease(paged.config)()).toMatchObject({ status: 'release' });
+    expect(paged.store.urls.some((u) => u.includes('continuation-token=tok1'))).toBe(true);
+
+    const bad = await setup([good], { signer });
+    bad.store.listingPages.push(
+      `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>a&amp;b</NextContinuationToken></ListBucketResult>`
+    );
+    expect(await createReadRelease(bad.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-malformed',
+    });
+  });
+
+  it('refuses a listing with no truncation flag, and one that never ends', async () => {
+    const signer = makeSigner();
+    const s = await setup([], { signer });
+    s.store.listingPages.push('<ListBucketResult></ListBucketResult>');
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-malformed',
+    });
+    const endless = await setup([], { signer });
+    for (let i = 0; i < 10; i += 1) {
+      endless.store.listingPages.push(
+        `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>t${i}</NextContinuationToken></ListBucketResult>`
+      );
+    }
+    expect(await createReadRelease(endless.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-truncated',
+    });
+  });
+
+  it('refuses a listing with a key that is not plain', async () => {
+    const signer = makeSigner();
+    const s = await setup([], { signer });
+    s.store.listingPages.push(
+      `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>release-records/v1/a&amp;b.json</Key></Contents></ListBucketResult>`
+    );
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-malformed',
+    });
+  });
+});
+
+describe('trusted keys and configuration', () => {
+  it('refuses a trusted keys file with no key, a key that is not Ed25519, and a symlink', async () => {
+    const { generateKeyPairSync } = await import('node:crypto');
+    const { writeFile, symlink } = await import('node:fs/promises');
+    const signer = makeSigner();
+    const s = await setup([signedEntry('v1.4.0', DIGEST_A, signer)], { signer });
+    await writeFile(`${s.rig.dir}/empty.pub`, 'no keys here');
+    expect(
+      await createReadRelease({ ...s.config, trustedKeysFile: `${s.rig.dir}/empty.pub` })()
+    ).toMatchObject({ status: 'refused', reason: 'trusted-keys-unavailable' });
+    const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    await writeFile(
+      `${s.rig.dir}/ec.pub`,
+      ec.publicKey.export({ type: 'spki', format: 'pem' }) as string
+    );
+    expect(
+      await createReadRelease({ ...s.config, trustedKeysFile: `${s.rig.dir}/ec.pub` })()
+    ).toMatchObject({ status: 'refused', reason: 'trusted-keys-unavailable' });
+    await symlink(s.rig.trustedKeysFile, `${s.rig.dir}/link.pub`);
+    expect(
+      await createReadRelease({ ...s.config, trustedKeysFile: `${s.rig.dir}/link.pub` })()
+    ).toMatchObject({ status: 'refused', reason: 'trusted-keys-unavailable' });
+  });
+
+  it('refuses a trusted keys file that is a directory, and one other users can write', async () => {
+    const { chmod } = await import('node:fs/promises');
+    const signer = makeSigner();
+    const s = await setup([], { signer });
+    expect(await createReadRelease({ ...s.config, trustedKeysFile: s.rig.dir })()).toMatchObject({
+      status: 'refused',
+      reason: 'trusted-keys-unavailable',
+    });
+    await chmod(s.rig.trustedKeysFile, 0o666);
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'trusted-keys-unavailable',
+    });
+  });
+
+  it('throws at construction for a bad endpoint, bucket or region, and for a GitHub endpoint', () => {
+    const base = baseConfig();
+    expect(() =>
+      createReadRelease({ ...base, endpoint: 'https://objects.example.test/x' })
+    ).toThrow(/bad-endpoint/);
+    expect(() => createReadRelease({ ...base, endpoint: 'https://api.github.com' })).toThrow(
+      /bad-endpoint/
+    );
+    expect(() => createReadRelease({ ...base, endpoint: 'https://github.com' })).toThrow(
+      /bad-endpoint/
+    );
+    expect(() => createReadRelease({ ...base, region: 'Bad Region' })).toThrow(/bad-region/);
+  });
+
+  it('is a refusal, never a throw, when the takenVersion read fails', async () => {
+    const signer = makeSigner();
+    const s = await setup([signedEntry('v1.4.0', DIGEST_A, signer)], { signer });
+    const config = { ...s.config, takenVersion: () => 'not-a-version' };
+    expect(await createReadRelease(config)()).toMatchObject({
+      status: 'refused',
+      reason: 'release-source-failed',
+    });
   });
 });
