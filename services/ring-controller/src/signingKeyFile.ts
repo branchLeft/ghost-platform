@@ -158,6 +158,26 @@ export async function loadLedgerWriterKeyFile(
   path: string,
   options: SigningKeyFileOptions = {}
 ): Promise<LedgerWriterCredentials> {
+  return loadCredentialFile(path, options);
+}
+
+/**
+ * Loads the release reader's Object Storage key, in the same two-line form and under the same
+ * permission model as the ledger writer's key. The reader key can read the release records and
+ * nothing else. A file that is not exactly that is refused with `not-a-credential`.
+ */
+export async function loadReaderCredentialFile(
+  path: string,
+  options: SigningKeyFileOptions = {}
+): Promise<LedgerWriterCredentials> {
+  return loadCredentialFile(path, options);
+}
+
+/** The two-line credential file: the access key id, then the secret key. Shared by both loaders. */
+function loadCredentialFile(
+  path: string,
+  options: SigningKeyFileOptions
+): Promise<LedgerWriterCredentials> {
   return loadPrivateKeyFile(path, options, (content) => {
     const match = /^([^\r\n]+)\n([^\r\n]+)\n?$/.exec(content.toString('utf8'));
     const credentials = {
