@@ -1038,6 +1038,27 @@ table.keep-heads th {
   white-space: nowrap;
 }
 
+/* The console's lists use the whole width, and a reference folds, so more columns are in view. */
+header:has(> nav:not(:empty)) + main:has(> table.keep-heads) {
+  max-width: none;
+}
+
+table.keep-heads code {
+  display: inline-block;
+  width: 13rem;
+  white-space: normal;
+  border-radius: 0.9rem;
+}
+
+/* The last column holds each row's button: it stays in view while the others scroll under it. */
+table.keep-heads > thead > tr > th:last-child,
+table.keep-heads > tbody > tr > td:last-child {
+  position: sticky;
+  right: 0;
+  padding-left: 0.75rem;
+  background: var(--paper);
+}
+
 footer {
   padding: 1rem var(--edge-r) 1rem var(--edge-l);
 }
