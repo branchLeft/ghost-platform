@@ -43,10 +43,7 @@ export function createThrottle(opts: ThrottleOptions): Throttle {
   const now = opts.now ?? (() => Date.now() / 1000);
   let messagesPerHour =
     opts.envMessagesPerHour > 0 ? opts.envMessagesPerHour : DEFAULT_MESSAGES_PER_HOUR;
-  const signInReserved = Math.max(
-    0,
-    Math.min(opts.signInReservedPerHour ?? SIGN_IN_RESERVED_PER_HOUR, messagesPerHour)
-  );
+  const signInReservedCap = opts.signInReservedPerHour ?? SIGN_IN_RESERVED_PER_HOUR;
   let tokens = Math.min(1, messagesPerHour);
   let lastRefillAt = now();
   let lastMtimeMs: number | undefined;
@@ -98,7 +95,10 @@ export function createThrottle(opts: ThrottleOptions): Throttle {
   return {
     tryTake(messageClass: MailClass = 'transactional') {
       refill();
-      const floor = messageClass === 'bulk' ? signInReserved : 0;
+      // Recomputed from the current rate on every call, so a reload takes effect at once.
+      // Capped at rate - 1: bulk always keeps a share, even at a rate of 10 an hour or less.
+      const floor =
+        messageClass === 'bulk' ? Math.max(0, Math.min(signInReservedCap, messagesPerHour - 1)) : 0;
       if (tokens - 1 >= floor) {
         tokens -= 1;
         return true;
