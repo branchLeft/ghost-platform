@@ -153,7 +153,7 @@ export function createRequestLimits(options: {
     },
     signup(request, address, nowMs) {
       const counts = signupSources(request);
-      // One inbox at a shared mail service is counted on its own, whatever `+` tags it is asked by.
+      // A shared mail service has no one domain to count, so the address is counted as written.
       counts.push([signupDomains, hidden(countedDomain(address) ?? countedInbox(address))]);
       return count(counts, nowMs);
     },
