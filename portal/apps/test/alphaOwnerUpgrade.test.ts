@@ -24,6 +24,7 @@ function trap() {
     ownKind: vi.fn(async () => {
       throw new Error('must not read the kind');
     }),
+    hasOpenRequest: () => Promise.resolve(false),
     ownTrial: vi.fn(async () => {
       throw new Error('must not read the trial');
     }),

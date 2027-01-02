@@ -106,7 +106,10 @@ describe('the front door pages say what the owner approved', () => {
     const form = await handleDemoRequest(
       { method: 'GET', ...NOBODY, fields: {} },
       {
-        ports: { submit: () => Promise.reject(new Error('not asked')) },
+        ports: {
+          hasOpenRequest: () => Promise.resolve(false),
+          submit: () => Promise.reject(new Error('not asked')),
+        },
         choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
         logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
       }
@@ -211,7 +214,10 @@ describe('the front door pages say what the owner approved', () => {
     const { body } = await handleDemoRequest(
       { method: 'POST', ...WHO, fields: TRIAL_FIELDS },
       {
-        ports: { submit: () => Promise.reject(new DemoRequestErasureOwedError()) },
+        ports: {
+          hasOpenRequest: () => Promise.resolve(false),
+          submit: () => Promise.reject(new DemoRequestErasureOwedError()),
+        },
         choices: TRIAL_CHOICES,
         logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
       }
@@ -223,7 +229,10 @@ describe('the front door pages say what the owner approved', () => {
     const { status, body } = await handleDemoRequest(
       { method: 'POST', ...WHO, fields: TRIAL_FIELDS },
       {
-        ports: { submit: () => Promise.resolve({ demoId: 'demo-words' }) },
+        ports: {
+          hasOpenRequest: () => Promise.resolve(false),
+          submit: () => Promise.resolve({ demoId: 'demo-words' }),
+        },
         choices: TRIAL_CHOICES,
         logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
       }

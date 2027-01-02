@@ -170,10 +170,20 @@ export function createFrontDoor(options: FrontDoorOptions) {
   /** A route's result as the page that is sent, or the refusal it amounts to. */
   function answer(
     response: ServerResponse,
-    result: { status: number; body: string; retryAfterSeconds?: number | undefined },
+    result: {
+      status: number;
+      body: string;
+      location?: string | undefined;
+      retryAfterSeconds?: number | undefined;
+    },
     isForm: boolean
   ): void {
     if (result.status === 405) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
+    if (result.location !== undefined) {
+      response.writeHead(result.status, { ...HEADERS, location: result.location });
+      response.end();
+      return;
+    }
     if ('retryAfterSeconds' in result && result.retryAfterSeconds !== undefined) {
       response.setHeader('retry-after', String(result.retryAfterSeconds));
       return refuse(response, result.status, 'TOO_MANY_TODAY');
@@ -347,9 +357,17 @@ export function createFrontDoor(options: FrontDoorOptions) {
           ? await handleExtension({ method, verifiedAddress: session?.address, fields }, extension)
           : isTrial
             ? await handleTrial(
-                { method, verifiedAddress: session?.address },
+                {
+                  method,
+                  verifiedAddress: session?.address,
+                  verifiedSubject: session?.subject,
+                },
                 {
                   ports: options.demo,
+                  signupOwner: {
+                    subject: options.alphaOwnerSubject,
+                    address: options.alphaOwnerAddress,
+                  },
                   demoZone: options.demoZone,
                   zone: options.trialSignIn?.zone,
                   extensionMounted: extension !== undefined,

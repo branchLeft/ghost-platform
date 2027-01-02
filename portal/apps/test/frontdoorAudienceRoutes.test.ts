@@ -56,6 +56,7 @@ async function serve(options: {
             : undefined
         ),
       ownQueue: () => Promise.resolve(undefined),
+      hasOpenRequest: () => Promise.resolve(false),
       ownTrial: () => Promise.resolve(undefined),
       requestEnd: () => Promise.resolve({ demoId: 'unused' }),
       signUp: () => Promise.resolve('created'),

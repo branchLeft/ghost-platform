@@ -161,6 +161,7 @@ describe('the Essentials routes by the owner address', () => {
   const routes = () => {
     const reader = {
       ownKind: vi.fn(async () => 'REAL' as const),
+      hasOpenRequest: () => Promise.resolve(false),
       ownTrial: vi.fn(async () => 'demo-id'),
       holdForUpgrade: vi.fn(async () => ({ holdId: 'hold', created: true })),
       releaseHold: vi.fn(async () => undefined),

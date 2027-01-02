@@ -20,6 +20,7 @@ import {
   type DemoExtensionInput,
 } from '../demoExtension.js';
 import { DemoEndHeldError, NoDemoToEndError, isHeldRefusal } from '../demoEnd.js';
+import { isReservedTestAddress } from '../reservedTestAddress.js';
 import { ExtensionRefusedError, assertExtensionAllowed } from '../demoLifecycle.js';
 import type { DemoState } from '../demoStates.js';
 import {
@@ -193,6 +194,35 @@ export class ProspectDb {
         .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
         .limit(1);
       return found === undefined ? undefined : deriveOwnRequestView(found);
+    });
+  }
+
+  /**
+   * Whether `submit` would refuse the signed-in address because its earlier request still holds the
+   * one claim an address has: a request waiting, a trial running, or one that has ended. A FAILED
+   * demo gives the claim back, and so does a PURGED one of a reserved test address. The front door
+   * holds no grant on `claim_open`, so this reads the newest state, which is what clears it.
+   *
+   * @throws InvalidDemoRequestError when the address is not one the table could hold
+   */
+  async hasOpenRequest(verifiedAddress: string): Promise<boolean> {
+    const address = parseVerifiedAddress(verifiedAddress);
+    return this.run(async (tx) => {
+      await bind(tx, 'portal.prospect_address', address);
+      const [own] = await tx
+        .select({ demoId: demoRequest.demoId })
+        .from(demoRequest)
+        .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
+        .limit(1);
+      if (own === undefined) return false;
+      const [latest] = await tx
+        .select({ toState: demoStateEvent.toState })
+        .from(demoStateEvent)
+        .where(eq(demoStateEvent.demoId, own.demoId))
+        .orderBy(desc(demoStateEvent.sequence))
+        .limit(1);
+      if (latest?.toState === 'FAILED') return false;
+      return !(latest?.toState === 'PURGED' && isReservedTestAddress(address));
     });
   }
 
