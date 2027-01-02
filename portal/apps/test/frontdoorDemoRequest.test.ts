@@ -106,13 +106,13 @@ function setup(
 }
 
 describe('the demo request form', () => {
-  it('links to the paid sign-up on the first step only', () => {
+  it('links to the paid sign-up on the first step only, and only when it is offered', () => {
     const link = `<p><a href="/signup">${approved['essentials-link.1']}</a></p>`;
-    expect(renderDemoRequestForm(CHOICES)).toContain(link);
-    for (const step of [2, 3, 4]) {
-      expect(renderDemoRequestForm(CHOICES, { step, text: {}, refused: [] })).not.toContain(
-        'href="/signup"'
-      );
+    expect(renderDemoRequestForm(CHOICES, undefined, true)).toContain(link);
+    expect(renderDemoRequestForm(CHOICES)).not.toContain('href="/signup"');
+    for (const step of [2, 3, 4] as const) {
+      const html = renderDemoRequestForm(CHOICES, { step, text: {}, refused: [] }, true);
+      expect(html).not.toContain('href="/signup"');
     }
   });
 

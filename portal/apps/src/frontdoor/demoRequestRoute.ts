@@ -16,6 +16,7 @@ import {
   stepRefusing,
   type DemoRequestChoices,
 } from './demoRequestPage.js';
+import { mayUpgradeDuringAlpha, type AlphaOwner } from '../shell/alphaOwner.js';
 
 /**
  * The front door's demo request route: `GET` shows the form's first step, and
@@ -54,6 +55,8 @@ export interface DemoRequestDeps {
   readonly ports: DemoRequestPorts;
   readonly choices: DemoRequestChoices;
   readonly logo: LogoCheckOptions;
+  /** Who may sign up with no trial: only they are shown the link to it. */
+  readonly signupOwner?: AlphaOwner;
 }
 
 /**
@@ -91,15 +94,19 @@ export async function handleDemoRequest(
   if (verifiedSubject === undefined || verifiedAddress === undefined) {
     return { status: 401, body: SIGN_IN_REQUIRED };
   }
+  const offersSignup = mayUpgradeDuringAlpha(deps.signupOwner ?? {}, {
+    subject: verifiedSubject,
+    address: verifiedAddress,
+  });
   if (request.method === 'GET') {
-    return { status: 200, body: renderDemoRequestForm(deps.choices) };
+    return { status: 200, body: renderDemoRequestForm(deps.choices, undefined, offersSignup) };
   }
   if (request.method !== 'POST') return { status: 405, body: '' };
 
   const parsed = parseDemoRequestForm(request.fields, deps.choices);
   if (!parsed.send) {
     const status = parsed.refused.length === 0 ? 200 : 422;
-    return { status, body: renderDemoRequestForm(deps.choices, parsed) };
+    return { status, body: renderDemoRequestForm(deps.choices, parsed, offersSignup) };
   }
   const { answers, text } = parsed;
   // The logo is refused before any row is written: a refusal here never reaches the port.
@@ -111,7 +118,7 @@ export async function handleDemoRequest(
       if (error instanceof LogoRefusedError) {
         // A refused logo is not carried on: the page that comes back does not hold it.
         const page = stepRefusing(DEMO_FIELDS.logo, { ...text, logo: '' });
-        return { status: 422, body: renderDemoRequestForm(deps.choices, page) };
+        return { status: 422, body: renderDemoRequestForm(deps.choices, page, offersSignup) };
       }
       throw error;
     }
@@ -136,7 +143,7 @@ export async function handleDemoRequest(
   } catch (error) {
     if (error instanceof InvalidDemoRequestError) {
       const page = stepRefusing(error.field, text);
-      return { status: 422, body: renderDemoRequestForm(deps.choices, page) };
+      return { status: 422, body: renderDemoRequestForm(deps.choices, page, offersSignup) };
     }
     if (error instanceof DemoRequestExistsError) return { status: 409, body: REQUEST_EXISTS };
     // They asked for their records to be erased and that is not finished: no new trial until then.

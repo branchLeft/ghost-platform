@@ -392,7 +392,15 @@ export function createFrontDoor(options: FrontDoorOptions) {
                         verifiedAddress: session?.address,
                         fields,
                       },
-                      { ports: options.demo, choices: options.choices, logo: options.logo }
+                      {
+                        ports: options.demo,
+                        choices: options.choices,
+                        logo: options.logo,
+                        signupOwner: {
+                          subject: options.alphaOwnerSubject,
+                          address: options.alphaOwnerAddress,
+                        },
+                      }
                     );
       return answer(response, result, isForm);
     } catch (error) {
