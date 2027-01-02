@@ -34,7 +34,8 @@ describe('the provisioning route', () => {
     const response = await handleProvision({ method: 'GET', verifiedAddress: 'a@example.test' }, d);
     expect(response.status).toBe(200);
     expect(d.asked).toEqual(['a@example.test']);
-    expect(response.body).toContain('PUBLICATION_NAME');
+    // The typed name is echoed with its underscore as a character reference.
+    expect(response.body).toContain('PUBLICATION&#95;NAME');
     expect(response.body).toContain('2026-12-05T10:00:00.000Z');
   });
 

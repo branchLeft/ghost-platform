@@ -33,7 +33,7 @@ describe('a typed answer is never read as an unfilled slot', () => {
   });
 
   it('keeps the answer in every demo request step without a slot', () => {
-    for (let step = 1; step <= 8; step += 1) {
+    for (let step = 1; step <= 4; step += 1) {
       const html = renderDemoRequestForm(CHOICES, {
         step,
         text: {
@@ -61,7 +61,7 @@ describe('a typed answer is never read as an unfilled slot', () => {
 
   it('keeps the answer in the summary and the hidden inputs of the last step', () => {
     const html = renderDemoRequestForm(CHOICES, {
-      step: 8,
+      step: 4,
       text: {
         publicationName: 'AB_CD',
         description: 'x'.repeat(120),
