@@ -85,7 +85,7 @@ describe('the contract with the root side', () => {
     };
     await writeFile(join(base, 'requests', 'demo-tenant.json'), JSON.stringify(golden.request));
     const requests = new FileBackupRequests(base);
-    expect(await requests.currentId('demo-tenant')).toBe(golden.request.id);
+    expect((await requests.currentRequest('demo-tenant'))?.id).toBe(golden.request.id);
     await writeFile(
       join(base, 'results', 'demo-tenant.json'),
       JSON.stringify(golden.results['enrolled'])
@@ -287,7 +287,7 @@ describe('FileBackupRequests', () => {
       join(base, 'requests', 'demo-tenant.json'),
       JSON.stringify({ id: '0'.repeat(32), slug: 'demo-tenant', extra: 1 })
     );
-    await expect(new FileBackupRequests(base).currentId('demo-tenant')).rejects.toBeInstanceOf(
+    await expect(new FileBackupRequests(base).currentRequest('demo-tenant')).rejects.toBeInstanceOf(
       PermanentStepError
     );
   });
@@ -317,7 +317,7 @@ describe('FileBackupRequests', () => {
       bucket: 'media-eu-1',
       folder: 'demo-tenant-media-opaque',
     });
-    expect(await requests.currentId('demo-tenant')).toBe(id);
+    expect((await requests.currentRequest('demo-tenant'))?.id).toBe(id);
   });
 
   it('refuses a request whose bucket is not text: malformed, owner must look', async () => {
@@ -325,7 +325,7 @@ describe('FileBackupRequests', () => {
       join(base, 'requests', 'demo-tenant.json'),
       JSON.stringify({ id: '0'.repeat(32), slug: 'demo-tenant', bucket: 1, folder: 'f' })
     );
-    await expect(new FileBackupRequests(base).currentId('demo-tenant')).rejects.toBeInstanceOf(
+    await expect(new FileBackupRequests(base).currentRequest('demo-tenant')).rejects.toBeInstanceOf(
       PermanentStepError
     );
   });
@@ -387,5 +387,115 @@ describe('the controller side is off unless the configuration names the exchange
     const host = new ControllerHost(keys, fallback);
     await expect(host.run(step('demo-tenant'))).rejects.toThrow(/backupEnrolDir/);
     await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+  });
+});
+
+describe('the media bucket and folder ride on every request', () => {
+  const MEDIA = { bucket: 'media-eu-1', folder: 'Ab3_dEfGh-jKlMnOp' };
+  const stepMedia = (slug: string, inputs: Record<string, unknown> = {}) =>
+    ({
+      key: 'k',
+      id: 'enrol-backups',
+      idempotencyKey: 'k@d',
+      inputs: { tenantSlug: slug, bucket: MEDIA.bucket, folder: MEDIA.folder, ...inputs },
+    }) as StepRequest;
+
+  const onDisk = async (slug: string): Promise<Record<string, unknown>> =>
+    JSON.parse(await readFile(join(base, 'requests', `${slug}.json`), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+
+  it('the first request carries the bucket and folder the step gives', async () => {
+    const { host } = hostWith();
+    await expect(host.run(stepMedia('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    expect(await onDisk('demo-tenant')).toEqual({
+      id: await requestId('demo-tenant'),
+      slug: 'demo-tenant',
+      bucket: MEDIA.bucket,
+      folder: MEDIA.folder,
+    });
+  });
+
+  it('a request after an incomplete result still carries the bucket and folder', async () => {
+    const { host } = hostWith();
+    await expect(host.run(stepMedia('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', { code: 5, id, status: 'incomplete' });
+    await expect(host.run(stepMedia('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    expect(await requestId('demo-tenant')).not.toBe(id);
+    expect(await onDisk('demo-tenant')).toMatchObject({
+      bucket: MEDIA.bucket,
+      folder: MEDIA.folder,
+    });
+  });
+
+  it('a request after an already-enrolled result still carries the bucket and folder', async () => {
+    const { host } = hostWith();
+    await expect(host.run(stepMedia('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', { code: 0, id, status: 'already-enrolled' });
+    await expect(host.run(stepMedia('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    expect(await onDisk('demo-tenant')).toMatchObject({
+      bucket: MEDIA.bucket,
+      folder: MEDIA.folder,
+    });
+  });
+
+  it('a step with no media writes the pinned {id, slug} request', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    expect(Object.keys(await onDisk('demo-tenant')).sort()).toEqual(['id', 'slug']);
+  });
+
+  it('a step with only one of bucket and folder is refused and writes nothing', async () => {
+    const { host } = hostWith();
+    await expect(
+      host.run(stepMedia('demo-tenant', { folder: undefined }))
+    ).rejects.toBeInstanceOf(PermanentStepError);
+    await expect(
+      host.run(stepMedia('demo-tenant', { bucket: undefined }))
+    ).rejects.toBeInstanceOf(PermanentStepError);
+    expect(await readdir(join(base, 'requests'))).toEqual([]);
+  });
+
+  it('a folder in the wrong shape is refused and writes nothing (the root side would refuse it)', async () => {
+    const { host } = hostWith();
+    await expect(host.run(stepMedia('demo-tenant', { folder: 'short' }))).rejects.toBeInstanceOf(
+      PermanentStepError
+    );
+    await expect(
+      host.run(stepMedia('demo-tenant', { bucket: 'Not_A_Bucket' }))
+    ).rejects.toBeInstanceOf(PermanentStepError);
+    expect(await readdir(join(base, 'requests'))).toEqual([]);
+  });
+
+  it('a pending request written without media is replaced when the step now has media', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const old = await requestId('demo-tenant');
+    await expect(host.run(stepMedia('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    expect(await requestId('demo-tenant')).not.toBe(old);
+    expect(await onDisk('demo-tenant')).toMatchObject({
+      bucket: MEDIA.bucket,
+      folder: MEDIA.folder,
+    });
+  });
+
+  it('the writer refuses a media pair in the wrong shape, with no file written', async () => {
+    await expect(
+      new FileBackupRequests(base).writeRequest('demo-tenant', { bucket: 'ok-bucket', folder: 'x' })
+    ).rejects.toBeInstanceOf(PermanentStepError);
+    expect(await readdir(join(base, 'requests'))).toEqual([]);
+  });
+
+  it('a request file with only one of bucket and folder is malformed, owner must look', async () => {
+    await writeFile(
+      join(base, 'requests', 'demo-tenant.json'),
+      JSON.stringify({ id: '0'.repeat(32), slug: 'demo-tenant', bucket: MEDIA.bucket })
+    );
+    await expect(new FileBackupRequests(base).currentRequest('demo-tenant')).rejects.toBeInstanceOf(
+      PermanentStepError
+    );
   });
 });

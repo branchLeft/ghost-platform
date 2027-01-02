@@ -71,17 +71,24 @@ export interface BackupResult {
   readonly dump?: string;
 }
 
+/** A request the controller has written and not yet had answered: its id and, when written, its media. */
+export interface PendingRequest {
+  readonly id: string;
+  readonly media?: MediaFolder;
+}
+
 /** The request and result files for the base directory the controller owns. */
 export interface BackupRequests {
-  currentId(slug: string): Promise<string | undefined>;
+  currentRequest(slug: string): Promise<PendingRequest | undefined>;
   writeRequest(slug: string, media?: MediaFolder): Promise<string>;
   result(slug: string): Promise<BackupResult | undefined>;
 }
 
 /**
  * Where a tenant's media lives, carried on the request when the root side needs it to write the
- * tenant-folders file. Absent from a request unless the caller passes it, so the pinned request
- * shape (`{id, slug}`, the golden contract) is unchanged for every caller that does not.
+ * tenant-folders file. Both parts or neither: a request with one part is refused by the root side.
+ * Absent from a request unless the caller passes it, so the pinned request shape (`{id, slug}`,
+ * the golden contract) is unchanged for every caller that does not.
  */
 export interface MediaFolder {
   readonly bucket: string;
@@ -89,6 +96,35 @@ export interface MediaFolder {
 }
 
 const MEDIA_KEYS = ['bucket', 'folder'] as const;
+// The shape the root side reads the pair in (shared-infra's tenant_backup_enrol, BUCKET_PATTERN and
+// FOLDER_PATTERN in its media_backup_weekly reader). A pair outside it is never written.
+const BUCKET_SHAPE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const FOLDER_SHAPE = /^[A-Za-z0-9_-]{16,128}$/;
+
+/**
+ * The media pair as the root side reads it: undefined when neither part is given; the pair when
+ * both are text in the root side's shape; otherwise a permanent refusal (one part alone, or a
+ * wrong shape), so no request is written that the root side would refuse.
+ */
+export function mediaFromFields(bucket: unknown, folder: unknown): MediaFolder | undefined {
+  if (bucket === undefined && folder === undefined) return undefined;
+  if (
+    typeof bucket !== 'string' ||
+    typeof folder !== 'string' ||
+    !BUCKET_SHAPE.test(bucket) ||
+    !FOLDER_SHAPE.test(folder)
+  ) {
+    throw new PermanentStepError(
+      'the tenant media bucket and folder must both be given, in the shape the root side reads; the owner must look'
+    );
+  }
+  return { bucket, folder };
+}
+
+function sameMedia(a: MediaFolder | undefined, b: MediaFolder | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return a.bucket === b.bucket && a.folder === b.folder;
+}
 
 /** The exchange on disk: requests under the controller's state, results the root side writes. */
 export class FileBackupRequests implements BackupRequests {
@@ -102,7 +138,7 @@ export class FileBackupRequests implements BackupRequests {
     return join(this.base, 'results');
   }
 
-  async currentId(slug: string): Promise<string | undefined> {
+  async currentRequest(slug: string): Promise<PendingRequest | undefined> {
     const raw = await readOptional(join(this.requestsDir, `${slug}.json`));
     if (raw === undefined) return undefined;
     const parsed = parseObject(raw, ['id', 'slug'], MEDIA_KEYS);
@@ -110,18 +146,19 @@ export class FileBackupRequests implements BackupRequests {
       parsed === undefined ||
       parsed['slug'] !== slug ||
       !isId(parsed['id']) ||
-      (parsed['bucket'] !== undefined && typeof parsed['bucket'] !== 'string') ||
-      (parsed['folder'] !== undefined && typeof parsed['folder'] !== 'string')
+      (parsed['bucket'] === undefined) !== (parsed['folder'] === undefined)
     ) {
       throw new PermanentStepError(
         `the backup request for ${slug} is malformed; the owner must look`
       );
     }
-    return parsed['id'];
+    const media = mediaFromFields(parsed['bucket'], parsed['folder']);
+    return media === undefined ? { id: parsed['id'] } : { id: parsed['id'], media };
   }
 
   async writeRequest(slug: string, media?: MediaFolder): Promise<string> {
     const id = randomBytes(16).toString('hex');
+    if (media !== undefined) mediaFromFields(media.bucket, media.folder);
     const body =
       media === undefined ? { id, slug } : { id, slug, bucket: media.bucket, folder: media.folder };
     // The requests directory is made by the root side, with this account as its owner. The
@@ -227,11 +264,15 @@ export class BackupEnrolHost implements HostEntryPoint {
         'the step has no valid tenant key (the slot name), so no backup enrolment was requested; the plan must name the slot'
       );
     }
-    const id = await this.requests.currentId(slug);
-    if (id === undefined) {
-      await this.requests.writeRequest(slug);
+    // The media pair is checked before anything is written; a request without it, or with another
+    // pair, is replaced so the root side never records a tenant under stale media.
+    const media = mediaFromFields(request.inputs['bucket'], request.inputs['folder']);
+    const pending = await this.requests.currentRequest(slug);
+    if (pending === undefined || !sameMedia(pending.media, media)) {
+      await this.requests.writeRequest(slug, media);
       throw new StepPendingError(`backup enrolment for ${slug} requested, not complete`);
     }
+    const id = pending.id;
     const result = await this.requests.result(slug);
     if (result === undefined || result.id !== id) {
       throw new StepPendingError(`backup enrolment for ${slug} requested, not complete`);
@@ -254,13 +295,13 @@ export class BackupEnrolHost implements HostEntryPoint {
       case 'already-enrolled':
         // Everything is in place but no verified dump is recorded: ask again, so the root side
         // takes or finds the dump and answers `enrolled`.
-        await this.requests.writeRequest(slug);
+        await this.requests.writeRequest(slug, media);
         throw new StepPendingError(
           `tenant ${slug} is enrolled but its first dump is not verified yet; requested again`
         );
       case 'incomplete':
         // The root side could not finish this pass (time or a dump): ask again on the next pass.
-        await this.requests.writeRequest(slug);
+        await this.requests.writeRequest(slug, media);
         throw new StepPendingError(
           `backup enrolment for ${slug} is not complete (code ${result.code}); requested again`
         );
