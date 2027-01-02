@@ -1,8 +1,8 @@
 -- query-time pipe filtered_sessions: two nodes -> two subqueries
 SELECT session_id FROM (
     SELECT DISTINCT session_id
-    FROM ghost_analytics._mv_hits
-    WHERE site_uuid = {site_uuid:String}
+    FROM analytics._mv_hits
+    WHERE site_uuid = getSetting('analytics_site')
       AND timestamp >= toDateTime(coalesce({date_from:Nullable(Date)}, dateAdd(day, -7, today())), {timezone:String})
       AND timestamp <  toDateTime(coalesce({date_to:Nullable(Date)}, today()), {timezone:String}) + INTERVAL 1 DAY
       AND (empty({member_status:Array(String)}) OR member_status IN (

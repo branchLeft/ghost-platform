@@ -14,5 +14,14 @@ SELECT
     JSONExtractString(payload, 'pathname') AS pathname,
     JSONExtractString(payload, 'post_uuid') AS post_uuid,
     JSONExtractString(payload, 'referrer') AS source,
-    JSONExtractString(payload, 'device') AS device
+    JSONExtractString(payload, 'device') AS device,
+    JSONExtractString(payload, 'location') AS location,
+    JSONExtractString(payload, 'member_status') AS member_status,
+    JSONExtractString(payload, 'gift_link') AS gift_link,
+    JSONExtractString(payload, 'post_type') AS post_type,
+    JSONExtractString(payload, 'utm_source') AS utm_source,
+    JSONExtractString(payload, 'utm_medium') AS utm_medium,
+    JSONExtractString(payload, 'utm_campaign') AS utm_campaign,
+    JSONExtractString(payload, 'utm_term') AS utm_term,
+    JSONExtractString(payload, 'utm_content') AS utm_content
 FROM analytics.analytics_events;

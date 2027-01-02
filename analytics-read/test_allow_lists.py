@@ -37,6 +37,15 @@ class AllowListTests(unittest.TestCase):
         self.assertIn("current_time", derive("api_kpis"))
         self.assertIn("post_type", derive("api_top_pages"))
 
+    def test_no_pipe_takes_the_site_from_the_request(self) -> None:
+        # The site is the edge's stamp, read server-side through the analytics_site setting, never a parameter.
+        for pipe in sorted(CONTRACT_PIPES):
+            with self.subTest(pipe=pipe):
+                self.assertNotIn("site_uuid", ALLOW_LISTS[pipe])
+        for stem in {s for stems in PIPE_VARIANTS.values() for s in stems}:
+            with self.subTest(stem=stem):
+                self.assertNotIn("{site_uuid:", (PIPES_DIR / f"{stem}.sql").read_text(encoding="utf-8"))
+
     def test_sabotage_a_missing_name_is_reported(self) -> None:
         allow = ALLOW_LISTS["api_active_visitors"] - {"post_uuid"}
         found = problems("api_active_visitors", allow)

@@ -2,9 +2,9 @@ SELECT
     case when post_uuid = 'undefined' then '' else post_uuid end AS post_uuid,
     pathname,
     uniqExact(session_id) AS visits
-FROM ghost_analytics._mv_hits h
+FROM analytics._mv_hits h
 INNER JOIN (@@filtered_sessions@@) fs ON fs.session_id = h.session_id
-WHERE site_uuid = {site_uuid:String}
+WHERE site_uuid = getSetting('analytics_site')
   AND (empty({member_status:Array(String)}) OR member_status IN (
         SELECT arrayJoin({member_status:Array(String)} || if(has({member_status:Array(String)}, 'paid'), ['comped', 'gift'], []))))
   AND ({location:Nullable(String)} IS NULL OR location = {location:Nullable(String)})
