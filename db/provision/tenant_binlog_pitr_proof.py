@@ -37,7 +37,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Callable, Sequence
+from collections.abc import Callable, Sequence
 
 import extract_tenant_binlog as etb
 
@@ -201,7 +201,9 @@ def run_proof(sabotage: str | None) -> int:
         wait_ready(SOURCE, password)
         wait_ready(TARGET, password)
 
-        sql_source = lambda sql: mysql_query(SOURCE, sql, password)  # noqa: E731
+        def sql_source(sql: str) -> str:
+            return mysql_query(SOURCE, sql, password)
+
         sql_source(
             "CREATE DATABASE tenant_a; CREATE DATABASE tenant_b; "
             + TABLE_DDL.format(db="tenant_a")
@@ -251,7 +253,9 @@ def run_proof(sabotage: str | None) -> int:
             f"== source: {len(binlogs)} binlog files; dump taken before the window; restore instant {instant} UTC"
         )
 
-        target_sql = lambda sql: mysql_query(TARGET, sql, password)  # noqa: E731
+        def target_sql(sql: str) -> str:
+            return mysql_query(TARGET, sql, password)
+
         _docker_ok(
             ["exec", "-i", "-e", "MYSQL_PWD", TARGET, "mysql", "-uroot"],
             data=dump,
