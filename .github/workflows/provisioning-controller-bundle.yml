@@ -79,15 +79,17 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Before the tests: the process test runs the built entry (dist/src/service/main.js),
+      # which a clean checkout does not have (dist is not committed).
+      - name: Build the controller
+        run: pnpm run build
+
       - name: Type check, test and test the packer
         run: |
           set -euo pipefail
           pnpm run typecheck
           pnpm run test:unit
           python3 -m unittest discover -s release -p 'test_*.py'
-
-      - name: Build the controller
-        run: pnpm run build
 
       # A second, production-only install into a directory of its own, as real files: the
       # default layout is links into a store, which the packer refuses and the host cannot
