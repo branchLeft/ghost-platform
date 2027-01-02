@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -15,11 +15,19 @@ import {
   SECRET_B,
   type Harness,
 } from './helpers/harness.js';
+import {
+  inContainer,
+  killContainer,
+  receiverImage,
+  runContainer,
+} from './helpers/container.js';
 
 // Abuse proof for the public receiver, case by case (design section 6).
-// Cases 1-5 and 7 run against the real compiled dist/server.js as its own
-// process, the way it is deployed. Case 6 (flood past the queue cap) runs
-// in-process because the cap is a constructor parameter with no environment
+// Cases 1-5 and 1b run against the receiver as its own process. By default that
+// is the compiled dist/server.js; with SWEEGO_RECEIVER_IMAGE set, it is the built
+// container image instead (see helpers/container.ts), with the same cases and
+// the same assertions. Case 6 (flood past the queue cap) runs in-process in
+// both modes because the cap is a constructor parameter with no environment
 // variable, and filling the 5 MiB default would take tens of thousands of
 // signed requests. Each `it` is one recorded result: its name starts with the
 // case number.
@@ -36,6 +44,7 @@ interface Receiver {
 
 let dir: string;
 let running: ChildProcess[] = [];
+let containers: string[] = [];
 
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -62,23 +71,40 @@ function writeToken(): string {
 async function startReceiver(extra: Record<string, string>): Promise<Receiver> {
   const webhookPort = await freePort();
   const drainPort = await freePort();
-  const child = spawn(process.execPath, [join(projectRoot, 'dist', 'server.js')], {
-    env: {
-      PATH: process.env['PATH'] ?? '',
-      WEBHOOK_HOST: '127.0.0.1',
-      WEBHOOK_PORT: String(webhookPort),
-      WEBHOOK_DRAIN_HOST: '127.0.0.1',
-      WEBHOOK_DRAIN_PORT: String(drainPort),
-      WEBHOOK_DRAIN_TOKEN_FILE: writeToken(),
-      WEBHOOK_STATE_DIR: dir,
-      WEBHOOK_HEADERS_TIMEOUT_MS: '300',
-      WEBHOOK_REQUEST_TIMEOUT_MS: '400',
-      WEBHOOK_CHECK_INTERVAL_MS: '50',
-      WEBHOOK_SECRET_FILE: join(dir, 'secret-a'),
-      ...extra,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const settings: Record<string, string> = {
+    WEBHOOK_HOST: '127.0.0.1',
+    WEBHOOK_PORT: String(webhookPort),
+    WEBHOOK_DRAIN_HOST: '127.0.0.1',
+    WEBHOOK_DRAIN_PORT: String(drainPort),
+    WEBHOOK_DRAIN_TOKEN_FILE: writeToken(),
+    WEBHOOK_STATE_DIR: dir,
+    WEBHOOK_HEADERS_TIMEOUT_MS: '300',
+    WEBHOOK_REQUEST_TIMEOUT_MS: '400',
+    WEBHOOK_CHECK_INTERVAL_MS: '50',
+    WEBHOOK_SECRET_FILE: join(dir, 'secret-a'),
+    ...extra,
+  };
+  const image = receiverImage();
+  let child: ChildProcess;
+  let name: string | undefined;
+  if (image === undefined) {
+    child = spawn(process.execPath, [join(projectRoot, 'dist', 'server.js')], {
+      env: { PATH: process.env['PATH'] ?? '', ...settings },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } else {
+    // The container runs as uid 1000, which is not the host user that made dir.
+    // Open the directory to it so it can read the test secrets and write state.
+    chmodSync(dir, 0o777);
+    const containerEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(settings)) {
+      containerEnv[key] = inContainer(dir, value);
+    }
+    const run = runContainer(image, dir, containerEnv);
+    child = run.child;
+    name = run.name;
+    containers.push(name);
+  }
   running.push(child);
   await new Promise<void>((resolve, reject) => {
     let seen = 0;
@@ -94,12 +120,22 @@ async function startReceiver(extra: Record<string, string>): Promise<Receiver> {
   return {
     webhookPort,
     drainPort,
-    stop: () =>
-      new Promise<void>((resolve) => {
-        child.removeAllListeners('exit');
-        child.once('exit', () => resolve());
+    stop: async () => {
+      child.removeAllListeners('exit');
+      const exited = new Promise<void>((resolve) => {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          resolve();
+        } else {
+          child.once('exit', () => resolve());
+        }
+      });
+      if (name === undefined) {
         child.kill('SIGKILL');
-      }),
+      } else {
+        await killContainer(name);
+      }
+      await exited;
+    },
   };
 }
 
@@ -148,6 +184,10 @@ function closeTimeOf(port: number, request: string): Promise<number> {
 }
 
 afterEach(async () => {
+  for (const name of containers) {
+    await killContainer(name);
+  }
+  containers = [];
   for (const child of running) {
     child.removeAllListeners('exit');
     child.kill('SIGKILL');

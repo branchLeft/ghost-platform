@@ -1,8 +1,10 @@
 name: Sweego webhook receiver CI
 
 # Type-checks and tests the Sweego complaint webhook receiver
-# (services/sweego-webhook-receiver/). Test-only: nothing here builds an
-# image, publishes a package or touches a host.
+# (services/sweego-webhook-receiver/). The `image` job builds the receiver's
+# container image and runs the abuse proof against that image, writing one
+# result per case. Nothing here publishes a package, pushes an image or touches
+# a host.
 
 on:
   push:
@@ -62,3 +64,51 @@ jobs:
 
       - name: Test
         run: pnpm run test:unit
+
+  image:
+    name: Receiver image abuse proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/sweego-webhook-receiver
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: services/sweego-webhook-receiver/.nvmrc
+          cache-dependency-path: services/sweego-webhook-receiver/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The Dockerfile reads the GitHub Packages token as a BuildKit secret, so
+      # it never reaches a layer. The image is built here and run locally only.
+      - name: Build receiver image
+        run: docker build --secret id=node_auth_token,env=NODE_AUTH_TOKEN --tag sweego-webhook-receiver:ci .
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Every case runs against the image with test secrets (helpers/harness.ts).
+      # The JSON report holds one entry per case, named by its case number.
+      - name: Abuse proof against the image
+        run: >-
+          pnpm exec vitest run test/abuse-proof.test.ts
+          --reporter=default --reporter=json
+          --outputFile.json=abuse-proof-results.json
+        env:
+          SWEEGO_RECEIVER_IMAGE: sweego-webhook-receiver:ci
+
+      - name: Upload abuse proof results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sweego-webhook-receiver-abuse-proof
+          path: services/sweego-webhook-receiver/abuse-proof-results.json
+          if-no-files-found: warn
