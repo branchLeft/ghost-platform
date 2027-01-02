@@ -155,7 +155,9 @@
         "dependsOn": ["first-deploy"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER",
-          "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER"
+          "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER",
+          "bucket": "BUCKET_PLACEHOLDER",
+          "folder": "MEDIA_FOLDER_PLACEHOLDER"
         },
         "inputDigest": "11f9b9f3ca9e0cc7571a72a54fa41edf50118d9e8da0706d88ff885968964323"
       }
@@ -297,7 +299,9 @@
           "idempotencyKey": "TENANT_ID_PLACEHOLDER/enrol-backups@11f9b9f3ca9e0cc7571a72a54fa41edf50118d9e8da0706d88ff885968964323",
           "inputs": {
             "slot": "SLOT_PLACEHOLDER",
-            "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER"
+            "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER",
+            "bucket": "BUCKET_PLACEHOLDER",
+            "folder": "MEDIA_FOLDER_PLACEHOLDER"
           }
         }
       }
@@ -685,6 +689,8 @@
         "inputs": {
           "slot": "SLOT_PLACEHOLDER",
           "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER",
+          "bucket": "BUCKET_PLACEHOLDER",
+          "folder": "MEDIA_FOLDER_PLACEHOLDER",
           "notApplicable": "backups-off"
         },
         "notApplicable": "backups-off",

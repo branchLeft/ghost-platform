@@ -414,6 +414,12 @@ const SPECS: readonly StepSpec[] = [
       ...promotionOf(e),
       ...(e.slug !== undefined && { tenantSlug: e.appHostSlot }),
     }),
+    // The media pair goes on the request but stays out of the digest: a run recorded before the
+    // pair existed is still recognised as complete, so no finished tenant is enrolled again.
+    sent: (e) => ({
+      ...(e.mediaBucket !== '' && { bucket: e.mediaBucket }),
+      ...(e.mediaFolder !== '' && { folder: e.mediaFolder }),
+    }),
     notApplicable: (e) => (e.backups === false ? 'backups-off' : undefined),
   },
 ];

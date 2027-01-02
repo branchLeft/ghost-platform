@@ -31,3 +31,19 @@ describe('enrol-backups keys the tenant by its slot name', () => {
     );
   });
 });
+
+describe('enrol-backups carries the tenant’s media bucket and folder', () => {
+  it('passes the register’s bucket and folder, and never the slug as the folder', () => {
+    const inputs = stepInputs(ENTRY, 'enrol-backups');
+    expect(inputs['bucket']).toBe(ENTRY.mediaBucket);
+    expect(inputs['folder']).toBe(ENTRY.mediaFolder);
+    expect(inputs['folder']).not.toBe(ENTRY.slug);
+  });
+
+  it('passes neither part when the register holds neither, so the request keeps its pinned shape', () => {
+    const none = { ...ENTRY, mediaBucket: '', mediaFolder: '' };
+    const inputs = stepInputs(none, 'enrol-backups');
+    expect(inputs).not.toHaveProperty('bucket');
+    expect(inputs).not.toHaveProperty('folder');
+  });
+});
