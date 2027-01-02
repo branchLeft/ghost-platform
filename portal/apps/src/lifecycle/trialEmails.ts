@@ -13,6 +13,8 @@ export interface TrialReadyInput {
   readonly siteUrl: string;
   readonly passphrase: string;
   readonly endsAt: Date;
+  /** The front door's trial page: where a trial holder sees their trial and opens their site. */
+  readonly trialPageUrl: string;
 }
 
 export interface TrialReminderInput {
@@ -129,7 +131,10 @@ function page(subject: string, inner: string): string {
   ].join('\n');
 }
 
-function readyHtml(site: string, passphrase: string, date: string): string {
+/** The approved words of the link to the trial page; the arrow is U+2192. */
+const TRIAL_PAGE_LINK_TEXT = 'Manage your trial \u2192';
+
+function readyHtml(site: string, trialPage: string, passphrase: string, date: string): string {
   const ghost = `${site}/ghost`;
   return [
     logo(),
@@ -146,6 +151,7 @@ function readyHtml(site: string, passphrase: string, date: string): string {
     '<div style="max-width:416px;margin:12px auto 24px;padding:20px 0 0;border-top:2px solid #000000;">',
     `<p style="${P}margin-bottom:10px;">Yours until <b>${escapeHtml(date)}</b></p>`,
     `<p style="${P}">Keep it on our Essentials plan, or it is deleted after that date.</p>`,
+    `<p style="${P}"><a href="${escapeHtml(trialPage)}" style="${LINK}">${TRIAL_PAGE_LINK_TEXT}</a></p>`,
     '</div>',
     `<p style="${SMALL}">${FOOTER}</p>`,
   ].join('\n');
@@ -191,6 +197,7 @@ function reminderHtml(site: string, portal: string, date: string, totalDays: num
  */
 export function trialReadyEmail(input: TrialReadyInput): TrialEmail {
   const site = httpsBase(input.siteUrl);
+  const trialPage = httpsBase(input.trialPageUrl);
   const date = londonDate(input.endsAt);
   const subject = 'Your trial site is ready';
   const text = [
@@ -202,13 +209,14 @@ export function trialReadyEmail(input: TrialReadyInput): TrialEmail {
     `Yours until: ${date}`,
     '',
     'Keep it on our Essentials plan, or it is deleted after that date.',
+    `${TRIAL_PAGE_LINK_TEXT} ${trialPage}`,
     '',
     FOOTER,
   ].join('\n');
   return {
     subject,
     text,
-    html: page(subject, readyHtml(site, input.passphrase, date)),
+    html: page(subject, readyHtml(site, trialPage, input.passphrase, date)),
     attachments: [wordmark()],
   };
 }

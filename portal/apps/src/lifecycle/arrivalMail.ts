@@ -14,6 +14,8 @@ export interface TrialArrivalSenderDeps {
   readonly mailer: OwnerMailer;
   /** The demo zone the site addresses sit under (the estate's `zones.demoZone`). */
   readonly demoZone: string;
+  /** The front door's trial page, already validated. */
+  readonly trialPageUrl: string;
 }
 
 /**
@@ -30,6 +32,7 @@ export function createTrialArrivalSender(
       siteUrl: `https://${arrival.hostname}.${deps.demoZone}`,
       passphrase: arrival.passphrase,
       endsAt: arrival.expiresAt,
+      trialPageUrl: deps.trialPageUrl,
     });
     await deps.mailer.send({
       to: arrival.address,
