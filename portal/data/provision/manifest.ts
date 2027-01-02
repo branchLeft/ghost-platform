@@ -262,7 +262,7 @@ const DEMO_REMINDER = '0056_demo_reminder';
 /** The front door reads its own request's queue place and the five places' taken flags (0057). */
 const OWN_REQUEST_QUEUE = '0057_own_request_queue';
 /** The ended-trial sweep's claim table (0058). */
-const DEMO_ENDED_MAIL = '0058_demo_ended_mail';
+const DEMO_ENDED_MAIL = '0059_demo_ended_mail';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
