@@ -68,7 +68,7 @@ own position (the section that declares the schema). A host-loss restore
 (load the dump, no binlogs) still brings back every schema in one file under
 one object key, with `mysql` and `sys` included. An instance-level
 point-in-time restore is `extract_tenant_binlog.py --all-databases`
-(`db/RUNBOOK-db.md`, Drill A): an instance pass for the account statements
+(the operational runbook, kept privately, Drill A): an instance pass for the account statements
 and the databases created since the dump, which no per-database replay can
 carry, then each database from its own position, all to the same stop time.
 extract_tenant_binlog.md#the-instance-pass says why it is safe to apply.

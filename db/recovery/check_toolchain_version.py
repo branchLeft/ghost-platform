@@ -5,7 +5,7 @@ actually runs.
 
 See README.md#verify-the-toolchain-still-matches-the-server for why a
 mismatch is worse than an obviously missing image, why the server pin is
-read from db/RUNBOOK-db.md rather than duplicated here, and why the
+read from db/image-pins.md rather than duplicated here, and why the
 comparison is major.minor rather than the full patch version.
 """
 
@@ -18,9 +18,9 @@ import subprocess
 import sys
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-RUNBOOK_PATH = REPO_ROOT / "db" / "RUNBOOK-db.md"
+RUNBOOK_PATH = REPO_ROOT / "db" / "image-pins.md"
 
-# Matches the exact command db/RUNBOOK-db.md carries (twice, identically) to
+# Matches the exact command db/image-pins.md carries to
 # re-pin db1's own MySQL server image.
 SERVER_PIN_RE = re.compile(r"branchleft-deploy db (mysql:\S+@sha256:[0-9a-f]{64})")
 
@@ -105,7 +105,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--server-image",
         default=None,
-        help="Overrides the pin read from db/RUNBOOK-db.md (the control case uses this to force a mismatch)",
+        help="Overrides the pin read from db/image-pins.md (the control case uses this to force a mismatch)",
     )
     args = parser.parse_args(argv)
 

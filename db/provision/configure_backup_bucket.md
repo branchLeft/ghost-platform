@@ -7,7 +7,7 @@ The narrative behind `configure_backup_bucket.py`, moved out of the code. Each s
 One-time setup of the backup bucket's versioning, lifecycle and fence.
 
 Run once by the platform owner, right after creating the bucket
-(db/RUNBOOK-db.md's owner-only bucket step), from a workstation with the
+(the operational runbook's owner-only bucket step), from a workstation with the
 **operator's** S3 credential in the environment -- never db1's backup
 credential, never from db1, and never by either automated pipeline:
 
@@ -200,7 +200,7 @@ already unrecoverable -- `PutBucketPolicy` and `DeleteBucket` both denied
 by the statement that would have to be edited. The second PUT is a no-op
 when the exemption works and the only signal that exists when it does
 not. It lives here rather than only in the runbook because the operator
-path for a rebuilt db1 (db/RUNBOOK-db.md) runs this script and stops.
+path for a rebuilt db1 (the operational runbook, kept privately) runs this script and stops.
 
 THE SECOND PUT IS ONLY A CONTROL ONCE THE DWELL HAS RUN. Sent right after
 the first, it is authorised against the same cached pre-PUT decision the

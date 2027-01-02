@@ -93,7 +93,7 @@ describe('validateAppHostPrivateIp', () => {
   // against the string it produced cannot catch: the rendered port really does
   // begin `0.0.0.0:`. Publishing there puts a tenant on the app host's public
   // interface behind nothing but a firewall rule.
-  it.each(['0.0.0.0', '46.225.95.167', '8.8.8.8', '172.32.0.1', '11.0.0.1', '169.254.169.254'])(
+  it.each(['0.0.0.0', '8.8.4.4', '8.8.8.8', '172.32.0.1', '11.0.0.1', '169.254.169.254'])(
     'refuses the non-private address %s',
     (address) => {
       expect(() => validateAppHostPrivateIp(address)).toThrow(/not in a private IPv4 range/);

@@ -69,9 +69,9 @@ const scratchCopy: ScratchCopy = {
 };
 
 describe('SCRATCH_MYSQL_IMAGE', () => {
-  it("is the server image db/RUNBOOK-db.md pins for db1, so the copy is made by the tenant's own MySQL", async () => {
+  it("is the server image db/image-pins.md pins for db1, so the copy is made by the tenant's own MySQL", async () => {
     const runbook = await readFile(
-      new URL('../../../../db/RUNBOOK-db.md', import.meta.url),
+      new URL('../../../../db/image-pins.md', import.meta.url),
       'utf8'
     );
     const pins = new Set(runbook.match(/mysql:8\.0@sha256:[0-9a-f]{64}/g));

@@ -3,7 +3,7 @@
 
 Stdlib only. THIS IS THE ONLY SIGV4 IMPLEMENTATION IN THIS REPOSITORY, AND
 IT IS SHARED: infra/provisioning/scripts/verify-bucket-fence.py imports
-this file for its own probes, and db/RUNBOOK-db.md's scp -r deployment is
+this file for its own probes, and the operational runbook's scp -r deployment is
 why the implementation stays here rather than moving to a shared tree.
 `signed_request` interprets nothing and hands the caller the raw response,
 unlike the named operations below, which raise on anything but success.

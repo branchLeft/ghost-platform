@@ -28,7 +28,7 @@ export class LiveDatabaseTargetError extends Error {
 }
 
 /**
- * The server image `db/RUNBOOK-db.md` pins for db1, so the copy is made and
+ * The server image `db/image-pins.md` pins for db1, so the copy is made and
  * restored by the same MySQL the tenant's data lives in.
  * test/unit/scratchDatabase.test.ts fails if the runbook's pin moves and this
  * does not.

@@ -4,7 +4,7 @@ name: Broker release
 # a deterministic tarball, and on a `broker-vX.Y.Z` tag signs it with a GitHub
 # artifact attestation and publishes it as a GitHub Release. The release is
 # what the shared-infra `broker_deploy` role fetches and verifies; see
-# "Release artifact and how to verify it" in services/broker/RUNBOOK-broker-deploy.md.
+# "Release artifact and how to verify it" in the operational runbook (kept privately).
 #
 # Signing is keyless: the attestation is a SLSA provenance statement signed
 # for this workflow's own identity, so no key or secret is stored anywhere.
@@ -229,4 +229,4 @@ jobs:
             --verify-tag \
             --latest=false \
             --title "Broker ${BUILD_VERSION}" \
-            --notes "Broker bundle ${BUILD_VERSION}. Verify the attestation before use: see services/broker/RUNBOOK-broker-deploy.md, section 'Release artifact and how to verify it'."
+            --notes "Broker bundle ${BUILD_VERSION}. Verify the attestation before use: the operational runbook, kept privately, says how."

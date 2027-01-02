@@ -2,7 +2,7 @@
 """Refuse a broker release tag that is not an annotated, verified tag on main.
 
 Fails closed, and guards against mistakes only: it runs from the tagged commit's
-own copy. The rules and the real controls are in RUNBOOK-broker-deploy.md,
+own copy. The rules and the real controls are in the operational runbook (kept privately),
 section "Release artifact and how to verify it".
 
 A tag the branchleft-release GitHub App cut is accepted without a signature, because

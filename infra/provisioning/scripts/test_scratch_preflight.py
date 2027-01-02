@@ -101,9 +101,9 @@ class Throwaway:
         self._wait_ready()
 
     def _start_docker(self) -> None:
-        pins = set(_PIN.findall((REPO_ROOT / "db" / "RUNBOOK-db.md").read_text(encoding="utf-8")))
+        pins = set(_PIN.findall((REPO_ROOT / "db" / "image-pins.md").read_text(encoding="utf-8")))
         if len(pins) != 1:
-            raise AssertionError(f"db/RUNBOOK-db.md pins {sorted(pins)}; expected exactly one mysql:8.0 digest")
+            raise AssertionError(f"db/image-pins.md pins {sorted(pins)}; expected exactly one mysql:8.0 digest")
         self.container = f"scratch-preflight-test-{uuid.uuid4().hex[:8]}"
         started = subprocess.run(
             ["docker", "run", "-d", "--name", self.container, "--platform", "linux/amd64",

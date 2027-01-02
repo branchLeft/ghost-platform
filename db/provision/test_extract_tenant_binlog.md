@@ -20,7 +20,7 @@ three in-process -- including its `Table_map` and `Query`/`Rotate`
 event-header shapes -- rather than proving only that this module's argv
 construction looks right. The real `mysqlbinlog` binary is exercised
 separately, against a real MySQL instance in Docker, per
-`db/RUNBOOK-db.md`'s restore drill; that is not a unit test and does not
+the operational runbook's restore drill; that is not a unit test and does not
 belong in this file's fast, hermetic run.
 
 ## FakeMysqlbinlog

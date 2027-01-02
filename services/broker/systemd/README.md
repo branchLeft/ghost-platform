@@ -45,7 +45,7 @@ them applied together.
 
 ## `--preserve-symlinks-main`
 
-`RUNBOOK-broker-deploy.md`'s upgrade step swaps the `current` symlink to a
+the operational runbook's upgrade step swaps the `current` symlink to a
 new release directory rather than overwriting files in place, so a request
 in flight never sees half-written files. That is only safe with
 `--preserve-symlinks-main`: without it, `server.ts`'s own
@@ -136,7 +136,7 @@ working-directory write, and the wrapper's code is not at fault.
   write the root-owned volume directories; only the wrapper, run as root
   through `sudo -n`, can.
 - **The path must exist**, or the unit fails to start with `226/NAMESPACE`.
-  RUNBOOK-broker-deploy.md step 5 creates it, and the boot-proof fixture's
+  the operational runbook (kept privately) step 5 creates it, and the boot-proof fixture's
   Dockerfile does the same.
 - **Missed on the first boot proof** for the same reason as the slots file:
   the fixture seeds no volume content, so a reset in CI never unlinks

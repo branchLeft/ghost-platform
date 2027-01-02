@@ -5,7 +5,7 @@
 Idempotent host-prerequisites installer for db1: `age` and a
 MySQL-8.0-matched client toolchain (`mysql`, `mysqldump`, `mysqlbinlog`).
 
-Run once by `db/RUNBOOK-db.md` §1, as root, right after `db/provision/` is
+Run once by the operational runbook (kept privately) §1, as root, right after `db/provision/` is
 copied to the host. Safe to re-run at any time -- every step below first
 checks whether its target already exists and does nothing if so, which
 matters because a rebuilt db1 runs this again from scratch while a

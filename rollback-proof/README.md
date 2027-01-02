@@ -13,7 +13,7 @@ that route, not a refusal. A candidate that is itself broken (the new image does
 not boot, or cannot take a first write) is still refused: a candidate is never
 deployed to leave tenants with broken behaviour.
 
-It runs on a throwaway MySQL (the digest `db/RUNBOOK-db.md` pins) with throwaway
+It runs on a throwaway MySQL (the digest `db/image-pins.md` pins) with throwaway
 Ghost containers. It touches no host and uses no secret.
 
 ## What a run does

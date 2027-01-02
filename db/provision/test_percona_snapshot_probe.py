@@ -688,7 +688,7 @@ class ImagePinTests(unittest.TestCase):
 
     def test_the_stock_digest_is_read_from_the_runbook_not_typed(self) -> None:
         self.assertNotRegex(_WRAPPER_TEXT, r"mysql:8\.0@sha256:[0-9a-f]{64}")
-        self.assertIn("db/RUNBOOK-db.md", _WRAPPER_TEXT)
+        self.assertIn("db/image-pins.md", _WRAPPER_TEXT)
 
     def test_the_wrapper_runs_the_probe_with_the_source_kind(self) -> None:
         self.assertIn("percona_snapshot_probe.py run", _WRAPPER_TEXT)
