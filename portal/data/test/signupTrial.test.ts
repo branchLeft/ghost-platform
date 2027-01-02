@@ -62,6 +62,32 @@ async function tiedAtSignUp(subject: string): Promise<string | null> {
   return row.demoId;
 }
 
+describe("a sign-up tied to a running trial takes the trial's publication name", () => {
+  it('with no name of its own, the register row holds the name the trial was asked with', async () => {
+    const subject = person();
+    await trialOf(subject);
+    const name = `trial-${randomUUID().slice(0, 8)}`;
+    expect(await prospect.signUp(subject, name)).toBe('created');
+    const [row] = await fx.adminDb
+      .select({ publicationName: tenantRegister.publicationName })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.tenantName, name));
+    expect(row?.publicationName).toBe(trialRequest(subject).publicationName);
+  });
+
+  it('with a name given at sign-up, that name is kept and the trial’s is not copied over it', async () => {
+    const subject = person();
+    await trialOf(subject);
+    const name = `trial-${randomUUID().slice(0, 8)}`;
+    expect(await prospect.signUp(subject, name, { publicationName: 'Own name' })).toBe('created');
+    const [row] = await fx.adminDb
+      .select({ publicationName: tenantRegister.publicationName })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.tenantName, name));
+    expect(row?.publicationName).toBe('Own name');
+  });
+});
+
 /** Replaces the function with a copy that has `from` changed to `to` wherever it stands. */
 async function sabotage(from: string, to: string, times: number): Promise<void> {
   const committed = await functionText(fx.admin, DEMO_LINK);
@@ -120,7 +146,7 @@ describe('a sign-up is tied to no trial', () => {
   });
 
   it("with the person not matched, a stranger's trial is tied: the test above would be red", async () => {
-    await sabotage(SAME_PERSON, 'ON true', 2);
+    await sabotage(SAME_PERSON, 'ON true', 3);
     const demoId = await trialOf(person(), ['EXTENDED']);
     expect(await tiedAtSignUp(person())).toBe(demoId);
   });

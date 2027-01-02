@@ -414,6 +414,13 @@
       "when": 1798404400000,
       "tag": "0059_demo_ended_mail",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798407400000,
+      "tag": "0060_promoted_trial_publication_name",
+      "breakpoints": true
     }
   ]
 }
