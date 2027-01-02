@@ -1050,13 +1050,25 @@ table.keep-heads code {
   border-radius: 0.9rem;
 }
 
-/* The last column holds each row's button: it stays in view while the others scroll under it. */
-table.keep-heads > thead > tr > th:last-child,
+/* The last column holds each row's button and any reason it is off: the reasons wrap. */
 table.keep-heads > tbody > tr > td:last-child {
-  position: sticky;
-  right: 0;
-  padding-left: 0.75rem;
-  background: var(--paper);
+  min-width: 9rem;
+  white-space: normal;
+}
+
+table.keep-heads > tbody > tr > td:last-child:has(> :is(ul, p)) {
+  min-width: 16rem;
+}
+
+/* On a wide window that column stays in view while the others scroll under it. */
+@media (min-width: 60rem) {
+  table.keep-heads > thead > tr > th:last-child,
+  table.keep-heads > tbody > tr > td:last-child {
+    position: sticky;
+    right: 0;
+    padding-left: 0.75rem;
+    background: var(--paper);
+  }
 }
 
 footer {
