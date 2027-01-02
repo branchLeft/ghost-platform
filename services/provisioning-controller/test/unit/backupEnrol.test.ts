@@ -450,12 +450,12 @@ describe('the media bucket and folder ride on every request', () => {
 
   it('a step with only one of bucket and folder is refused and writes nothing', async () => {
     const { host } = hostWith();
-    await expect(
-      host.run(stepMedia('demo-tenant', { folder: undefined }))
-    ).rejects.toBeInstanceOf(PermanentStepError);
-    await expect(
-      host.run(stepMedia('demo-tenant', { bucket: undefined }))
-    ).rejects.toBeInstanceOf(PermanentStepError);
+    await expect(host.run(stepMedia('demo-tenant', { folder: undefined }))).rejects.toBeInstanceOf(
+      PermanentStepError
+    );
+    await expect(host.run(stepMedia('demo-tenant', { bucket: undefined }))).rejects.toBeInstanceOf(
+      PermanentStepError
+    );
     expect(await readdir(join(base, 'requests'))).toEqual([]);
   });
 
