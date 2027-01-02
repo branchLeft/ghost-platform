@@ -59,7 +59,8 @@ export interface RegisterExportWriter {
  * `tenantId` and `kind` alone. Refuses a duplicate id, which the reader would also refuse.
  */
 export function renderRegisterExport(rows: readonly RegisterExportRow[]): string {
-  const placed = rows.filter((row) => row.placed === true);
+  // A row is exported only once it has both a host and a uid: uid is set after onboarding, so a row with a host but no uid is not yet addressable.
+  const placed = rows.filter((row) => row.placed === true && row.uid !== null);
   const sorted = [...placed].sort((a, b) =>
     a.tenantId < b.tenantId ? -1 : a.tenantId > b.tenantId ? 1 : 0
   );

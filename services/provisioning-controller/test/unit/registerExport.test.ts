@@ -80,6 +80,15 @@ describe('renderRegisterExport', () => {
     expect(parsed.map((e) => e.tenantId)).toEqual([ID_1, ID_2]);
   });
 
+  it('leaves out a row that has a host but no uid yet, so one unaddressable site cannot hold the rings', () => {
+    const rows: RegisterExportRow[] = [
+      ...ROWS,
+      { tenantId: ID_3, kind: 'REAL', placed: true, tier: 'ESSENTIAL', host: 'app-t1', uid: null },
+    ];
+    const parsed = JSON.parse(renderRegisterExport(rows)) as { tenantId: string }[];
+    expect(parsed.map((e) => e.tenantId)).toEqual([ID_1, ID_2]);
+  });
+
   it('writes an empty list for an empty register, which the reader holds on', () => {
     expect(renderRegisterExport([])).toBe('[]\n');
   });
