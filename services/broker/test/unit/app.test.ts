@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   hashIdOf,
@@ -197,7 +197,9 @@ describe('the broker HTTP endpoints (LLD-2 §03)', () => {
         .map((l) => JSON.parse(l));
       expect(invocations).toEqual([
         ['0', 'a', 'start'],
+        ['0', 'b', 'stop'],
         ['0', 'b', 'start'],
+        ['0', 'a', 'stop'],
         ['0', 'a', 'start'],
       ]);
       expect(invocations.some((inv: string[]) => inv[1] === 'reset')).toBe(false);
@@ -457,6 +459,8 @@ describe('the broker HTTP endpoints (LLD-2 §03)', () => {
       });
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({ colour: 'b' });
+      // From here the log holds only what `/stop` itself does.
+      await writeFile(broker!.wrapperLogPath, '');
     }
 
     it('refuses with 409 when the slot has no old colour to stop -- a fresh deploy, never swapped', async () => {

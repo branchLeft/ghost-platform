@@ -655,6 +655,18 @@ async function attemptColourSwap(
     return reply(409, { error: `slot "${slot}" holds a different demo -- /reset it first` });
   }
 
+  // An earlier swap's old colour may still be up, and this swap ends it before
+  // starting its own. Never mid-send: the same refusal `/stop` makes.
+  const oldColourMayBeUp = state.trafficBaseline !== undefined && state.oldColourStopped !== true;
+  if (oldColourMayBeUp && (await deps.emailBatchChecker.hasSubmittingBatch(slot))) {
+    return reply(503, {
+      slot,
+      phase: 'running',
+      colour: liveColour,
+      error: `slot "${slot}" has an email or batch still "submitting" -- refusing to end colour "${target}" mid-send`,
+    });
+  }
+
   // Drained before the marker below is written, never after. Recovery reads
   // "target's flag is clear" as "target was rebuilt by this swap", and that
   // only holds if the flag cannot be clear at any instant the marker is on
@@ -710,6 +722,10 @@ async function attemptColourSwap(
   try {
     const artefacts = await deps.renderer.render(descriptor);
     await writeArtefacts(deps.slotDirBase, slot, artefacts);
+    // `start` on a unit that is already up changes nothing, and an earlier swap
+    // leaves its old colour up. Ended first, the target always boots with the
+    // settings just written. It is drained, so no reader is on it.
+    await deps.wrapper.stop(slot, target);
     await deps.wrapper.start(slot, target);
     const targetPort = slotPort(deps.appPortBase, slot, target);
     await deps.adminApi.configure(`http://127.0.0.1:${targetPort}`, descriptor, slot);

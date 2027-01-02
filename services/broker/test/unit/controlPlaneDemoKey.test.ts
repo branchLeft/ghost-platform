@@ -247,6 +247,33 @@ describe('giving a running demo its key', () => {
     expect(await brokerDeps.drainFlags.isSet(SLOT, 'a')).toBe(false);
   });
 
+  it('ends a copy still running with old settings before starting it with a new key', async () => {
+    await madeBeforeTheSwitch();
+    await giveRunningDemosTheKey(step());
+    const nextKey = generateKeyPairSync('ed25519')
+      .publicKey.export({ format: 'der', type: 'spki' })
+      .toString('base64');
+    // No visit yet, so the first copy is still up, with no key in its settings.
+    await giveRunningDemosTheKey(step({ estate: { ...SWITCH_ON, breakGlassPublicKey: nextKey } }));
+    const calls = (await readFile(broker.wrapperLogPath, 'utf8')).trim().split('\n');
+    expect(calls.at(-2)).toMatch(/a.*stop/);
+    expect(calls.at(-1)).toMatch(/a.*start/);
+    expect(await state()).toMatchObject({ phase: 'running', colour: 'a' });
+    expect((await slotsEntry()).arrivalPublicKey).toBe(nextKey);
+  });
+
+  it('never ends a copy that is part-way through sending an email', async () => {
+    await madeBeforeTheSwitch();
+    await giveRunningDemosTheKey(step());
+    const before = { state: await state(), calls: await readFile(broker.wrapperLogPath, 'utf8') };
+    broker.emailBatchChecker.setSubmitting(SLOT, true);
+    const estate = { ...SWITCH_ON, breakGlassPublicKey: `${PUBLIC_KEY.slice(0, -4)}AAA=` };
+    await giveRunningDemosTheKey(step({ estate }));
+    expect(logs).toEqual([`key slot ${SLOT}: not given (failed)`]);
+    expect(await readFile(broker.wrapperLogPath, 'utf8')).toBe(before.calls);
+    expect(await state()).toMatchObject(before.state);
+  });
+
   it('deploys nothing for a demo that was made with the key', async () => {
     const descriptor = buildDemoDescriptor(
       { slot: SLOT, label: LABEL, ownerEmail: OWNER, expiresAt: ENDS, argon2idHash: SENT_HASH },

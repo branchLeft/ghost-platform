@@ -107,6 +107,11 @@ live and could drain the colour the crash actually left serving.
 flight" apart from "this slot is quietly running", and adopt the right
 colour with the right hash if it finds `target` already safely live.
 
+The target is ended before it is started. An earlier swap leaves its old colour
+up, and starting a unit that is up changes nothing, so the traffic would move to
+a copy with the old settings. It is refused while an email is being submitted,
+as `/stop` is. A swap that fails ends the target too.
+
 ## attemptColourSwap traffic move
 
 The colours alternate, so the order in the edge's static upstream list can
