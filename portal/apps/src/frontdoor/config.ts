@@ -18,6 +18,7 @@ import {
 import { parseAudience, type Audience } from './audience.js';
 import { parseSignInKey, type TrialSignInSettings } from './trialSignIn.js';
 
+import type { ProspectContact as ExtensionContact } from './provisionPage.js';
 export interface FrontDoorConfig {
   readonly publicOrigin: string;
   /** The demo zone the site addresses sit under, from `FRONTDOOR_DEMO_ZONE`. */
@@ -45,6 +46,8 @@ export interface FrontDoorConfig {
   readonly allowPlaceholderCopy: boolean;
   /** Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`; undefined leaves the line out. */
   readonly problemEmail: string | undefined;
+  /** The extension request's contact, from `FRONTDOOR_CONTACT_ADDRESS` and `FRONTDOOR_BOOKING_URL` (both or neither). Absent leaves `/extension` unmounted. */
+  readonly extensionContact?: ExtensionContact | undefined;
   /** Set by `PORTAL_ALPHA_OWNER_SUBJECT`: the one subject who may sign up with no trial during the alpha. Absent, only the owner address counts. */
   readonly alphaOwnerSubject?: string;
   /** Set by `PORTAL_ALPHA_OWNER_ADDRESS`: the owner's verified address, which admits them too. */
@@ -73,6 +76,31 @@ export function parseAllowPlaceholderCopy(value: string | undefined): boolean {
   if (value === undefined || value === '' || value === '0') return false;
   if (value === '1') return true;
   throw new ConfigError('PORTAL_ALLOW_PLACEHOLDER_COPY must be 1 or 0');
+}
+
+/**
+ * The contact the extension request page shows, from `FRONTDOOR_CONTACT_ADDRESS` (one plain
+ * address) and `FRONTDOOR_BOOKING_URL` (an https link to the owner's booking page). Both or
+ * neither; neither leaves the extension route unmounted, so nothing shows a contact it does not have.
+ */
+export function parseExtensionContact(
+  env: Readonly<Record<string, string | undefined>>
+): ExtensionContact | undefined {
+  const address = env['FRONTDOOR_CONTACT_ADDRESS'];
+  const bookingUrl = env['FRONTDOOR_BOOKING_URL'];
+  if (address === undefined && bookingUrl === undefined) return undefined;
+  if (address === undefined || bookingUrl === undefined || address === '' || bookingUrl === '') {
+    throw new ConfigError(
+      'FRONTDOOR_CONTACT_ADDRESS and FRONTDOOR_BOOKING_URL must be set together'
+    );
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+    throw new ConfigError('FRONTDOOR_CONTACT_ADDRESS must be one e-mail address');
+  }
+  if (!/^https:\/\/[^\s]+$/.test(bookingUrl)) {
+    throw new ConfigError('FRONTDOOR_BOOKING_URL must be an https address');
+  }
+  return { address, bookingUrl };
 }
 
 /**
@@ -173,6 +201,7 @@ export function loadFrontDoorConfig(
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
     pictureCheck,
     problemEmail: parseProblemEmail(env['FRONTDOOR_PROBLEM_EMAIL']),
+    extensionContact: parseExtensionContact(env),
     trialSignIn,
     ...(alphaOwnerSubject === undefined ? {} : { alphaOwnerSubject }),
     ...(alphaOwnerAddress === undefined ? {} : { alphaOwnerAddress }),
