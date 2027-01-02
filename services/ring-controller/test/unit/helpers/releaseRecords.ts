@@ -17,6 +17,8 @@ import {
 } from '../../../src/releaseRecord.js';
 import type { ReleaseRecord } from '../../../src/releaseRecord.js';
 
+type RequestInit = NonNullable<Parameters<typeof fetch>[1]>;
+
 export const ENDPOINT = 'https://objects.example.test';
 export const BUCKET = 'release-records-test';
 export const REGION = 'test-1';
