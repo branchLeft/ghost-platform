@@ -70,6 +70,7 @@ import {
   readSlotState,
   releaseHeldEvidence,
   resetRefusal,
+  servesKey,
   writeSlotState,
   UnrotatedHashError,
   type Phase,
@@ -483,6 +484,7 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
       lastHashId: newHashId,
       demoId: body.demoId,
       hostname: host,
+      keyed: keyedBy(descriptor, hash),
     });
     if (!(await publishOrWithhold(deps, slot))) {
       return reply(503, {
@@ -497,6 +499,15 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
     deps.slotLock.release(slot);
   }
 }
+
+/** The state's record of the key a descriptor carries: see `SlotState.keyed`. */
+function keyedBy(descriptor: TenantDescriptor, hash: string): SlotState['keyed'] {
+  const publicKey = arrivalPublicKeyOf(descriptor);
+  return publicKey === undefined ? undefined : { descriptorHash: hash, publicKey };
+}
+
+/** How long a failed key reconcile waits before it is tried again. */
+export const KEY_RETRY_DELAY_MS = 60 * 60 * 1000;
 
 /**
  * A reconcile with `keepPassphrase`: a demo made before the break-glass key
@@ -530,12 +541,29 @@ async function giveSlotItsKey(
   ) {
     return reply(409, { error: `slot "${slot}" is not running this demo` });
   }
-  if (entry.arrivalPublicKey === key) {
+  if (servesKey(state, key)) {
+    // A replay writes the record again, as an identical reconcile does.
+    if (!(await publishOrWithhold(deps, slot))) {
+      return reply(503, {
+        slot,
+        phase: 'running',
+        colour: state.colour,
+        error: `slot "${slot}": record not written -- retry the reconcile`,
+      });
+    }
     return reply(200, { slot, phase: 'running', colour: state.colour });
+  }
+  if (state.keyRetryAt !== undefined && deps.nowMs() < state.keyRetryAt) {
+    return reply(503, {
+      slot,
+      phase: 'running',
+      colour: state.colour,
+      error: `slot "${slot}": the last try to give it its key failed -- waiting before the next`,
+    });
   }
   const { argon2idHash } = entry.gate;
   const kept: TenantDescriptor = { ...descriptor, gate: { kind: 'passphrase', argon2idHash } };
-  return await attemptColourSwap(
+  const result = await attemptColourSwap(
     deps,
     slot,
     state,
@@ -546,6 +574,16 @@ async function giveSlotItsKey(
     hashIdOf(argon2idHash),
     demoId
   );
+  // The caller asks on every pass. A cause that lasts must not start a second
+  // copy of a live site every minute.
+  const after = await readSlotState(deps.stateDir, slot);
+  if (result.status === 503 && after.phase === 'running' && !servesKey(after, key)) {
+    await writeSlotState(deps.stateDir, slot, {
+      ...after,
+      keyRetryAt: deps.nowMs() + KEY_RETRY_DELAY_MS,
+    });
+  }
+  return result;
 }
 
 /**
@@ -630,6 +668,23 @@ async function attemptColourSwap(
   // own `preparing` write: without it, a crash partway through this function
   // is invisible to `recoverCrashedSlots`. See app.md#attemptcolourswap.
   async function restorePreSwapState(): Promise<void> {
+    // `liveColour` is undrained and serving at every point that calls this, so
+    // ending `target` moves no reader. Left alone it would be a second copy on
+    // the same database that `/stop` refuses, as no swap completed.
+    // Each step is tried whatever the other did, and neither hides the failure
+    // that led here.
+    for (const end of [
+      () => deps.drainFlags.set(slot, target),
+      () => deps.wrapper.stop(slot, target),
+    ]) {
+      try {
+        await end();
+      } catch (err) {
+        deps.log(
+          `slot "${slot}": colour "${target}" not ended cleanly after a failed swap: ${errorLogText(err)}`
+        );
+      }
+    }
     await writeSlotState(deps.stateDir, slot, {
       phase: 'running' satisfies Phase,
       colour: liveColour,
@@ -649,6 +704,7 @@ async function attemptColourSwap(
     swapDemoId: claim.demoId,
     swapHostname: host,
     lastHashId: state.lastHashId,
+    keyed: keyedBy(descriptor, hash),
   });
 
   try {

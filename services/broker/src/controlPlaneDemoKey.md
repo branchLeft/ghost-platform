@@ -10,12 +10,13 @@ marked `keepPassphrase` (`app.md#giveslotitskey`). The broker moves the demo to
 its second copy with the key in place. The demo's data, address and passphrase
 do not change.
 
-- **Repeats are free.** The broker answers 200 without a deploy once the slot
-  holds the key.
+- **Repeats are free.** The broker answers 200 without a deploy once the copy
+  serving the slot was deployed with the key.
 - **The first copy is stopped.** After a move both copies run against one
   database, the first one drained. `/stop` ends it, and the broker refuses that
   until the new copy has served a real request. So the step asks on every pass.
-- **A failure changes nothing.** The demo goes on running as it was. The line in
-  the log names the slot and a reason code, and the next pass asks again.
+- **A failure leaves the demo running** on its first copy, with its passphrase
+  and data. The line in the log names the slot and a reason code. The next pass
+  asks again, and the broker tries again an hour after the failure.
 - **An older broker refuses the field**, so a worker ahead of its broker cannot
   change a passphrase by mistake.

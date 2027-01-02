@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import { buildDemoDescriptor, type DemoEstate } from '../../src/controlPlaneDemoDescriptor.js';
@@ -8,6 +8,8 @@ import {
   IGNORED_HASH,
   type KeyStepDeps,
 } from '../../src/controlPlaneDemoKey.js';
+import { KEY_RETRY_DELAY_MS, type BrokerDeps } from '../../src/app.js';
+import { recoverCrashedSlots } from '../../src/stateStore.js';
 import { runLifecyclePass } from '../../src/controlPlaneDemoLifecycle.js';
 import { slotPort } from '../../src/slotPorts.js';
 import { ESTATE, tunnelTo } from '../helpers/demoProvisionRig.js';
@@ -33,10 +35,30 @@ const SWITCH_ON: DemoEstate = {
 
 let broker: TestBroker;
 let logs: string[];
+let brokerDeps: BrokerDeps;
+/** Makes the next clear of a drain flag throw: the last step before traffic moves. */
+let failNextClear: boolean;
 beforeEach(async () => {
   logs = [];
+  failNextClear = false;
   broker = await startTestBroker({
-    wrapDeps: (deps) => ({ ...deps, zones: SWITCH_ON.zones }),
+    wrapDeps: (deps) => {
+      brokerDeps = {
+        ...deps,
+        zones: SWITCH_ON.zones,
+        drainFlags: {
+          ...deps.drainFlags,
+          clear: async (slot, colour) => {
+            if (failNextClear) {
+              failNextClear = false;
+              throw new Error('flag not cleared');
+            }
+            await deps.drainFlags.clear(slot, colour);
+          },
+        },
+      };
+      return brokerDeps;
+    },
   });
 });
 afterEach(async () => {
@@ -140,8 +162,111 @@ describe('giving a running demo its key', () => {
     expect(await state()).toMatchObject({ phase: 'running', colour: 'a', demoId: DEMO });
 
     broker.renderer.fail = false;
+    broker.setNowMs(broker.nowMs() + KEY_RETRY_DELAY_MS);
     await giveRunningDemosTheKey(step());
     expect((await slotsEntry()).arrivalPublicKey).toBe(PUBLIC_KEY);
+    expect(await state()).toMatchObject({ phase: 'running', colour: 'b' });
+  });
+
+  it.each([
+    [
+      'the new copy stops answering just before the move',
+      () =>
+        broker.ghostReadiness.setReadySequence(slotPort(ESTATE.appPortBase, SLOT, 'b'), [
+          true,
+          false,
+          true,
+        ]),
+    ],
+    [
+      'the drain flag cannot be cleared',
+      () => {
+        failNextClear = true;
+      },
+    ],
+  ])('a move that fails late is not taken as done: %s', async (_name, breakIt) => {
+    await madeBeforeTheSwitch();
+    breakIt();
+    await giveRunningDemosTheKey(step());
+    // The slots file already names the key here, which is why it is not what is read.
+    expect((await slotsEntry()).arrivalPublicKey).toBe(PUBLIC_KEY);
+    expect(await state()).toMatchObject({ phase: 'running', colour: 'a' });
+    expect(logs).toEqual([`key slot ${SLOT}: not given (failed)`]);
+
+    broker.setNowMs(broker.nowMs() + KEY_RETRY_DELAY_MS);
+    await giveRunningDemosTheKey(step());
+    expect(logs).toHaveLength(1);
+    expect(await state()).toMatchObject({ phase: 'running', colour: 'b', demoId: DEMO });
+    expect((await slotsEntry()).gate.argon2idHash).toBe(SENT_HASH);
+  });
+
+  it('asks again after a crash that recovery took back to the first copy', async () => {
+    await madeBeforeTheSwitch();
+    await giveRunningDemosTheKey(step());
+    const done = await state();
+    // What a process killed just before clearing the new copy's flag leaves on disk.
+    await writeFile(
+      `${broker.stateDir}/${SLOT}.json`,
+      JSON.stringify({
+        ...done,
+        phase: 'swapping',
+        colour: 'a',
+        descriptorHash: 'hash-before-the-key',
+        swapTarget: 'b',
+        swapDescriptorHash: done.descriptorHash,
+        swapHashId: done.lastHashId,
+        swapDemoId: DEMO,
+        swapHostname: done.hostname,
+      })
+    );
+    await brokerDeps.drainFlags.clear(SLOT, 'a');
+    await brokerDeps.drainFlags.set(SLOT, 'b');
+    await recoverCrashedSlots(broker.stateDir, [SLOT], brokerDeps.leaseStoreConfig, () => {}, {
+      drainFlags: brokerDeps.drainFlags,
+      ghostReadiness: broker.ghostReadiness,
+      appPortBase: ESTATE.appPortBase,
+      readyPollTimeoutMs: 50,
+    });
+    expect(await state()).toMatchObject({ phase: 'running', colour: 'a' });
+
+    const deployed = broker.renderer.calls.length;
+    await giveRunningDemosTheKey(step());
+    expect(broker.renderer.calls).toHaveLength(deployed + 1);
+    expect(await state()).toMatchObject({ phase: 'running', colour: 'b' });
+  });
+
+  it('ends the copy a failed move started, and waits an hour before another', async () => {
+    await madeBeforeTheSwitch();
+    broker.ghostReadiness.setReady(slotPort(ESTATE.appPortBase, SLOT, 'b'), false);
+    for (let pass = 0; pass < 3; pass += 1) await giveRunningDemosTheKey(step());
+    const calls = (await readFile(broker.wrapperLogPath, 'utf8')).trim().split('\n');
+    expect(calls.filter((line) => /b.*start/.test(line))).toHaveLength(1);
+    expect(calls.at(-1)).toMatch(/b.*stop/);
+    expect(calls.filter((line) => /a.*stop/.test(line))).toEqual([]);
+    expect(await brokerDeps.drainFlags.isSet(SLOT, 'b')).toBe(true);
+    expect(await brokerDeps.drainFlags.isSet(SLOT, 'a')).toBe(false);
+  });
+
+  it('deploys nothing for a demo that was made with the key', async () => {
+    const descriptor = buildDemoDescriptor(
+      { slot: SLOT, label: LABEL, ownerEmail: OWNER, expiresAt: ENDS, argon2idHash: SENT_HASH },
+      SWITCH_ON
+    );
+    await tunnelTo(broker).reconcile(SLOT, descriptor, DEMO);
+    await giveRunningDemosTheKey(step());
+    expect(logs).toEqual([]);
+    expect(broker.renderer.calls).toHaveLength(1);
+  });
+
+  it('still reads as done after the first copy is stopped', async () => {
+    await madeBeforeTheSwitch();
+    await giveRunningDemosTheKey(step());
+    broker.realTraffic.setCount(SLOT, 1);
+    await giveRunningDemosTheKey(step());
+    const deployed = broker.renderer.calls.length;
+    await giveRunningDemosTheKey(step());
+    expect(broker.renderer.calls).toHaveLength(deployed);
+    expect(logs).toEqual([]);
   });
 
   it.each([

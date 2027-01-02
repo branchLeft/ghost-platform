@@ -131,10 +131,19 @@ held only on this host, and a different hash would change the passphrase the
 owner was sent.
 
 So the descriptor's own hash is ignored and the slot's stored one is used. The
-rest is an ordinary colour swap, and a failed swap leaves the slot as it was.
-It is refused unless the slot is running the very demo named, on the
-descriptor's host. Once the slot's entry holds the key, the answer is 200 and
-nothing is deployed, so the worker may send it on every pass.
+rest is an ordinary colour swap. It is refused unless the slot is running the
+very demo named, on the descriptor's host.
+
+Once the serving colour was deployed with the key, the answer is 200 and
+nothing is deployed, so the worker may send it on every pass. That is read from
+the slot's state (`servesKey`), never from the slots file: a swap writes the
+slots file before its last checks, so an entry can hold the key while the old
+colour, which has none, still serves.
+
+A swap that fails keeps the old colour serving with its passphrase and data,
+and stops the colour it started. The key is then not tried again for an hour
+(`KEY_RETRY_DELAY_MS`): the worker asks every pass, and a cause that lasts must
+not start a second copy of a live site each time.
 
 ## attemptStopOldColour
 
