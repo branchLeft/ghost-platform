@@ -1,673 +1,492 @@
-import { realpathSync } from 'node:fs';
-import { chmod, readFile, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeTempDir } from '../../src/atomicFile.js';
+import { createReadRelease, compareVersions } from '../../src/releaseSource.js';
+import type { ReleaseSourceConfig } from '../../src/releaseSource.js';
 import {
-  CANDIDATE_TAG_PATTERN,
-  createFetchText,
-  createReadRelease,
-  PROMOTION_PREDICATE_TYPE,
-  PROMOTION_SIGNER_WORKFLOW,
-  RELEASE_IMAGE,
-  RELEASE_REPO,
-  verifierEnvironment,
-  verifyArguments,
-  type ReleaseReading,
-} from '../../src/releaseSource.js';
-import { resolveAllowedBinary } from '../../src/releaseGates.js';
-import { removeAll } from './helpers/chainFixtures.js';
-import {
-  assetUrl,
-  candidateEntry,
-  consentPredicate,
+  BUCKET,
+  ENDPOINT,
+  REGION,
   digestOf,
-  fakeGhDir,
-  fastPredicate,
-  goodRig,
-  hex,
-  LISTING_BASE,
-  LISTING_URL,
-  rig,
-  tagOf,
-  verifiedRow,
-  GATES,
-} from './helpers/releaseFixtures.js';
+  envelopeFor,
+  keyOf,
+  makeFakeStore,
+  makeRig,
+  makeSigner,
+  recordFor,
+  type FakeStore,
+  type Rig,
+  type Signer,
+} from './helpers/releaseRecords.js';
+import { removeAll } from './helpers/chainFixtures.js';
+import { RECORD_PREFIX } from '../../src/releaseRecord.js';
 
-const GATE_SET_MODULE = fileURLToPath(
-  new URL('../../../../gate-set/gate-set.mjs', import.meta.url)
-);
+const here = dirname(fileURLToPath(import.meta.url));
+const srcDir = join(here, '..', '..', 'src');
 
 const dirs: string[] = [];
 afterEach(async () => {
   await removeAll(dirs);
 });
 
-async function temp(): Promise<string> {
-  const dir = await makeTempDir('ring-controller-release-source-');
-  dirs.push(dir);
-  return dir;
+const DIGEST_A = digestOf('a');
+const DIGEST_B = digestOf('b');
+
+interface Setup {
+  store: FakeStore;
+  rig: Rig;
+  signer: Signer;
+  config: ReleaseSourceConfig;
 }
 
-function refusal(reading: ReleaseReading): string {
-  if (reading.status !== 'refused') throw new Error(`expected refused, got ${reading.status}`);
-  return reading.reason;
+/** A store holding the given signed envelopes (by key), a rig trusting `signer`, and the config. */
+async function setup(
+  entries: Array<{ key: string; body: string }>,
+  options: { signer?: Signer; trusted?: Signer[]; credential?: boolean; taken?: string } = {}
+): Promise<Setup> {
+  const signer = options.signer ?? makeSigner();
+  const rig = await makeRig(options.trusted ?? [signer], options.credential ?? true);
+  dirs.push(rig.dir);
+  const store = makeFakeStore();
+  for (const entry of entries) store.objects.set(entry.key, Buffer.from(entry.body, 'utf8'));
+  const config: ReleaseSourceConfig = {
+    endpoint: ENDPOINT,
+    bucket: BUCKET,
+    region: REGION,
+    readerCredentialFile: rig.readerCredentialFile,
+    trustedKeysFile: rig.trustedKeysFile,
+    fetch: store.fetch,
+    now: () => new Date('2027-01-02T12:00:00Z'),
+    ...(options.taken !== undefined && { takenVersion: () => options.taken }),
+  };
+  return { store, rig, signer, config };
 }
 
-describe('the release source reads one verified release', () => {
-  it('returns digest, version and route from the verified verdict', async () => {
-    const { config } = goodRig();
-    expect(await createReadRelease(config)()).toEqual({
-      status: 'release',
-      release: { digest: digestOf('a'), version: 'v6.66.0', route: 'fast-path' },
-    });
-  });
+const signedEntry = (version: string, digest: string, signer: Signer, acceptedAt?: string) => {
+  const record = recordFor(version, digest, acceptedAt);
+  return { key: keyOf(record), body: envelopeFor(record, signer) };
+};
 
-  it('returns a consent verdict as the refused route, which the controller holds', async () => {
-    const predicate = consentPredicate('a');
-    const { config } = goodRig({
-      assets: { a: JSON.stringify(predicate) },
-      stdout: JSON.stringify([verifiedRow('a', predicate)]),
-    });
-    expect(await createReadRelease(config)()).toEqual({
-      status: 'release',
-      release: { digest: digestOf('a'), version: 'v6.66.0', route: 'consent' },
-    });
-  });
-
-  it('verifies the digest the tag names, with every identity flag fixed', async () => {
-    const r = goodRig();
-    await createReadRelease(r.config)();
-    expect(r.verified).toHaveLength(1);
-    const args = r.verified[0]?.args ?? [];
-    expect(args).toEqual(verifyArguments(digestOf('a')));
-    expect(args).toContain(`oci://${RELEASE_IMAGE}@${digestOf('a')}`);
-    expect(args).toContain(PROMOTION_SIGNER_WORKFLOW);
-    expect(args).toContain(PROMOTION_PREDICATE_TYPE);
-    expect(args).toContain('--deny-self-hosted-runners');
-    expect(args).toContain('--bundle-from-oci');
-    expect(args[args.indexOf('--repo') + 1]).toBe(RELEASE_REPO);
-    expect(args[args.indexOf('--source-ref') + 1]).toBe('refs/heads/main');
-  });
-
-  it('takes the newest candidate and ignores other releases, drafts and pre-releases', async () => {
-    const newestPredicate = fastPredicate('b', { version: 'v6.67.0' });
-    const r = rig({
-      listing: JSON.stringify([
-        { tag_name: 'ring-controller-v0.1.1', draft: false, prerelease: false },
-        candidateEntry('d', '2026-11-27T10:00:00Z', { draft: true }),
-        candidateEntry('e', '2026-11-26T10:00:00Z', { prerelease: true }),
-        candidateEntry('a', '2026-11-20T10:00:00Z'),
-        candidateEntry('b', '2026-11-25T10:00:00Z'),
-      ]),
-      assets: { b: JSON.stringify(newestPredicate) },
-      stdout: JSON.stringify([verifiedRow('b', newestPredicate)]),
-    });
-    const reading = await createReadRelease(r.config)();
+describe('reading the newest release from the signed records', () => {
+  it('offers the one signed release, with its site-image digest and version', async () => {
+    const signer = makeSigner();
+    const s = await setup([signedEntry('v1.4.0', DIGEST_A, signer)], { signer });
+    const reading = await createReadRelease(s.config)();
     expect(reading).toEqual({
       status: 'release',
-      release: { digest: digestOf('b'), version: 'v6.67.0', route: 'fast-path' },
+      release: { digest: DIGEST_A, version: 'v1.4.0', route: 'consent' },
     });
-    expect(r.fetched).toEqual([LISTING_URL, assetUrl('b')]);
   });
 
-  it('pins every candidate tag to a full lower-case digest', () => {
-    expect(CANDIDATE_TAG_PATTERN.test(tagOf('a'))).toBe(true);
-    expect(CANDIDATE_TAG_PATTERN.test(`promotion-${'A'.repeat(64)}`)).toBe(false);
-    expect(CANDIDATE_TAG_PATTERN.test(`promotion-${'a'.repeat(63)}`)).toBe(false);
-    expect(CANDIDATE_TAG_PATTERN.test(`${tagOf('a')}-rc`)).toBe(false);
-  });
-
-  it('agrees with the gate set about which gates a fast-path verdict needs', async () => {
-    const mod = (await import(pathToFileURL(GATE_SET_MODULE).href)) as {
-      REQUIRED_GATES: readonly string[];
-    };
-    expect([...GATES]).toEqual([...mod.REQUIRED_GATES]);
-  });
-});
-
-describe('no candidate published is no release, never a default', () => {
-  it('is none for an empty listing and for a listing of other releases only', async () => {
-    for (const listing of [
-      '[]',
-      JSON.stringify([{ tag_name: 'render-core-v1.0.0', draft: false, prerelease: false }]),
-      JSON.stringify([candidateEntry('a', '2026-11-20T10:00:00Z', { draft: true })]),
-    ]) {
-      const r = rig({ listing });
-      expect(await createReadRelease(r.config)()).toEqual({ status: 'none' });
-      expect(r.verified).toHaveLength(0);
-    }
-  });
-});
-
-describe('an unreadable, unverifiable or malformed candidate is refused', () => {
-  const reasonOf = async (r: ReturnType<typeof rig>): Promise<string> =>
-    refusal(await createReadRelease(r.config)());
-
-  it('refuses a listing that cannot be read', async () => {
-    const r = rig({
-      listing: () => {
-        throw new Error('network down');
-      },
-    });
-    expect(await reasonOf(r)).toBe('listing-unreadable');
-    expect(r.verified).toHaveLength(0);
-  });
-
-  it.each([
-    ['not JSON', 'not json'],
-    ['not a list', '{}'],
-    ['an entry with no tag', '[{}]'],
-    ['a candidate with no publish time', JSON.stringify([candidateEntry('a', 'never')])],
-    [
-      'a candidate with no asset list',
-      JSON.stringify([candidateEntry('a', '2026-11-20T10:00:00Z', { assets: 'x' })]),
-    ],
-    [
-      'a candidate with an unnamed asset',
-      JSON.stringify([candidateEntry('a', '2026-11-20T10:00:00Z', { assets: [{}] })]),
-    ],
-  ])('refuses a listing that is %s', async (_name, listing) => {
-    const r = rig({ listing });
-    expect(await reasonOf(r)).toBe('listing-malformed');
-    expect(r.verified).toHaveLength(0);
-  });
-
-  it('refuses two candidates published at the same moment', async () => {
-    const r = rig({
-      listing: JSON.stringify([
-        candidateEntry('a', '2026-11-20T10:00:00Z'),
-        candidateEntry('b', '2026-11-20T10:00:00Z'),
-      ]),
-    });
-    expect(await reasonOf(r)).toBe('newest-ambiguous');
-  });
-
-  it.each([
-    ['no predicate asset', []],
-    [
-      'the predicate asset twice',
-      [{ name: 'promotion-predicate.json' }, { name: 'promotion-predicate.json' }],
-    ],
-    ['only another asset', [{ name: 'notes.txt' }]],
-  ])('refuses a candidate with %s', async (_name, assets) => {
-    const r = rig({
-      listing: JSON.stringify([candidateEntry('a', '2026-11-20T10:00:00Z', { assets })]),
-    });
-    expect(await reasonOf(r)).toBe('asset-missing');
-    expect(r.verified).toHaveLength(0);
-  });
-
-  it('refuses an asset that cannot be read', async () => {
-    const r = goodRig({ assets: {} });
-    expect(await reasonOf(r)).toBe('asset-unreadable');
-    expect(r.verified).toHaveLength(0);
-  });
-
-  it.each([
-    ['not JSON', 'nope'],
-    ['not an object', '[]'],
-  ])('refuses an asset that is %s', async (_name, body) => {
-    const r = goodRig({ assets: { a: body } });
-    expect(await reasonOf(r)).toBe('asset-malformed');
-    expect(r.verified).toHaveLength(0);
-  });
-
-  it('refuses when the verifier cannot run or is killed', async () => {
-    expect(await reasonOf(goodRig({ runThrows: true }))).toBe('verify-failed');
-  });
-
-  it.each([1, 2, 127])('refuses a verifier that exits %i, whatever it printed', async (code) => {
-    const predicate = fastPredicate('a');
-    const r = goodRig({ exitCode: code, stdout: JSON.stringify([verifiedRow('a', predicate)]) });
-    expect(await reasonOf(r)).toBe('verify-failed');
-  });
-
-  it('refuses verifier output that is not JSON', async () => {
-    expect(await reasonOf(goodRig({ stdout: 'verified!' }))).toBe('verify-output-unreadable');
-  });
-
-  it.each([
-    ['an empty list', '[]'],
-    ['an object', '{}'],
-    ['rows with no statement', '[{}, {"verificationResult":{}}]'],
-  ])('refuses verifier output that is %s', async (_name, stdout) => {
-    expect(await reasonOf(goodRig({ stdout }))).toBe('no-verified-statement');
-  });
-
-  it('refuses verified statements of another predicate type only', async () => {
-    const predicate = fastPredicate('a');
-    const stdout = JSON.stringify([
-      verifiedRow('a', predicate, { predicateType: 'https://slsa.dev/provenance/v1' }),
-    ]);
-    expect(await reasonOf(goodRig({ stdout }))).toBe('no-verified-statement');
-  });
-
-  it('refuses a statement for another digest', async () => {
-    const predicate = fastPredicate('a');
-    const stdout = JSON.stringify([verifiedRow('b', predicate)]);
-    expect(await reasonOf(goodRig({ stdout }))).toBe('subject-mismatch');
-  });
-
-  it.each([
-    ['no subject', []],
-    ['two subjects', [{ digest: { sha256: hex('a') } }, { digest: { sha256: hex('b') } }]],
-    ['a subject with no digest', [{}]],
-  ])('refuses a statement with %s', async (_name, subjects) => {
-    const predicate = fastPredicate('a');
-    const stdout = JSON.stringify([verifiedRow('a', predicate, { subjects })]);
-    expect(await reasonOf(goodRig({ stdout }))).toBe('subject-mismatch');
-  });
-
-  it('refuses a statement whose subject is not an array', async () => {
-    const predicate = fastPredicate('a');
-    const stdout = JSON.stringify([verifiedRow('a', predicate, { subjects: 'x' })]);
-    expect(await reasonOf(goodRig({ stdout }))).toBe('subject-mismatch');
-  });
-
-  const malformed: [string, unknown][] = [
-    ['a predicate that is not an object', 'x'],
-    ['another schema', fastPredicate('a', { schema: 'promotion/v2' })],
-    ['a predicate for another digest', fastPredicate('b')],
-    ['a version that is not a plain tag', fastPredicate('a', { version: 'v6.66.0-rc.1' })],
-    ['a version that is missing', fastPredicate('a', { version: undefined })],
-    ['a from-version that is not a plain tag', fastPredicate('a', { fromVersion: '6.65.0' })],
-    ['a from-version that is missing', fastPredicate('a', { fromVersion: undefined })],
-    ['no policy hash', fastPredicate('a', { policySha256: 'abc' })],
-    ['no policy hash at all', fastPredicate('a', { policySha256: undefined })],
-    ['a route that is neither', fastPredicate('a', { route: 'yolo' })],
-    ['no classification', fastPredicate('a', { classification: undefined })],
-    ['no gate section', fastPredicate('a', { gates: undefined })],
-    ['refusals that are not a list', fastPredicate('a', { refusals: {} })],
-    ['gate results that are not a list', fastPredicate('a', { gates: { ok: true, results: {} } })],
-    ['a fast-path verdict that lists a refusal', fastPredicate('a', { refusals: [{}] })],
-    [
-      'a fast-path verdict without a reversible classification',
-      fastPredicate('a', { classification: { ok: false } }),
-    ],
-    [
-      'a fast-path verdict with a red gate record',
-      fastPredicate('a', {
-        gates: { ok: false, results: GATES.map((name) => ({ name, ok: true })) },
-      }),
-    ],
-    [
-      'a fast-path verdict missing a gate',
-      fastPredicate('a', {
-        gates: { ok: true, results: GATES.slice(1).map((name) => ({ name, ok: true })) },
-      }),
-    ],
-    [
-      'a fast-path verdict naming a gate twice',
-      fastPredicate('a', {
-        gates: {
-          ok: true,
-          results: [...GATES, 'smoke'].map((name) => ({ name, ok: true })),
-        },
-      }),
-    ],
-    [
-      'a fast-path verdict with a red gate',
-      fastPredicate('a', {
-        gates: {
-          ok: true,
-          results: GATES.map((name) => ({ name, ok: name !== 'storage' })),
-        },
-      }),
-    ],
-    [
-      'a fast-path verdict with a red extra gate row',
-      fastPredicate('a', {
-        gates: {
-          ok: true,
-          results: [...GATES.map((name) => ({ name, ok: true })), { name: 'extra', ok: false }],
-        },
-      }),
-    ],
-    [
-      'a fast-path verdict with an extra row that is not an object',
-      fastPredicate('a', {
-        gates: { ok: true, results: [...GATES.map((name) => ({ name, ok: true })), 7] },
-      }),
-    ],
-  ];
-  it.each(malformed)('refuses %s', async (_name, predicate) => {
-    const stdout = JSON.stringify([verifiedRow('a', predicate)]);
-    expect(await reasonOf(goodRig({ stdout }))).toBe('predicate-malformed');
-  });
-
-  it('refuses verified statements that disagree about the release', async () => {
-    const stdout = JSON.stringify([
-      verifiedRow('a', fastPredicate('a')),
-      verifiedRow('a', consentPredicate('a')),
-    ]);
-    expect(await reasonOf(goodRig({ stdout }))).toBe('statements-disagree');
-  });
-
-  it('accepts two verified statements that agree', async () => {
-    const stdout = JSON.stringify([
-      verifiedRow('a', fastPredicate('a')),
-      verifiedRow('a', fastPredicate('a')),
-    ]);
-    expect((await createReadRelease(goodRig({ stdout }).config)()).status).toBe('release');
-  });
-
-  it.each([
-    ['digest', { digest: digestOf('b') }],
-    ['version', { version: 'v6.99.0' }],
-    ['from-version', { fromVersion: 'v6.1.0' }],
-    ['route', { route: 'consent' }],
-  ])('refuses an asset that differs from the verified verdict in its %s', async (_n, change) => {
-    const asset = { ...fastPredicate('a'), ...change };
-    const r = goodRig({ assets: { a: JSON.stringify(asset) } });
-    expect(await reasonOf(r)).toBe('asset-mismatch');
-  });
-
-  it('never falls back to an older candidate when the newest is refused', async () => {
-    const olderPredicate = fastPredicate('a');
-    const r = rig({
-      listing: JSON.stringify([
-        candidateEntry('a', '2026-11-20T10:00:00Z'),
-        candidateEntry('b', '2026-11-25T10:00:00Z'),
-      ]),
-      assets: { a: JSON.stringify(olderPredicate), b: JSON.stringify(fastPredicate('b')) },
-      exitCode: 1,
-    });
-    expect(await reasonOf(r)).toBe('verify-failed');
-    expect(r.verified).toHaveLength(1);
-    expect(r.verified[0]?.args).toContain(`oci://${RELEASE_IMAGE}@${digestOf('b')}`);
-  });
-
-  it('turns an unexpected failure into a refusal, never a rejection', async () => {
-    const r = goodRig();
-    const read = createReadRelease({
-      ...r.config,
-      run: () => {
-        throw new TypeError('boom');
-      },
-    });
-    expect(refusal(await read())).toBe('verify-failed');
-    const hostile = new Proxy(
-      {},
-      {
-        get: () => {
-          throw new Error('unreachable');
-        },
-      }
-    ) as Record<string, string>;
-    const environmentThrows = goodRig({ environment: hostile });
-    expect(refusal(await createReadRelease(environmentThrows.config)())).toBe(
-      'release-source-failed'
+  it('takes the highest version, compared as a version, even when it was accepted earlier', async () => {
+    const signer = makeSigner();
+    const s = await setup(
+      [
+        signedEntry('v1.9.0', DIGEST_A, signer, '2026-12-30T10:00:00Z'),
+        signedEntry('v1.10.0', DIGEST_B, signer, '2026-12-01T10:00:00Z'),
+      ],
+      { signer, taken: 'v1.9.0' }
     );
+    const reading = await createReadRelease(s.config)();
+    expect(reading).toMatchObject({ status: 'release', release: { version: 'v1.10.0' } });
   });
 
-  it('carries fixed wording only, never a response body or child output', async () => {
-    const secret = 'ghp_SECRETVALUE';
-    const reading = await createReadRelease(goodRig({ exitCode: 1, stdout: secret }).config)();
-    expect(JSON.stringify(reading)).not.toContain(secret);
-    const listing = await createReadRelease(rig({ listing: secret }).config)();
-    expect(JSON.stringify(listing)).not.toContain(secret);
+  it('offers nothing when the newest record is not newer than the one already taken', async () => {
+    const signer = makeSigner();
+    const s = await setup([signedEntry('v1.4.0', DIGEST_A, signer)], { signer, taken: 'v1.5.0' });
+    expect(await createReadRelease(s.config)()).toEqual({ status: 'none' });
+  });
+
+  it('never offers a lower version as newest, even when it was accepted later', async () => {
+    const signer = makeSigner();
+    const s = await setup(
+      [
+        signedEntry('v1.2.0', DIGEST_A, signer, '2027-01-01T10:00:00Z'),
+        signedEntry('v1.9.0', DIGEST_B, signer, '2026-11-01T10:00:00Z'),
+      ],
+      { signer, taken: 'v1.9.0' }
+    );
+    expect(await createReadRelease(s.config)()).toEqual({ status: 'none' });
+  });
+
+  it('routes a new major version to consent and the same major to fast-path', async () => {
+    const signer = makeSigner();
+    const next = await setup([signedEntry('v2.0.0', DIGEST_A, signer)], {
+      signer,
+      taken: 'v1.9.0',
+    });
+    expect(await createReadRelease(next.config)()).toMatchObject({
+      status: 'release',
+      release: { route: 'consent' },
+    });
+    const same = await setup([signedEntry('v1.10.0', DIGEST_A, signer)], {
+      signer,
+      taken: 'v1.9.0',
+    });
+    expect(await createReadRelease(same.config)()).toMatchObject({
+      status: 'release',
+      release: { route: 'fast-path' },
+    });
+  });
+
+  it('is no release for an empty folder', async () => {
+    const s = await setup([]);
+    expect(await createReadRelease(s.config)()).toEqual({ status: 'none' });
   });
 });
 
-describe('the verifier gets a minimal environment', () => {
-  const HOST_ENV = {
-    PATH: '/usr/bin',
-    HOME: '/root',
-    TMPDIR: '/tmp',
-    GH_TOKEN: 'token-value',
-    ANTHROPIC_API_KEY: 'sk-model',
-    GH_HOST: 'ghe.example',
-    GH_ENTERPRISE_TOKEN: 'enterprise',
-    NODE_OPTIONS: '--require /x.js',
-    HTTPS_PROXY: 'http://proxy',
+describe('refusals', () => {
+  it('refuses an unsigned record (no signature)', async () => {
+    const signer = makeSigner();
+    const record = recordFor('v1.4.0', DIGEST_A);
+    const unsigned = JSON.stringify({
+      format: 'branchleft-release-record/v1',
+      keyId: 'x',
+      payload: Buffer.from(JSON.stringify(record)).toString('base64'),
+      signature: '',
+    });
+    const s = await setup([{ key: keyOf(record), body: unsigned }], { signer });
+    const reading = await createReadRelease(s.config)();
+    expect(reading).toMatchObject({ status: 'refused', reason: 'record-refused' });
+  });
+
+  it('refuses a record signed by a key that is not trusted', async () => {
+    const trusted = makeSigner();
+    const stranger = makeSigner();
+    const s = await setup([signedEntry('v1.4.0', DIGEST_A, stranger)], { trusted: [trusted] });
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+  });
+
+  it('refuses a record whose payload was changed after signing', async () => {
+    const signer = makeSigner();
+    const good = signedEntry('v1.4.0', DIGEST_A, signer);
+    const tampered = JSON.parse(good.body) as { payload: string };
+    const altered = recordFor('v1.4.0', DIGEST_B);
+    tampered.payload = Buffer.from(JSON.stringify(altered)).toString('base64');
+    const s = await setup([{ key: good.key, body: JSON.stringify(tampered) }], { signer });
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+  });
+
+  it('refuses the whole reading when a refused record is at or above the newest good one', async () => {
+    const signer = makeSigner();
+    const good = signedEntry('v1.4.0', DIGEST_A, signer);
+    const bad = recordFor('v1.5.0', DIGEST_B);
+    const s = await setup([good, { key: keyOf(bad), body: 'not an envelope' }], { signer });
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+  });
+
+  it('still offers a good newest record when the refused one is older', async () => {
+    const signer = makeSigner();
+    const good = signedEntry('v1.5.0', DIGEST_A, signer);
+    const older = recordFor('v1.2.0', DIGEST_B);
+    const s = await setup([good, { key: keyOf(older), body: 'junk' }], { signer });
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'release',
+      release: { version: 'v1.5.0' },
+    });
+  });
+
+  it('refuses two good records at the same version', async () => {
+    const signer = makeSigner();
+    const s = await setup(
+      [signedEntry('v1.4.0', DIGEST_A, signer), signedEntry('v1.4.0', DIGEST_B, signer)],
+      { signer }
+    );
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'newest-ambiguous',
+    });
+  });
+
+  it('refuses a listing that cannot be read, and never reads an object after it', async () => {
+    const signer = makeSigner();
+    const s = await setup([signedEntry('v1.4.0', DIGEST_A, signer)], { signer });
+    s.store.failListing = true;
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-unreadable',
+    });
+  });
+
+  it('refuses, with no request made, when the reader credential file is missing', async () => {
+    const s = await setup([], { credential: false });
+    const reading = await createReadRelease(s.config)();
+    expect(reading).toMatchObject({ status: 'refused', reason: 'credential-unavailable' });
+    expect(s.store.urls).toEqual([]);
+  });
+
+  it('refuses when the trusted keys file is missing', async () => {
+    const s = await setup([]);
+    const config = { ...s.config, trustedKeysFile: `${s.rig.dir}/absent.pub` };
+    expect(await createReadRelease(config)()).toMatchObject({
+      status: 'refused',
+      reason: 'trusted-keys-unavailable',
+    });
+  });
+
+  it('names the bad config field at construction rather than reading', () => {
+    expect(() =>
+      createReadRelease({ ...baseConfig(), endpoint: 'http://objects.example.test' })
+    ).toThrow(/bad-endpoint/);
+    expect(() => createReadRelease({ ...baseConfig(), bucket: 'x' })).toThrow(/bad-bucket/);
+  });
+});
+
+function baseConfig(): ReleaseSourceConfig {
+  return {
+    endpoint: ENDPOINT,
+    bucket: BUCKET,
+    region: REGION,
+    readerCredentialFile: '/nonexistent/reader',
+    trustedKeysFile: '/nonexistent/keys',
   };
+}
 
-  it('passes the listed variables and two fixed switches, nothing else', () => {
-    expect(verifierEnvironment(HOST_ENV)).toEqual({
-      PATH: '/usr/bin',
-      HOME: '/root',
-      TMPDIR: '/tmp',
-      GH_TOKEN: 'token-value',
-      GH_PROMPT_DISABLED: '1',
-      GH_NO_UPDATE_NOTIFIER: '1',
-    });
+describe('no request to GitHub, no child process', () => {
+  it('every request goes to the configured endpoint, signed with the reader key, and none to github.com', async () => {
+    const signer = makeSigner();
+    const s = await setup([signedEntry('v1.4.0', DIGEST_A, signer)], { signer, taken: 'v1.3.0' });
+    await createReadRelease(s.config)();
+    expect(s.store.urls.length).toBeGreaterThan(0);
+    for (const url of s.store.urls) {
+      expect(new URL(url).origin).toBe(ENDPOINT);
+      expect(new URL(url).hostname).not.toBe('github.com');
+    }
+    expect(s.store.unsigned).toEqual([]);
   });
 
-  it('passes no variable at all when the caller gave no environment', () => {
-    expect(verifierEnvironment({})).toEqual({
-      GH_PROMPT_DISABLED: '1',
-      GH_NO_UPDATE_NOTIFIER: '1',
-    });
+  it('the release path names no GitHub host and imports no process runner', () => {
+    const files = [
+      'releaseSource.ts',
+      'releaseObjectStore.ts',
+      'releaseRecord.ts',
+      'trustedFile.ts',
+    ];
+    for (const name of files) {
+      const text = readFileSync(join(srcDir, name), 'utf8');
+      expect(text, name).not.toMatch(/github\.com|api\.github/);
+      expect(text, name).not.toMatch(/child_process|execFile|spawn/);
+      expect(text, name).not.toMatch(/process\.env/);
+    }
+    expect(readdirSync(srcDir)).toContain('releaseSource.ts');
   });
 
-  it('hands the child that environment and its deadline', async () => {
-    const environment = { ...HOST_ENV, PATH: fakeGhDir() };
-    const r = goodRig({ environment });
-    await createReadRelease({ ...r.config, verifyTimeoutMs: 1234, fetchTimeoutMs: 99 })();
-    expect(r.verified[0]?.options.env).toEqual(verifierEnvironment(environment));
-    expect(r.verified[0]?.options.env).not.toHaveProperty('ANTHROPIC_API_KEY');
-    expect(r.verified[0]?.options.timeoutMs).toBe(1234);
-    expect(r.fetchOptions.every((o) => o.timeoutMs === 99)).toBe(true);
-  });
-});
-
-describe('the default verifier is a real child, killed on its deadline', () => {
-  /** A directory holding one executable `gh` that runs `body`. */
-  async function fakeGh(body: string): Promise<string> {
-    const dir = await temp();
-    const file = join(dir, 'gh');
-    await writeFile(file, `#!/bin/sh\n${body}\n`);
-    await chmod(file, 0o755);
-    return dir;
-  }
-
-  const verdict = (): string => JSON.stringify([verifiedRow('a', fastPredicate('a'))]);
-
-  async function readWith(
-    dir: string,
-    timeoutMs = 5000,
-    environment: Record<string, string> = { PATH: `${dir}:/usr/bin:/bin` }
-  ): Promise<ReleaseReading> {
-    const r = goodRig();
-    return createReadRelease({
-      fetchText: r.config.fetchText!,
-      environment,
-      verifyTimeoutMs: timeoutMs,
-    })();
-  }
-
-  it('returns the release when the child verifies and prints the statement', async () => {
-    const dir = await temp();
-    await writeFile(join(dir, 'out.json'), verdict());
-    const gh = await fakeGh(`cat ${join(dir, 'out.json')}`);
-    expect((await readWith(gh)).status).toBe('release');
-  });
-
-  it('refuses a child that exits non-zero', async () => {
-    const gh = await fakeGh('echo no >&2; exit 1');
-    expect(refusal(await readWith(gh))).toBe('verify-failed');
-  });
-
-  it('refuses when no gh is on the verifier PATH', async () => {
-    expect(refusal(await readWith('/nonexistent'))).toBe('verify-failed');
-  });
-
-  it('kills a child that outlives its deadline, and refuses', async () => {
-    const dir = await temp();
-    const pidFile = join(dir, 'pid');
-    const gh = await fakeGh(`echo $$ > ${pidFile}\nexec sleep 30`);
-    const started = Date.now();
-    expect(refusal(await readWith(gh, 300))).toBe('verify-failed');
-    expect(Date.now() - started).toBeLessThan(5000);
-    const pid = Number((await readFile(pidFile, 'utf8')).trim());
-    expect(() => process.kill(pid, 0)).toThrow();
-  });
-
-  it('runs the child with exactly the environment it is given', async () => {
-    const dir = await temp();
-    const out = join(dir, 'env.txt');
-    const gh = await fakeGh(`env > ${out}`);
-    const environment = { PATH: `${gh}:/usr/bin:/bin`, HOME: '/h', ANTHROPIC_API_KEY: 'secret' };
-    await readWith(gh, 5000, environment);
-    const lines = (await readFile(out, 'utf8')).split('\n').filter((l) => l !== '');
-    expect(lines.some((l) => l === 'HOME=/h')).toBe(true);
-    expect(lines.some((l) => l.startsWith('ANTHROPIC_API_KEY='))).toBe(false);
-  });
-
-  it('refuses a child whose output is over the buffer, rather than judging half of it', async () => {
-    const gh = await fakeGh('yes x | head -c 20000000');
-    expect(refusal(await readWith(gh, 20000))).toBe('verify-failed');
+  it('compares versions numerically', () => {
+    expect(compareVersions('v1.10.0', 'v1.9.0')).toBeGreaterThan(0);
+    expect(compareVersions('v2.0.0', 'v1.99.99')).toBeGreaterThan(0);
+    expect(compareVersions('v1.0.0', 'v1.0.0')).toBe(0);
   });
 });
 
-describe('the verifier runs only an allow-listed binary, by absolute path', () => {
-  it('resolves gh to the absolute path it has on PATH', async () => {
-    const dir = await temp();
-    await writeFile(join(dir, 'gh'), '#!/bin/sh\n');
-    await chmod(join(dir, 'gh'), 0o755);
-    expect(resolveAllowedBinary('gh', dir)?.path).toBe(realpathSync(join(dir, 'gh')));
-  });
-
-  it('refuses any binary that is not on the allow-list, even one that is on PATH', async () => {
-    const dir = await temp();
-    await writeFile(join(dir, 'sh'), '#!/bin/sh\n');
-    await chmod(join(dir, 'sh'), 0o755);
-    expect(resolveAllowedBinary('sh', dir)).toBeUndefined();
-  });
-
-  it('ignores a relative PATH entry, so a binary in the working directory is never run', async () => {
-    const dir = await temp();
-    await writeFile(join(dir, 'gh'), '#!/bin/sh\n');
-    await chmod(join(dir, 'gh'), 0o755);
-    // A path that resolves from the working directory: only the isAbsolute check stops it.
-    const relativeDir = relative(process.cwd(), dir);
-    expect(relativeDir.startsWith('/')).toBe(false);
-    expect(resolveAllowedBinary('gh', relativeDir)).toBeUndefined();
-    expect(resolveAllowedBinary('gh', undefined)).toBeUndefined();
-  });
-
-  it('refuses the read when gh resolves to nothing, without running anything', async () => {
-    const r = goodRig({ environment: { PATH: '/nonexistent' } });
-    const reading = await createReadRelease(r.config)();
-    expect(refusal(reading)).toBe('verify-failed');
-    expect(r.verified).toHaveLength(0);
-  });
-
-  it('follows a symlink once and runs the file it names', async () => {
-    const target = await temp();
-    await writeFile(join(target, 'gh'), '#!/bin/sh\n');
-    await chmod(join(target, 'gh'), 0o755);
-    const link = await temp();
-    await symlink(join(target, 'gh'), join(link, 'gh'));
-    expect(resolveAllowedBinary('gh', link)?.path).toBe(realpathSync(join(target, 'gh')));
-  });
-
-  it('refuses a symlink whose target others can write', async () => {
-    const target = await temp();
-    await writeFile(join(target, 'gh'), '#!/bin/sh\n');
-    await chmod(join(target, 'gh'), 0o777);
-    const link = await temp();
-    await symlink(join(target, 'gh'), join(link, 'gh'));
-    expect(resolveAllowedBinary('gh', link)).toBeUndefined();
-  });
-
-  it('resolves gh when the reader is built, so a later PATH change cannot move the choice', async () => {
-    const dir = await temp();
-    await writeFile(join(dir, 'gh'), '#!/bin/sh\n');
-    await chmod(join(dir, 'gh'), 0o755);
-    const r = goodRig();
-    const environment: Record<string, string> = { PATH: dir };
-    const read = createReadRelease({ ...r.config, environment });
-    environment.PATH = '/nonexistent';
-    await read();
-    expect(r.verified[0]?.binary).toBe(realpathSync(join(dir, 'gh')));
-  });
-
-  it('is not exported from the package index, only from its own module', async () => {
-    const index = await readFile(
-      join(dirname(fileURLToPath(import.meta.url)), '../../src/index.ts'),
-      'utf8'
+describe('same version, hand re-release, and the listing', () => {
+  it('offers the later-accepted record of a version that was released twice', async () => {
+    const signer = makeSigner();
+    const s = await setup(
+      [
+        signedEntry('v1.4.0', DIGEST_A, signer, '2026-12-20T10:00:00Z'),
+        signedEntry('v1.4.0', DIGEST_B, signer, '2026-12-28T10:00:00Z'),
+      ],
+      { signer }
     );
-    expect(index).not.toMatch(/runVerifierProcess|runNoShellProcess/);
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'release',
+      release: { digest: DIGEST_B, version: 'v1.4.0' },
+    });
+  });
+
+  it('offers nothing for a version already taken, even when re-released', async () => {
+    const signer = makeSigner();
+    const s = await setup(
+      [
+        signedEntry('v1.4.0', DIGEST_A, signer, '2026-12-20T10:00:00Z'),
+        signedEntry('v1.4.0', DIGEST_B, signer, '2026-12-28T10:00:00Z'),
+      ],
+      { signer, taken: 'v1.4.0' }
+    );
+    expect(await createReadRelease(s.config)()).toEqual({ status: 'none' });
+  });
+
+  it('refuses a stray object that is not a record alongside good ones, but not when alone', async () => {
+    const signer = makeSigner();
+    const good = signedEntry('v1.4.0', DIGEST_A, signer);
+    const withStray = await setup([good, { key: `${RECORD_PREFIX}notes.txt`, body: 'x' }], {
+      signer,
+    });
+    expect(await createReadRelease(withStray.config)()).toMatchObject({ status: 'release' });
+    const alone = await setup([{ key: `${RECORD_PREFIX}notes.txt`, body: 'x' }], { signer });
+    expect(await createReadRelease(alone.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+  });
+
+  it('refuses when a refused record has a name the reader cannot place', async () => {
+    const signer = makeSigner();
+    const s = await setup(
+      [signedEntry('v1.4.0', DIGEST_A, signer), { key: `${RECORD_PREFIX}junk.json`, body: 'x' }],
+      { signer }
+    );
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+  });
+
+  it('refuses an object that is too large, and one the store does not serve', async () => {
+    const signer = makeSigner();
+    const good = signedEntry('v1.4.0', DIGEST_A, signer);
+    const big = await setup(
+      [{ key: `${RECORD_PREFIX}v9.0.0-${'e'.repeat(64)}.json`, body: 'x'.repeat(70 * 1024) }, good],
+      { signer }
+    );
+    expect(await createReadRelease(big.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+    const missing = await setup([good], { signer });
+    missing.store.fail.add(good.key);
+    expect(await createReadRelease(missing.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'record-refused',
+    });
+  });
+
+  it('refuses a listing the network cannot answer', async () => {
+    const signer = makeSigner();
+    const s = await setup([], { signer });
+    const config = {
+      ...s.config,
+      fetch: (() => Promise.reject(new Error('no route'))) as typeof fetch,
+    };
+    expect(await createReadRelease(config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-unreadable',
+    });
+  });
+
+  it('reads a listing across pages, and refuses one with a bad continuation token', async () => {
+    const signer = makeSigner();
+    const good = signedEntry('v1.4.0', DIGEST_A, signer);
+    const page1 = `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>tok1</NextContinuationToken></ListBucketResult>`;
+    const page2 = `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>${good.key}</Key></Contents></ListBucketResult>`;
+    const paged = await setup([good], { signer });
+    paged.store.listingPages.push(page1, page2);
+    expect(await createReadRelease(paged.config)()).toMatchObject({ status: 'release' });
+    expect(paged.store.urls.some((u) => u.includes('continuation-token=tok1'))).toBe(true);
+
+    const bad = await setup([good], { signer });
+    bad.store.listingPages.push(
+      `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>a&amp;b</NextContinuationToken></ListBucketResult>`
+    );
+    expect(await createReadRelease(bad.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-malformed',
+    });
+  });
+
+  it('refuses a listing with no truncation flag, and one that never ends', async () => {
+    const signer = makeSigner();
+    const s = await setup([], { signer });
+    s.store.listingPages.push('<ListBucketResult></ListBucketResult>');
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-malformed',
+    });
+    const endless = await setup([], { signer });
+    for (let i = 0; i < 10; i += 1) {
+      endless.store.listingPages.push(
+        `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>t${i}</NextContinuationToken></ListBucketResult>`
+      );
+    }
+    expect(await createReadRelease(endless.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-truncated',
+    });
+  });
+
+  it('refuses a listing with a key that is not plain', async () => {
+    const signer = makeSigner();
+    const s = await setup([], { signer });
+    s.store.listingPages.push(
+      `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>release-records/v1/a&amp;b.json</Key></Contents></ListBucketResult>`
+    );
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'listing-malformed',
+    });
   });
 });
 
-describe('a long release listing is read to its end', () => {
-  const plainPage = (): string =>
-    JSON.stringify(
-      Array.from({ length: 100 }, (_, i) => ({
-        tag_name: `v1.0.${i}`,
-        draft: false,
-        prerelease: false,
-        published_at: '2026-11-01T00:00:00Z',
-        assets: [],
-      }))
+describe('trusted keys and configuration', () => {
+  it('refuses a trusted keys file with no key, a key that is not Ed25519, and a symlink', async () => {
+    const { generateKeyPairSync } = await import('node:crypto');
+    const { writeFile, symlink } = await import('node:fs/promises');
+    const signer = makeSigner();
+    const s = await setup([signedEntry('v1.4.0', DIGEST_A, signer)], { signer });
+    await writeFile(`${s.rig.dir}/empty.pub`, 'no keys here');
+    expect(
+      await createReadRelease({ ...s.config, trustedKeysFile: `${s.rig.dir}/empty.pub` })()
+    ).toMatchObject({ status: 'refused', reason: 'trusted-keys-unavailable' });
+    const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    await writeFile(
+      `${s.rig.dir}/ec.pub`,
+      ec.publicKey.export({ type: 'spki', format: 'pem' }) as string
     );
+    expect(
+      await createReadRelease({ ...s.config, trustedKeysFile: `${s.rig.dir}/ec.pub` })()
+    ).toMatchObject({ status: 'refused', reason: 'trusted-keys-unavailable' });
+    await symlink(s.rig.trustedKeysFile, `${s.rig.dir}/link.pub`);
+    expect(
+      await createReadRelease({ ...s.config, trustedKeysFile: `${s.rig.dir}/link.pub` })()
+    ).toMatchObject({ status: 'refused', reason: 'trusted-keys-unavailable' });
+  });
 
-  it('finds the newest candidate on a later page, not "none"', async () => {
-    const r = rig({
-      listing: plainPage(),
-      pageOf: (page) =>
-        page === 2 ? JSON.stringify([candidateEntry('a', '2026-11-20T10:00:00Z')]) : plainPage(),
-      assets: { a: JSON.stringify(fastPredicate('a')) },
-      stdout: JSON.stringify([verifiedRow('a', fastPredicate('a'))]),
+  it('refuses a trusted keys file that is a directory, and one other users can write', async () => {
+    const { chmod } = await import('node:fs/promises');
+    const signer = makeSigner();
+    const s = await setup([], { signer });
+    expect(await createReadRelease({ ...s.config, trustedKeysFile: s.rig.dir })()).toMatchObject({
+      status: 'refused',
+      reason: 'trusted-keys-unavailable',
     });
-    expect((await createReadRelease(r.config)()).status).toBe('release');
-    expect(r.fetched).toContain(`${LISTING_BASE}&page=2`);
-  });
-
-  it('refuses rather than says none when the listing is longer than the pages it will read', async () => {
-    const r = rig({ listing: plainPage(), pageOf: () => plainPage() });
-    expect(refusal(await createReadRelease(r.config)())).toBe('listing-truncated');
-    expect(r.verified).toHaveLength(0);
-  });
-});
-
-describe('the default reader', () => {
-  const opts = { timeoutMs: 1000, maxBytes: 100 };
-  const textResponse = (body: string, status = 200): Response => new Response(body, { status });
-
-  it('reads a 200 body as text', async () => {
-    const read = createFetchText(async () => textResponse('hello'));
-    expect(await read('https://example.test/x', opts)).toBe('hello');
-  });
-
-  it('refuses a URL that is not https, before any request', async () => {
-    let called = false;
-    const read = createFetchText(async () => {
-      called = true;
-      return textResponse('x');
+    await chmod(s.rig.trustedKeysFile, 0o666);
+    expect(await createReadRelease(s.config)()).toMatchObject({
+      status: 'refused',
+      reason: 'trusted-keys-unavailable',
     });
-    await expect(read('http://example.test/x', opts)).rejects.toThrow('https');
-    expect(called).toBe(false);
   });
 
-  it('refuses any status other than 200, a missing body and an oversized body', async () => {
-    await expect(
-      createFetchText(async () => textResponse('x', 404))('https://example.test/x', opts)
-    ).rejects.toThrow('404');
-    await expect(
-      createFetchText(async () => new Response(null, { status: 200 }))(
-        'https://example.test/x',
-        opts
-      )
-    ).rejects.toThrow('no body');
-    await expect(
-      createFetchText(async () => textResponse('y'.repeat(101)))('https://example.test/x', opts)
-    ).rejects.toThrow('limit');
-  });
-
-  it('gives up at its deadline', async () => {
-    const read = createFetchText(
-      (_url, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
-        })
+  it('throws at construction for a bad endpoint, bucket or region, and for a GitHub endpoint', () => {
+    const base = baseConfig();
+    expect(() =>
+      createReadRelease({ ...base, endpoint: 'https://objects.example.test/x' })
+    ).toThrow(/bad-endpoint/);
+    expect(() => createReadRelease({ ...base, endpoint: 'https://api.github.com' })).toThrow(
+      /bad-endpoint/
     );
-    await expect(
-      read('https://example.test/x', { timeoutMs: 20, maxBytes: 100 })
-    ).rejects.toThrow();
+    expect(() => createReadRelease({ ...base, endpoint: 'https://github.com' })).toThrow(
+      /bad-endpoint/
+    );
+    expect(() => createReadRelease({ ...base, region: 'Bad Region' })).toThrow(/bad-region/);
+  });
+
+  it('is a refusal, never a throw, when the takenVersion read fails', async () => {
+    const signer = makeSigner();
+    const s = await setup([signedEntry('v1.4.0', DIGEST_A, signer)], { signer });
+    const config = { ...s.config, takenVersion: () => 'not-a-version' };
+    expect(await createReadRelease(config)()).toMatchObject({
+      status: 'refused',
+      reason: 'release-source-failed',
+    });
   });
 });

@@ -178,24 +178,18 @@ export type {
   HoldItem,
 } from './holdFiler.js';
 export {
-  CANDIDATE_ASSET,
-  CANDIDATE_TAG_PATTERN,
-  PROMOTION_PREDICATE_TYPE,
-  PROMOTION_SIGNER_WORKFLOW,
-  RELEASE_IMAGE,
-  RELEASE_REPO,
-  createFetchText,
+  compareVersions,
   createReadRelease,
-  verifierEnvironment,
-  verifyArguments,
+  loadTrustedKeys,
+  RELEASE_IMAGE,
+  RELEASE_RECORD_PREFIX,
 } from './releaseSource.js';
-export type {
-  FetchText,
-  ReleaseReading,
-  ReleaseRefusal,
-  ReleaseSourceConfig,
-  VerifyRun,
-} from './releaseSource.js';
+export type { ReleaseReading, ReleaseRefusal, ReleaseSourceConfig } from './releaseSource.js';
+export { createReleaseObjectStore, ReleaseStoreError } from './releaseObjectStore.js';
+export type { ReleaseObjectStore, ReleaseStoreOptions } from './releaseObjectStore.js';
+export { readReleaseRecord, RECORD_PREFIX, recordObjectKey } from './releaseRecord.js';
+export type { ReleaseRecord, RecordRefusal, RecordReadResult } from './releaseRecord.js';
+export { loadReaderCredentialFile } from './signingKeyFile.js';
 export {
   PROGRESS_FORMAT,
   ReleaseProgressCorruptError,
