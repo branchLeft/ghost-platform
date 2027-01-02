@@ -243,6 +243,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0057_own_request_queue',
       'applied migration 0058_signup_byline',
       'applied migration 0059_demo_ended_mail',
+      'applied migration 0060_promoted_trial_publication_name',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',

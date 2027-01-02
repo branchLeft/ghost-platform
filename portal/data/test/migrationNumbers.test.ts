@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { describe, expect, it } from 'vitest';
 
 // Two migrations sharing one number would both sort first under the same
@@ -44,6 +45,19 @@ describe('migration numbers', () => {
   // one applied. The two agree only while the timestamps rise.
   it('go with timestamps that rise from each entry to the next', () => {
     expect(notLater(journal.entries)).toEqual([]);
+  });
+
+  // A database that has applied every entry but the last is brought up to date by drizzle's
+  // migrator, which applies the files whose timestamp is later than the newest one it has
+  // recorded. The last entry must be among them, and only it: skipped, it never reaches a
+  // database already at the entry before it.
+  it('reach a database already at the entry before the last', () => {
+    const files = readMigrationFiles({ migrationsFolder: DRIZZLE });
+    const last = files.at(-1);
+    const before = files.at(-2);
+    if (last === undefined || before === undefined) throw new Error('the journal is too short');
+    const pending = files.filter((file) => file.folderMillis > before.folderMillis);
+    expect(pending.map((file) => file.folderMillis)).toEqual([last.folderMillis]);
   });
 
   it('are refused when a renumbered entry keeps an old or an equal timestamp', () => {
