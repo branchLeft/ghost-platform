@@ -216,7 +216,8 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(block, tier2.proof_run.GLOBAL_BLOCK)
         self.assertEqual(edited, before + tier2.proof_run.sandbox_global_block("/scratch/wildcard/cert.pem") + after)
         self.assertTrue(after.startswith("\n(slot0-upstream) {"))
-        self.assertIn(f"*.{BASE} {{\n\ttls {{\n\t\tdns {PROVIDER} {{file.{self.TOKEN}}}\n\t}}\n", after)
+        self.assertIn(f"*.{BASE} {{\n\ttls {{\n\t\tdns {PROVIDER} {{file.{self.TOKEN}}}\n"
+                      "\t\tpropagation_delay 2m\n\t}\n", after)
 
     def test_the_sandbox_block_adds_ports_the_local_ca_and_the_resolver(self):
         block = tier2.proof_run.sandbox_global_block("/scratch/ca.pem")
