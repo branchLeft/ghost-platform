@@ -45,6 +45,22 @@ export function listedAccepts(
 }
 
 /**
+ * True when nobody is signed in: the session read returns no session. A signed-in caller, listed or
+ * not, is false; so is a failed read, which the admission test already refuses with the bare 404.
+ */
+export function signedOutTest(
+  session: (request: IncomingMessage) => Promise<FrontDoorSession | undefined>
+): (request: IncomingMessage) => Promise<boolean> {
+  return async (request) => {
+    try {
+      return (await session(request)) === undefined;
+    } catch {
+      return false;
+    }
+  };
+}
+
+/**
  * The `listed` admission test: true only for a signed-in, verified session whose address the account
  * list accepts. It never throws; a failed session read is logged by name and refused.
  */
