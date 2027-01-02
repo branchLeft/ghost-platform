@@ -223,9 +223,10 @@ export type RingRule = (tenant: RegisterTenant) => readonly RingName[];
 export const ringByKind: RingRule = (tenant) => {
   if (tenant.kind === 'demo') return ['demos'];
   if (tenant.tier === 'PROFESSIONAL') return ['professional'];
-  if (tenant.tier === 'ESSENTIAL') return ['entry'];
-  // A paying site with no known tier is not placed on a guess: the tick holds.
-  throw new RingAssignmentError('a paying site has no known tier, so the tick holds');
+  // A paying site on ESSENTIAL, or with no tier set, goes to entry: the same rule as the portal's approval.
+  if (tenant.tier === 'ESSENTIAL' || tenant.tier === null) return ['entry'];
+  // A tier this reader does not know is not placed on a guess: the tick holds.
+  throw new RingAssignmentError('a paying site has a tier this reader does not know, so the tick holds');
 };
 
 /**

@@ -1246,53 +1246,6 @@ export class OwnerDb {
   }
 
   /**
-   * Every register row the ring controller's export is built from, with what
-   * the export needs to leave a departed or erased tenant out: whether the
-   * tenant has left (`hasLeft`, the same rule placement uses) and the status of
-   * its erasure request, if it filed one. It carries no name, slug or address.
-   * The filter and the output are in `collector/ringRegister.ts`.
-   */
-  async listRingRegisterRows(): Promise<
-    Array<{
-      tenantId: string;
-      kind: string;
-      tier: string | null;
-      host: string | null;
-      uid: number | null;
-      erasureStatus: string | null;
-      departed: boolean;
-    }>
-  > {
-    return this.run(async (tx) => {
-      const rows = await tx
-        .select({
-          tenantId: tenantRegister.tenantId,
-          kind: tenantRegister.kind,
-          tier: tenantRegister.tier,
-          host: tenantRegister.host,
-          uid: tenantRegister.appHostUid,
-          erasureStatus: tenantErasureRequest.status,
-        })
-        .from(tenantRegister)
-        .leftJoin(tenantErasureRequest, eq(tenantErasureRequest.tenantId, tenantRegister.tenantId))
-        .orderBy(asc(tenantRegister.tenantId));
-      const out: Array<{
-        tenantId: string;
-        kind: string;
-        tier: string | null;
-        host: string | null;
-        uid: number | null;
-        erasureStatus: string | null;
-        departed: boolean;
-      }> = [];
-      for (const row of rows) {
-        out.push({ ...row, departed: await hasLeft(tx, row) });
-      }
-      return out;
-    });
-  }
-
-  /**
    * Records the latest reading for one tenant from its colours' scrapes. The
    * mismatch date is the first reading of a continuing mismatch: a matching
    * reading clears it, a mismatching one keeps an earlier date, and a reading
@@ -1942,10 +1895,7 @@ async function paymentOf(tx: Tx, tenantId: string): Promise<PaymentState | null>
  * no host now but the history shows it once did. A tenant approved while the
  * estate was full has neither, so it is still placed when a place opens.
  */
-async function hasLeft(
-  tx: Tx,
-  row: Pick<typeof tenantRegister.$inferSelect, 'tenantId' | 'host'>
-): Promise<boolean> {
+async function hasLeft(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise<boolean> {
   const [departing] = await tx
     .select({ approvalId: approval.approvalId })
     .from(approval)

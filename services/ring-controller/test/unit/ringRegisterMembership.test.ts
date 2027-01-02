@@ -14,6 +14,7 @@ import {
 import { createProbeEngineReader, type ProbeFetch } from '../../src/probeEngineReader.js';
 import { RingAssignmentError } from '../../src/ringMembership.js';
 import { RING_ORDER } from '../../src/rings.js';
+import { ringByKind } from '../../src/registerRingMembership.js';
 import { cleanupSabotageTmp, importSabotaged } from './helpers/sourceSabotage.js';
 
 const sabotaged = importSabotaged<typeof import('../../src/registerRingMembership.js')>;
@@ -84,9 +85,18 @@ describe('the register read from a file', () => {
     expect(proRing).toBe(rings.length - 1);
   });
 
-  it('a paying site with no tier holds the tick: the rule refuses it', () => {
-    const unset = [...EXPORT, { tenantId: UNSET, kind: 'tenant', tier: null, host: null, uid: null }];
-    expect(() => placeRings(parseRegister(unset), CANARIES)).toThrow(RingAssignmentError);
+  it('a paying site with no tier goes to entry, as the portal approval places it', () => {
+    const unset = [...EXPORT, { tenantId: UNSET, kind: 'tenant', tier: null, host: 'app-t1', uid: 20005 }];
+    const assignments = placeRings(parseRegister(unset), CANARIES) as unknown as Record<string, string[]>;
+    expect(ringOfTenant(assignments, UNSET)).toBe('entry');
+  });
+
+  it('a tier the reader does not know holds: the parse refuses it, and the rule refuses it when called direct', () => {
+    const odd = [{ tenantId: UNSET, kind: 'tenant', tier: 'GOLD', host: 'app-t1', uid: 20005 }];
+    expect(() => parseRegister(odd)).toThrow(RingAssignmentError);
+    expect(() => ringByKind({ tenantId: UNSET, kind: 'tenant', tier: 'GOLD' as never, host: null, uid: null })).toThrow(
+      RingAssignmentError
+    );
   });
 
   it('a missing file, an empty file and a malformed file each throw, and the tick holds', async () => {
@@ -207,17 +217,17 @@ describe('sabotage: the tier mapping and the completeness and file guards', () =
     expect(ringOfTenant(greenRings, PRO)).toBe('professional');
   });
 
-  it('RED: a paying site with no tier placed on entry instead of held, GREEN: the real rule holds it', async () => {
+  it('RED: an unknown tier placed on entry instead of held, GREEN: the real rule holds it', async () => {
     const broken = await sabotaged('registerRingMembership.ts', [
       {
         file: 'registerRingMembership.ts',
-        find: "throw new RingAssignmentError('a paying site has no known tier, so the tick holds');",
+        find: "throw new RingAssignmentError('a paying site has a tier this reader does not know, so the tick holds');",
         replace: "return ['entry'];",
       },
     ]);
-    const unset = [...EXPORT, { tenantId: UNSET, kind: 'tenant', tier: null, host: null, uid: null }];
-    expect(() => broken.placeRings(parseRegister(unset), CANARIES)).not.toThrow();
-    expect(() => placeRings(parseRegister(unset), CANARIES)).toThrow(RingAssignmentError);
+    const gold = { tenantId: UNSET, kind: 'tenant' as const, tier: 'GOLD' as never, host: null, uid: null };
+    expect(broken.ringByKind(gold)).toEqual(['entry']);
+    expect(() => ringByKind(gold)).toThrow(RingAssignmentError);
   });
 
   it('RED: a completeness check that never fires lets a tenant in no ring through, GREEN: the real one refuses it', async () => {

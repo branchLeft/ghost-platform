@@ -22,11 +22,12 @@ import { SourceUnavailableError, type ReadRegister } from './registerRingMembers
 export const REGISTER_MAX_BYTES = 1024 * 1024;
 
 /**
- * The oldest register export read, by its mtime. The portal rewrites the export
- * every tick's worth of time; an export older than an hour means the writer has
- * stopped, so the tick holds rather than acting on a register that no longer tracks reality.
+ * The oldest register export read, by its mtime. The writer rewrites an unchanged
+ * export at least hourly, well inside this one-day limit; an export older than a day
+ * means the writer has stopped, so the tick holds rather than acting on a register
+ * that no longer tracks reality.
  */
-export const REGISTER_MAX_AGE_MS = 60 * 60 * 1000;
+export const REGISTER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** Injected for tests: the clock the staleness check reads. Defaults to the system clock. */
 export interface RegisterReaderOptions {

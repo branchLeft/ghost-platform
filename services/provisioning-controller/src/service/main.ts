@@ -5,7 +5,7 @@ import { approvalSigningFrom } from './approvalWiring.js';
 import { createService } from './service.js';
 import { StateFileError } from './stateFile.js';
 import { openDatabaseTenantSource } from './tenantSource.js';
-import { createRegisterExportWriter } from './registerExport.js';
+import { createRegisterExportWriter, DatabaseExportSource } from './registerExport.js';
 
 /** How often the register is read for a change to the export; the export is also refreshed hourly. */
 const REGISTER_EXPORT_TICK_MS = 60 * 1000;
@@ -37,7 +37,7 @@ async function main(): Promise<void> {
     if (exportPath !== undefined && opened !== undefined) {
       const writer = createRegisterExportWriter({
         path: exportPath,
-        source: opened.source,
+        source: new DatabaseExportSource(opened.reader),
         onProblem: (code) => write(code),
       });
       const timer = setInterval(() => void writer.tick(), REGISTER_EXPORT_TICK_MS);
