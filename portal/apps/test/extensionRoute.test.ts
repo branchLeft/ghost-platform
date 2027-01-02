@@ -89,10 +89,12 @@ describe('GET /extension', () => {
   });
 
   it('asks for sign-in with nobody signed in, and refuses other methods', async () => {
-    expect(
-      (await handleExtension({ method: 'GET', verifiedAddress: undefined, fields: {} }, deps))
-        .status
-    ).toBe(401);
+    const signedOut = await handleExtension(
+      { method: 'GET', verifiedAddress: undefined, fields: {} },
+      deps
+    );
+    expect(signedOut.status).toBe(302);
+    expect(signedOut.location).toBe('/login');
     expect(
       (
         await handleExtension(
@@ -199,8 +201,9 @@ describe('POST /extension', () => {
     expect(response.status).toBe(404);
   });
 
-  it('asks for sign-in with nobody signed in and records nothing', async () => {
+  it('sends nobody signed in to log in and records nothing', async () => {
     const response = await handleExtension(post(undefined), deps);
-    expect(response.status).toBe(401);
+    expect(response.status).toBe(302);
+    expect(response.location).toBe('/login');
   });
 });
