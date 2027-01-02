@@ -267,6 +267,7 @@ export type {
 export {
   FAILED_UNSAFE_GAUGE_FILE_NAME,
   FailedUnsafeGaugeConfigError,
+  clearFailedUnsafe,
   markFailedUnsafe,
   renderFailedUnsafeGauge,
   withFailedUnsafeGauge,

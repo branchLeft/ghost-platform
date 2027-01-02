@@ -8,6 +8,7 @@ import {
   FAILED_UNSAFE_FIRST_SEEN_METRIC,
   FAILED_UNSAFE_GAUGE_FILE_NAME,
   FailedUnsafeGaugeConfigError,
+  clearFailedUnsafe,
   markFailedUnsafe,
   withFailedUnsafeGauge,
 } from '../../src/failedUnsafeGauge.js';
@@ -39,11 +40,22 @@ describe('markFailedUnsafe writes the gauge for its ring only', () => {
     expect(text).toContain(`${FAILED_UNSAFE_FIRST_SEEN_METRIC}{ring="preflight"} ${T0 / 1000}`);
   });
 
-  it('keeps the first-seen time on a second page, so a retry never moves the window', async () => {
+  it('gives a later failure at the same ring its own time, so it gets its own page window', async () => {
     const { gaugeDir, gauge } = await setup();
     await markFailedUnsafe(gaugeDir, 'preflight', T0);
-    await markFailedUnsafe(gaugeDir, 'preflight', T0 + 3_600_000);
-    expect(await gauge()).toContain(`${FAILED_UNSAFE_FIRST_SEEN_METRIC}{ring="preflight"} ${T0 / 1000}`);
+    await markFailedUnsafe(gaugeDir, 'preflight', T0 + 3 * 3_600_000);
+    expect(await gauge()).toContain(
+      `${FAILED_UNSAFE_FIRST_SEEN_METRIC}{ring="preflight"} ${(T0 + 3 * 3_600_000) / 1000}`
+    );
+  });
+
+  it('clears both series once the condition has resolved, leaving headers that still parse', async () => {
+    const { gaugeDir, gauge } = await setup();
+    await markFailedUnsafe(gaugeDir, 'preflight', T0);
+    await clearFailedUnsafe(gaugeDir);
+    const text = await gauge();
+    expect(text).not.toMatch(/^ring_controller_tenant_failed_unsafe[{ ]/m);
+    expect(text).toContain('# TYPE ring_controller_tenant_failed_unsafe gauge');
   });
 
   it('refuses a ring label that is not a plain name, so no free text reaches a label', async () => {
