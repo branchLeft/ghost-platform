@@ -37,6 +37,7 @@ interface Reply {
 let server: Server;
 let origin: string;
 let submitted: DemoRequestInput[];
+let openRequest = false;
 let ended: string[];
 let signedUp: { subject: string; name: string; site: SiteWordsInput }[];
 let accounts: (NewAccountRequest | undefined)[];
@@ -72,6 +73,7 @@ function options(
       },
       ownRequest: () => Promise.resolve(undefined),
       ownQueue: () => Promise.resolve(undefined),
+      hasOpenRequest: () => Promise.resolve(openRequest),
       ownTrial: () => Promise.resolve(undefined),
       requestEnd: (address) => {
         ended.push(address);
@@ -344,6 +346,19 @@ describe('the front door refuses what it cannot read', () => {
     expect(reply.status).toBe(413);
     expect(submitted).toHaveLength(0);
   });
+
+  it.each(['/', '/request'])(
+    'sends a person who already has a request from %s to their trial page',
+    async (path) => {
+      openRequest = true;
+      try {
+        expect(await sendRedirect('GET', path)).toEqual({ status: 302, location: '/trial' });
+        expect((await sendHeaders('GET', path))['cache-control']).toBe('no-store');
+      } finally {
+        openRequest = false;
+      }
+    }
+  );
 
   it('answers 503 when the session cannot be read, and reads no route', async () => {
     submitted = [];

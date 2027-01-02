@@ -18,7 +18,8 @@ import {
 } from './demoRequestPage.js';
 
 /**
- * The front door's demo request route: `GET` shows the form's first step, and
+ * The front door's demo request route: `GET` shows the form's first step, or sends a
+ * person who already has a request or a trial to their trial page, and
  * `POST` shows the step asked for or, from the last one, records the request
  * for the signed-in address. The record is written only after the
  * logo, when one is posted, has been checked by the safety service; a refused
@@ -32,6 +33,8 @@ import {
  */
 export interface DemoRequestPorts {
   submit(input: DemoRequestInput): Promise<{ demoId: string }>;
+  /** Whether the address already holds a request, so that `submit` would refuse another. */
+  hasOpenRequest(verifiedAddress: string): Promise<boolean>;
 }
 
 export interface DemoRequestRequest {
@@ -48,6 +51,8 @@ export interface DemoRequestResponse {
   readonly status: number;
   /** Already-escaped markup. */
   readonly body: string;
+  /** With a 302: where the person is sent. */
+  readonly location?: string;
 }
 
 export interface DemoRequestDeps {
@@ -92,6 +97,10 @@ export async function handleDemoRequest(
     return { status: 401, body: SIGN_IN_REQUIRED };
   }
   if (request.method === 'GET') {
+    // The form would only be refused at its last step, so it is not shown.
+    if (await deps.ports.hasOpenRequest(verifiedAddress)) {
+      return { status: 302, body: '', location: '/trial' };
+    }
     return { status: 200, body: renderDemoRequestForm(deps.choices) };
   }
   if (request.method !== 'POST') return { status: 405, body: '' };
