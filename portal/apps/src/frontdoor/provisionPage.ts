@@ -1,4 +1,4 @@
-import { escapeHtml } from '../shell/html.js';
+import { echoed } from './placeholderGuard.js';
 
 /**
  * What a prospect sees while their demo is being made and after: the
@@ -160,7 +160,7 @@ export function renderProvisioningPage(
     const where =
       address === null
         ? PROVISION_COPY.demoNoAddressYet
-        : `<a href="https://${escapeHtml(address)}/">${escapeHtml(address)}</a>`;
+        : `<a href="https://${echoed(address)}/">${echoed(address)}</a>`;
     const restated = RESTATED_EXPECTATIONS.map((text) => `<li>${text}</li>`).join('');
     return {
       body:
@@ -195,7 +195,7 @@ function renderInProgress(activeStep: number, position: number): string {
 function renderFailed(address: string): string {
   return (
     `<h1>${PROVISION_COPY.failedHeading}</h1><p>${PROVISION_COPY.failedBody}</p>` +
-    `<p>${PROVISION_COPY.failedAddressLabel} <a href="mailto:${escapeHtml(address)}">` +
-    `${escapeHtml(address)}</a></p>`
+    `<p>${PROVISION_COPY.failedAddressLabel} <a href="mailto:${echoed(address)}">` +
+    `${echoed(address)}</a></p>`
   );
 }
