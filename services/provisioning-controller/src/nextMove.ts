@@ -95,7 +95,8 @@ export type SkipReason =
   | 'unknown-image'
   | 'no-way-back'
   | 'proof-unavailable'
-  | 'from-unproven';
+  | 'from-unproven'
+  | 'no-backup';
 
 export type StopReason =
   | 'release-refused'

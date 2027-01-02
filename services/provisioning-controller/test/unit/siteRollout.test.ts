@@ -14,6 +14,7 @@ import {
   type RolloutSettings,
 } from '../../src/siteRollout.js';
 import { decide, type TableSite } from '../../src/nextMove.js';
+import type { BackupCheckPort } from '../../src/backupBeforeMove.js';
 
 const F0 = `sha256:${'0'.repeat(64)}`;
 const F1 = `sha256:${'1'.repeat(64)}`;
@@ -124,12 +125,21 @@ function firstDeploys(store: Store): void {
 /** The release key file's problem at the pass's start, or undefined when it is usable. */
 let keysProblem: string | undefined;
 
+const HOUR_MS = 60 * 60 * 1000;
+/** A backup check that reports the same finish time for every site. */
+const backupFinished = (at: number | undefined): BackupCheckPort => ({
+  latestBackupAt: async () => (at === undefined ? undefined : new Date(at)),
+});
+/** The default: every site has a backup finished an hour before the pass. */
+const freshBackup = (now: number) => ({ port: backupFinished(now - HOUR_MS), maxAgeMs: 24 * HOUR_MS });
+
 function passAt(
   world: World,
   store: Store,
   now: number,
   sites: RolloutSite[] = SITES,
-  release: TableRelease | null = RELEASE
+  release: TableRelease | null = RELEASE,
+  backup: { port: BackupCheckPort | undefined; maxAgeMs: number } | null = freshBackup(now)
 ): Promise<RolloutResult> {
   return runRolloutPass(
     { now, sites, settings: SETTINGS },
@@ -141,9 +151,55 @@ function passAt(
         release === null ? null : { ...release, goesBackTo: world.goesBackTo },
       writerProblem: async () => undefined,
       keysProblem: async () => keysProblem,
+      backup: backup ?? undefined,
     }
   );
 }
+
+describe('the backup gate before a site move (workspace#6109)', () => {
+  it('a move with no backup check configured is refused: nothing is written and nothing is deployed', async () => {
+    const world = new World();
+    const store = new Store();
+    firstDeploys(store);
+    const result = await passAt(world, store, T0, SITES, RELEASE, null);
+    expect(result.skipped).toEqual([{ slug: 'site-a', reason: 'no-backup' }]);
+    expect(store.records.filter((r) => r.event === 'image-move')).toEqual([]);
+    expect(world.deploys).toEqual([]);
+  });
+
+  it('a move whose newest backup is older than the stated age is refused', async () => {
+    const world = new World();
+    const store = new Store();
+    firstDeploys(store);
+    const stale = { port: backupFinished(T0 - 25 * HOUR_MS), maxAgeMs: 24 * HOUR_MS };
+    const result = await passAt(world, store, T0, SITES, RELEASE, stale);
+    expect(result.skipped).toEqual([{ slug: 'site-a', reason: 'no-backup' }]);
+    expect(store.records.filter((r) => r.event === 'image-move')).toEqual([]);
+    expect(world.deploys).toEqual([]);
+  });
+
+  it('a move with a recent backup goes ahead, and the gate is read before its started record', async () => {
+    const world = new World();
+    const store = new Store();
+    firstDeploys(store);
+    const order: string[] = [];
+    const port: BackupCheckPort = {
+      latestBackupAt: async () => {
+        order.push('backup-read');
+        return new Date(T0 - HOUR_MS);
+      },
+    };
+    const before = store.append.bind(store);
+    store.append = async (record: StateRecord) => {
+      if (record.event === 'image-move') order.push('record');
+      return before(record);
+    };
+    await passAt(world, store, T0, SITES, RELEASE, { port, maxAgeMs: 24 * HOUR_MS });
+    expect(world.deploys).toEqual(['site-a:new']);
+    expect(order[0]).toBe('backup-read');
+    expect(order).toContain('record');
+  });
+});
 
 describe('parseSiteStatus', () => {
   it('reads one health line and one running digest', () => {
