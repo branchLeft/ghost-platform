@@ -53,6 +53,12 @@ it never reads the tenant's live data.
    count, published post count, member count and newest post title must equal
    the manifest's. Ghost's install defaults, an empty restore, or a partial one
    all fail here.
+6a. **Duplicate audit.** `duplicate_audit.py` counts, in the restored copy, the
+   (email, recipient) pairs above one: the same recipient holding more than one
+   delivery row for the same email. Any such pair refuses the gate. An audit
+   that cannot run, or whose output is not two whole counts, also refuses. It
+   prints counts only.
+
 7. **Discard.** Whatever happened, an error nobody foresaw included, the
    server, the network and the plaintext are removed. Only a passing run asked
    to `keep` the server skips the removal, and then its caller owns

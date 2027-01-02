@@ -220,6 +220,7 @@ class ThrowawayDocker(trd.FakeDocker):
 
 def dump_lines(
     *, title="Fixture's Site", newest="Newest Fixture Post", create_schema=True, migration_tables=True,
+    delivery_tables=True, duplicate_pair=False,
 ) -> list[str]:
     """A mysqldump-shaped dump of a miniature Ghost schema. All of it is made up."""
     title_sql = title.replace("'", "\\'")
@@ -267,6 +268,19 @@ def dump_lines(
             f"INSERT INTO `posts` VALUES ('p1','Older Post','older','post','published','2026-09-01 10:00:00'),"
             f"('p2','{newest}','newest','post','published','2026-10-01 10:00:00'),"
             "('p3','A Draft','draft','post','draft',NULL);\n",
+        ]
+    if create_schema and delivery_tables:
+        second = "('e3','em1','m1')," if duplicate_pair else ""
+        lines += [
+            "DROP TABLE IF EXISTS `email_recipients`;\n",
+            "CREATE TABLE `email_recipients` (\n",
+            "  `id` varchar(24) NOT NULL,\n",
+            "  `email_id` varchar(24) NOT NULL,\n",
+            "  `member_id` varchar(24) NOT NULL,\n",
+            "  PRIMARY KEY (`id`)\n",
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n",
+            "INSERT INTO `email_recipients` VALUES ('e1','em1','m1'),('e2','em1','m2'),"
+            f"{second}('e4','em2','m3');\n",
         ]
     if create_schema and migration_tables:
         lines += [
@@ -494,6 +508,23 @@ class GateRestoreTests(unittest.TestCase):
         report = self.gate(docker, keep=True)
         self.assertFalse(report.ok)
         self.assertIsNone(report.scratch)
+        self.assert_nothing_left(docker)
+
+    def test_a_duplicate_pair_in_the_scratch_copy_refuses_the_swap(self):
+        self.store_backup(backup_plaintext(lines=dump_lines(duplicate_pair=True)))
+        docker = ThrowawayDocker(self.server)
+        report = self.gate(docker)
+        self.assertFalse(report.ok)
+        self.assertIn("DuplicatesFoundError", report.error)
+        self.assertIsNone(report.scratch)
+        self.assert_nothing_left(docker)
+
+    def test_a_copy_the_duplicate_audit_cannot_read_is_refused_not_counted_as_clean(self):
+        self.store_backup(backup_plaintext(lines=dump_lines(delivery_tables=False)))
+        docker = ThrowawayDocker(self.server)
+        report = self.gate(docker)
+        self.assertFalse(report.ok)
+        self.assertIn("DuplicateAuditError", report.error)
         self.assert_nothing_left(docker)
 
 

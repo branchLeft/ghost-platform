@@ -26,6 +26,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import backup_manifest  # noqa: E402
+import duplicate_audit as da  # noqa: E402
 import backup_worker as bw  # noqa: E402
 import restore_drill as rd  # noqa: E402
 import shared_objectstorage  # noqa: E402
@@ -165,6 +166,7 @@ class GateReport:
     interrupted: bool = False
     manifest: backup_manifest.Manifest | None = None
     content: rd.RestoredContent | None = None
+    duplicates: da.DuplicateCounts | None = None
     # Set only when the caller asked to keep the server and the gate passed;
     # that caller then owns `discard()`.
     scratch: ScratchMysql | None = None
@@ -238,6 +240,10 @@ def run_gate(
             run=mysql_run, host=scratch.container, password=scratch.password, database=database
         )
         rd.compare_with_manifest(report.content, report.manifest)
+        # Refuses on any (email, recipient) duplicate, and when the audit cannot run.
+        report.duplicates = da.check_scratch_copy(
+            run=mysql_run, host=scratch.container, password=scratch.password, database=database
+        )
         report.restore_s = hooks.clock() - restore_started
         report.ok = True
         if keep:
@@ -282,6 +288,8 @@ def format_report(report: GateReport) -> list[str]:
             f"scratch_preflight: restored {report.bytes_recovered} bytes; title={c.site_title!r} users={c.users} "
             f"published_posts={c.published_posts} members={c.members} newest_post={c.newest_post_title!r}"
         )
+    if report.duplicates is not None:
+        lines.extend(report.duplicates.lines())
     if report.ok:
         lines.append(
             f"scratch_preflight: PASS restore={report.restore_s:.1f}s object_age={report.object_age_s / 3600:.1f}h"
