@@ -1,4 +1,4 @@
-// Produces the self-contained ESM artefacts RUNBOOK-broker-deploy.md's
+// Produces the self-contained ESM artefacts the operational runbook's
 // install step ships (why a bundle rather than `pnpm install --frozen-lockfile` on the host: see
 // "Runtime: a bundled single file" in that runbook).
 import { build } from 'esbuild';

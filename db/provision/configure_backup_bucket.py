@@ -612,7 +612,7 @@ def main(argv: list[str]) -> int:
         return 2
 
     # THIS SCRIPT IS A SECOND PATH TO AN APPLY, and the operator who reaches it
-    # is rebuilding db1 from db/RUNBOOK-db.md and never opens
+    # is rebuilding db1 from the operational runbook (kept privately) and never opens
     # the bucket-fencing runbook. A fence that locks the operator out is
     # unrecoverable from inside the account -- a support request against the
     # storage cluster, with the bucket unreachable meanwhile -- so this script

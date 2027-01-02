@@ -14,7 +14,7 @@ is the same shape of caller and re-exports the named operations
 reason `verify-bucket-fence.py` re-exports `signed_request`.
 
 It is imported by path rather than moved somewhere both trees can see.
-`db/RUNBOOK-db.md` provisions db1 by copying `db/provision/` to the host with
+the operational runbook (kept privately) provisions db1 by copying `db/provision/` to the host with
 `scp -r` and running the scripts in place; the dump, binlog-shipping and prune
 units all import `objectstorage` as a sibling of themselves. Relocating the
 file into a shared parent would leave the next copy of that directory shipping

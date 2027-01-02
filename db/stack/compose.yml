@@ -20,7 +20,7 @@
 # rather than to a TCP-reachable host. `bind-address` therefore only ever
 # needs to name the private address tenant accounts use -- no admin or
 # monitoring path depends on a TCP listener at all. Create the host directory
-# with permissive mode before first start (db/RUNBOOK-db.md step 1): the
+# with permissive mode before first start (the operational runbook, kept privately step 1): the
 # container's `mysql` user and the host-side scripts that also open this
 # socket are different, unrelated UIDs, and this directory holds nothing but
 # an ephemeral socket file.
@@ -55,7 +55,7 @@ services:
     cap_add:
       # The entrypoint's `find ... -exec chown mysql` over the data
       # directory and the socket directory. ./run/mysqld is created by root
-      # on the host (db/RUNBOOK-db.md step 1), so the first start of a
+      # on the host (the operational runbook, kept privately step 1), so the first start of a
       # rebuilt host has to hand it to `mysql`; without this the entrypoint
       # aborts with "Operation not permitted".
       - CHOWN

@@ -54,18 +54,18 @@ CA_IN_CONTAINER = "/var/lib/mysql/ca.pem"
 def pinned_image() -> str:
     """The one digest db1 runs, read from the runbook rather than restated,
     so a re-pin there re-points this proof too."""
-    pins = set(_PIN.findall((_REPO_ROOT / "db" / "RUNBOOK-db.md").read_text(encoding="utf-8")))
+    pins = set(_PIN.findall((_REPO_ROOT / "db" / "image-pins.md").read_text(encoding="utf-8")))
     if len(pins) != 1:
-        raise AssertionError(f"db/RUNBOOK-db.md pins {sorted(pins)}; expected exactly one mysql:8.0 digest")
+        raise AssertionError(f"db/image-pins.md pins {sorted(pins)}; expected exactly one mysql:8.0 digest")
     return pins.pop()
 
 
 def recovery_toolchain_image() -> str:
-    """The recovery image `db/RUNBOOK-db.md` pins: the toolchain point-in-time
+    """The recovery image `db/image-pins.md` pins: the toolchain point-in-time
     replay actually runs with."""
-    pins = set(re.findall(r"ghcr\.io/branchleft/db-recovery@sha256:[0-9a-f]{64}", (_REPO_ROOT / "db" / "RUNBOOK-db.md").read_text(encoding="utf-8")))
+    pins = set(re.findall(r"ghcr\.io/branchleft/db-recovery@sha256:[0-9a-f]{64}", (_REPO_ROOT / "db" / "image-pins.md").read_text(encoding="utf-8")))
     if len(pins) != 1:
-        raise AssertionError(f"db/RUNBOOK-db.md pins {sorted(pins)}; expected exactly one db-recovery digest")
+        raise AssertionError(f"db/image-pins.md pins {sorted(pins)}; expected exactly one db-recovery digest")
     return pins.pop()
 
 

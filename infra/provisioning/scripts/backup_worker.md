@@ -43,7 +43,7 @@ two hand-copied constants.
 import (...)` as a plain top-level import, which only resolves if
 something has already put a module named exactly `naming` in
 `sys.modules` (db/provision/ is not on this process's `sys.path`, by
-design: db/RUNBOOK-db.md copies that whole directory to the host with
+design: the operational runbook (kept privately) copies that whole directory to the host with
 `scp -r` and runs scripts in place, never as an installed package).
 
 ## run_tenant_dump

@@ -42,7 +42,7 @@ makes no change to any host.
 It runs on **throwaway local containers**: the Percona candidate (the source and
 the replica, as the tenant host's replica is Percona), and for its two red cases
 db1's pinned stock Oracle MySQL as the source. The stock digest is read from
-`db/RUNBOOK-db.md`, never copied; the Percona digest is read from
+`db/image-pins.md`, never copied; the Percona digest is read from
 `.github/image-mirror/images.json` by `percona_pin.py`.
 The config is `db/stack/conf.d/branchleft.cnf` unchanged (binary log ROW,
 `sync_binlog=1`), mounted into every container. Nothing here reaches db1,

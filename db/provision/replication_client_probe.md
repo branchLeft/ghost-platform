@@ -19,7 +19,7 @@ paths still use. One implementation, so the proof cannot pass on a copy of
 the technique.
 
 It runs on the same throwaway local containers as `snapshot_probe.py` (the
-digest pinned in `db/RUNBOOK-db.md`, `linux/amd64`, a source and a replica)
+digest pinned in `db/image-pins.md`, `linux/amd64`, a source and a replica)
 and refuses the same ambient Docker targets. Nothing here reaches db1 or
 any host. `prove-replication-client.sh` is a wrapper that selects this probe
 in `prove-snapshot-locking.sh`; passwords are generated at run time and
@@ -152,7 +152,7 @@ this account runs. The caller of the move's snapshot must pass
 `coordinates="master_status"`. On db1 the account also needs `REQUIRE SSL`
 and a specific host part, as `require_secure_transport` is on
 (`require_secure_transport = ON` in `db/stack/conf.d/branchleft.cnf`, and the
-TLS check in `db/RUNBOOK-db.md` that expects it).
+TLS check in the operational runbook (kept privately) that expects it).
 
 ## Not in scope
 

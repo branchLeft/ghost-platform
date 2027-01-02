@@ -35,9 +35,9 @@ case "$PROBE" in
 esac
 
 # The one pinned digest db1 runs. A re-pin in the runbook re-points this proof.
-PINS="$(grep -oE 'mysql:8\.0@sha256:[0-9a-f]{64}' db/RUNBOOK-db.md | sort -u)"
+PINS="$(grep -oE 'mysql:8\.0@sha256:[0-9a-f]{64}' db/image-pins.md | sort -u)"
 [ "$(printf '%s\n' "$PINS" | wc -l | tr -d ' ')" = "1" ] || {
-    echo "FAILED: db/RUNBOOK-db.md must pin exactly one mysql:8.0 digest, found: $PINS" >&2
+    echo "FAILED: db/image-pins.md must pin exactly one mysql:8.0 digest, found: $PINS" >&2
     exit 1
 }
 IMAGE="$PINS"

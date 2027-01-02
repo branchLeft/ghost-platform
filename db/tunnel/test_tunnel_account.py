@@ -26,7 +26,7 @@ def wire(*fields: bytes) -> str:
 
 GOOD_BLOB = wire(b"ssh-ed25519", bytes(range(32)))
 GOOD_KEY = f"ssh-ed25519 {GOOD_BLOB} db1-replica-tunnel"
-NAT = "46.225.95.167"
+NAT = "8.8.4.4"
 
 
 def good_grant() -> ta.Grant:
@@ -110,7 +110,7 @@ class FromAddressTests(unittest.TestCase):
                 ta.validate_from_address(value)
 
     def test_refuses_anything_but_a_single_address(self):
-        for value in ("46.225.95.0/24", "*", "!10.0.0.1", "2a01:4f8::1", "", "46.225.95.167,1.1.1.1"):
+        for value in ("8.8.4.0/24", "*", "!10.0.0.1", "2a01:4f8::1", "", "8.8.4.4,1.1.1.1"):
             with self.subTest(value=value), self.assertRaisesRegex(
                 ta.TunnelAccountError, "single IPv4 address"
             ):

@@ -32,7 +32,7 @@ _LAST_SUCCESS_LINE = re.compile(
 
 # The socket bind-mounted out of the mysql container by db/stack/compose.yml,
 # reachable from the bare host at this path once the stack is copied to
-# /opt/branchleft/db per db/RUNBOOK-db.md.
+# /opt/branchleft/db per the operational runbook (kept privately).
 DEFAULT_SOCKET = "/opt/branchleft/db/run/mysqld/mysqld.sock"
 
 

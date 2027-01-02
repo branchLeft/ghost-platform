@@ -2,7 +2,7 @@ name: Recovery image
 
 # Builds db/recovery/Dockerfile and proves its mysql/mysqldump/mysqlbinlog
 # still match the MySQL line db1 runs (db/recovery/check_toolchain_version.py,
-# read live from db/RUNBOOK-db.md) -- on every PR/push touching those paths,
+# read live from db/image-pins.md) -- on every PR/push touching those paths,
 # and once a week regardless. The weekly run matters because nothing about
 # this image's inputs is pinned by a file in this repo changing: the
 # debian:trixie-slim base is pinned by digest, but repo.mysql.com's apt
@@ -30,14 +30,14 @@ on:
     paths:
       - db/recovery/**
       - db/provision/install_host_prereqs.py
-      - db/RUNBOOK-db.md
+      - db/image-pins.md
       - .github/workflows/recovery-image.yml
   pull_request:
     branches: [main]
     paths:
       - db/recovery/**
       - db/provision/install_host_prereqs.py
-      - db/RUNBOOK-db.md
+      - db/image-pins.md
       - .github/workflows/recovery-image.yml
   schedule:
     # Weekly, independent of whether anything in this repo changed -- see
@@ -87,7 +87,7 @@ jobs:
             -t branchleft-recovery:ci \
             .
 
-      # Pulls db1's actual pinned server image (read out of db/RUNBOOK-db.md
+      # Pulls db1's actual pinned server image (read out of db/image-pins.md
       # by the script itself) to compare against -- this is the live check,
       # not a second hardcoded version string.
       - name: Verify toolchain matches the pinned server line
@@ -196,9 +196,9 @@ jobs:
             echo "Commit: \`$IMAGE_TAG\`"
             echo "Image: \`$IMAGE:$IMAGE_TAG\`"
             echo 'Also tagged `latest` -- the runbook pins by digest, never by this floating tag.'
-            echo "The scan and attest jobs follow: record a digest in db/RUNBOOK-db.md only once both are green."
+            echo "The scan and attest jobs follow: record a digest in db/image-pins.md only once both are green."
             echo
-            echo 'Resolve the digest to record in db/RUNBOOK-db.md (see its own instructions):'
+            echo 'Resolve the digest to record in db/image-pins.md (the operational runbook, kept privately, says how):'
             echo '`docker buildx imagetools inspect '"$IMAGE:$IMAGE_TAG"'`'
           } >> "$GITHUB_STEP_SUMMARY"
 

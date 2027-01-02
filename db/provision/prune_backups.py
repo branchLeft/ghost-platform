@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Prunes current dump and binlog objects that have aged out of the backup
-retention window -- see db/RUNBOOK-db.md's "Backup retention" section.
+retention window -- see the operational runbook's "Backup retention" section.
 
 See prune_backups.md#module-overview.
 """
