@@ -33,6 +33,10 @@
       "visibility": "public"
     },
     {
+      "name": "sweego-webhook-receiver",
+      "visibility": "public"
+    },
+    {
       "name": "mirror-private2/alpine",
       "visibility": "private"
     },

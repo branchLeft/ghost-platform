@@ -36,6 +36,7 @@ const PUBLISHERS = {
   'mysqld-exporter-image.yml': 'ghcr.io/branchleft/mysqld-exporter',
   'mailgun-shim-image.yml': 'ghcr.io/branchleft/mailgun-shim',
   'odask-image.yml': 'ghcr.io/branchleft/odask',
+  'sweego-webhook-receiver-image.yml': 'ghcr.io/branchleft/sweego-webhook-receiver',
   // A workflow that publishes two images from one push job lists both, in the
   // order of PAIR_SUFFIXES. Each has its own scan and attest job (see pairProblems).
   'activitypub-image.yml': [

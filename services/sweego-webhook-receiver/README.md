@@ -107,8 +107,9 @@ dropped and one writable volume for the state directory.
 
 ## Needs that are not in this service
 
-- An image build and publish workflow (copying the sibling services' pattern;
-  it publishes, so it is an owner merge).
+- Pinning the published image on a host. The build and publish workflow is
+  `.github/workflows/sweego-webhook-receiver-image.yml`; the pinned digest comes
+  from its job summary.
 - The proxy block: 16 KiB request body cap, a dedicated low per-IP rate-limit
   zone, and the hostname. Caddy's read timeouts are server-wide, so the edge
   decides and flags the all-sites effect.
