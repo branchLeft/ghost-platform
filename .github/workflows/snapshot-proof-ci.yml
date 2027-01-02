@@ -26,6 +26,9 @@ on:
       - 'db/provision/prove-percona-snapshot.sh'
       - 'db/provision/bounded_snapshot.py'
       - 'db/provision/extract_tenant_binlog.py'
+      - 'db/provision/tenant_binlog_pitr_proof.py'
+      - 'db/recovery/Dockerfile'
+      - 'db/recovery/install_host_prereqs.py'
       - 'db/RUNBOOK-db.md'
       - 'db/stack/conf.d/branchleft.cnf'
       - '.github/image-mirror/images.json'
@@ -44,6 +47,9 @@ on:
       - 'db/provision/prove-percona-snapshot.sh'
       - 'db/provision/bounded_snapshot.py'
       - 'db/provision/extract_tenant_binlog.py'
+      - 'db/provision/tenant_binlog_pitr_proof.py'
+      - 'db/recovery/Dockerfile'
+      - 'db/recovery/install_host_prereqs.py'
       - 'db/RUNBOOK-db.md'
       - 'db/stack/conf.d/branchleft.cnf'
       - '.github/image-mirror/images.json'
@@ -298,3 +304,26 @@ jobs:
           test "$rc" = 1
           grep -F 'RED control 2,' "$log"
           grep -F 'held lock on other.posts (injected hold, 500 ms)' "$log"
+
+      # The per-tenant point-in-time restore (tenant_binlog_pitr_proof.py): two
+      # tenants written interleaved on a real mysqld, tenant A restored to an
+      # instant through extract_tenant_binlog. The mysqlbinlog it runs comes
+      # from the recovery toolbox, which the pinned server image does not carry.
+      - name: Build the recovery toolbox (mysqlbinlog)
+        run: docker build --platform linux/amd64 -f db/recovery/Dockerfile -t branchleft-recovery:ci .
+
+      - name: Run the tenant point-in-time proof, un-sabotaged
+        run: python3 db/provision/tenant_binlog_pitr_proof.py
+
+      # Dropping the --database= filter must let tenant B's events reach the
+      # restore and go red. Exit 1 with the RED line, not a setup failure.
+      - name: Red case, tenant filter dropped (tenant point-in-time proof)
+        if: ${{ !cancelled() }}
+        run: |
+          rc=0
+          log="$RUNNER_TEMP/red-tenant-filter-dropped.log"
+          python3 db/provision/tenant_binlog_pitr_proof.py --sabotage drop-filter >"$log" 2>&1 || rc=$?
+          cat "$log"
+          echo "exit code: $rc (1 is red as expected)"
+          test "$rc" = 1
+          grep -F 'RED tenant isolation' "$log"
