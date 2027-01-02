@@ -1,0 +1,216 @@
+name: Sweego webhook receiver image
+
+# Builds the sweego-webhook-receiver container image on every PR/push touching
+# services/sweego-webhook-receiver/ (build-only, no credentials — mirrors
+# build.yml's stance for the tenant image), and on push to `main` also pushes
+# it to ghcr.io/branchleft/sweego-webhook-receiver tagged with the git SHA and
+# `latest`. The push job reads the pushed digest back from the local image
+# store; the shared image-scan workflow then scans that digest, and only after
+# the scan passes does the attest job sign it with a keyless GitHub artifact
+# attestation bound to this workflow's identity. A host pins the digest and
+# verifies the attestation (scripts/verify-image-attestation.sh) before it runs
+# the image.
+#
+# Uses GHCR, as registry-push.yml does for the tenant image: the edge host this
+# image runs on pulls from GHCR, and GHCR authenticates with the workflow's own
+# GITHUB_TOKEN — no new secret, no federated cloud identity.
+#
+# The push job requests `packages: write` only for itself, on the one
+# trigger that ever runs it (push to `main`), for the same reason
+# registry-push.yml scopes `packages: write` to its own job rather than the
+# workflow: a PR build must never sit in the same permissions block as a
+# publish credential.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - services/sweego-webhook-receiver/**
+      - .github/workflows/sweego-webhook-receiver-image.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - services/sweego-webhook-receiver/**
+      - .github/workflows/sweego-webhook-receiver-image.yml
+  workflow_dispatch:
+
+# `packages: read` because the image's build stage installs
+# `@branchleft/tsconfig` from GitHub Packages. It is read-only and deliberately
+# separate from the `packages: write` the push job grants itself: a PR build
+# gets what it needs to compile and nothing that can publish.
+permissions:
+  contents: read
+  packages: read
+
+# One run per pull request: a newer push cancels the superseded run. A push,
+# merge_group, schedule or manual run is its own group and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: docker build (sweego-webhook-receiver)
+    runs-on: ubuntu-latest
+    # workflow_dispatch has no path filter to gate on — it always means
+    # "push the current main", so it skips straight to the push job below
+    # rather than doing a redundant build-only pass first.
+    if: github.event_name != 'workflow_dispatch'
+    # Observed 0.23-0.37min over the last 6 successful runs (p95 0.37min).
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/sweego-webhook-receiver
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The secret is consumed by a `RUN --mount` in the Dockerfile, so it
+      # reaches `pnpm install` without entering a layer or the build history.
+      - name: Build image
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker build \
+            --secret id=node_auth_token,env=NODE_AUTH_TOKEN \
+            --tag sweego-webhook-receiver:ci \
+            .
+
+  push:
+    name: Build and push sweego-webhook-receiver image
+    runs-on: ubuntu-latest
+    # `main` for every trigger: a manual dispatch from another ref must not
+    # publish an image, and the host's verifier accepts only refs/heads/main.
+    if: |
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    # Only 2 successful runs exist (small sample, only fires on push to
+    # main/dispatch) -- observed 0.52-0.67min, but a generous bound chosen
+    # deliberately given how little data that is.
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      packages: write
+
+    outputs:
+      image: ${{ steps.digest.outputs.image }}
+      digest: ${{ steps.digest.outputs.digest }}
+
+    defaults:
+      run:
+        working-directory: services/sweego-webhook-receiver
+
+    env:
+      IMAGE: ghcr.io/branchleft/sweego-webhook-receiver
+      IMAGE_TAG: ${{ github.sha }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Two tags in one build so there is exactly one image underneath
+      # both: `latest` never points at a different layer set than the SHA
+      # tag pushed alongside it.
+      - name: Build image
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker build \
+            --secret id=node_auth_token,env=NODE_AUTH_TOKEN \
+            --tag "$IMAGE:$IMAGE_TAG" \
+            --tag "$IMAGE:latest" \
+            .
+
+      - name: Push
+        run: docker push "$IMAGE" --all-tags
+
+      # The digest is read from the image store after the push, never
+      # assembled from a tag. Both tags share it, so one scan and one
+      # attestation cover `latest` and the SHA tag. A missing or malformed
+      # digest fails the job.
+      - name: Read and verify the pushed digest
+        id: digest
+        run: |
+          reference="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$IMAGE_TAG" | grep "^$IMAGE@" | head -n 1)"
+          digest="${reference#*@}"
+          if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "::error::no well-formed sha256 digest for $IMAGE:$IMAGE_TAG (got: '$reference')"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Write outcome to job summary
+        if: always()
+        env:
+          PINNED_IMAGE: ${{ steps.digest.outputs.image }}
+        run: |
+          {
+            echo '## sweego-webhook-receiver image push'
+            echo
+            echo "Commit: \`$IMAGE_TAG\`"
+            echo "Pin this: \`${PINNED_IMAGE:-NO DIGEST: push did not complete}\`"
+            echo 'Also tagged `latest`.'
+            echo "The scan and attest jobs follow: use this digest only once both are green."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The pushed digest, scanned by the shared image-scan workflow before anything
+  # signs it. It fails the run on any critical or high finding no exemption
+  # covers; the threshold is fixed in that workflow and cannot be lowered here.
+  scan:
+    name: Scan the pushed sweego-webhook-receiver image
+    needs: push
+    permissions:
+      contents: read
+      packages: read
+    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@66d81d6897e0e31755c6fe436a95cdba6198f7e2 # v2.6.0
+    with:
+      image: ${{ needs.push.outputs.image }}
+
+  # Signs the digest with a keyless GitHub artifact attestation, then verifies
+  # it with the identity below and checks that a wrong identity is rejected. It
+  # needs the scan, so an image that fails the scan is never signed. The
+  # identity is a literal on purpose: read from this run's own
+  # `github.workflow_ref` it would agree with itself and prove nothing. The
+  # same value, with the source ref `refs/heads/main`, is what a host passes to
+  # scripts/verify-image-attestation.sh. `id-token: write` mints the keyless
+  # signing certificate and `attestations: write` stores the attestation; the
+  # registry login needs `packages: write` for the stored bundle.
+  attest:
+    name: Attest and verify the scanned sweego-webhook-receiver image
+    needs: [push, scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/branchleft/sweego-webhook-receiver
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Attest and verify the pushed image
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@66d81d6897e0e31755c6fe436a95cdba6198f7e2 # v2.6.0
+        with:
+          image: ${{ env.IMAGE }}
+          digest: ${{ needs.push.outputs.digest }}
+          signer-workflow: branchLeft/ghost-platform/.github/workflows/sweego-webhook-receiver-image.yml
+          repo: branchLeft/ghost-platform

@@ -75,6 +75,7 @@
 /.github/workflows/ring-controller-bundle.yml                    @branchLeft/branchleft-admin
 /.github/workflows/ring-controller-release.yml                   @branchLeft/branchleft-admin
 /.github/workflows/speckify.yml                                  @branchLeft/branchleft-admin
+/.github/workflows/sweego-webhook-receiver-image.yml             @branchLeft/branchleft-admin
 /.github/workflows/storage-gateway-image.yml                     @branchLeft/branchleft-admin
 
 # K3: the credentialed image mirror and the list of packages it reads.
