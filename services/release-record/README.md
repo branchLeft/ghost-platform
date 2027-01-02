@@ -161,7 +161,7 @@ same for the hold: its folder, the signature, the format, the name, the fixed fi
 - A record is written only when `release-record.yml` is dispatched by hand from
   `main` with its three inputs. Nothing on GitHub calls it: there is no nightly or
   pin-change trigger and no handoff from `promote-candidate.yml` (the owner's
-  verdict of 5 December on branchLeft/workspace#4285). The bucket, its keys and the
+  verdict of 5 December. The bucket, its keys and the
   two environments are the owner's to provision.
 - The package is `private`. The ring controller reading it (its own issue) means
   publishing it to GitHub Packages, as `render-core` is, or vendoring it.

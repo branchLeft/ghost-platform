@@ -140,4 +140,4 @@ alone, with `coordinates="master_status"`). `RELOAD` is no longer
 needed, so neither backup account can take a global read lock at all.
 `PROCESS` is not needed on the per-tenant path, which passes
 `--no-tablespaces`. Changing the grants on db1 is a hand-delivered step;
-its commands live in the ghost-platform-docs runbook, not here.
+its commands are kept in the operations records, not here.

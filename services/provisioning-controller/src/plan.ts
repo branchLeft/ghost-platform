@@ -31,7 +31,7 @@ export const STEP_IDS = [
 ] as const;
 
 /**
- * The steps that exist only in a promoted site's plan (workspace#5355), in order. The first dump is
+ * The steps that exist only in a promoted site's plan, in order. The first dump is
  * not one of them: `enrol-backups` takes it for every site. The demo's name and slot are reset by the
  * portal's lifecycle process after it reads PROMOTED, not by this controller.
  */
@@ -366,7 +366,7 @@ const SPECS: readonly StepSpec[] = [
   {
     // A move's mail is held by the stub transport its first stack carries. This restack turns it to
     // SMTP once the import passed and the first dump is taken, and before the site is published, so
-    // no visitor meets a site that silently discards a sign-in email (workspace#5366).
+    // no visitor meets a site that silently discards a sign-in email.
     id: 'release-mail',
     entryPoint: 'app-host',
     scope: 'first-deploy',

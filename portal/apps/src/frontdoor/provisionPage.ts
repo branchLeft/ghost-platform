@@ -16,7 +16,7 @@ import { escapeHtml } from '../shell/html.js';
  *
  * The failure page carries a real address to write to, and nothing of why it
  * failed: no error, host, slot or hostname detail reaches it. It carries no
- * booking link (owner's answer on workspace#3808: email only).
+ * booking link (owner's answer: email only).
  */
 
 export interface ProspectContact {

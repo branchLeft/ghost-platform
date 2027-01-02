@@ -248,7 +248,7 @@ describe('stackFromRow', () => {
     expect(heldRest).toEqual(releasedRest);
   });
 
-  // Gap (workspace#5366, found 31 Dec 2026): a move's bulk mail, i.e. newsletters to its imported
+  // Gap (found 31 Dec 2026): a move's bulk mail, i.e. newsletters to its imported
   // subscribers, is not held. Its bulkEmail settings still point at the live spool, so the stub
   // transport does not stop them. `it.fails` pins the gap: it passes while the bulk route is live,
   // and turns red when a fix holds it. Flip to `it` once the owner decides hold vs send-from-new-site.

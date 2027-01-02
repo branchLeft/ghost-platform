@@ -2,7 +2,7 @@
 
 The weekly restore drill. It runs on the control host, where the backup worker
 runs, from `branchleft-restore-drill.timer`. Its design is LLD-9
-(`ghost-platform-docs/19-try-it-now-design/09-backup-and-recovery.html`),
+(the backup and recovery design),
 §07c, §08 and R9. The owner's rulings of 2026-10-04 settle where it restores
 (temporary containers on the control host) and how it proves erasure (a
 throwaway tenant on each run).

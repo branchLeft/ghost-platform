@@ -6,8 +6,7 @@ With the switch on, an upload that the gateway judges as a raster picture (JPEG,
 PNG, GIF, WebP, by its bytes) is stored only when:
 
 1. the picture reader reads it and answers its prints, one per frame of every
-   picture in the file (`src/pictures/reader-client.ts`, the contract in
-   workspace#6095 "Gateway"), and
+   picture in the file (`src/pictures/reader-client.ts`, the picture-reader contract, "Gateway"), and
 2. the safety service says `clean` for every print, asked in questions of at
    most 32 prints each (`src/pictures/ask.ts`). The first refusal ends the check.
 

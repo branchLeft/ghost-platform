@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PermanentStepError } from './errors.js';
 
 /**
- * The controller's half of the offline attestation check (workspace#3133). Before a first deploy,
+ * The controller's half of the offline attestation check. Before a first deploy,
  * the controller reads the signed proof for one image digest from the release-records bucket,
  * checks it names that digest, and hands it to the app host's `prefetch` verb, which verifies it
  * offline. The host never calls GitHub, and the controller is not trusted with the verdict: the

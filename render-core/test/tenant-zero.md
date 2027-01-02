@@ -67,8 +67,7 @@ mailbox, a host-side object). It does not mean the render core is wrong.
 
 - The files on the app host. Whether the compose placed there is byte-for-byte
   what 5.0.0 renders, and what Ghost's own settings currently hold, needs a
-  read-only look on the host: `ghost-platform-docs`,
-  `tenant-zero-descriptor-readonly-check.md`.
+  read-only look on the host, as set out in the operations records.
 - The platform's real zones. The test uses the fixture zones, with the blog's
   domain outside every domain they own. Whether the production zones also keep
   `branchleft.co.uk` outside `ownedDomains` is settled where those zones are

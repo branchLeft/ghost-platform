@@ -1,5 +1,5 @@
 /**
- * The two ssh transports of the promotion (workspace#3613), made on the controller's own pattern for
+ * The two ssh transports of the promotion, made on the controller's own pattern for
  * tenant hosts (`SshEntryTransport`: one forced command, pinned host keys, argument vector only, a time
  * limit and a size limit on every call), and the reader of the demo's drained state.
  *

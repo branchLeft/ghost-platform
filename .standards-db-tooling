@@ -262,7 +262,7 @@ analytics-store/erase_site.py
 # Its test: no ClickHouse; it reads the statements the job plans back, never runs them.
 analytics-store/test_erase_site.py
 
-# Test of one active demo per account (workspace#4346): as an administrator it seeds demo requests and
+# Test of one active demo per account: as an administrator it seeds demo requests and
 # demo state events with raw statements, and runs the database rule's script, to prove the trigger on
 # the register refuses a second active demo; the statements are the thing being proven, never the ORM.
 portal/data/test/oneActiveDemo.test.ts

@@ -4,7 +4,7 @@
   "private": true,
   "license": "SEE LICENSE IN ../../LICENSE",
   "packageManager": "pnpm@11.17.0",
-  "description": "Health sidecar that answers a slot's health port for the drain flag, not for Ghost -- 200 only when the broker-owned drain flag is clear and Ghost's own front page answers 200 (see ghost-platform-docs/19-try-it-now-design/02-broker-and-slot.html §01b).",
+  "description": "Health sidecar that answers a slot's health port for the drain flag, not for Ghost -- 200 only when the broker-owned drain flag is clear and Ghost's own front page answers 200 (see the broker and slot design §01b).",
   "type": "module",
   "main": "dist/server.js",
   "scripts": {

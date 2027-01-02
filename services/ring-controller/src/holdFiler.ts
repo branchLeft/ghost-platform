@@ -111,7 +111,7 @@ export function buildHoldItem(record: HoldRecord): HoldItem {
   lines.push(
     `- First recorded: ${new Date(record.raisedAt).toISOString()}`,
     '',
-    'Lifecycle: this is an incident issue like any other. It closes only with a link to its entry in `INCIDENTS.md` of `branchLeft/ghost-platform-docs` (standards OPS-5). That entry is written by an agent the owner starts; filing this item started none, and the controller never waits on it.',
+    'Lifecycle: this is an incident issue like any other. It closes only with a link to its entry in `INCIDENTS.md` in the operations record (standards OPS-5). That entry is written by an agent the owner starts; filing this item started none, and the controller never waits on it.',
     '',
     'Filed mechanically by the ring controller.',
     '',

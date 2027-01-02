@@ -1,7 +1,7 @@
 #!/bin/sh
 # Proves the demo gate's contract live, against a real edge (Caddy with
 # forward_auth) rather than the gate service alone -- the placement
-# ghost-platform-docs/19-try-it-now-design/05-gate-and-edge.html §03 draws.
+# the gate and edge design §03 draws.
 # See test-demo-gate.md#what-this-proves.
 #
 # Usage:

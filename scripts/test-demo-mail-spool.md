@@ -8,7 +8,7 @@ host, and its queue survives a reboot. The proof runs the stack
 `render-core` renders (`renderMailSpoolStack`) in a privileged
 Docker-in-Docker stand-in named `demo1`, with the real
 `branchleft_demo_egress.py` policy applied, installed the way
-`ghost-platform-docs/demo-host-mail-spool-runbook.md` installs it.
+The demo host's mail spool runbook installs it.
 
 Asserted, each from inside a container rather than from the Compose file:
 

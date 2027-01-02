@@ -7,7 +7,7 @@ import type { Print } from './prints.js';
  * the file's bytes as the body, one answer back. The gateway never decodes a
  * picture itself; the reader is the only program that opens one.
  *
- * Contract (workspace#6095, picture-reader-contract, "Gateway"):
+ * Contract (picture-reader-contract, "Gateway"):
  *   200 {"result":"read","fingerprints":[{hash,quality},...]}  at least one, one per picture in the file
  *   200 {"result":"refused","kind":"unreadable"|"too-large"|"too-many"}
  *   503 {"result":"busy"}

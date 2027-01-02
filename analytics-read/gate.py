@@ -1,6 +1,6 @@
 """The read listener's first gates: which pipe a stats request names, and which parameters it may carry.
 
-LLD-11 section 05, checks 6 and 7 (ghost-platform-docs, 19-try-it-now-design/11-analytics.html).
+LLD-11 section 05, checks 6 and 7 (the analytics design).
 Pure: no I/O, no database and no key. A refusal is returned as a value; the listener turns it into a response.
 """
 

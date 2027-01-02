@@ -10,8 +10,7 @@ is a row, a name or an address. It prints counts, sizes, digests and paths
 only. When docker, psql or tar fails, their output is withheld, because an
 error message can quote a row.
 
-The owner runs it by hand on the host. The runbook is in ghost-platform-docs:
-`nextcloud-backup-ops1-runbook.md`.
+The owner runs it by hand on the host. The runbook is kept with the operations records.
 
 ## Commands
 

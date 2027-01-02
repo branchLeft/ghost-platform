@@ -82,7 +82,7 @@ export interface StoreState {
 }
 
 /**
- * How an approval is signed for the demo host (workspace#5359). Absent, nothing is signed: the
+ * How an approval is signed for the demo host. Absent, nothing is signed: the
  * switch is off. Present, an approval that cannot be signed is not recorded at all.
  */
 /** ISO 8601 in UTC to the whole second, e.g. 2026-12-21T11:00:00Z: the one format the signed fields use. */

@@ -1,5 +1,5 @@
 /**
- * The promotion's steps, served on top of the host ports (workspace#5355). Each step that talks to
+ * The promotion's steps, served on top of the host ports. Each step that talks to
  * a host sends the verb the host program accepts today (shared-infra#1660 `export-approved`,
  * shared-infra#1661 `import-key`, `import-status` and `import`) through a transport port, in the
  * style of `tenantEntryHost.ts`: a reply's exit status becomes a permanent refusal or a retry.

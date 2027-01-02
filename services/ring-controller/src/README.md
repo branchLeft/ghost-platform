@@ -567,7 +567,7 @@ hand on one it would not.
   refusal at the start of the tick. The bucket's constants equal the ones in
   `shared-infra` `hetzner/promotionLedgerBucket.ts`.
 - **Not here.** The entries (adapter 4) and a call from a tick. The place and the
-  choice of key are in `ghost-platform-docs`, `31-promotion-ledger-publication.md`.
+  choice of key are in the promotion ledger publication design.
 
 ## promotionRecorder.ts
 

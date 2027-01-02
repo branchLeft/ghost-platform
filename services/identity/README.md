@@ -5,7 +5,7 @@ organisation per tenant, plus one project holding **three OIDC applications**
 (the owner console, the tenant portal and the prospect front door), and it
 verifies that a token belongs to the application and the tenant presenting it.
 Design:
-`ghost-platform-docs/19-try-it-now-design/08-portal.html` §02, §03, §11.
+the portal design §02, §03, §11.
 
 It touches no instance on its own: the reconciler runs only when an operator
 points it at one.
@@ -167,7 +167,7 @@ token stays valid until it is rotated; and an organisation-owner token works
 from anywhere that can reach the sign-in service.
 
 The owner's procedure, and how the credential is stored and rotated, is in
-`ghost-platform-docs`, `owner-console-recovery-runbook.md`.
+the owner console recovery runbook, kept in the operations records.
 
 ## One login per customer
 

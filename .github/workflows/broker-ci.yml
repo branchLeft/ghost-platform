@@ -2,7 +2,7 @@ name: Broker CI
 
 # Type-checks and tests the broker's HTTP endpoints (services/broker/):
 # reconcile, reset, status, drain (see
-# ghost-platform-docs/19-try-it-now-design/02-broker-and-slot.html §03).
+# the broker and slot design §03).
 # The local-sandbox proof (a real HTTP server, real signing, a real
 # execFile'd stand-in for the sudoers-enumerated wrapper) runs inside the
 # same vitest suite as the unit tests. The live proof of the Ghost admin

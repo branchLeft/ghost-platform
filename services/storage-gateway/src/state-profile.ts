@@ -1,7 +1,7 @@
 /**
  * The state profile's admission core: what a tenant's Pulumi state credential
  * may ask of the gateway, and the check that keeps it inside its own prefix of
- * the tenant-state bucket (ghost-platform-docs page 24, "The state profile").
+ * the tenant-state bucket (the state profile design).
  *
  * It is the same decision the media path makes, with a different allowlist: a
  * state credential may list, read, write and copy under its own prefix and

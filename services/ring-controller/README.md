@@ -1,7 +1,7 @@
 # ring-controller
 
 The per-tenant bump state machine and its abort flag
-(design: `ghost-platform-docs/19-try-it-now-design/04-version-and-upgrades.html`
+(design: the version and upgrades design
 §04/§05, with §03 for the gate set and the watcher this component sits
 beside). Deterministic software with no model in its path -- it compares
 a released digest against a pinned one, drives one tenant's bump through

@@ -1,7 +1,6 @@
 # branchleft_demo_isolation_probe.py: isolation probe for one demo slot
 
-Issue: a part of the demo-isolation work, tracked in the private tracker. Design: ghost-platform-docs
-`19-try-it-now-design/02-broker-and-slot.html` and `00-high-level-design.html`.
+Issue: a part of the demo-isolation work, tracked in the private tracker. Design: the broker and slot design and the high-level design.
 
 ## What it does
 

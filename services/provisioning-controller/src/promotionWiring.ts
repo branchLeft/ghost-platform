@@ -1,5 +1,5 @@
 /**
- * The promotion layer's real parts, put together (workspace#3613): the broker client, the ledger,
+ * The promotion layer's real parts, put together: the broker client, the ledger,
  * the spool, the demo bindings and the controller's own promotion record, behind the ports
  * `promotionHostPorts` takes, and the register guard. Opened only when the run configuration
  * switches the promotion on (`promotion.enabled`); with it off nothing here is built or read.

@@ -79,8 +79,8 @@ gives the adapter `refuseUploadsReason = SCANNER_UNCONFIGURED`.
 `#refuseIfNoVerdictSource()` (lines 540-551), which throws, from `saveRaw`
 (line 557), `save` (line 574) and `screenTree` (line 732). Uploads are refused.
 
-The owner has not yet ruled that the door may open for our own trial
-(workspace#1229). Until then the flag is not used on any host.
+The owner has not yet ruled that the door may open for our own trial.
+Until then the flag is not used on any host.
 
 ## Fails closed
 

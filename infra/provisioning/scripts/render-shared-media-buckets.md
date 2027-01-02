@@ -3,7 +3,7 @@
 ## Module overview
 
 The estate's three shared media buckets sit behind the signing gateway
-(page 21 of ghost-platform-docs, decision 1). This renderer prints the
+(the storage decision, decision 1). This renderer prints the
 create, versioning, lifecycle and bucket policy for each of the three, for a
 location passed in. It generalises `render-media-bucket-policy.py`, which
 renders one tenant's bucket and stays in use for that path.

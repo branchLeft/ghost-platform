@@ -11,8 +11,7 @@ that the clock overrides a tenant's own un-suspend. Only minting is on `ops1`
 
 No agent and no LLM runs any of this (D38, D39). The incident lane's
 authorisation is the owner's SSH session: nothing in the lane can pass that
-stop on the owner's behalf. The host steps are in `ghost-platform-docs`,
-`break-glass-runbook.md`.
+stop on the owner's behalf. The host steps are in the break-glass runbook.
 
 ```sh
 branchleft-break-glass grant --lane consented|incident --tenant <slug> \

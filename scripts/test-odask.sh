@@ -3,7 +3,7 @@
 # Caddy with on_demand_tls and a real ACME test CA (Let's Encrypt's own
 # Pebble, run through the actual ACME v2 protocol) rather than Caddy's
 # built-in internal CA. Design:
-# ghost-platform-docs/19-try-it-now-design/05-gate-and-edge.html §02 (E1-E5).
+# the gate and edge design §02 (E1-E5).
 # See test-odask.md#what-this-proves.
 #
 # Usage:

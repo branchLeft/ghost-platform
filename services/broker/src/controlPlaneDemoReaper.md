@@ -1,7 +1,7 @@
 # controlPlaneDemoReaper.ts
 
 The control-plane demo reaper (LLD-12 section 03, the lease's end; design in
-ghost-platform-docs 19-try-it-now-design/12a). One sweep finds every demo
+the demo lifecycle design, section 12a). One sweep finds every demo
 whose term has passed while it still holds a slot, and for each one, in
 order. Before that, one step ends the demos whose prospect asked to end them
 (the front door's "end my demo now"): the store moves each one's term to now,

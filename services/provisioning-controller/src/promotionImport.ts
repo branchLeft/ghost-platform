@@ -1,5 +1,5 @@
 /**
- * The promotion import's controller-side rules (workspace#5355; the contract is the lead's
+ * The promotion import's controller-side rules (the contract is the lead's
  * promotion-contract.md). Pure: no port, no transport. The steps that send these are built on them.
  *
  * - The promotion's one record is the controller's own promotion request (`request_id` is the

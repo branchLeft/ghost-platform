@@ -105,10 +105,10 @@ mail-send path the way it already routes irreversible migrations, is the
 owner's call per the issue's open question — this measurement changes the
 answer to "no, not unconditionally," which the issue asked for.
 
-## Dated note for LLD-4 (ghost-platform-docs, out of this worktree's scope)
+## Dated note for LLD-4 (the design doc, out of this worktree's scope)
 
 This worktree and PR are confined to `branchLeft/ghost-platform`; the design
-doc lives in the private `ghost-platform-docs` repo, which this session has
+doc lives in a separate private repo, which this session has
 no access to edit. The following is text to apply there, under LLD-4 §08
 near U7 (`04-version-and-upgrades.html`) — dated and headed per that repo's
 own convention when it is applied, not here:

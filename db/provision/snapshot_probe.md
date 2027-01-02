@@ -302,6 +302,6 @@ run; the verdicts do not.
 ## Not in scope
 
 Creating the move account on db1, reading db1's schema list, and seeding the
-replica are the owner's, in the runbook in `ghost-platform-docs`, not here.
+replica are the owner's, in the runbook kept in the operations records, not here.
 No fallback to a global read lock is built: if a control from 1 to 5 fails
 with nothing sabotaged, the proof stops with `OPTION (c) UNAVAILABLE`.

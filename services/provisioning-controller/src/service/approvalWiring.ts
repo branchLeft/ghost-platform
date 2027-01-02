@@ -9,7 +9,7 @@ type ApprovalSigningOption = NonNullable<ServiceOptions['approvalSigning']>;
 export type DemoIdSource = (tenantId: string) => Promise<string | undefined>;
 
 /**
- * The approval signing of a deployment (workspace#5359), from the environment. Off (the default),
+ * The approval signing of a deployment, from the environment. Off (the default),
  * nothing is signed and nothing is read. On, the key file is required, the site name is read from
  * the portal register over `reader`, and the demo's own id is read from `demoIdSource`. Each of
  * these is required: a deployment that cannot read one of them does not start.

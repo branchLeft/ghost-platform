@@ -1,6 +1,6 @@
 """Reads the Gmail spam rate from Postmaster Tools and maps it onto the evidence's two Postmaster fields.
 
-The design is `ghost-platform-docs` `29a-gmail-postmaster-data-path.md`; this file is its reader.
+The design is the Gmail postmaster data path design; this file is its reader.
 It does I/O only through a `PostmasterSource`, so the live client (which needs the owner's credential file)
 is supplied by the caller and the tests use a recorded test double. Nothing here reads a credential.
 The spam rate is a percent, not a fraction: `gmail_spam_rate_pct` is 0 to 100.

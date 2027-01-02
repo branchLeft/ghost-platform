@@ -2,7 +2,7 @@
 
 Caddy's `on_demand_tls` ask endpoint: `GET /?domain=<sni>`, once per new
 hostname, before Caddy orders anything. See
-`ghost-platform-docs/19-try-it-now-design/05-gate-and-edge.html` §02 (E1-E5)
+the gate and edge design §02 (E1-E5)
 and §06's decisions table for the design this implements.
 
 - `200` if `domain` is served by a tenant descriptor in `DESCRIPTOR_DIR`.

@@ -4,7 +4,7 @@ Calls Ghost's two existing admin exports -- content & settings, and post
 analytics -- against a colour started on a copy of a tenant's database with
 no route pointed at it, and bundles the result into one archive, encrypted
 to the tenant's own `age` recipient, plus a manifest.
-Design: `ghost-platform-docs/19-try-it-now-design/08-portal.html` §08b.
+Design: the portal design §08b.
 
 `the portal does not build an exporter, it builds a bundler`: this package
 owns starting the tenant's image drained, calling Ghost's exports, and
@@ -115,7 +115,7 @@ and the audit record carries the same `complete` flag.
 - **Media: public addresses, never bytes.** Live media sits in shared shard
   buckets behind the storage gateway under one opaque prefix per tenant, and a
   tenant holds no storage key, so a bucket-to-bucket copy cannot exist
-  (ghost-platform-docs pages 20 and 21). Owner ruling on the export links
+  (see the export design). Owner ruling on the export links
   (option A): the export lists the ordinary public address of each file, with
   the date after which those addresses stop working. The archive carries
   `media_addresses.json`: one public address per object the content export
@@ -129,7 +129,7 @@ and the audit record carries the same `complete` flag.
   route exist or are needed.
 - **A demo slot's media files: the bytes.** A demo keeps its media as local
   files, not behind the storage gateway, so a promotion needs the bytes
-  (ghost-platform-docs page 26). With `--carry-media-files` the bundler reads the
+  (see the promotion design). With `--carry-media-files` the bundler reads the
   slot's content volume (the one the rendered stack mounts at
   `/var/lib/ghost/content`) from a throwaway container of the tenant's own image:
   the volume mounted **read-only**, as the tenant's unprivileged user, with no

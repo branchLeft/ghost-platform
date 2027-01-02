@@ -4,7 +4,7 @@ The demo edge's admission service: a Caddy `forward_auth` target that checks
 a gated slot's `argon2id` passphrase under a per-source attempt ceiling and a
 bounded derivation cap, and issues a signed cookie naming the slot and the
 lease it was issued against. See
-`ghost-platform-docs/19-try-it-now-design/05-gate-and-edge.html` §03 for the
+the gate and edge design §03 for the
 placement this implements, and `proof/Caddyfile` /
 `scripts/test-demo-gate.sh` for the smallest edge that exercises the same
 contract.
@@ -341,8 +341,7 @@ waiters.
 
 LLD-5 does not mention argon2id derivation concurrency; the cap in
 `src/derivationGate.ts` and `GATE_ARGON2_MAX_CONCURRENT` above is an
-incidental amendment, recorded in `ghost-platform-docs`'s
-`19-try-it-now-design/05-gate-and-edge.html` under a dated note. It bounds
+incidental amendment, recorded in the gate and edge design under a dated note. It bounds
 a _count_, not memory directly — a slot's hash may ask for up to 256 MiB
 (`argon2id.ts`'s `LIMITS.memoryKiB`), so the real ceiling on live
 derivation memory is the concurrency cap times 256 MiB: 768 MiB at the
