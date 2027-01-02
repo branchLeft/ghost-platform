@@ -220,7 +220,7 @@ class WildcardSiteTests(unittest.TestCase):
 
     def test_the_dns_directive_goes_inside_the_wildcard_tls_block(self):
         text = caddyfile(tls=None, dns_directive=DNS_DIRECTIVE)
-        self.assertIn(f"*.{BASE} {{\n\ttls {{\n\t\t{DNS_DIRECTIVE}\n\t}}\n\t@slot0 host", text)
+        self.assertIn(f"*.{BASE} {{\n\ttls {{\n\t\t{DNS_DIRECTIVE}\n\t\tpropagation_delay 2m\n\t}}\n\t@slot0 host", text)
 
 
 class MembersUploadTests(unittest.TestCase):
@@ -948,7 +948,7 @@ class TlsSourceTests(unittest.TestCase):
     def test_a_dns_directive_with_one_placeholder_is_accepted(self):
         for directive in self.ACCEPTED_DNS_DIRECTIVES:
             with self.subTest(directive=directive):
-                self.assertIn(f"\ttls {{\n\t\t{directive}\n\t}}\n", caddyfile(tls=None, dns_directive=directive))
+                self.assertIn(f"\ttls {{\n\t\t{directive}\n\t\tpropagation_delay 2m\n\t}}\n", caddyfile(tls=None, dns_directive=directive))
 
     def test_a_refused_dns_directive_is_never_echoed(self):
         # A literal token is the secret this pattern exists to keep out of the file.
