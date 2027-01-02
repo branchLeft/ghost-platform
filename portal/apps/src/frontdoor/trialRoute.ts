@@ -2,6 +2,7 @@ import { renderTrialPage, NOT_STARTED, type TrialReading } from './trialPage.js'
 import { SIGNED_OUT_LINKS } from './accountPage.js';
 import { isRunning, trialStartUrl } from './trialSignIn.js';
 import { renderWaitingPage, type PlaceInput } from './waitingPage.js';
+import { mayUpgradeDuringAlpha, type AlphaOwner } from '../shell/alphaOwner.js';
 import type { OwnQueueView, OwnRequestView } from 'ghost-platform-portal-data/prospect';
 
 /**
@@ -34,6 +35,8 @@ export interface TrialRequest {
   readonly method: string;
   /** The address the identity service verified; undefined when nobody is signed in. */
   readonly verifiedAddress: string | undefined;
+  /** The identity service's subject, for `signupOwner`. */
+  readonly verifiedSubject?: string | undefined;
 }
 
 export interface TrialResponse {
@@ -52,7 +55,15 @@ export interface TrialDeps {
   readonly zone?: string | undefined;
   /** Whether `/extension` is mounted; the trial page links to it only then. */
   readonly extensionMounted?: boolean;
+  /** Who may use the paid sign-up: only they are shown the link to it. */
+  readonly signupOwner?: AlphaOwner;
 }
+
+/**
+ * The way to the paid sign-up. The trial form holds the same link, and a person with a request or
+ * a trial is never shown that form.
+ */
+const SIGNUP_LINK = '<p><a href="/signup">Ask for Essentials</a></p>';
 
 const SIGN_IN_REQUIRED =
   '<h1>Log in first.</h1><p>Log in with the email address you used for your trial.</p>' +
@@ -63,10 +74,16 @@ export async function handleTrial(request: TrialRequest, deps: TrialDeps): Promi
   if (request.method !== 'GET') return { status: 405, body: '' };
   const trial = await deps.ports.ownTrial(request.verifiedAddress);
   const now = deps.now ?? (() => new Date());
+  const signupLink = mayUpgradeDuringAlpha(deps.signupOwner ?? {}, {
+    subject: request.verifiedSubject ?? '',
+    address: request.verifiedAddress,
+  })
+    ? SIGNUP_LINK
+    : '';
   // A waiting request has no lease, so ownTrial answers NOT_STARTED for it, not undefined.
   if (trial === undefined || trial === NOT_STARTED) {
     const waiting = await waitingPageFor(request.verifiedAddress, deps.ports, now());
-    if (waiting !== undefined) return { status: 200, body: waiting };
+    if (waiting !== undefined) return { status: 200, body: waiting + signupLink };
   }
   const openUrl =
     deps.zone !== undefined &&
@@ -78,7 +95,7 @@ export async function handleTrial(request: TrialRequest, deps: TrialDeps): Promi
   const extensionMounted = deps.extensionMounted === true;
   return {
     status: 200,
-    body: renderTrialPage(trial, now(), deps.demoZone, extensionMounted, openUrl),
+    body: renderTrialPage(trial, now(), deps.demoZone, extensionMounted, openUrl) + signupLink,
   };
 }
 

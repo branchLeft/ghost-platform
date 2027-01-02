@@ -360,6 +360,19 @@ describe('the front door refuses what it cannot read', () => {
     }
   );
 
+  it('shows the paid sign-up on the trial page to the one person who may use it, and nobody else', async () => {
+    const link = '<a href="/signup">Ask for Essentials</a>';
+    expect((await send('GET', '/trial')).body).toContain(link);
+    session = () => Promise.resolve({ ...SIGNED_IN, subject: 'another-subject' });
+    try {
+      const other = await send('GET', '/trial');
+      expect(other.status).toBe(200);
+      expect(other.body).not.toContain('/signup');
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+
   it('answers 503 when the session cannot be read, and reads no route', async () => {
     submitted = [];
     const before = session;

@@ -357,9 +357,17 @@ export function createFrontDoor(options: FrontDoorOptions) {
           ? await handleExtension({ method, verifiedAddress: session?.address, fields }, extension)
           : isTrial
             ? await handleTrial(
-                { method, verifiedAddress: session?.address },
+                {
+                  method,
+                  verifiedAddress: session?.address,
+                  verifiedSubject: session?.subject,
+                },
                 {
                   ports: options.demo,
+                  signupOwner: {
+                    subject: options.alphaOwnerSubject,
+                    address: options.alphaOwnerAddress,
+                  },
                   demoZone: options.demoZone,
                   zone: options.trialSignIn?.zone,
                   extensionMounted: extension !== undefined,
