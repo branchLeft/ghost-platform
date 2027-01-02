@@ -263,6 +263,8 @@ const DEMO_REMINDER = '0056_demo_reminder';
 const OWN_REQUEST_QUEUE = '0057_own_request_queue';
 /** The ended-trial sweep's claim table (0059). */
 const DEMO_ENDED_MAIL = '0059_demo_ended_mail';
+/** A sign-up tied to a running trial takes the trial's publication name (0060). */
+const PROMOTED_TRIAL_NAME = '0060_promoted_trial_publication_name';
 /** A move approval takes no demo that has a stop on record. */
 const DEMO_STOP_APPROVAL = '0044_move_approval_stop_guard';
 /** The customer's hold on a trial with an open upgrade request (0040). */
@@ -1620,6 +1622,12 @@ export const FUNCTIONS: Record<
           'src=7ee5d4d6cdd9b7d25c0673adcf0a1a4b14a3c972d59c9d23f263d3a272ef25a5 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: PROMOTED_TRIAL_NAME,
+        fingerprint:
+          'src=096c2d8ecfee3d03c99fac8f3291b93cf0d72312216b3a7099e18d68540c7a9d lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   'portal.demo_upgrade_hold_guard()': {
@@ -1796,6 +1804,14 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: PROMOTED_TRIAL_NAME,
+        fingerprint:
+          'src=26ae017254abe51329800fe1526e049c7cfb731ee9eff8b87d718bec26df9cbb lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   [ACCEPT_SIGNUP_WITH_BYLINE]: {
     since: SIGNUP_BYLINE,
