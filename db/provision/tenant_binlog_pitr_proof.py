@@ -50,10 +50,15 @@ SABOTAGES = ("drop-filter",)
 # The recovery toolbox image, built locally from db/recovery/Dockerfile (the
 # command db/recovery/README.md gives). Its mysqlbinlog is the one the drill uses.
 TOOLBOX = os.environ.get("PROOF_TOOLBOX", "branchleft-recovery:ci")
+# The toolbox runs as its image's non-root user (10001), which cannot read the
+# runner's 0700 work directory; the mysqlbinlog container runs as this runner's uid.
+RUNNER_USER = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "10001:10001"
 SOURCE = f"tenant-pitr-source-{os.getpid()}"
 TARGET = f"tenant-pitr-target-{os.getpid()}"
 
-TABLE_DDL = "CREATE TABLE {db}.t (id INT PRIMARY KEY AUTO_INCREMENT, note VARCHAR(64) NOT NULL)"
+TABLE_DDL = (
+    "CREATE TABLE {db}.t (id INT PRIMARY KEY AUTO_INCREMENT, note VARCHAR(64) NOT NULL)"
+)
 
 # Tenant A's writes before its dump, then the interleaved window. Each
 # statement runs in its own mysql session; `USE` names the session's database,
@@ -82,21 +87,37 @@ class ProofError(Exception):
 
 
 def pinned_image() -> str:
-    pins = sorted(set(re.findall(r"mysql:8\.0@sha256:[0-9a-f]{64}", RUNBOOK.read_text(encoding="utf-8"))))
+    pins = sorted(
+        set(
+            re.findall(
+                r"mysql:8\.0@sha256:[0-9a-f]{64}", RUNBOOK.read_text(encoding="utf-8")
+            )
+        )
+    )
     if len(pins) != 1:
-        raise ProofError(f"db/RUNBOOK-db.md must pin exactly one mysql:8.0 digest, found: {pins}")
+        raise ProofError(
+            f"db/RUNBOOK-db.md must pin exactly one mysql:8.0 digest, found: {pins}"
+        )
     return pins[0]
 
 
-def _docker(args: Sequence[str], *, data: bytes | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+def _docker(
+    args: Sequence[str], *, data: bytes | None = None, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[bytes]:
     merged = {**os.environ, **(env or {})}
-    return subprocess.run(["docker", *args], input=data, capture_output=True, check=False, env=merged)
+    return subprocess.run(
+        ["docker", *args], input=data, capture_output=True, check=False, env=merged
+    )
 
 
-def _docker_ok(args: Sequence[str], *, data: bytes | None = None, env: dict[str, str] | None = None) -> bytes:
+def _docker_ok(
+    args: Sequence[str], *, data: bytes | None = None, env: dict[str, str] | None = None
+) -> bytes:
     result = _docker(args, data=data, env=env)
     if result.returncode != 0:
-        raise ProofError(f"docker {' '.join(args[:2])} exited {result.returncode}: {result.stderr.decode(errors='replace')}")
+        raise ProofError(
+            f"docker {' '.join(args[:2])} exited {result.returncode}: {result.stderr.decode(errors='replace')}"
+        )
     return result.stdout
 
 
@@ -115,9 +136,20 @@ def start_server(name: str, image: str, password: str) -> None:
     # and the root password passed by name so it stays out of argv.
     _docker_ok(
         [
-            "run", "-d", "--platform", PLATFORM, "--name", name, "--network", "none",
-            "-e", "MYSQL_ROOT_PASSWORD", "-v", f"{CNF}:/etc/mysql/conf.d/branchleft.cnf:ro",
-            image, "--bind-address=0.0.0.0",
+            "run",
+            "-d",
+            "--platform",
+            PLATFORM,
+            "--name",
+            name,
+            "--network",
+            "none",
+            "-e",
+            "MYSQL_ROOT_PASSWORD",
+            "-v",
+            f"{CNF}:/etc/mysql/conf.d/branchleft.cnf:ro",
+            image,
+            "--bind-address=0.0.0.0",
         ],
         env={"MYSQL_ROOT_PASSWORD": password},
     )
@@ -126,7 +158,18 @@ def start_server(name: str, image: str, password: str) -> None:
 def wait_ready(name: str, password: str) -> None:
     for _ in range(240):
         probe = _docker(
-            ["exec", "-e", "MYSQL_PWD", name, "mysql", "-uroot", "-N", "-B", "-e", "SELECT @@port"],
+            [
+                "exec",
+                "-e",
+                "MYSQL_PWD",
+                name,
+                "mysql",
+                "-uroot",
+                "-N",
+                "-B",
+                "-e",
+                "SELECT @@port",
+            ],
             env={"MYSQL_PWD": password},
         )
         if probe.returncode == 0 and probe.stdout.strip() == b"3306":
@@ -136,7 +179,11 @@ def wait_ready(name: str, password: str) -> None:
 
 
 def _binlog_names(container: str) -> list[str]:
-    listing = _docker_ok(["exec", container, "sh", "-c", "ls /var/lib/mysql"]).decode().split()
+    listing = (
+        _docker_ok(["exec", container, "sh", "-c", "ls /var/lib/mysql"])
+        .decode()
+        .split()
+    )
     return sorted(n for n in listing if re.fullmatch(r"mysql-bin\.\d{6}", n))
 
 
@@ -157,14 +204,27 @@ def run_proof(sabotage: str | None) -> int:
         sql_source = lambda sql: mysql_query(SOURCE, sql, password)  # noqa: E731
         sql_source(
             "CREATE DATABASE tenant_a; CREATE DATABASE tenant_b; "
-            + TABLE_DDL.format(db="tenant_a") + "; " + TABLE_DDL.format(db="tenant_b") + ";"
+            + TABLE_DDL.format(db="tenant_a")
+            + "; "
+            + TABLE_DDL.format(db="tenant_b")
+            + ";"
         )
         for stmt in BEFORE_DUMP:
             sql_source(stmt)
 
         dump = _docker_ok(
-            ["exec", "-e", "MYSQL_PWD", SOURCE, "mysqldump", "-uroot",
-             "--source-data=2", "--single-transaction", "--databases", "tenant_a"],
+            [
+                "exec",
+                "-e",
+                "MYSQL_PWD",
+                SOURCE,
+                "mysqldump",
+                "-uroot",
+                "--source-data=2",
+                "--single-transaction",
+                "--databases",
+                "tenant_a",
+            ],
             env={"MYSQL_PWD": password},
         )
         dump_path = work / "tenant_a.sql"
@@ -175,15 +235,21 @@ def run_proof(sabotage: str | None) -> int:
         time.sleep(2)
         # Whole seconds: mysqlbinlog's --stop-datetime is second-granular, and
         # the two-second gaps either side keep every event off the boundary.
-        instant = sql_source("SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s')").strip()
+        instant = sql_source(
+            "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s')"
+        ).strip()
         time.sleep(2)
         for stmt in AFTER_INSTANT:
             sql_source(stmt)
 
         for name in _binlog_names(SOURCE):
-            _docker_ok(["cp", f"{SOURCE}:/var/lib/mysql/{name}", str(binlog_dir / name)])
+            _docker_ok(
+                ["cp", f"{SOURCE}:/var/lib/mysql/{name}", str(binlog_dir / name)]
+            )
         binlogs = sorted(str(p) for p in binlog_dir.iterdir())
-        print(f"== source: {len(binlogs)} binlog files; dump taken before the window; restore instant {instant} UTC")
+        print(
+            f"== source: {len(binlogs)} binlog files; dump taken before the window; restore instant {instant} UTC"
+        )
 
         target_sql = lambda sql: mysql_query(TARGET, sql, password)  # noqa: E731
         _docker_ok(
@@ -204,9 +270,17 @@ def run_proof(sabotage: str | None) -> int:
             apply_password=password,
             run=runner,
         )
-        print(f"== restore: {result.row_events} row events and {result.statements} statements applied for tenant_a")
+        print(
+            f"== restore: {result.row_events} row events and {result.statements} statements applied for tenant_a"
+        )
 
-        notes_a = sorted(line for line in target_sql("SELECT note FROM tenant_a.t ORDER BY id").splitlines() if line)
+        notes_a = sorted(
+            line
+            for line in target_sql(
+                "SELECT note FROM tenant_a.t ORDER BY id"
+            ).splitlines()
+            if line
+        )
         b_rows = int(target_sql("SELECT COUNT(*) FROM tenant_b.t").strip())
         print(f"== target tenant_a notes: {notes_a}")
         print(f"== target tenant_b rows: {b_rows}")
@@ -215,18 +289,24 @@ def run_proof(sabotage: str | None) -> int:
         if notes_a != EXPECTED_A:
             failures.append(f"tenant A restored to {notes_a}, expected {EXPECTED_A}")
         if b_rows != EXPECTED_B_ROWS:
-            failures.append(f"{b_rows} tenant B row(s) reached the restore, expected {EXPECTED_B_ROWS}")
+            failures.append(
+                f"{b_rows} tenant B row(s) reached the restore, expected {EXPECTED_B_ROWS}"
+            )
         if failures:
             print("RED tenant isolation: " + "; ".join(failures))
             return 1
-        print("GREEN tenant isolation: A restored to the instant, no tenant B row reached the restore")
+        print(
+            "GREEN tenant isolation: A restored to the instant, no tenant B row reached the restore"
+        )
         return 0
     finally:
         _docker(["rm", "-f", SOURCE, TARGET])
         shutil.rmtree(work, ignore_errors=True)
 
 
-def make_runner(image: str, work: pathlib.Path, sabotage: str | None) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+def make_runner(
+    image: str, work: pathlib.Path, sabotage: str | None
+) -> Callable[..., subprocess.CompletedProcess[bytes]]:
     """Routes the pipeline's own mysqlbinlog and mysql argv to the pinned image.
     mysqlbinlog runs in a throwaway container with the binlog directory mounted
     at the same path; mysql runs inside the target container. The sabotage
@@ -241,12 +321,30 @@ def make_runner(image: str, work: pathlib.Path, sabotage: str | None) -> Callabl
     ) -> subprocess.CompletedProcess[bytes]:
         child_env = env
         if argv[0] == "mysqlbinlog":
-            args = [a for a in argv[1:] if not (sabotage == "drop-filter" and a.startswith("--database="))]
+            args = [
+                a
+                for a in argv[1:]
+                if not (sabotage == "drop-filter" and a.startswith("--database="))
+            ]
             # The pinned server image ships no mysqlbinlog; the recovery toolbox
             # (db/recovery/Dockerfile) carries the one matched to the same MySQL line.
             cmd = [
-                "run", "--rm", "--platform", PLATFORM, "--network", "none", "--entrypoint", "mysqlbinlog",
-                "-e", "TZ=UTC", "-v", f"{work}:{work}:ro", TOOLBOX, *args,
+                "run",
+                "--rm",
+                "--platform",
+                PLATFORM,
+                "--network",
+                "none",
+                "--user",
+                RUNNER_USER,
+                "--entrypoint",
+                "mysqlbinlog",
+                "-e",
+                "TZ=UTC",
+                "-v",
+                f"{work}:{work}:ro",
+                TOOLBOX,
+                *args,
             ]
             return _docker(cmd, env=child_env)
         if argv[0] == "mysql":
@@ -261,12 +359,22 @@ def make_runner(image: str, work: pathlib.Path, sabotage: str | None) -> Callabl
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sabotage", choices=SABOTAGES, default=None, help="Make the run red on purpose (the guard's own test)")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--sabotage",
+        choices=SABOTAGES,
+        default=None,
+        help="Make the run red on purpose (the guard's own test)",
+    )
     args = parser.parse_args(argv)
 
     if os.environ.get("DOCKER_HOST"):
-        print("REFUSED: DOCKER_HOST is set; this proof runs only in the local Docker context", file=sys.stderr)
+        print(
+            "REFUSED: DOCKER_HOST is set; this proof runs only in the local Docker context",
+            file=sys.stderr,
+        )
         return 1
     try:
         return run_proof(args.sabotage)
