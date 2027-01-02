@@ -93,7 +93,11 @@ describe('the invite gate: who is invited', () => {
     const TAGGED = 'person+tag@example.test';
     const env = { FRONTDOOR_ACCOUNTS: 'listed', FRONTDOOR_ACCOUNT_LIST_FILE: FILE };
     const { client, created, invited } = recordingClient([]);
-    await ensureProspectLogins(client, SCOPE, invitableAddresses(env, (): string => `${TAGGED}\n`));
+    await ensureProspectLogins(
+      client,
+      SCOPE,
+      invitableAddresses(env, (): string => `${TAGGED}\n`)
+    );
     expect(created).toEqual([TAGGED]);
     expect(invited).toEqual([`id-${TAGGED}`]);
   });

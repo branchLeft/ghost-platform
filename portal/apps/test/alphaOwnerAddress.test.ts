@@ -61,7 +61,9 @@ describe('the alpha owner by verified address', () => {
     const owner = { address: ' Owner@Example.invalid ' };
     expect(mayUpgradeDuringAlpha(owner, { subject: 'anyone', address: OWNER_ADDRESS })).toBe(true);
     const tagged = { address: ' Owner+Signin@Example.invalid ' };
-    expect(mayUpgradeDuringAlpha(tagged, { subject: 'anyone', address: OWNER_ADDRESS })).toBe(false);
+    expect(mayUpgradeDuringAlpha(tagged, { subject: 'anyone', address: OWNER_ADDRESS })).toBe(
+      false
+    );
   });
 
   it('matches a configured person+tag address exactly, and not its base address', () => {
