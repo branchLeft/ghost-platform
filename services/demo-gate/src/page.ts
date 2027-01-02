@@ -112,7 +112,7 @@ ${body}
 }
 
 /** The words on the link to the portal's "Your trial" page; the owner writes them. */
-export const TRIAL_LINK_WORDS = 'DEMO_TRIAL_LINK_TEXT';
+export const TRIAL_LINK_WORDS = 'Your trial';
 
 /** The two notices a trial page can fix: an expired link and a used one. */
 const TRIAL_NOTICES: ReadonlySet<ArrivalNotice> = new Set<ArrivalNotice>([

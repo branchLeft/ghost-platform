@@ -154,10 +154,12 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     expect(failure).toBeInstanceOf(StepFailure);
     const step = failure as StepFailure;
     expect(step.stepId).toBe('essentials-site');
-    expect(step.problems).toContain('missing SITE_TITLE');
-    expect(step.problems).toContain('shows SITE_NOT_PROMOTED');
+    expect(step.problems).toContain('missing Your site.');
+    expect(step.problems).toContain('shows This is still a trial site.');
     expect(step.screenshot).toMatch(/essentials-site-FAILED\.png$/);
-    expect(await context.pages.tenant.locator('body').innerText()).toContain('SITE_NOT_PROMOTED');
+    expect(await context.pages.tenant.locator('body').innerText()).toContain(
+      'This is still a trial site.'
+    );
   });
 
   it('control: with placeholders not allowed, no screen shows the third-party-off copy, the form and the site still stand, and the portal says what it withholds', async () => {

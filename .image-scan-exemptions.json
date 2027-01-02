@@ -990,6 +990,46 @@
       "reason": "Version 1.37.0-r35. The Alpine 3.24 main index (read 2027-01-02) has ssl_client 1.37.0-r35 as newest, and the v3.24 secdb names no fix for CVE-2026-157324. Its Dockerfile: node:26.15.1-alpine3.24, UID 1000, no https fetch in the image's own commands (healthcheck is a node TCP connect). Unchecked: whether any busybox https fetch runs in this image, and Alpine 3.25. Revisit when Alpine ships a fix.",
       "granted": "2027-01-02",
       "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libcrypto3",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 3.5.10-r0. The image scan of run 52886993146 (2026-12-31) reports no fix for it on Alpine 3.24, the base of services/storage-gateway, the same base as the demo-edge, portal-apps and ghost-tenant entries. Reachability is not verified. Unchecked: whether the gateway's TLS path calls this library. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-01",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libssl3",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 3.5.10-r0. The image scan of run 52886993146 (2026-12-31) reports no fix for it on Alpine 3.24, the base of services/storage-gateway, the same base as the demo-edge, portal-apps and ghost-tenant entries. Reachability is not verified. Unchecked: whether the gateway's TLS path calls this library. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-01",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 1.37.0-r35. The image scan of run 52886993146 (2026-12-31) reports no fix for it on Alpine 3.24, the base of services/storage-gateway, the same base as the demo-edge, portal-apps and ghost-tenant entries. Reachability is not verified. Unchecked: whether the gateway runs the busybox ssl_client TLS helper on any path. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-01",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox-binsh",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 1.37.0-r35. The image scan of run 52886993146 (2026-12-31) reports no fix for it on Alpine 3.24, the base of services/storage-gateway, the same base as the demo-edge, portal-apps and ghost-tenant entries. Reachability is not verified. Unchecked: whether the gateway runs the busybox ssl_client TLS helper on any path. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-01",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "ssl_client",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 1.37.0-r35. The image scan of run 52886993146 (2026-12-31) reports no fix for it on Alpine 3.24, the base of services/storage-gateway, the same base as the demo-edge, portal-apps and ghost-tenant entries. Reachability is not verified. Unchecked: whether the gateway runs ssl_client for any https fetch. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-01",
+      "expires": "2027-01-20"
     }
   ]
 }
