@@ -193,7 +193,8 @@ def run_probe(endpoint: FakeEndpoint, **kwargs) -> tuple[int, list[str]]:
                       credentials=probe.read_credentials(ENVIRON), run=endpoint)
     with mock.patch.object(probe, "_sleep") as sleep, contextlib.redirect_stderr(io.StringIO()):
         code, lines = probe.probe(curl, dwell=kwargs.get("dwell", 120.0),
-                                  recheck=kwargs.get("recheck", 30.0), run_id="run1")
+                                  recheck=kwargs.get("recheck", 30.0), run_id="run1",
+                                  project_id=PROJECT)
     run_probe.sleeps = [c.args[0] for c in sleep.call_args_list]
     return code, lines
 
@@ -208,7 +209,7 @@ class TestAgainstTheRenderedFence(unittest.TestCase):
         code, lines = run_probe(endpoint)
         self.assertEqual(code, 0, "\n".join(lines))
         self.assertTrue(all(line.startswith("PASS") for line in lines), "\n".join(lines))
-        self.assertEqual(len(lines), 29)
+        self.assertEqual(len(lines), 30)  # 29 outcome lines and the stored-policy line
 
     def test_it_proves_each_allow_and_each_deny_per_role(self):
         _, lines = run_probe(FakeEndpoint(rendered_fence()))
@@ -487,7 +488,7 @@ class TestTransportPieces(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(probe, "_sleep"), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(io.StringIO()):
-            code = probe.main(["--bucket", BUCKET, "--dwell", "20", "--recheck", "0"],
+            code = probe.main(["--bucket", BUCKET, "--project-id", PROJECT, "--dwell", "20", "--recheck", "0"],
                               environ=environ, run=endpoint)
         text = out.getvalue()
         self.assertEqual(code, 2, text)
@@ -685,6 +686,60 @@ class TestTheConfigurationDenies(unittest.TestCase):
         self.assertIn("could not read the bucket policy", lines[0])
 
 
+class _StoredPolicyDiffersFromEnforced(FakeEndpoint):
+    """Enforces the real fence but hands the probe a different stored document."""
+
+    def __init__(self, stored_body: bytes):
+        super().__init__(rendered_fence())
+        self.stored_body = stored_body
+
+    def respond(self, role, access_key, action, method, key, query):
+        status, body, headers = super().respond(role, access_key, action, method, key, query)
+        if action == "s3:GetBucketPolicy" and status == 200:
+            return status, self.stored_body, headers
+        return status, body, headers
+
+
+def _writer_put_only_without_its_deny() -> bytes:
+    document = rendered_fence()
+    document["Statement"] = [
+        s for s in document["Statement"] if s["Sid"] != "DenyPutOnlyKeysReadsAndRemovals"
+    ]
+    return json.dumps(document).encode()
+
+
+class TestTheStoredPolicyIsRunThroughTheGuard(unittest.TestCase):
+    """The guard call is the only thing that catches a stored grant that is not put-only."""
+
+    def test_the_rendered_fence_is_a_pass_line(self):
+        code, lines = run_probe(FakeEndpoint(rendered_fence()))
+        self.assertEqual(code, 0)
+        stored = next(line for line in lines if "stored bucket policy" in line)
+        self.assertTrue(stored.startswith("PASS"), stored)
+
+    def test_a_stored_grant_that_is_not_put_only_fails_the_probe(self):
+        # Enforcement is the real fence, so every outcome check passes. Only the
+        # guard on the stored document can turn this red.
+        code, lines = run_probe(_StoredPolicyDiffersFromEnforced(
+            _writer_put_only_without_its_deny()))
+        self.assertEqual(code, 1)
+        stored = next(line for line in lines if "stored bucket policy" in line)
+        self.assertTrue(stored.startswith("FAIL"), stored)
+        self.assertIn("project default", stored)
+
+    def test_the_failure_never_prints_the_principal_identifier(self):
+        principal = bucketpolicy.key_principal(PROJECT, KEYS["writer"][0])
+        _, lines = run_probe(_StoredPolicyDiffersFromEnforced(
+            _writer_put_only_without_its_deny()))
+        self.assertNotIn(principal, "\n".join(lines))
+        self.assertNotIn(KEYS["writer"][0], "\n".join(lines))
+
+    def test_a_stored_document_that_is_not_json_fails(self):
+        code, lines = run_probe(_StoredPolicyDiffersFromEnforced(b"<not json>"))
+        self.assertEqual(code, 1)
+        self.assertTrue(any(l.startswith("FAIL") and "not a JSON" in l for l in lines))
+
+
 class TestMain(unittest.TestCase):
     def run_main(self, argv, environ=ENVIRON, run=None):
         out, err = io.StringIO(), io.StringIO()
@@ -694,30 +749,31 @@ class TestMain(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_a_good_fence_exits_zero_with_a_pass_result(self):
-        code, out, _ = self.run_main(["--bucket", BUCKET])
+        code, out, _ = self.run_main(["--bucket", BUCKET, "--project-id", PROJECT])
         self.assertEqual(code, 0)
         self.assertIn("RESULT: PASS", out)
 
     def test_a_bad_fence_exits_one(self):
-        code, out, _ = self.run_main(["--bucket", BUCKET], run=FakeEndpoint({"Statement": []}))
+        code, out, _ = self.run_main(["--bucket", BUCKET, "--project-id", PROJECT], run=FakeEndpoint({"Statement": []}))
         self.assertEqual(code, 1)
         self.assertIn("RESULT: FAIL", out)
 
     def test_an_all_deny_exits_two(self):
-        code, out, _ = self.run_main(["--bucket", BUCKET], run=FakeEndpoint(None))
+        code, out, _ = self.run_main(["--bucket", BUCKET, "--project-id", PROJECT], run=FakeEndpoint(None))
         self.assertEqual(code, 2)
         self.assertIn("RESULT: INCONCLUSIVE", out)
 
     def test_a_dwell_inside_the_cache_window_is_refused(self):
-        code, _, err = self.run_main(["--bucket", BUCKET, "--dwell", "5"])
+        code, _, err = self.run_main(["--bucket", BUCKET, "--project-id", PROJECT, "--dwell", "5"])
         self.assertEqual(code, 2)
         self.assertIn("cache window", err)
 
     def test_bad_inputs_are_refused_before_any_request(self):
         endpoint = FakeEndpoint(rendered_fence())
-        for argv, environ in ((["--bucket", "Bad.Bucket"], ENVIRON),
-                              (["--bucket", BUCKET, "--endpoint", "http://x"], ENVIRON),
-                              (["--bucket", BUCKET], {})):
+        for argv, environ in ((["--bucket", "Bad.Bucket", "--project-id", PROJECT], ENVIRON),
+                              (["--bucket", BUCKET, "--project-id", PROJECT, "--endpoint", "http://x"], ENVIRON),
+                              (["--bucket", BUCKET, "--project-id", PROJECT], {}),
+                              (["--bucket", BUCKET, "--project-id", "not-digits"], ENVIRON)):
             code, _, _ = self.run_main(argv, environ=environ, run=endpoint)
             self.assertEqual(code, 2)
         self.assertEqual(endpoint.calls, [])
