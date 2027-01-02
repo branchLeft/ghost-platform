@@ -115,6 +115,12 @@ export async function hostOfSlotEntry(path: string, slot: SlotName): Promise<str
   return entries.find((e) => e.slot === slot)?.host ?? null;
 }
 
+/** `slot`'s own entry, or `null` if it has none. */
+export async function slotEntryOf(path: string, slot: SlotName): Promise<SlotsFileEntry | null> {
+  const entries = await readEntries(path);
+  return entries.find((e) => e.slot === slot) ?? null;
+}
+
 export async function removeSlotEntry(path: string, slot: SlotName): Promise<void> {
   await mutexFor(path).run(async () => {
     const entries = await readEntries(path);

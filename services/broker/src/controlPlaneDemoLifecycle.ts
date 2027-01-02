@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type { DemoBroker } from './controlPlaneDemoBroker.js';
+import { giveRunningDemosTheKey, type KeyStepDeps } from './controlPlaneDemoKey.js';
 import {
   DemoNotClaimedError,
   DemoRecordMissingError,
@@ -94,6 +95,11 @@ export interface LifecycleDeps {
   readonly provision: ProvisionDeps;
   /** The slots the worker may use, in the order it prefers them. */
   readonly slots: readonly number[];
+  /**
+   * What the key step adds to `provision`'s own dependencies: see
+   * controlPlaneDemoKey.md. Absent: no running demo is ever given the key.
+   */
+  readonly keys?: Pick<KeyStepDeps, 'store' | 'broker'>;
   /** Overrides `DEFAULT_STALE_PROVISIONING_SECONDS`. */
   readonly staleProvisioningSeconds?: number;
   readonly nowMs: () => number;
@@ -237,6 +243,14 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
           errored += 1;
         }
       }
+    }
+    if (deps.keys !== undefined) {
+      await giveRunningDemosTheKey({
+        ...deps.keys,
+        estate: deps.provision.estate,
+        trustedPictures: deps.provision.trustedPictures,
+        log,
+      });
     }
     const freeSlots = freeSlotCount(deps.slots, await store.boundSlots());
     const unhealthySlots = await countUnhealthySlots(deps.provision.broker, deps.slots);

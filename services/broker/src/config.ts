@@ -124,8 +124,16 @@ function positiveInteger(env: BrokerEnv, name: string, fallback: number, max: nu
  * channel to receive `BrokerConfig.zones` directly) can call the exact
  * same parsing this module uses, rather than keeping its own copy that
  * could drift from it.
+ *
+ * `BROKER_BREAK_GLASS_IMAGES` (comma-separated digest references, optional)
+ * names the site images that carry the sign-in adapter. Unset: none, and every
+ * descriptor that enables break-glass is refused.
  */
 export function zonesFromEnv(env: BrokerEnv): ZoneConfig {
+  const breakGlassImages = (env.BROKER_BREAK_GLASS_IMAGES ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   return {
     demoZone: requireEnv(env, 'BROKER_DEMO_ZONE'),
     platformZone: requireEnv(env, 'BROKER_PLATFORM_ZONE'),
@@ -134,6 +142,7 @@ export function zonesFromEnv(env: BrokerEnv): ZoneConfig {
       .map((s) => s.trim())
       .filter(Boolean),
     demoMailDomain: requireEnv(env, 'BROKER_DEMO_MAIL_DOMAIN'),
+    ...(breakGlassImages.length > 0 && { imagesWithBreakGlassAdapter: breakGlassImages }),
   };
 }
 

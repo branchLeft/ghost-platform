@@ -104,11 +104,13 @@ async function main(): Promise<number> {
       ...prospect,
       log: writeLine,
     });
+    const demoBroker = createTunnelBroker({ baseUrl: config.brokerUrl, privateKeyRaw: key });
     await runLifecyclePass({
       store,
+      keys: { store, broker: demoBroker },
       provision: {
         store,
-        broker: createTunnelBroker({ baseUrl: config.brokerUrl, privateKeyRaw: key }),
+        broker: demoBroker,
         estate,
         // The sealed approved list only; unset means nobody.
         trustedPictures: config.trustedPicturesAccepts,

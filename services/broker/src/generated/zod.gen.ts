@@ -410,6 +410,7 @@ export const zTenantDescriptor = z.object({
 export const zReconcileRequest = z.object({
     demoId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).optional(),
     descriptor: zTenantDescriptor,
+    keepPassphrase: z.boolean().optional(),
     slot: zSlotName
 });
 

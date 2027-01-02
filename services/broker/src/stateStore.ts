@@ -66,6 +66,23 @@ export interface SlotState {
    */
   readonly demoId?: string;
   readonly hostname?: string;
+  /**
+   * The break-glass public key a descriptor carried, with that descriptor's
+   * hash. Written when the deploy starts, so it says what was attempted; it is
+   * true of the serving colour only while the hash equals `descriptorHash`,
+   * which `servesKey` checks. A failed or reverted swap restores the old
+   * `descriptorHash`, so it can never read as done. Carried forward like
+   * `demoId`.
+   */
+  readonly keyed?: { readonly descriptorHash: string; readonly publicKey: string };
+  /**
+   * Set where no completed swap records it but the other colour may still be
+   * up, and so may be sending an email: after a crash mid-swap, or a stop that
+   * failed. Not carried forward: the next completed deploy drops it.
+   */
+  readonly otherColourMayBeUp?: boolean;
+  /** Epoch ms before which a failed key reconcile is not tried again. */
+  readonly keyRetryAt?: number;
   /** Set only in `swapping`: the demo and hostname the swap is deploying into. */
   readonly swapDemoId?: string;
   readonly swapHostname?: string;
@@ -186,6 +203,16 @@ export function assertHashRotated(state: SlotState, newHashId: HashId, slot: Slo
   }
 }
 
+/** Whether the colour serving this slot was deployed with this break-glass key. */
+export function servesKey(state: SlotState, publicKey: string): boolean {
+  return (
+    state.phase === 'running' &&
+    state.keyed !== undefined &&
+    state.keyed.descriptorHash === state.descriptorHash &&
+    state.keyed.publicKey === publicKey
+  );
+}
+
 const FREE_STATE: SlotState = { phase: 'free' };
 
 function statePath(dir: string, slot: SlotName): string {
@@ -248,6 +275,7 @@ export async function writeSlotState(dir: string, slot: SlotName, state: SlotSta
     ...withEvidence,
     demoId: 'demoId' in state ? state.demoId : existing.demoId,
     hostname: 'hostname' in state ? state.hostname : existing.hostname,
+    keyed: 'keyed' in state ? state.keyed : existing.keyed,
   };
   await writeFileAtomic(statePath(dir, slot), JSON.stringify(carried));
 }
@@ -309,6 +337,7 @@ export async function recoverSwapInFlight(
       lastHashId: state.swapHashId ?? state.lastHashId,
       demoId: state.swapDemoId,
       hostname: state.swapHostname,
+      otherColourMayBeUp: true,
     });
   }
   async function revertToSource(): Promise<void> {
@@ -325,6 +354,7 @@ export async function recoverSwapInFlight(
       colour: source,
       descriptorHash: state.descriptorHash,
       lastHashId: state.lastHashId,
+      otherColourMayBeUp: true,
     });
   }
   async function failClosed(): Promise<void> {
