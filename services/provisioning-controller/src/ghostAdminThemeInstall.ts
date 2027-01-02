@@ -125,7 +125,11 @@ export class GhostAdminThemeInstall implements ThemeInstallPort {
       new Blob([new Uint8Array(signedZip)], { type: 'application/zip' }),
       `${themeId}.zip`
     );
-    const uploaded = await send(new URL(UPLOAD_PATH, origin), { method: 'POST', headers, body: form }, 'upload-refused');
+    const uploaded = await send(
+      new URL(UPLOAD_PATH, origin),
+      { method: 'POST', headers, body: form },
+      'upload-refused'
+    );
     const answer = UploadAnswer.safeParse(await readJson(uploaded));
     if (!answer.success) {
       throw new ThemeInstallError('upload-unexpected-answer');
@@ -140,7 +144,11 @@ export class GhostAdminThemeInstall implements ThemeInstallPort {
   }
 }
 
-async function send(url: URL, init: RequestInit, refusal: ThemeInstallFailure): Promise<Response> {
+async function send(
+  url: URL,
+  init: Parameters<typeof fetch>[1],
+  refusal: ThemeInstallFailure
+): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(url, {

@@ -64,7 +64,11 @@ async function startFake(): Promise<Fake> {
   return fake;
 }
 
-function decodeJwt(token: string): { header: Record<string, unknown>; payload: Record<string, unknown>; valid: boolean } {
+function decodeJwt(token: string): {
+  header: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  valid: boolean;
+} {
   const [h, p, s] = token.split('.') as [string, string, string];
   const expected = createHmac('sha256', Buffer.from(SECRET_HEX, 'hex'))
     .update(`${h}.${p}`)
@@ -136,7 +140,9 @@ describe('Ghost Admin theme install', () => {
       res.writeHead(422, { 'content-type': 'application/json' });
       res.end('{"errors":[{"message":"secret detail"}]}');
     };
-    const failure = await adapter.uploadTheme('tenant-a', THEME.themeId, ZIP).catch((e: unknown) => e);
+    const failure = await adapter
+      .uploadTheme('tenant-a', THEME.themeId, ZIP)
+      .catch((e: unknown) => e);
     expect(failure).toMatchObject({ failure: 'upload-refused', status: 422 });
     expect(String(failure)).not.toContain('secret detail');
     expect(fake.seen.map((s) => s.method)).toEqual(['POST']);
