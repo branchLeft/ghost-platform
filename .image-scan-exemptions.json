@@ -950,6 +950,46 @@
       "reason": "Version 1.37.0-r35, the newest Alpine 3.24 main build (APKINDEX, fetched 2026-12-30). The v3.24 secdb lists no fix. Reachability is not verified. This is the busybox TLS helper. The healthcheck is plain http, so it does not run ssl_client. Unchecked: whether any https fetch runs in this image. Revisit when Alpine ships a fix.",
       "granted": "2026-12-30",
       "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libcrypto3",
+      "image": "ghcr.io/branchleft/demo-gate",
+      "reason": "Version 3.5.10-r0. The Alpine 3.24 main index (read 2027-01-02) has no newer libcrypto3, and the v3.24 secdb names no fix for CVE-2026-120664. Its Dockerfile: node:26.15.1-alpine3.24, UID 1000, exec-form CMD (node dist/server.js), healthcheck is a node TCP connect to 127.0.0.1 with no TLS. Unchecked: whether Node or any dependency on the gate's path calls this library for TLS, whether the gate makes outbound TLS connections, and Alpine 3.25. Revisit when Alpine ships a fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libssl3",
+      "image": "ghcr.io/branchleft/demo-gate",
+      "reason": "Version 3.5.10-r0. The Alpine 3.24 main index (read 2027-01-02) has no newer libssl3, and the v3.24 secdb names no fix for CVE-2026-120664. Its Dockerfile: node:26.15.1-alpine3.24, UID 1000, exec-form CMD (node dist/server.js), healthcheck is a node TCP connect to 127.0.0.1 with no TLS. Unchecked: whether Node or any dependency on the gate's path calls this library for TLS, whether the gate makes outbound TLS connections, and Alpine 3.25. Revisit when Alpine ships a fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox",
+      "image": "ghcr.io/branchleft/demo-gate",
+      "reason": "Version 1.37.0-r35. The Alpine 3.24 main index (read 2027-01-02) has busybox 1.37.0-r35 as newest, and the v3.24 secdb names no fix for CVE-2026-157324. Its Dockerfile: node:26.15.1-alpine3.24, UID 1000, exec-form CMD and HEALTHCHECK, so the image's own commands run no shell and no busybox wget. Unchecked: whether the base image's entrypoint script, or any process run as UID 1000, invokes busybox or the busybox TLS helper, and Alpine 3.25. Revisit when Alpine ships a fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox-binsh",
+      "image": "ghcr.io/branchleft/demo-gate",
+      "reason": "Version 1.37.0-r35. The Alpine 3.24 main index (read 2027-01-02) has busybox 1.37.0-r35 as newest, and the v3.24 secdb names no fix for CVE-2026-157324. Its Dockerfile: node:26.15.1-alpine3.24, UID 1000, exec-form CMD and HEALTHCHECK, so the image's own commands run no shell and no busybox wget. Unchecked: whether the base image's entrypoint script, or any process run as UID 1000, invokes /bin/sh (busybox-binsh) or the busybox TLS helper, and Alpine 3.25. Revisit when Alpine ships a fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "ssl_client",
+      "image": "ghcr.io/branchleft/demo-gate",
+      "reason": "Version 1.37.0-r35. The Alpine 3.24 main index (read 2027-01-02) has ssl_client 1.37.0-r35 as newest, and the v3.24 secdb names no fix for CVE-2026-157324. Its Dockerfile: node:26.15.1-alpine3.24, UID 1000, no https fetch in the image's own commands (healthcheck is a node TCP connect). Unchecked: whether any busybox https fetch runs in this image, and Alpine 3.25. Revisit when Alpine ships a fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
     }
   ]
 }
