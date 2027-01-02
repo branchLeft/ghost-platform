@@ -74,7 +74,7 @@ export const frontDoorForm: JourneyStep = {
 };
 
 /**
- * Screen 4: the form's four steps, submitted with the two onboarding answers, and the
+ * Screen 5: the form's four steps, submitted with the two onboarding answers, and the
  * confirmation. The record must exist for the prospect's address, with the
  * answers and a timestamp the database set.
  */
@@ -83,6 +83,7 @@ export const frontDoorSubmitted: JourneyStep = {
   actor: 'prospect',
   go: async ({ pages, frontdoorOrigin }) => {
     const page = pages.prospect;
+    await page.goto(`${frontdoorOrigin}/`);
     // The box for their own words is there only while the choice that asks for them is made.
     const kind = page.getByLabel(words['form-kind-other.1']);
     await kind.waitFor({ state: 'hidden' });
@@ -116,7 +117,7 @@ export const frontDoorSubmitted: JourneyStep = {
 };
 
 /**
- * Screen 5: the form asks for no logo. The front door has no safety-service client,
+ * Screen 4: the form asks for no logo. The front door has no safety-service client,
  * so a logo could only be refused, and one that cannot be sent is not asked for. That
  * a logo is refused where it is asked for and cannot be checked is the route's own test.
  */
@@ -134,11 +135,24 @@ export const frontDoorAsksForNoLogo: JourneyStep = {
   forbid: [words['form-logo.1']],
 };
 
-/** The front door's walk, in order: a refused provisioning request, then the sign-in and the form to a record. */
+/** Screen 6: with a request on record, the front page is their trial page and not the form again. */
+export const frontDoorReturns: JourneyStep = {
+  id: 'frontdoor-returns',
+  actor: 'prospect',
+  go: async ({ pages, frontdoorOrigin }) => {
+    await pages.prospect.goto(`${frontdoorOrigin}/`);
+    await pages.prospect.waitForURL(`${frontdoorOrigin}/trial`);
+  },
+  expect: ['Not started yet.'],
+  forbid: [words['form-head.1']],
+};
+
+/** The front door's walk, in order: a refused provisioning request, then the sign-in, the form to a record, and coming back. */
 export const FRONTDOOR_WALK: readonly JourneyStep[] = [
   provisionRefusedSignedOut,
   frontDoorSignIn,
   frontDoorForm,
-  frontDoorSubmitted,
   frontDoorAsksForNoLogo,
+  frontDoorSubmitted,
+  frontDoorReturns,
 ];

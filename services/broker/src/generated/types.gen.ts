@@ -282,6 +282,10 @@ export type ReconcileRequest = {
      */
     demoId?: string;
     descriptor: TenantDescriptor;
+    /**
+     * Gives a running demo its break-glass key and changes nothing else a visitor sees. The descriptor's passphrase hash must be empty: the slot keeps the hash it already holds. Refused unless the slot is running this `demoId` on this descriptor's host and the descriptor enables break-glass. Answers 200 without a deploy when the slot already carries that key.
+     */
+    keepPassphrase?: boolean;
     slot: SlotName;
 };
 
@@ -398,11 +402,15 @@ export type TenantDescriptor = {
     mail: MailSpec;
     media: MediaSpec;
     /**
-     * The one piece of prospect data this schema carries -- the address Ghost creates the owner account with. Its form is judged by render-core's own `validateEmailAddress` (one `@`, no whitespace, a dotted domain), not by this schema, because that is deliberately laxer than a standards-grade address check: it accepts internationalised forms and local parts such as `a/b` and `a_b@sub_domain.example.com`.
+     * Prospect data, as `siteTitle` is -- the address Ghost creates the owner account with. Its form is judged by render-core's own `validateEmailAddress` (one `@`, no whitespace, a dotted domain), not by this schema, because that is deliberately laxer than a standards-grade address check: it accepts internationalised forms and local parts such as `a/b` and `a_b@sub_domain.example.com`.
      */
     ownerEmail: string;
     ports: PortTriple;
     safety: SafetySpec;
+    /**
+     * The title a new trial site opens with: the publication name its owner typed. Optional; absent, the site opens with the placeholder. render-core's own `validateSiteTitle` judges it.
+     */
+    siteTitle?: string;
     /**
      * Must be an absolute http or https URL, exactly as render-core's `validateAbsoluteUrl` and its own host check judge it. It is deliberately not `format: uri`: the check that format generates trims whitespace and deletes tabs and newlines before the value is used, so the bytes signed would not be the bytes deployed.
      */

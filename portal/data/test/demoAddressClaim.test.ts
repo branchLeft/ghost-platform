@@ -125,6 +125,37 @@ describe('an address whose earlier demo FAILED may request again', () => {
   });
 });
 
+describe('hasOpenRequest says what the table would do with a second request', () => {
+  const PURGED: readonly DemoState[] = [...PATH.LIVE, 'EXPIRING', 'PURGED'];
+
+  it.each([...Object.entries(PATH), ['PURGED', PURGED] as const])(
+    'agrees with the claim after %s',
+    async (state, steps) => {
+      // Not a reserved test address: those give the claim back when PURGED.
+      const address = `agrees-${state.toLowerCase()}-${randomUUID()}@example.test`;
+      const demoId = await claim(address, steps);
+      const open = await openClaim(demoId);
+      expect(open).toBe(state !== 'FAILED');
+      expect(await prospect.hasOpenRequest(address)).toBe(open);
+    }
+  );
+
+  it('agrees for a reserved test address whose demo is PURGED', async () => {
+    const address = `agrees-test-${randomUUID()}@example.invalid`;
+    const demoId = await claim(address, PURGED);
+    expect(await openClaim(demoId)).toBe(false);
+    expect(await prospect.hasOpenRequest(address)).toBe(false);
+  });
+
+  it('is true for a request with no state yet, and false for an address with no request', async () => {
+    const address = `agrees-recorded-${randomUUID()}@example.test`;
+    expect(await prospect.hasOpenRequest(address)).toBe(false);
+    await prospect.submit(request(address));
+    expect(await prospect.hasOpenRequest(address)).toBe(true);
+    expect(await prospect.hasOpenRequest(`other-${randomUUID()}@example.test`)).toBe(false);
+  });
+});
+
 const PERMISSION_DENIED = '42501';
 const WORDING = 'EXTENSION_CONSENT_WORDING';
 

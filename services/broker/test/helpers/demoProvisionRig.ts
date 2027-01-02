@@ -1,7 +1,11 @@
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type { DemoEstate } from '../../src/controlPlaneDemoDescriptor.js';
 import type { GateIssuer } from '../../src/controlPlaneDemoGate.js';
-import { createTunnelBroker, type DemoBroker } from '../../src/controlPlaneDemoBroker.js';
+import {
+  createTunnelBroker,
+  type DemoBroker,
+  type DemoKeyBroker,
+} from '../../src/controlPlaneDemoBroker.js';
 import type {
   Arrival,
   LifecycleStore,
@@ -144,7 +148,7 @@ export function controllableHealth(): ControllableHealth {
 export function tunnelTo(
   broker: TestBroker,
   overrides: { fetch?: typeof globalThis.fetch } = {}
-): DemoBroker {
+): DemoBroker & DemoKeyBroker {
   return createTunnelBroker({
     baseUrl: broker.baseUrl,
     privateKeyRaw: broker.keyPair.privateKeyRaw,

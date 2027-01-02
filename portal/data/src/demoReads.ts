@@ -213,6 +213,25 @@ export async function countDemosIn(tx: Tx, states: readonly DemoState[]): Promis
  * record that the slot is not free. A demo that failed before it had a hostname
  * never held one. Read inside the caller's transaction, like `countDemosIn`.
  */
+export async function failedHoldingRows(
+  tx: Tx
+): Promise<{ readonly demoId: string; readonly label: string }[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  return tx
+    .select({ demoId: latest.demoId, label: hostnameRegister.label })
+    .from(latest)
+    .innerJoin(hostnameRegister, eq(hostnameRegister.demoId, latest.demoId))
+    .leftJoin(hostnameRetirement, eq(hostnameRetirement.label, hostnameRegister.label))
+    .where(and(eq(latest.toState, 'FAILED'), isNull(hostnameRetirement.label)));
+}
+
 export async function countFailedHoldingSlot(tx: Tx): Promise<number> {
   const latest = tx
     .selectDistinctOn([demoStateEvent.demoId], {

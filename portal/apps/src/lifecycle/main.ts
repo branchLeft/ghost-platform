@@ -87,10 +87,11 @@ async function main(): Promise<number> {
     const ownerMailer = createOwnerMailer(config.smtp);
     // Nothing is passed for a real prospect unless the setting names someone: then
     // a real address is refused before anything is sent.
-    const prospect = prospectWiring(config.arrivalAccepts, () =>
+    const prospect = prospectWiring(config.arrivalAccepts, config.trialPageUrl, (trialPageUrl) =>
       createTrialArrivalSender({
         mailer: ownerMailer,
         demoZone: estate.zones.demoZone,
+        trialPageUrl,
       })
     );
     const sendArrival = createSendArrival({
@@ -103,11 +104,13 @@ async function main(): Promise<number> {
       ...prospect,
       log: writeLine,
     });
+    const demoBroker = createTunnelBroker({ baseUrl: config.brokerUrl, privateKeyRaw: key });
     await runLifecyclePass({
       store,
+      keys: { store, broker: demoBroker },
       provision: {
         store,
-        broker: createTunnelBroker({ baseUrl: config.brokerUrl, privateKeyRaw: key }),
+        broker: demoBroker,
         estate,
         // The sealed approved list only; unset means nobody.
         trustedPictures: config.trustedPicturesAccepts,
