@@ -62,6 +62,8 @@ export interface DemoRequestDeps {
   readonly logo: LogoCheckOptions;
   /** Who may sign up with no trial: only they are shown the link to it. */
   readonly signupOwner?: AlphaOwner;
+  /** Where a person reports a problem, from `FRONTDOOR_PROBLEM_EMAIL`; undefined leaves it out. */
+  readonly problemEmail?: string | undefined;
 }
 
 /**
@@ -108,14 +110,20 @@ export async function handleDemoRequest(
     if (await deps.ports.hasOpenRequest(verifiedAddress)) {
       return { status: 302, body: '', location: '/trial' };
     }
-    return { status: 200, body: renderDemoRequestForm(deps.choices, undefined, offersSignup) };
+    return {
+      status: 200,
+      body: renderDemoRequestForm(deps.choices, undefined, offersSignup, deps.problemEmail),
+    };
   }
   if (request.method !== 'POST') return { status: 405, body: '' };
 
   const parsed = parseDemoRequestForm(request.fields, deps.choices);
   if (!parsed.send) {
     const status = parsed.refused.length === 0 ? 200 : 422;
-    return { status, body: renderDemoRequestForm(deps.choices, parsed, offersSignup) };
+    return {
+      status,
+      body: renderDemoRequestForm(deps.choices, parsed, offersSignup, deps.problemEmail),
+    };
   }
   const { answers, text } = parsed;
   // The logo is refused before any row is written: a refusal here never reaches the port.
@@ -127,7 +135,10 @@ export async function handleDemoRequest(
       if (error instanceof LogoRefusedError) {
         // A refused logo is not carried on: the page that comes back does not hold it.
         const page = stepRefusing(DEMO_FIELDS.logo, { ...text, logo: '' });
-        return { status: 422, body: renderDemoRequestForm(deps.choices, page, offersSignup) };
+        return {
+          status: 422,
+          body: renderDemoRequestForm(deps.choices, page, offersSignup, deps.problemEmail),
+        };
       }
       throw error;
     }
@@ -152,7 +163,10 @@ export async function handleDemoRequest(
   } catch (error) {
     if (error instanceof InvalidDemoRequestError) {
       const page = stepRefusing(error.field, text);
-      return { status: 422, body: renderDemoRequestForm(deps.choices, page, offersSignup) };
+      return {
+        status: 422,
+        body: renderDemoRequestForm(deps.choices, page, offersSignup, deps.problemEmail),
+      };
     }
     if (error instanceof DemoRequestExistsError) return { status: 409, body: REQUEST_EXISTS };
     // They asked for their records to be erased and that is not finished: no new trial until then.

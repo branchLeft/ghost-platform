@@ -418,6 +418,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
                           subject: options.alphaOwnerSubject,
                           address: options.alphaOwnerAddress,
                         },
+                        problemEmail: options.problemEmail,
                       }
                     );
       return answer(response, result, isForm);
