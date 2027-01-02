@@ -3,6 +3,13 @@
 All notable changes to the broker release bundle (`broker-vX.Y.Z`, built from
 `services/broker`) are recorded here.
 
+## 0.3.1
+
+### Patch Changes
+
+- bb50cdc: A failed trial's place is released once its slot reads free. A slot that is not free is left as it is, logged, and held for a person.
+- c274bba: Trial pictures: a trusted-pictures trial site renders the trusted-pictures verdict, and a picture over the byte or pixel limit is declined before storage.
+
 ## 0.3.0
 
 ### Minor Changes
