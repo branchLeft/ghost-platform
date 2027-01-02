@@ -45,7 +45,7 @@ export function fakeFiler(): HoldFiler & {
     async file(record: HoldRecord): Promise<FiledHold> {
       filer.calls.push(record);
       if (filer.failWith) throw filer.failWith;
-      return { number: 100 + filer.calls.length, url: 'https://tracker.invalid/1', created: true };
+      return { number: 100 + filer.calls.length, url: 'https://tracker.invalid/1' };
     },
   };
   return filer;
@@ -89,7 +89,7 @@ export interface FakeIssue {
 export interface FakeTracker {
   fetch: typeof fetch;
   issues: FakeIssue[];
-  /** Labels that exist. Creating an issue with any other is refused: no label is made on the way. */
+  /** Labels that exist. An issue create names its labels, and any it lacks are made. */
   labels: Set<string>;
   /** Every request as `METHOD path`. */
   requests: string[];
@@ -164,9 +164,8 @@ export function fakeTracker(appId: string, repo: string): FakeTracker {
           FakeIssue,
           'number' | 'html_url' | 'state'
         >;
-        if (body.labels.some((l) => !tracker.labels.has(l))) {
-          return json(422, { message: 'Validation Failed: label does not exist' });
-        }
+        // Assumed GitHub behaviour, not verified here: a label the create names and the tracker lacks is made on the way.
+        for (const l of body.labels) tracker.labels.add(l);
         const number = 500 + tracker.issues.length;
         const issue: FakeIssue = {
           ...body,

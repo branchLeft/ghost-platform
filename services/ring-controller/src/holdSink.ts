@@ -7,7 +7,12 @@ import {
   type HoldRecord,
   type HoldRecordStore,
 } from './holdRecordStore.js';
-import { createGitHubAppHoldFiler, HoldFilingError, type HoldFiler } from './holdFiler.js';
+import {
+  createGitHubAppHoldFiler,
+  createUnconfiguredHoldFiler,
+  HoldFilingError,
+  type HoldFiler,
+} from './holdFiler.js';
 import type { Held } from './ringController.js';
 
 /**
@@ -172,17 +177,23 @@ export function createHoldSinkFromEnv(
   fetchImpl?: typeof fetch
 ): HoldSink {
   const stateDir = required(env, HOLD_ENV.stateDir, true);
+  const appInputs = [HOLD_ENV.appId, HOLD_ENV.installationId, HOLD_ENV.appKeyFile];
+  // No App configured at all is a valid host state: holds are still recorded and alerted, and nothing
+  // is filed. Part of the App configured is a mistake, and it throws.
+  const unconfigured = appInputs.every((name) => (env[name] ?? '') === '');
   return createHoldSink({
     store: createFileHoldRecordStore(join(stateDir, HOLD_RECORD_DIR)),
     gaugeDir: required(env, HOLD_ENV.gaugeDir, true),
-    filer: createGitHubAppHoldFiler(
-      {
-        appId: required(env, HOLD_ENV.appId, false),
-        installationId: required(env, HOLD_ENV.installationId, false),
-        keyPath: required(env, HOLD_ENV.appKeyFile, true),
-      },
-      fetchImpl === undefined ? {} : { fetch: fetchImpl }
-    ),
+    filer: unconfigured
+      ? createUnconfiguredHoldFiler()
+      : createGitHubAppHoldFiler(
+          {
+            appId: required(env, HOLD_ENV.appId, false),
+            installationId: required(env, HOLD_ENV.installationId, false),
+            keyPath: required(env, HOLD_ENV.appKeyFile, true),
+          },
+          fetchImpl === undefined ? {} : { fetch: fetchImpl }
+        ),
     clock,
   });
 }

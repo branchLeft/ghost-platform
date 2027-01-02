@@ -59,6 +59,17 @@ describe('hold() raises a hold only once it is durable and alerted', () => {
     expect(filer.calls).toHaveLength(0);
   });
 
+  it('a filer that throws leaves the hold recorded and the gauge raised: hold() never calls the filer', async () => {
+    const { sink, store, filer, gauge } = await setup();
+    filer.failWith = new Error('tracker down');
+    await expect(sink.hold(held())).resolves.toBeUndefined();
+    expect(await store.list()).toHaveLength(1);
+    expect(await gauge()).toContain(
+      'ring_controller_hold_open{reason="consent-required",ring="preflight"} 1'
+    );
+    expect(filer.calls).toHaveLength(0);
+  });
+
   it('has the record on disk by the time it resolves', async () => {
     const { root, gaugeDir, filer, clock } = await setup();
     const real = createFileHoldRecordStore(join(root, 'holds'));
@@ -168,7 +179,7 @@ describe("concurrent calls on one sink keep each other's writes", () => {
     const slow = {
       async file() {
         await new Promise((r) => setTimeout(r, 30));
-        return { number: 7, url: 'https://tracker.invalid/7', created: true };
+        return { number: 7, url: 'https://tracker.invalid/7' };
       },
     };
     const busy = createHoldSink({ store, gaugeDir, filer: slow, clock });
@@ -314,10 +325,51 @@ describe('createHoldSinkFromEnv', () => {
     expect(createHoldSinkFromEnv(good).hold).toBeTypeOf('function');
   });
 
-  it.each(Object.values(HOLD_ENV))('names %s when it is missing', (name) => {
+  it.each([HOLD_ENV.appId, HOLD_ENV.installationId, HOLD_ENV.appKeyFile])(
+    'names %s when only part of the App is configured',
+    (name) => {
+      const env: Record<string, string | undefined> = { ...good, [name]: undefined };
+      expect(() => createHoldSinkFromEnv(env)).toThrow(HoldSinkConfigError);
+      expect(() => createHoldSinkFromEnv(env)).toThrow(name);
+    }
+  );
+
+  it.each([HOLD_ENV.stateDir, HOLD_ENV.gaugeDir])('names %s when it is missing', (name) => {
     const env: Record<string, string | undefined> = { ...good, [name]: undefined };
     expect(() => createHoldSinkFromEnv(env)).toThrow(HoldSinkConfigError);
     expect(() => createHoldSinkFromEnv(env)).toThrow(name);
+  });
+
+  it('with no App inputs at all (unset or empty) builds, records and alerts a hold, and files nothing', async () => {
+    const root = await makeTempDir('ring-controller-hold-noapp-');
+    dirs.push(root);
+    const gaugeDir = join(root, 'gauge');
+    await mkdir(gaugeDir);
+    const env = {
+      [HOLD_ENV.stateDir]: join(root, 'state'),
+      [HOLD_ENV.gaugeDir]: gaugeDir,
+      [HOLD_ENV.appId]: '',
+      [HOLD_ENV.installationId]: '',
+      [HOLD_ENV.appKeyFile]: '',
+    };
+    let networkCalls = 0;
+    const fetchImpl = (async () => {
+      networkCalls += 1;
+      throw new Error('no request may be made');
+    }) as unknown as typeof fetch;
+    const sink = createHoldSinkFromEnv(env, fakeClock(), fetchImpl);
+    await expect(sink.hold(held())).resolves.toBeUndefined();
+    const result = await sink.fileUnfiled();
+    expect(result).toEqual({ filed: 0, failed: 1 });
+    expect(networkCalls).toBe(0);
+
+    const store = createFileHoldRecordStore(join(root, 'state', 'holds'));
+    const [record] = await store.list();
+    expect(record).toMatchObject({ lastFailure: 'not-configured', attempts: 1 });
+    expect(record?.filed).toBeUndefined();
+    expect(await readFile(join(gaugeDir, GAUGE_FILE_NAME), 'utf8')).toContain(
+      'ring_controller_hold_open{reason="consent-required",ring="preflight"} 1'
+    );
   });
 
   it('refuses a relative path', () => {

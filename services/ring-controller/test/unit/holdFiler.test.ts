@@ -8,6 +8,7 @@ import {
   TRACKER_REPO,
   buildHoldItem,
   createGitHubAppHoldFiler,
+  createUnconfiguredHoldFiler,
   holdMarker,
 } from '../../src/holdFiler.js';
 import type { HoldRecord } from '../../src/holdRecordStore.js';
@@ -47,6 +48,17 @@ async function setup(mode = 0o400) {
   return { dir, keyPath, tracker, filer };
 }
 
+/** A client that answers every GET with 403 and passes every other request to the tracker. */
+function refusingReads(tracker: ReturnType<typeof fakeTracker>): typeof fetch {
+  return async (url, init) => {
+    if ((init?.method ?? 'GET') === 'GET') {
+      tracker.requests.push(`GET ${new URL(String(url)).pathname}`);
+      return new Response('{"message":"refused"}', { status: 403 });
+    }
+    return tracker.fetch(url, init);
+  };
+}
+
 async function failure(promise: Promise<unknown>): Promise<HoldFilingError> {
   const error = await promise.then(
     () => undefined,
@@ -56,12 +68,12 @@ async function failure(promise: Promise<unknown>): Promise<HoldFilingError> {
   return error as HoldFilingError;
 }
 
-describe('the filer files an incident issue', () => {
+describe('the filer files an incident issue, writes only', () => {
   it('proves itself as the App, asks for issue write on the one repository, then files the item', async () => {
     const { tracker, filer } = await setup();
     const filed = await filer.file(recordFor({ tenantId: 'member-0001' }));
 
-    expect(filed).toEqual({ number: 500, url: 'https://tracker.invalid/500', created: true });
+    expect(filed).toEqual({ number: 500, url: 'https://tracker.invalid/500' });
     expect(tracker.requests[0]).toBe('POST /app/installations/456/access_tokens');
     expect(tracker.tokenRequests[0]).toEqual({
       repositories: [TRACKER_REPO.split('/')[1]],
@@ -74,13 +86,24 @@ describe('the filer files an incident issue', () => {
     expect(issue?.body).toContain('member-0001');
   });
 
-  it('files nothing when the item is already there, open or closed', async () => {
-    const { tracker, filer } = await setup();
-    const first = await filer.file(recordFor());
-    const again = await filer.file(recordFor({ attempts: 3 }));
+  it('makes no read of the tracker: a client that refuses every read still files the item', async () => {
+    const { tracker, keyPath } = await setup();
+    const filer = createGitHubAppHoldFiler(
+      { appId: '123', installationId: '456', keyPath },
+      { fetch: refusingReads(tracker), now: () => T0 }
+    );
+    const filed = await filer.file(recordFor());
 
+    expect(filed).toEqual({ number: 500, url: 'https://tracker.invalid/500' });
     expect(tracker.issues).toHaveLength(1);
-    expect(again).toEqual({ number: first.number, url: first.url, created: false });
+    expect(tracker.requests.filter((r) => r.startsWith('GET'))).toEqual([]);
+  });
+
+  it('sends the labels in the create call and makes no label request', async () => {
+    const { tracker, filer } = await setup();
+    await filer.file(recordFor());
+    expect(tracker.requests.filter((r) => r.includes('/labels'))).toEqual([]);
+    expect(tracker.issues[0]?.labels).toEqual([...ITEM_LABELS]);
   });
 
   it('files another item for another key', async () => {
@@ -90,104 +113,9 @@ describe('the filer files an incident issue', () => {
     expect(tracker.issues).toHaveLength(2);
   });
 
-  it('finds an item on a later page of the search', async () => {
+  it('says tracker-refused, and files nothing, when the tracker refuses the create', async () => {
     const { tracker, filer } = await setup();
-    for (let i = 0; i < 100; i += 1) {
-      tracker.issues.push({
-        number: i + 1,
-        html_url: 'u',
-        title: 't',
-        body: 'other',
-        labels: ['incident'],
-        state: 'open',
-      });
-    }
-    await filer.file(recordFor());
-    expect(tracker.issues).toHaveLength(101);
-    await filer.file(recordFor());
-    expect(tracker.issues).toHaveLength(101);
-  });
-
-  it('refuses with search-truncated, and files nothing, when the search runs past its pages', async () => {
-    const { tracker, filer } = await setup();
-    for (let i = 0; i < 1000; i += 1) {
-      tracker.issues.push({
-        number: i + 1,
-        html_url: 'u',
-        title: 't',
-        body: 'other',
-        labels: ['incident'],
-        state: 'open',
-      });
-    }
-    const error = await failure(filer.file(recordFor()));
-    expect(error.code).toBe('search-truncated');
-    expect(
-      tracker.requests.filter((r) => r.startsWith('POST') && r.endsWith('/issues'))
-    ).toHaveLength(0);
-  });
-
-  it('finds an item that has been closed, so a closed incident is never filed twice', async () => {
-    const { tracker, filer } = await setup();
-    const first = await filer.file(recordFor());
-    const [issue] = tracker.issues;
-    (issue as { state: string }).state = 'closed';
-
-    const again = await filer.file(recordFor());
-    expect(again).toEqual({ number: first.number, url: first.url, created: false });
-    expect(tracker.issues).toHaveLength(1);
-    expect(
-      tracker.requests.filter((r) => r.startsWith('POST') && r.endsWith('/issues'))
-    ).toHaveLength(1);
-  });
-});
-
-describe('the labels exist before the item does', () => {
-  it('makes each missing label once, before the item, and leaves existing ones alone', async () => {
-    const { tracker, filer } = await setup();
-    tracker.labels.add('repo:ghost-platform');
-    await filer.file(recordFor());
-    await filer.file(recordFor({ key: holdKey(held({ reason: 'gate-red' })), reason: 'gate-red' }));
-
-    expect([...tracker.labels].sort()).toEqual(['incident', 'repo:ghost-platform']);
-    expect(
-      tracker.requests.filter((r) => r.startsWith('POST') && r.endsWith('/labels'))
-    ).toHaveLength(1);
-    const firstLabelMade = tracker.requests.findIndex(
-      (r) => r.endsWith('/labels') && r.startsWith('POST')
-    );
-    const firstIssueMade = tracker.requests.findIndex(
-      (r) => r.endsWith('/issues') && r.startsWith('POST')
-    );
-    expect(firstLabelMade).toBeGreaterThan(-1);
-    expect(firstLabelMade).toBeLessThan(firstIssueMade);
-  });
-
-  it('treats a label another run made in between as present', async () => {
-    const { tracker } = await setup();
-    const inner = tracker.fetch;
-    let raced = false;
-    const racing: typeof fetch = async (url, init) => {
-      const path = new URL(String(url)).pathname;
-      if (!raced && init?.method === 'POST' && path.endsWith('/labels')) {
-        raced = true;
-        tracker.labels.add(JSON.parse(String(init.body)).name);
-      }
-      return inner(url, init);
-    };
-    const dir = await makeTempDir('ring-controller-filer-');
-    dirs.push(dir);
-    const racer = createGitHubAppHoldFiler(
-      { appId: '123', installationId: '456', keyPath: await writeAppKey(dir) },
-      { fetch: racing, now: () => T0 }
-    );
-    expect((await racer.file(recordFor())).created).toBe(true);
-    expect(raced).toBe(true);
-  });
-
-  it('files nothing, and says tracker-refused, when a label can be neither found nor made', async () => {
-    const { tracker, filer } = await setup();
-    tracker.failPath = { contains: '/labels', status: 403 };
+    tracker.failPath = { contains: '/issues', status: 403 };
     expect((await failure(filer.file(recordFor()))).code).toBe('tracker-refused');
     expect(tracker.issues).toEqual([]);
   });
@@ -255,13 +183,6 @@ describe('a refusal or a hang is a failure that says nothing of what was sent or
     expect(tracker.issues).toEqual([]);
   });
 
-  it('maps a refused search or create to tracker-refused, after the token, files nothing', async () => {
-    const { tracker, filer } = await setup();
-    tracker.failPath = { contains: '/issues', status: 403 };
-    expect((await failure(filer.file(recordFor()))).code).toBe('tracker-refused');
-    expect(tracker.issues).toEqual([]);
-  });
-
   it('maps a transport error to unreachable and a hang to timeout', async () => {
     const dir = await makeTempDir('ring-controller-filer-');
     dirs.push(dir);
@@ -295,5 +216,12 @@ describe('a refusal or a hang is a failure that says nothing of what was sent or
     expect(() => createGitHubAppHoldFiler({ ...base, timeoutMs: 0 })).toThrow(RangeError);
     expect(() => createGitHubAppHoldFiler({ ...base, timeoutMs: 1.5 })).toThrow(RangeError);
     expect(() => createGitHubAppHoldFiler({ ...base, keyPath: '' })).toThrow(RangeError);
+  });
+});
+
+describe('the unconfigured filer', () => {
+  it('refuses with not-configured and never touches the network', async () => {
+    const error = await failure(createUnconfiguredHoldFiler().file(recordFor()));
+    expect(error.code).toBe('not-configured');
   });
 });

@@ -26,7 +26,7 @@ import {
 } from './helpers/holdFixtures.js';
 import { cleanupSabotageTmp, importSabotaged, type Mutation } from './helpers/sourceSabotage.js';
 
-type SinkModule = Pick<typeof realSink, 'createHoldSink'>;
+type SinkModule = Pick<typeof realSink, 'createHoldSink' | 'createHoldSinkFromEnv'>;
 type FilerModule = Pick<typeof realFiler, 'createGitHubAppHoldFiler'>;
 
 const dirs: string[] = [];
@@ -119,7 +119,43 @@ describe('hold() reports raised only after the durable write', () => {
   });
 });
 
-describe('a duplicate hold files nothing', () => {
+describe('a filer that throws never stops a hold from standing', () => {
+  /** The filer throws on every call. The hold must still resolve, with its record and its gauge. */
+  async function holdStands(mod: SinkModule): Promise<boolean> {
+    const root = await dir();
+    const gaugeDir = join(root, 'gauge');
+    await mkdir(gaugeDir);
+    const store = createFileHoldRecordStore(join(root, 'holds'));
+    const filer = fakeFiler();
+    filer.failWith = new Error('tracker down');
+    const sink = mod.createHoldSink({ store, gaugeDir, filer, clock: fakeClock() });
+    const resolved = await sink.hold(held()).then(
+      () => true,
+      () => false
+    );
+    const gauge = await readFile(join(gaugeDir, GAUGE_FILE_NAME), 'utf8').catch(() => '');
+    return (
+      resolved &&
+      (await store.list()).length === 1 &&
+      gauge.includes('ring_controller_hold_open{reason="consent-required",ring="preflight"} 1')
+    );
+  }
+
+  it('a hold that files before it returns fails with the filer (red); the real hold stands (green)', async () => {
+    await pair(
+      sabotagedSink({
+        file: 'holdSink.ts',
+        find: '    await publish();\n  }\n\n  async function fileUnfiled',
+        replace:
+          '    await filer.file((await store.read(key)) as HoldRecord);\n    await publish();\n  }\n\n  async function fileUnfiled',
+      }),
+      realSink,
+      holdStands
+    );
+  });
+});
+
+describe('a duplicate hold files nothing, and a filed record is never filed again', () => {
   async function onePerHold(mod: SinkModule): Promise<boolean> {
     const root = await dir();
     const gaugeDir = join(root, 'gauge');
@@ -146,17 +182,61 @@ describe('a duplicate hold files nothing', () => {
     );
   });
 
-  /** The record is lost after a filing (a crash between the two): the tracker itself must still refuse a second item. */
-  async function oneItem(mod: FilerModule): Promise<boolean> {
+  /** A filed record, read again on a later tick, must not reach the filer again: idempotence is the record's. */
+  async function filedOnce(mod: SinkModule): Promise<boolean> {
+    const root = await dir();
+    const gaugeDir = join(root, 'gauge');
+    await mkdir(gaugeDir);
+    const store = createFileHoldRecordStore(join(root, 'holds'));
+    const filer = fakeFiler();
+    const sink = mod.createHoldSink({ store, gaugeDir, filer, clock: fakeClock() });
+    await sink.hold(held());
+    await sink.fileUnfiled();
+    await sink.fileUnfiled();
+    return filer.calls.length === 1;
+  }
+
+  it('a sink that files a filed record again files two items (red); the real sink files one (green)', async () => {
+    await pair(
+      sabotagedSink({
+        file: 'holdSink.ts',
+        find: '      if (record.filed !== undefined) continue;',
+        replace: '',
+      }),
+      realSink,
+      filedOnce
+    );
+  });
+});
+
+describe('the filer makes no read of the tracker', () => {
+  async function filerOn(
+    mod: FilerModule,
+    fetchFor: (t: ReturnType<typeof fakeTracker>) => typeof fetch
+  ) {
     const root = await dir();
     const keyPath = await writeAppKey(root);
     const tracker = fakeTracker('1', realFiler.TRACKER_REPO);
     const filer = mod.createGitHubAppHoldFiler(
       { appId: '1', installationId: '2', keyPath },
-      { fetch: tracker.fetch, now: () => T0 }
+      { fetch: fetchFor(tracker), now: () => T0 }
     );
-    const record = {
-      schema: 1 as const,
+    return { tracker, filer };
+  }
+
+  /** A client that refuses every read: the item must still be filed with writes only. */
+  const refusesReads = (tracker: ReturnType<typeof fakeTracker>): typeof fetch =>
+    async (url, init) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        return new Response('{"message":"refused"}', { status: 403 });
+      }
+      return tracker.fetch(url, init);
+    };
+
+  async function filedWithWritesOnly(mod: FilerModule): Promise<boolean> {
+    const { tracker, filer } = await filerOn(mod, refusesReads);
+    const filed = await filer.file({
+      schema: 1,
       key: holdKey(held()),
       digest: held().digest,
       releaseVersion: held().version,
@@ -164,21 +244,23 @@ describe('a duplicate hold files nothing', () => {
       ring: held().at,
       raisedAt: T0,
       attempts: 0,
-    };
-    await filer.file(record);
-    await filer.file(record);
-    return tracker.issues.length === 1;
+    }).then(
+      () => true,
+      () => false
+    );
+    return filed && tracker.issues.length === 1;
   }
 
-  it('a filer that skips the search for its key files two items (red); the real filer files one (green)', async () => {
+  it('a filer that reads the tracker before it files cannot file under a refusing client (red); the real filer files (green)', async () => {
     await pair(
       sabotagedFiler({
         file: 'holdFiler.ts',
-        find: 'const existing = await findExisting(token, holdMarker(record.key));',
-        replace: 'const existing = undefined;',
+        find: '      const token = await mintToken();\n      const item = buildHoldItem(record);',
+        replace:
+          '      const token = await mintToken();\n      const probe = await doFetch(`${API_ROOT}/repos/${repo}/issues?per_page=1`, { headers: { Authorization: `Bearer ${token}` } });\n      if (!probe.ok) throw new HoldFilingError(\'tracker-refused\');\n      const item = buildHoldItem(record);',
       }),
       realFiler,
-      oneItem
+      filedWithWritesOnly
     );
   });
 });
@@ -239,71 +321,42 @@ describe('a missing key never counts as filed', () => {
   });
 });
 
-describe('the tracker search and the labels', () => {
-  async function recordOf() {
-    return {
-      schema: 1 as const,
-      key: holdKey(held()),
-      digest: held().digest,
-      releaseVersion: held().version,
-      reason: held().reason,
-      ring: held().at,
-      raisedAt: T0,
-      attempts: 0,
-    };
-  }
-
-  async function filerOn(mod: FilerModule) {
-    const root = await dir();
-    const keyPath = await writeAppKey(root);
-    const tracker = fakeTracker('1', realFiler.TRACKER_REPO);
-    const filer = mod.createGitHubAppHoldFiler(
-      { appId: '1', installationId: '2', keyPath },
-      { fetch: tracker.fetch, now: () => T0 }
-    );
-    return { tracker, filer };
-  }
-
-  /** The item was filed and then closed: the next filing must find it and file nothing. */
-  async function closedItemFound(mod: FilerModule): Promise<boolean> {
-    const { tracker, filer } = await filerOn(mod);
-    await filer.file(await recordOf());
-    (tracker.issues[0] as { state: string }).state = 'closed';
-    await filer.file(await recordOf());
-    return tracker.issues.length === 1;
-  }
-
-  it('a search for open items only files a closed incident again (red); the real search reads all (green)', async () => {
-    await pair(
-      sabotagedFiler({
-        file: 'holdFiler.ts',
-        find: '&state=all&',
-        replace: '&state=open&',
-      }),
-      realFiler,
-      closedItemFound
-    );
+describe('empty App inputs build a sink that records and alerts, and files nothing', () => {
+  const env = (root: string): Record<string, string | undefined> => ({
+    RING_CONTROLLER_STATE_DIR: join(root, 'state'),
+    RING_CONTROLLER_HOLD_GAUGE_DIR: join(root, 'gauge'),
+    RING_CONTROLLER_HOLD_APP_ID: '',
+    RING_CONTROLLER_HOLD_APP_INSTALLATION_ID: '',
+    RING_CONTROLLER_HOLD_APP_KEY_FILE: '',
   });
 
-  /** A tracker with no `incident` label, which refuses an item naming a label that does not exist. */
-  async function labelMadeFirst(mod: FilerModule): Promise<boolean> {
-    const { tracker, filer } = await filerOn(mod);
-    const filed = await filer.file(await recordOf()).then(
-      () => true,
-      () => false
-    );
-    return filed && tracker.labels.has('incident') && tracker.issues.length === 1;
+  /** Builds from empty inputs, holds, and ticks. It must not throw and must leave the hold recorded and the gauge set. */
+  async function buildsAndRecords(mod: SinkModule): Promise<boolean> {
+    const root = await dir();
+    await mkdir(join(root, 'gauge'));
+    let sink: realSink.HoldSink;
+    try {
+      sink = mod.createHoldSinkFromEnv(env(root), fakeClock(), (async () => {
+        throw new Error('no request may be made');
+      }) as unknown as typeof fetch);
+    } catch {
+      return false;
+    }
+    await sink.hold(held());
+    const filed = await sink.fileUnfiled();
+    const gauge = await readFile(join(root, 'gauge', GAUGE_FILE_NAME), 'utf8');
+    return filed.filed === 0 && gauge.includes('ring_controller_hold_open{');
   }
 
-  it('a filer that leaves the label to the tracker cannot file (red); the real filer makes it first (green)', async () => {
+  it('a sink that throws on empty App inputs (red); the real one builds and records (green)', async () => {
     await pair(
-      sabotagedFiler({
-        file: 'holdFiler.ts',
-        find: 'await ensureLabels(token);',
-        replace: '',
+      sabotagedSink({
+        file: 'holdSink.ts',
+        find: "const unconfigured = appInputs.every((name) => (env[name] ?? '') === '');",
+        replace: 'const unconfigured = false;',
       }),
-      realFiler,
-      labelMadeFirst
+      realSink,
+      buildsAndRecords
     );
   });
 });

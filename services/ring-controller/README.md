@@ -360,14 +360,18 @@ register and nothing here reaches the pager.
 - **Filing is `fileUnfiled()`**, called at the start and the end of every
   tick. It retries every record with no filed item, files one incident issue
   in the tracker through a GitHub App, and sets `filed` only from the
-  tracker's answer. The App key is read from `RING_CONTROLLER_HOLD_APP_KEY_FILE`
-  each time, under the signing key's permission rules. A key that is not
-  placed, or is refused, is a failure: the record stays unfiled and the age
-  gauge climbs. The idempotence key is a marker line in the item's body, searched
-  for (open and closed) before anything is created. Each label the item carries
-  is checked and made first, idempotently, so no label depends on the tracker
-  making one on the way; a label that can be neither found nor made refuses the
-  filing.
+  tracker's answer. The filer is write-only: it never lists or reads the
+  tracker, and no label is probed. Idempotence is the record's: a record with
+  `filed` set is never filed again, so a filing is made once per hold.
+- **No GitHub key on the host is a valid state.** When all three App inputs
+  (`RING_CONTROLLER_HOLD_APP_ID`, `RING_CONTROLLER_HOLD_APP_INSTALLATION_ID`,
+  `RING_CONTROLLER_HOLD_APP_KEY_FILE`) are unset or empty, the sink's filer
+  refuses with `not-configured` and makes no request: holds are recorded and
+  alerted, and stay unfiled. Setting some of the three and not the others is a
+  configuration error and throws, naming the missing input. The App key is read
+  from its file each time, under the signing key's permission rules. A key that
+  is not placed, or is refused, is a failure: the record stays unfiled and the
+  age gauge climbs.
 - **The incident lifecycle is the estate's own.** The item is an issue
   labelled `incident` in the tracker, and says it closes only with a link to
   its entry in `INCIDENTS.md` of the operations docs (standards OPS-5), written
@@ -377,10 +381,11 @@ register and nothing here reaches the pager.
   reporting them; the record and the filed item stay.
 
 The sabotage pairs are `test/unit/holdSinkSabotage.test.ts`: a write error
-swallowed or not awaited, a hold that ignores its own record, a filer that
-skips the search for its key, a filer that carries on without the key, and a
-sink that records a failed filing as filed each go red in a copy of the
-source and green in the real one.
+swallowed or not awaited, a hold that ignores its own record, a hold that files
+before it returns, a sink that files a filed record again, a filer that reads
+the tracker before it files, a filer that carries on without the key, a sink
+that records a failed filing as filed, and a sink that throws on empty App
+inputs each go red in a copy of the source and green in the real one.
 
 ## The release it is given
 
