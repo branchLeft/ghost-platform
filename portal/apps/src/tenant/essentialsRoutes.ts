@@ -18,7 +18,11 @@ import {
   renderEssentialsUnavailable,
   renderNotForThisTenant,
 } from './promotionPages.js';
-import { requestPromotion, type PromotionOutcome } from './promotionRequest.js';
+import {
+  hasConsentedRequest,
+  requestPromotion,
+  type PromotionOutcome,
+} from './promotionRequest.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 import type { ThirdPartyOff } from './thirdPartyOff.js';
 
@@ -173,6 +177,9 @@ export function createEssentialsRoutes(
       };
       let outcome: PromotionOutcome;
       try {
+        // A second press while the request is open sends nothing, so no second consent is
+        // recorded. A press whose request never arrived finds none open and sends it.
+        if (await hasConsentedRequest(settings, tenant)) return ESSENTIALS_SENT_PATH;
         outcome = await requestPromotion(settings, tenant, 'essentials', consent, choices);
       } catch (error) {
         // Only a definite refusal of the API ends the hold. A timeout, a server error or an answer

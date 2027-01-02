@@ -27,7 +27,16 @@ CREATE TABLE IF NOT EXISTS analytics._mv_hits
     `pathname` String,
     `post_uuid` String,
     `source` String,
-    `device` String
+    `device` String,
+    `location` String,
+    `member_status` String,
+    `gift_link` String,
+    `post_type` String,
+    `utm_source` String,
+    `utm_medium` String,
+    `utm_campaign` String,
+    `utm_term` String,
+    `utm_content` String
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMM(timestamp)

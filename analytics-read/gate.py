@@ -30,8 +30,10 @@ CONTRACT_PIPES: frozenset[str] = frozenset(
 )
 
 # Parameters the client adds on every call that are not query parameters of the pipe: the token itself
-# (checked by the token gate, not here) and the 'from' the charts client keeps when it switches to POST.
-TRANSPORT_PARAMS: frozenset[str] = frozenset({"token", "from"})
+# (checked by the token gate, not here), the 'from' the charts client keeps when it switches to POST, and
+# the site_uuid and ghost_client Ghost sends on every call. The site comes from the edge's stamp, never from
+# these, so they are accepted here and never forwarded to the store (see forwarded_params).
+TRANSPORT_PARAMS: frozenset[str] = frozenset({"token", "from", "site_uuid", "ghost_client"})
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,11 @@ class Refusal:
 
     status: int
     reason: str
+
+
+def forwarded_params(params: Mapping[str, str]) -> dict[str, str]:
+    """The parameters the store may see: every one except the transport parameters."""
+    return {key: value for key, value in params.items() if key not in TRANSPORT_PARAMS}
 
 
 def gate(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from gate import CONTRACT_PIPES, gate
+from gate import CONTRACT_PIPES, forwarded_params, gate
 
 ALLOW = {"api_top_pages": frozenset({"site_uuid", "limit", "skip", "pathname"})}
 
@@ -29,6 +29,15 @@ class GateTests(unittest.TestCase):
         assert refusal is not None
         self.assertEqual(refusal.status, 400)
         self.assertIn("_refresh", refusal.reason)
+
+    def test_ghost_site_and_client_params_pass_as_transport(self) -> None:
+        # Ghost sends site_uuid and ghost_client on every call; the site is taken from the edge stamp.
+        params = {"limit": "5", "site_uuid": "6f1c2b3e-0000-4000-8000-000000000001", "ghost_client": "1"}
+        self.assertIsNone(gate("api_top_pages", params, ALLOW))
+
+    def test_transport_parameters_are_never_forwarded_to_the_store(self) -> None:
+        params = {"limit": "5", "token": "x", "from": "1", "site_uuid": "s", "ghost_client": "1"}
+        self.assertEqual(forwarded_params(params), {"limit": "5"})
 
     def test_listed_and_transport_parameters_pass(self) -> None:
         self.assertIsNone(gate("api_top_pages", {"limit": "5", "token": "x", "from": "1"}, ALLOW))
