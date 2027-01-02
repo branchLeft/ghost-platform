@@ -102,6 +102,23 @@ describe('trusted pictures: the approved list only', () => {
     expect(config.trustedPicturesAccepts?.('unlisted@example.com')).toBe(false);
   });
 
+  it('gives trusted pictures to the derived sign-up address of a listed one, and to no other', () => {
+    const config = loadLifecycleConfig(
+      {
+        ...VALID,
+        [V.arrivalAccounts]: 'listed',
+        [V.arrivalAccountListFile]: LIST_FILE,
+        [V.trialPageUrl]: TRIAL,
+      },
+      files('listed@example.com\n').read
+    );
+    expect(config.trustedPicturesAccepts?.('listed+signup@example.com')).toBe(true);
+    expect(config.trustedPicturesAccepts?.('LISTED+SIGNUP@example.com')).toBe(true);
+    expect(config.trustedPicturesAccepts?.('unlisted+signup@example.com')).toBe(false);
+    expect(config.trustedPicturesAccepts?.('listed+other@example.com')).toBe(false);
+    expect(config.trustedPicturesAccepts?.('listed+signup+signup@example.com')).toBe(false);
+  });
+
   it('gives nobody trusted pictures when the list is empty', () => {
     const config = loadLifecycleConfig(
       {

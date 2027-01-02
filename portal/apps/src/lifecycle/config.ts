@@ -332,11 +332,10 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     arrivalAccepts: arrivalAcceptsOf(arrival.accepts),
     trialPageUrl: arrival.trialPageUrl,
     // The approved list and nothing else: `everyone` admits any address to trial mail,
-    // so it never reaches here. Unset, empty or unreadable gives nobody.
+    // so it never reaches here. Unset, empty or unreadable gives nobody. The same derived
+    // sign-up rule as arrival mail, so a listed owner's trial keeps its pictures under that address.
     trustedPicturesAccepts:
-      env[names.arrivalAccounts] !== 'listed' || arrival.accepts === undefined
-        ? undefined
-        : (address: string) => arrival.accepts?.(address.trim().toLowerCase()) === true,
+      env[names.arrivalAccounts] !== 'listed' ? undefined : arrivalAcceptsOf(arrival.accepts),
   };
 }
 
