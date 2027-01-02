@@ -113,7 +113,9 @@ describe('the filer files an incident issue, writes only', () => {
     const filed = await filer.file(recordFor());
     expect(filed.number).toBe(500);
     expect(tracker.issues[0]?.labels ?? []).toEqual([]);
-    expect(tracker.requests.filter((r) => r === 'POST /repos/branchLeft/workspace/issues')).toHaveLength(2);
+    expect(
+      tracker.requests.filter((r) => r === 'POST /repos/branchLeft/workspace/issues')
+    ).toHaveLength(2);
   });
 
   it('a create whose answer is lost is create-unanswered, and the filer does not retry it', async () => {

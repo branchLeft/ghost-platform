@@ -225,7 +225,8 @@ describe('the filer makes no read of the tracker', () => {
   }
 
   /** A client that refuses every read: the item must still be filed with writes only. */
-  const refusesReads = (tracker: ReturnType<typeof fakeTracker>): typeof fetch =>
+  const refusesReads =
+    (tracker: ReturnType<typeof fakeTracker>): typeof fetch =>
     async (url, init) => {
       if ((init?.method ?? 'GET') === 'GET') {
         return new Response('{"message":"refused"}', { status: 403 });
@@ -235,19 +236,21 @@ describe('the filer makes no read of the tracker', () => {
 
   async function filedWithWritesOnly(mod: FilerModule): Promise<boolean> {
     const { tracker, filer } = await filerOn(mod, refusesReads);
-    const filed = await filer.file({
-      schema: 1,
-      key: holdKey(held()),
-      digest: held().digest,
-      releaseVersion: held().version,
-      reason: held().reason,
-      ring: held().at,
-      raisedAt: T0,
-      attempts: 0,
-    }).then(
-      () => true,
-      () => false
-    );
+    const filed = await filer
+      .file({
+        schema: 1,
+        key: holdKey(held()),
+        digest: held().digest,
+        releaseVersion: held().version,
+        reason: held().reason,
+        ring: held().at,
+        raisedAt: T0,
+        attempts: 0,
+      })
+      .then(
+        () => true,
+        () => false
+      );
     return filed && tracker.issues.length === 1;
   }
 
@@ -257,7 +260,7 @@ describe('the filer makes no read of the tracker', () => {
         file: 'holdFiler.ts',
         find: '      const token = await mintToken();\n      const item = buildHoldItem(record);',
         replace:
-          '      const token = await mintToken();\n      const probe = await doFetch(`${API_ROOT}/repos/${repo}/issues?per_page=1`, { headers: { Authorization: `Bearer ${token}` } });\n      if (!probe.ok) throw new HoldFilingError(\'tracker-refused\');\n      const item = buildHoldItem(record);',
+          "      const token = await mintToken();\n      const probe = await doFetch(`${API_ROOT}/repos/${repo}/issues?per_page=1`, { headers: { Authorization: `Bearer ${token}` } });\n      if (!probe.ok) throw new HoldFilingError('tracker-refused');\n      const item = buildHoldItem(record);",
       }),
       realFiler,
       filedWithWritesOnly
@@ -312,8 +315,7 @@ describe('a missing key never counts as filed', () => {
   it('a sink that records a failed filing as filed hides the incident (red); the real sink keeps it unfiled (green)', async () => {
     const mutated = await sabotagedSink({
       file: 'holdSink.ts',
-      find:
-        'await store.write({ ...record, attempts: record.attempts + 1, lastFailure: code });',
+      find: 'await store.write({ ...record, attempts: record.attempts + 1, lastFailure: code });',
       replace:
         'await store.write({ ...record, attempts: record.attempts + 1, filed: { number: 0, url: "", at: clock.now() } });',
     });
