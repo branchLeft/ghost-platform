@@ -220,9 +220,17 @@ const flatten = (text) => text.replace(/^[ \t]*#[ \t]?/gm, '').replace(/\s+/g, '
 
 test('the attestation is described as showing the run and the tag commit, not a clean build', () => {
   const header = flatten(releaseRaw.slice(0, releaseRaw.indexOf('\non:')));
-  assert.match(header, /commit the tag named when the run started/, 'the workflow header: which commit');
+  assert.match(
+    header,
+    /commit the tag named when the run started/,
+    'the workflow header: which commit'
+  );
   assert.match(header, /which workflow run produced the bytes/, 'the workflow header: which run');
-  assert.match(header, /does not show the bytes are a clean build/, 'the workflow header: the limit');
+  assert.match(
+    header,
+    /does not show the bytes are a clean build/,
+    'the workflow header: the limit'
+  );
   assert.doesNotMatch(
     header,
     /this workflow, at this tag, from this commit/,
