@@ -77,568 +77,639 @@
       "package": "libncursesw6",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libncursesw6 6.5+20250216-2 (CVE-2025-69720) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2025-69720",
       "package": "libtinfo6",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libtinfo6 6.5+20250216-2 (CVE-2025-69720) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2025-69720",
       "package": "ncurses-base",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for ncurses-base 6.5+20250216-2 (CVE-2025-69720) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2025-69720",
       "package": "ncurses-bin",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for ncurses-bin 6.5+20250216-2 (CVE-2025-69720) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-102010",
       "package": "gcc-14-base",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gcc-14-base 14.2.0-19 (CVE-2026-102010) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-102010",
       "package": "libgcc-s1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libgcc-s1 14.2.0-19 (CVE-2026-102010) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-102010",
       "package": "libstdc++6",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libstdc++6 14.2.0-19 (CVE-2026-102010) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-107161",
       "package": "libsasl2-2",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsasl2-2 2.1.28+dfsg1-9 (CVE-2026-107161) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-107161",
       "package": "libsasl2-modules-db",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsasl2-modules-db 2.1.28+dfsg1-9 (CVE-2026-107161) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "krb5-locales",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for krb5-locales 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "libgssapi-krb5-2",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libgssapi-krb5-2 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "libk5crypto3",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libk5crypto3 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "libkrb5-3",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libkrb5-3 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "libkrb5support0",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libkrb5support0 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-119373",
       "package": "libsqlite3-0",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsqlite3-0 3.46.1-7+deb13u2 (CVE-2026-119373) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-119374",
       "package": "libsqlite3-0",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsqlite3-0 3.46.1-7+deb13u2 (CVE-2026-119374) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-119379",
       "package": "libsqlite3-0",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsqlite3-0 3.46.1-7+deb13u2 (CVE-2026-119379) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "dirmngr",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for dirmngr 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gnupg",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gnupg 2.4.7-21+deb13u1 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gnupg-l10n",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gnupg-l10n 2.4.7-21+deb13u1 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gpg",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gpg 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gpg-agent",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gpg-agent 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gpgconf",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gpgconf 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gpgsm",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gpgsm 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-54369",
       "package": "libacl1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libacl1 2.3.2-2+b1 (CVE-2026-54369) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-54370",
       "package": "libacl1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libacl1 2.3.2-2+b1 (CVE-2026-54370) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "bsdutils",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for bsdutils 1:2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "libblkid1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libblkid1 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "liblastlog2-2",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for liblastlog2-2 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "libmount1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libmount1 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "libsmartcols1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsmartcols1 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "libuuid1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libuuid1 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "login",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for login 1:4.16.0-2+really2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "mount",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for mount 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "util-linux",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for util-linux 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "bsdutils",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for bsdutils 1:2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "libblkid1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libblkid1 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "liblastlog2-2",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for liblastlog2-2 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "libmount1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libmount1 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "libsmartcols1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsmartcols1 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "libuuid1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libuuid1 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "login",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for login 1:4.16.0-2+really2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "mount",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for mount 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "util-linux",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for util-linux 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "bsdutils",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for bsdutils 1:2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "libblkid1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libblkid1 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "liblastlog2-2",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for liblastlog2-2 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "libmount1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libmount1 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "libsmartcols1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsmartcols1 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "libuuid1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libuuid1 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "login",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for login 1:4.16.0-2+really2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "mount",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for mount 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "util-linux",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for util-linux 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "bsdutils",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for bsdutils 1:2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "libblkid1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libblkid1 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "liblastlog2-2",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for liblastlog2-2 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "libmount1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libmount1 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "libsmartcols1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsmartcols1 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "libuuid1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libuuid1 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "login",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for login 1:4.16.0-2+really2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "mount",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for mount 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "util-linux",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for util-linux 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-82560",
       "package": "perl-base",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for perl-base 5.40.1-6+deb13u1 (CVE-2026-82560) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-9538",
       "package": "perl-base",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for perl-base 5.40.1-6+deb13u1 (CVE-2026-9538) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-95619",
       "package": "gcc-14-base",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gcc-14-base 14.2.0-19 (CVE-2026-95619) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-95619",
       "package": "libgcc-s1",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libgcc-s1 14.2.0-19 (CVE-2026-95619) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-95619",
       "package": "libstdc++6",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libstdc++6 14.2.0-19 (CVE-2026-95619) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-146837",
       "package": "libc-bin",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc-bin 2.41-12+deb13u6 (CVE-2026-146837) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-146837",
       "package": "libc6",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc6 2.41-12+deb13u6 (CVE-2026-146837) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-146838",
       "package": "libc-bin",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc-bin 2.41-12+deb13u6 (CVE-2026-146838) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "CVE-2026-146838",
       "package": "libc6",
       "image": "ghcr.io/branchleft/db-recovery",
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc6 2.41-12+deb13u6 (CVE-2026-146838) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
-      "granted": "2026-12-12",
-      "expires": "2027-01-08"
+      "granted": "2027-01-02",
+      "expires": "2027-01-26",
+      "approved-by": "the platform owner"
     },
     {
       "vulnerability": "GHSA-wp8c-jm64-5g84",
@@ -988,6 +1059,62 @@
       "package": "ssl_client",
       "image": "ghcr.io/branchleft/demo-gate",
       "reason": "Version 1.37.0-r35. The Alpine 3.24 main index (read 2027-01-02) has ssl_client 1.37.0-r35 as newest, and the v3.24 secdb names no fix for CVE-2026-157324. Its Dockerfile: node:26.15.1-alpine3.24, UID 1000, no https fetch in the image's own commands (healthcheck is a node TCP connect). Unchecked: whether any busybox https fetch runs in this image, and Alpine 3.25. Revisit when Alpine ships a fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libcrypto3",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 3.5.10-r0. The scan run 53288464209 (2027-01-02) reports no fix for it on Alpine 3.24, the base of services/storage-gateway (node:26.15.1-alpine3.24), the same base as the demo-edge and portal-apps entries. Reachability is not verified. Unchecked: whether the gateway's TLS path calls this library. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-120664",
+      "package": "libssl3",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 3.5.10-r0. The scan run 53288464209 (2027-01-02) reports no fix for it on Alpine 3.24, the base of services/storage-gateway (node:26.15.1-alpine3.24), the same base as the demo-edge and portal-apps entries. Reachability is not verified. Unchecked: whether the gateway's TLS path calls this library. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 1.37.0-r35. The scan run 53288464209 (2027-01-02) reports no fix for it on Alpine 3.24, the base of services/storage-gateway. Reachability is not verified. Unchecked: whether the gateway runs the busybox ssl_client TLS helper or busybox wget on any path. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox-binsh",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 1.37.0-r35. The scan run 53288464209 (2027-01-02) reports no fix for it on Alpine 3.24, the base of services/storage-gateway. Reachability is not verified. Unchecked: whether the gateway runs the busybox ssl_client TLS helper or busybox wget on any path. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "ssl_client",
+      "image": "ghcr.io/branchleft/priv/storage-gateway",
+      "reason": "Version 1.37.0-r35. The scan run 53288464209 (2027-01-02) reports no fix for it on Alpine 3.24, the base of services/storage-gateway. Reachability is not verified. Unchecked: whether the gateway runs the busybox ssl_client TLS helper or busybox wget on any path. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox",
+      "image": "ghcr.io/branchleft/mailgun-shim",
+      "reason": "Version 1.37.0-r35. The scan run 53288464136 (2027-01-02) reports no fix for it on Alpine 3.24, the base of services/mailgun-shim (node:26.15.1-alpine3.24). Reachability is not verified. Unchecked: whether the shim runs busybox wget or the busybox ssl_client TLS helper on any path. Revisit when Alpine ships a 3.24 fix.",
+      "granted": "2027-01-02",
+      "expires": "2027-01-20"
+    },
+    {
+      "vulnerability": "CVE-2026-157324",
+      "package": "busybox-binsh",
+      "image": "ghcr.io/branchleft/mailgun-shim",
+      "reason": "Version 1.37.0-r35. The scan run 53288464136 (2027-01-02) reports no fix for it on Alpine 3.24, the base of services/mailgun-shim (node:26.15.1-alpine3.24). Reachability is not verified. Unchecked: whether the shim runs busybox wget or the busybox ssl_client TLS helper on any path. Revisit when Alpine ships a 3.24 fix.",
       "granted": "2027-01-02",
       "expires": "2027-01-20"
     }
