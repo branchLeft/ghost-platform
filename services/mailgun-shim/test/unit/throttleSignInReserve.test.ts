@@ -34,7 +34,11 @@ describe('throttle sign-in reserve: the bucket', () => {
 
   it('honours an explicit reserve of 0', () => {
     let clock = 0;
-    const t = createThrottle({ envMessagesPerHour: 50, signInReservedPerHour: 0, now: () => clock });
+    const t = createThrottle({
+      envMessagesPerHour: 50,
+      signInReservedPerHour: 0,
+      now: () => clock,
+    });
     clock += 3600;
     expect(drainAll((c) => t.tryTake(c), 'bulk')).toBe(50);
   });
@@ -43,13 +47,16 @@ describe('throttle sign-in reserve: the bucket', () => {
     [5, 1],
     [10, 1],
     [11, 1],
-  ])('at a rate of %i an hour, bulk still gets %i send an hour from a full bucket', (rate, bulk) => {
-    let clock = 0;
-    const t = createThrottle({ envMessagesPerHour: rate, now: () => clock });
-    clock += 3600;
-    expect(drainAll((c) => t.tryTake(c), 'bulk')).toBe(bulk);
-    expect(drainAll((c) => t.tryTake(c), 'transactional')).toBe(rate - bulk);
-  });
+  ])(
+    'at a rate of %i an hour, bulk still gets %i send an hour from a full bucket',
+    (rate, bulk) => {
+      let clock = 0;
+      const t = createThrottle({ envMessagesPerHour: rate, now: () => clock });
+      clock += 3600;
+      expect(drainAll((c) => t.tryTake(c), 'bulk')).toBe(bulk);
+      expect(drainAll((c) => t.tryTake(c), 'transactional')).toBe(rate - bulk);
+    }
+  );
 });
 
 describe('throttle sign-in reserve: a reload of the rate', () => {
