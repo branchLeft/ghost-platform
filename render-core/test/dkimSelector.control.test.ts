@@ -1,5 +1,5 @@
 /**
- * Control case for the blog's sending identity (branchLeft/workspace#1643).
+ * Control case for the blog's sending identity.
  *
  * A message signed with a selector other than the one published in DNS must
  * fail DKIM verification, and a message signed with the descriptor's selector
@@ -29,14 +29,19 @@ const CRLF = '\r\n';
 
 /** RFC 6376 section 3.4.4 relaxed body canonicalisation. */
 function relaxedBody(body: string): string {
-  const lines = body.split(/\r?\n/).map((line) => line.replace(/[ \t]+/g, ' ').replace(/[ \t]+$/, ''));
+  const lines = body
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]+/g, ' ').replace(/[ \t]+$/, ''));
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   return lines.length === 0 ? '' : lines.join(CRLF) + CRLF;
 }
 
 /** RFC 6376 section 3.4.2 relaxed header canonicalisation of one header. */
 function relaxedHeader(name: string, value: string): string {
-  return `${name.toLowerCase()}:${value.replace(/\r?\n[ \t]+/g, ' ').replace(/[ \t]+/g, ' ').trim()}`;
+  return `${name.toLowerCase()}:${value
+    .replace(/\r?\n[ \t]+/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim()}`;
 }
 
 interface Message {
@@ -69,7 +74,9 @@ function tagsOf(value: string): Map<string, string> {
 
 /** Sign `raw` as `selector._domainkey.domain` with an ed25519 key. */
 function signMessage(raw: string, domain: string, selector: string, key: KeyObject): string {
-  const bodyHash = createHash('sha256').update(relaxedBody(parseMessage(raw).body)).digest('base64');
+  const bodyHash = createHash('sha256')
+    .update(relaxedBody(parseMessage(raw).body))
+    .digest('base64');
   const signedNames = ['from', 'to', 'subject'];
   const message = parseMessage(raw);
   const signedLines = signedNames.map((name) => {
@@ -77,7 +84,10 @@ function signMessage(raw: string, domain: string, selector: string, key: KeyObje
     return relaxedHeader(name, header?.value ?? '');
   });
   const unsigned = `DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=${domain}; s=${selector}; h=${signedNames.join(':')}; bh=${bodyHash}; b=`;
-  const data = [...signedLines, relaxedHeader('DKIM-Signature', unsigned.slice('DKIM-Signature:'.length))].join(CRLF);
+  const data = [
+    ...signedLines,
+    relaxedHeader('DKIM-Signature', unsigned.slice('DKIM-Signature:'.length)),
+  ].join(CRLF);
   const b = sign(null, Buffer.from(data), key).toString('base64');
   return `${unsigned}${b}${CRLF}${raw}`;
 }
@@ -109,7 +119,9 @@ const MESSAGE = `From: noreply@${DOMAIN}${CRLF}To: member@example.net${CRLF}Subj
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 
 // The one record a real publication creates: the key at the descriptor's selector.
-const PUBLISHED = new Map<string, KeyObject>([[`${RIGHT_SELECTOR}._domainkey.${DOMAIN}`, publicKey]]);
+const PUBLISHED = new Map<string, KeyObject>([
+  [`${RIGHT_SELECTOR}._domainkey.${DOMAIN}`, publicKey],
+]);
 
 describe('the blog signs with the selector its descriptor names', () => {
   it('the descriptor names a sending identity on its own domain', () => {
