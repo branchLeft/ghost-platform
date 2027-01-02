@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import pathlib
 import re
@@ -23,7 +24,8 @@ _verifier = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_verifier)
 classify = _verifier.classify
 
-from bucketpolicy import validate_bucket_name  # noqa: E402
+from bucketpolicy import key_principal, validate_bucket_name  # noqa: E402
+from backup_worker_policy import BackupWorkerPolicyError, assert_explicit_allow_put_only  # noqa: E402
 
 PASS = "PASS"
 FAIL = "FAIL"
@@ -412,6 +414,28 @@ def cleanup(curl: Curl, run_prefix: str, upload_key: str | None, upload_id: str 
     return problems
 
 
+def check_stored_policy(policy_body: bytes, *, bucket: str, project_id: str,
+                        writer_key: str) -> tuple[str, str]:
+    """Run the backup-worker guard on the policy the bucket stores for the writer's key.
+
+    The probe's outcome checks show what the fence enforces; this shows what the
+    stored document says the writer's key is allowed to do. The reason never
+    carries the principal identifier.
+    """
+    principal = key_principal(project_id, writer_key)
+    try:
+        document = json.loads(policy_body)
+    except ValueError:
+        return FAIL, "the stored bucket policy is not a JSON document"
+    if not isinstance(document, dict):
+        return FAIL, "the stored bucket policy is not a JSON object"
+    try:
+        assert_explicit_allow_put_only(document, bucket=bucket, worker_principal=principal)
+    except BackupWorkerPolicyError as error:
+        return FAIL, str(error).replace(principal, "the writer's principal")
+    return PASS, ""
+
+
 def wait(seconds: float, why: str) -> None:
     if seconds <= 0:
         return
@@ -419,13 +443,17 @@ def wait(seconds: float, why: str) -> None:
     _sleep(seconds)
 
 
-def probe(curl: Curl, *, dwell: float, recheck: float, run_id: str) -> tuple[int, list[str]]:
+def probe(curl: Curl, *, dwell: float, recheck: float, run_id: str,
+          project_id: str) -> tuple[int, list[str]]:
     run_prefix = f"{PROBE_PREFIX}/{run_id}/"
     wait(dwell, "the policy read path serves the previous decision for a while after a change")
     lines = []
     upload_key = upload_id = None
+    stored: tuple[str, str] | None = None
     try:
         seed_key, seed_version, upload_key, upload_id, policy = seed(curl, run_prefix)
+        stored = check_stored_policy(policy, bucket=curl.bucket, project_id=project_id,
+                                     writer_key=curl.credentials["writer"][0])
         checks = build_checks(run_prefix, seed_key, seed_version, upload_key, upload_id, policy)
         first = run_pass(curl, checks)
         wait(recheck, "second pass, so a result the cache produced cannot stand alone")
@@ -436,6 +464,11 @@ def probe(curl: Curl, *, dwell: float, recheck: float, run_id: str) -> tuple[int
         lines.append(f"{INCONCLUSIVE}  setup: {error}")
     finally:
         leftovers = cleanup(curl, run_prefix, upload_key, upload_id)
+    if stored is not None:
+        verdict, reason = stored
+        lines.append(f"{verdict:<12}  writer    expect put-only  the stored bucket policy holds "
+                     "the writer's key to an explicit put-only Allow"
+                     + (f"  -- {reason}" if reason else ""))
     if results is not None:
         for check in checks:
             verdict, reason = results[check.name]
@@ -443,6 +476,8 @@ def probe(curl: Curl, *, dwell: float, recheck: float, run_id: str) -> tuple[int
                          + (f"  -- {reason}" if reason else ""))
     for problem in leftovers:
         lines.append(f"LEFTOVER      {problem}")
+    if stored is not None and stored[0] == FAIL:
+        return 1, lines
     if results is None:
         return 2, lines
     verdicts = {v for v, _ in results.values()}
@@ -458,6 +493,8 @@ def probe(curl: Curl, *, dwell: float, recheck: float, run_id: str) -> tuple[int
 def main(argv: list[str] | None = None, environ=None, run=subprocess.run) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bucket", required=True)
+    parser.add_argument("--project-id", required=True,
+                        help="the project the writer's key belongs to, as the fence was rendered")
     parser.add_argument("--endpoint", default="https://hel1.your-objectstorage.com")
     parser.add_argument("--region", default="hel1")
     parser.add_argument("--dwell", type=float, default=DEFAULT_DWELL_SECONDS,
@@ -472,12 +509,14 @@ def main(argv: list[str] | None = None, environ=None, run=subprocess.run) -> int
             raise ProbeError("--dwell below 20s is inside the policy cache window; the first "
                              "pass would read the previous policy")
         credentials = read_credentials(environ)
+        key_principal(args.project_id, credentials["writer"][0])
         curl = Curl(host=endpoint_host(args.endpoint), region=args.region, bucket=args.bucket,
                     credentials=credentials, run=run)
     except (ProbeError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    code, lines = probe(curl, dwell=args.dwell, recheck=args.recheck, run_id=uuid.uuid4().hex)
+    code, lines = probe(curl, dwell=args.dwell, recheck=args.recheck, run_id=uuid.uuid4().hex,
+                        project_id=args.project_id)
     for line in lines:
         print(line)
     print({0: "RESULT: PASS -- every allow and every deny held, in both passes",
