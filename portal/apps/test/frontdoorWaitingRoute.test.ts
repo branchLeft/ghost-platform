@@ -27,6 +27,7 @@ const WAITING_REQUEST = {
 // Only the three waiting ports are answered; any other port answers nothing.
 const ports = new Proxy(
   {
+    hasOpenRequest: () => Promise.resolve(false),
     ownTrial: () => Promise.resolve(NOT_STARTED),
     ownRequest: () => Promise.resolve(WAITING_REQUEST),
     ownQueue: () => Promise.resolve({ position: 2, places: [true, true, true, true, true] }),

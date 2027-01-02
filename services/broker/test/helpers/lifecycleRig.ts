@@ -76,6 +76,8 @@ export interface MemoryWorkerStore extends LifecycleWorkerStore {
   swept: string[];
   /** The threshold each sweep was asked for. */
   readonly sweepAsked: number[];
+  /** Hostname labels retired by the pass, in the order they were retired. */
+  readonly retired: string[];
   /** Demos whose extension the prospect asked for and no pass has granted yet, oldest first. */
   readonly extensionAsks: string[];
   /** The error each named grant throws, as a refused extension would. */
@@ -91,15 +93,22 @@ export function memoryWorkerStore(
   const labels = new Map<string, string>();
   const leases = new Map<string, Date>();
   const calls: string[] = [];
+  const retired: string[] = [];
   let locked = false;
   const event = (id: string): StoredEvent => ({
     toState: states.get(id) ?? 'UNKNOWN',
     leaseEndsAt: leases.get(id) ?? null,
   });
+  // A FAILED demo whose hostname is retired no longer holds its slot.
+  const holds = (id: string): boolean => {
+    const label = labels.get(id);
+    return !(states.get(id) === 'FAILED' && label !== undefined && retired.includes(label));
+  };
   const store: MemoryWorkerStore = {
     calls,
     states,
     bindings,
+    retired,
     preBound: [],
     requestFails: new Map(),
     failOn: undefined,
@@ -150,7 +159,18 @@ export function memoryWorkerStore(
     async boundSlots() {
       calls.push('bound');
       if (store.failOn === 'bound') throw new Error('bound read failed');
-      return [...store.preBound, ...bindings.values()];
+      return [
+        ...store.preBound,
+        ...[...bindings].filter(([id]) => holds(id)).map(([, slot]) => slot),
+      ];
+    },
+    async failedHoldings() {
+      return [...states]
+        .filter(([id, state]) => state === 'FAILED' && labels.has(id) && holds(id))
+        .map(([demoId]) => ({ demoId, label: labels.get(demoId) as string }));
+    },
+    async boundSlot(demoId) {
+      return bindings.get(demoId);
     },
     async sweepStaleProvisioning(seconds) {
       calls.push('sweep');
@@ -198,8 +218,8 @@ export function memoryWorkerStore(
       states.set(demoId, to);
       return event(demoId);
     },
-    async retireHostname() {
-      return undefined;
+    async retireHostname(label) {
+      retired.push(label);
     },
     async bindSlot(demoId, slot) {
       bindings.set(demoId, slot);

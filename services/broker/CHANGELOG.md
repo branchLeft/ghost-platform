@@ -3,6 +3,17 @@
 All notable changes to the broker release bundle (`broker-vX.Y.Z`, built from
 `services/broker`) are recorded here.
 
+## 0.3.0
+
+### Minor Changes
+
+- 546edde: A demo's description may carry `siteTitle`, and its site opens with that title instead of the placeholder. A worker must not send it until this broker is running: an older one refuses the field.
+
+### Patch Changes
+
+- 42ad21b: The lifecycle pass grants a recorded trial extension request once, for a running demo.
+- 6effe7e: A running demo can be given its break-glass key with its data and passphrase unchanged, and `BROKER_BREAK_GLASS_IMAGES` names the site images that carry the sign-in adapter.
+
 ## 0.2.7
 
 ### Patch Changes

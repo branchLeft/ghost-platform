@@ -56,6 +56,7 @@ import {
   type UnadmittedRequest,
   countDemosIn,
   countFailedHoldingSlot,
+  failedHoldingRows,
   dueSlotHolder,
   endRequestExists,
   endRequestedDemoIds,
@@ -666,6 +667,14 @@ export class ProvisionerDb {
    */
   boundSlots(): Promise<number[]> {
     return this.run((tx) => heldSlotBindings(tx));
+  }
+
+  /**
+   * The FAILED demos whose hostname is not retired: each still holds its slot
+   * until a reset of that slot answers free. Read only.
+   */
+  failedHoldings(): Promise<{ readonly demoId: string; readonly label: string }[]> {
+    return this.run((tx) => failedHoldingRows(tx));
   }
 
   /** The demos that hold a slot, each with its slot, ascending by slot. Read only. */

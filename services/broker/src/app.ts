@@ -57,7 +57,12 @@ import { type SlotLock } from './slotLock.js';
 import { slotAllocation, slotPort } from './slotPorts.js';
 import { publishSlotRecords, SLOT_RECORDS_FILE, type SlotRecordsConfig } from './slotRecords.js';
 import { compareParsed } from './parsedDifference.js';
-import { HostConflictError, hostHeldByAnotherSlot, hostOfSlotEntry } from './slotsFile.js';
+import {
+  HostConflictError,
+  hostHeldByAnotherSlot,
+  hostOfSlotEntry,
+  slotEntryOf,
+} from './slotsFile.js';
 import {
   assertHashRotated,
   errorStateOf,
@@ -65,6 +70,7 @@ import {
   readSlotState,
   releaseHeldEvidence,
   resetRefusal,
+  servesKey,
   writeSlotState,
   UnrotatedHashError,
   type Phase,
@@ -244,9 +250,19 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
   // re-derived here only to get its branded type back.
   const slot: SlotName = validateSlotLiteral(body.slot, deps.slotLiterals);
 
+  let sent = body.descriptor as unknown as TenantDescriptor;
+  if (body.keepPassphrase === true) {
+    // The hash must be empty. A broker older than this field drops the field
+    // and would deploy whatever hash it was sent; an empty one it refuses.
+    if (sent.gate.kind !== 'passphrase' || sent.gate.argon2idHash !== '') {
+      return reply(400, { error: 'keepPassphrase needs an empty gate.argon2idHash' });
+    }
+    // Only so that `validate` can judge the rest: `giveSlotItsKey` replaces it.
+    sent = { ...sent, gate: { kind: 'passphrase', argon2idHash: 'kept-by-the-slot' } };
+  }
   let descriptor: TenantDescriptor;
   try {
-    descriptor = validate(body.descriptor as unknown as TenantDescriptor, deps.zones);
+    descriptor = validate(sent, deps.zones);
   } catch (err) {
     return reply(400, { error: (err as Error).message });
   }
@@ -268,8 +284,6 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
   // inside the closure below: TypeScript's narrowing of the `GateSpec`
   // union above does not carry into a nested function.
   const argon2idHash: string = descriptor.gate.argon2idHash;
-  const newHashId = hashIdOf(argon2idHash);
-  const hash = descriptorHash(descriptor);
   const host = hostOf(descriptor, deps.zones.demoZone);
 
   // Refuse a descriptor whose ports or uid disagree with this slot's own
@@ -307,6 +321,11 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
   }
   try {
     const state = await readSlotState(deps.stateDir, slot);
+    if (body.keepPassphrase === true) {
+      return await giveSlotItsKey(deps, slot, state, descriptor, host, body.demoId);
+    }
+    const newHashId = hashIdOf(argon2idHash);
+    const hash = descriptorHash(descriptor);
 
     // Idempotent replay: LLD-2 §04. No side effect runs a second time for
     // an identical (slot, descriptorHash) pair.
@@ -475,6 +494,7 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
       lastHashId: newHashId,
       demoId: body.demoId,
       hostname: host,
+      keyed: keyedBy(descriptor, hash),
     });
     if (!(await publishOrWithhold(deps, slot))) {
       return reply(503, {
@@ -488,6 +508,92 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
   } finally {
     deps.slotLock.release(slot);
   }
+}
+
+/** The state's record of the key a descriptor carries: see `SlotState.keyed`. */
+function keyedBy(descriptor: TenantDescriptor, hash: string): SlotState['keyed'] {
+  const publicKey = arrivalPublicKeyOf(descriptor);
+  return publicKey === undefined ? undefined : { descriptorHash: hash, publicKey };
+}
+
+/** How long a failed key reconcile waits before it is tried again. */
+export const KEY_RETRY_DELAY_MS = 60 * 60 * 1000;
+
+/**
+ * A reconcile with `keepPassphrase`: a demo made before the break-glass key
+ * existed gets it, by the same colour swap any new descriptor takes. Only this
+ * host holds the demo's passphrase hash, so the caller's is replaced with the
+ * slot's own before anything is rendered: the passphrase, the lease and every
+ * reader's cookie stay good. Runs under the slot lock its caller holds.
+ * See app.md#giveslotitskey.
+ */
+async function giveSlotItsKey(
+  deps: BrokerDeps,
+  slot: SlotName,
+  state: SlotState,
+  descriptor: TenantDescriptor,
+  host: string,
+  demoId: string | undefined
+): Promise<ReconcileResult> {
+  const key = arrivalPublicKeyOf(descriptor);
+  if (key === undefined) {
+    return reply(400, { error: 'keepPassphrase needs a descriptor that enables break-glass' });
+  }
+  const entry = await slotEntryOf(deps.leaseStoreConfig.slotsPath, slot);
+  // Exact matches only: a slot that is not running this very demo, on this
+  // host, is never given the key, and nothing about it changes.
+  if (
+    state.phase !== 'running' ||
+    state.colour === undefined ||
+    demoId === undefined ||
+    state.demoId !== demoId ||
+    entry?.host !== host
+  ) {
+    return reply(409, { error: `slot "${slot}" is not running this demo` });
+  }
+  if (servesKey(state, key)) {
+    // A replay writes the record again, as an identical reconcile does.
+    if (!(await publishOrWithhold(deps, slot))) {
+      return reply(503, {
+        slot,
+        phase: 'running',
+        colour: state.colour,
+        error: `slot "${slot}": record not written -- retry the reconcile`,
+      });
+    }
+    return reply(200, { slot, phase: 'running', colour: state.colour });
+  }
+  if (state.keyRetryAt !== undefined && deps.nowMs() < state.keyRetryAt) {
+    return reply(503, {
+      slot,
+      phase: 'running',
+      colour: state.colour,
+      error: `slot "${slot}": the last try to give it its key failed -- waiting before the next`,
+    });
+  }
+  const { argon2idHash } = entry.gate;
+  const kept: TenantDescriptor = { ...descriptor, gate: { kind: 'passphrase', argon2idHash } };
+  const result = await attemptColourSwap(
+    deps,
+    slot,
+    state,
+    kept,
+    host,
+    argon2idHash,
+    descriptorHash(kept),
+    hashIdOf(argon2idHash),
+    demoId
+  );
+  // The caller asks on every pass. A cause that lasts must not start a second
+  // copy of a live site every minute.
+  const after = await readSlotState(deps.stateDir, slot);
+  if (result.status === 503 && after.phase === 'running' && !servesKey(after, key)) {
+    await writeSlotState(deps.stateDir, slot, {
+      ...after,
+      keyRetryAt: deps.nowMs() + KEY_RETRY_DELAY_MS,
+    });
+  }
+  return result;
 }
 
 /**
@@ -559,6 +665,20 @@ async function attemptColourSwap(
     return reply(409, { error: `slot "${slot}" holds a different demo -- /reset it first` });
   }
 
+  // An earlier swap's old colour may still be up, and this swap ends it before
+  // starting its own. Never mid-send: the same refusal `/stop` makes.
+  const oldColourMayBeUp =
+    state.otherColourMayBeUp === true ||
+    (state.trafficBaseline !== undefined && state.oldColourStopped !== true);
+  if (oldColourMayBeUp && (await deps.emailBatchChecker.hasSubmittingBatch(slot))) {
+    return reply(503, {
+      slot,
+      phase: 'running',
+      colour: liveColour,
+      error: `slot "${slot}" has an email or batch still "submitting" -- refusing to end colour "${target}" mid-send`,
+    });
+  }
+
   // Drained before the marker below is written, never after. Recovery reads
   // "target's flag is clear" as "target was rebuilt by this swap", and that
   // only holds if the flag cannot be clear at any instant the marker is on
@@ -572,11 +692,31 @@ async function attemptColourSwap(
   // own `preparing` write: without it, a crash partway through this function
   // is invisible to `recoverCrashedSlots`. See app.md#attemptcolourswap.
   async function restorePreSwapState(): Promise<void> {
+    // `liveColour` is undrained and serving at every point that calls this, so
+    // ending `target` moves no reader. Left alone it would be a second copy on
+    // the same database that `/stop` refuses, as no swap completed.
+    // Each step is tried whatever the other did, and neither hides the failure
+    // that led here.
+    let ended = true;
+    for (const end of [
+      () => deps.drainFlags.set(slot, target),
+      () => deps.wrapper.stop(slot, target),
+    ]) {
+      try {
+        await end();
+      } catch (err) {
+        ended = false;
+        deps.log(
+          `slot "${slot}": colour "${target}" not ended cleanly after a failed swap: ${errorLogText(err)}`
+        );
+      }
+    }
     await writeSlotState(deps.stateDir, slot, {
       phase: 'running' satisfies Phase,
       colour: liveColour,
       descriptorHash: state.descriptorHash,
       lastHashId: state.lastHashId,
+      ...(!ended && { otherColourMayBeUp: true }),
     });
   }
   await writeSlotState(deps.stateDir, slot, {
@@ -591,11 +731,16 @@ async function attemptColourSwap(
     swapDemoId: claim.demoId,
     swapHostname: host,
     lastHashId: state.lastHashId,
+    keyed: keyedBy(descriptor, hash),
   });
 
   try {
     const artefacts = await deps.renderer.render(descriptor);
     await writeArtefacts(deps.slotDirBase, slot, artefacts);
+    // `start` on a unit that is already up changes nothing, and an earlier swap
+    // leaves its old colour up. Ended first, the target always boots with the
+    // settings just written. It is drained, so no reader is on it.
+    await deps.wrapper.stop(slot, target);
     await deps.wrapper.start(slot, target);
     const targetPort = slotPort(deps.appPortBase, slot, target);
     await deps.adminApi.configure(`http://127.0.0.1:${targetPort}`, descriptor, slot);

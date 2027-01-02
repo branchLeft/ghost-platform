@@ -281,6 +281,7 @@ describe('stateStore', () => {
 
       expect(await readSlotState(dir, slot)).toEqual({
         phase: 'running',
+        otherColourMayBeUp: true,
         colour: 'a',
         descriptorHash: 'new-hash',
         lastHashId: 'new-hash-id',
@@ -307,6 +308,7 @@ describe('stateStore', () => {
 
       expect(await readSlotState(dir, slot)).toEqual({
         phase: 'running',
+        otherColourMayBeUp: true,
         colour: 'b',
         descriptorHash: 'new-hash',
         lastHashId: 'new-hash-id',
@@ -346,6 +348,7 @@ describe('stateStore', () => {
       expect(swapRecovery.drainSetCalls).toEqual(['a']);
       expect(await readSlotState(dir, slot)).toEqual({
         phase: 'running',
+        otherColourMayBeUp: true,
         colour: 'b',
         descriptorHash: 'new-hash',
         lastHashId: 'new-hash-id',
@@ -370,6 +373,7 @@ describe('stateStore', () => {
 
       expect(await readSlotState(dir, slot)).toEqual({
         phase: 'running',
+        otherColourMayBeUp: true,
         colour: 'a',
         lastHashId: 'old-hash-id',
       });
@@ -394,6 +398,7 @@ describe('stateStore', () => {
 
       expect(await readSlotState(dir, slot)).toEqual({
         phase: 'running',
+        otherColourMayBeUp: true,
         colour: 'b',
         descriptorHash: 'old-hash',
         lastHashId: 'old-hash-id',
@@ -474,6 +479,7 @@ describe('stateStore', () => {
       expect(callsByPort.get(9300)).toBeGreaterThan(1);
       expect(await readSlotState(dir, slot)).toEqual({
         phase: 'running',
+        otherColourMayBeUp: true,
         colour: 'a',
         descriptorHash: 'new-hash',
         lastHashId: 'new-hash-id',

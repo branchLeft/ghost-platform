@@ -37,6 +37,7 @@ interface Reply {
 let server: Server;
 let origin: string;
 let submitted: DemoRequestInput[];
+let openRequest = false;
 let ended: string[];
 let signedUp: { subject: string; name: string; site: SiteWordsInput }[];
 let accounts: (NewAccountRequest | undefined)[];
@@ -72,6 +73,7 @@ function options(
       },
       ownRequest: () => Promise.resolve(undefined),
       ownQueue: () => Promise.resolve(undefined),
+      hasOpenRequest: () => Promise.resolve(openRequest),
       ownTrial: () => Promise.resolve(undefined),
       requestEnd: (address) => {
         ended.push(address);
@@ -343,6 +345,32 @@ describe('the front door refuses what it cannot read', () => {
     const reply = await postForm({ origin }, oversized).catch(() => ({ status: 413, body: '' }));
     expect(reply.status).toBe(413);
     expect(submitted).toHaveLength(0);
+  });
+
+  it.each(['/', '/request'])(
+    'sends a person who already has a request from %s to their trial page',
+    async (path) => {
+      openRequest = true;
+      try {
+        expect(await sendRedirect('GET', path)).toEqual({ status: 302, location: '/trial' });
+        expect((await sendHeaders('GET', path))['cache-control']).toBe('no-store');
+      } finally {
+        openRequest = false;
+      }
+    }
+  );
+
+  it('shows the paid sign-up on the trial page to the one person who may use it, and nobody else', async () => {
+    const link = '<a href="/signup">Ask for Essentials</a>';
+    expect((await send('GET', '/trial')).body).toContain(link);
+    session = () => Promise.resolve({ ...SIGNED_IN, subject: 'another-subject' });
+    try {
+      const other = await send('GET', '/trial');
+      expect(other.status).toBe(200);
+      expect(other.body).not.toContain('/signup');
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
   });
 
   it('answers 503 when the session cannot be read, and reads no route', async () => {

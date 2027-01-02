@@ -107,6 +107,11 @@ live and could drain the colour the crash actually left serving.
 flight" apart from "this slot is quietly running", and adopt the right
 colour with the right hash if it finds `target` already safely live.
 
+The target is ended before it is started. An earlier swap leaves its old colour
+up, and starting a unit that is up changes nothing, so the traffic would move to
+a copy with the old settings. It is refused while an email is being submitted,
+as `/stop` is. A swap that fails ends the target too.
+
 ## attemptColourSwap traffic move
 
 The colours alternate, so the order in the edge's static upstream list can
@@ -121,6 +126,32 @@ directions is that a new colour always boots drained, combined with Caddy's
   nothing, because `a` is still healthy and still preferred. Only draining
   `a` moves traffic — which is exactly why the refusal check guards this
   branch and no other.
+
+## giveSlotItsKey
+
+A reconcile with `keepPassphrase: true`. A demo made while the break-glass
+switch was off carries no key, so its owner has no way into its admin. The
+worker cannot send that demo an ordinary new descriptor: the passphrase hash is
+held only on this host, and a different hash would change the passphrase the
+owner was sent.
+
+So the descriptor must carry an empty hash, and the slot's stored one is used.
+Empty is what makes this safe against an older broker: a broker that does not
+know `keepPassphrase` drops it and carries on, and would deploy any hash it was
+sent, locking the demo's visitors out. Every version refuses an empty one. The
+rest is an ordinary colour swap. It is refused unless the slot is running the
+very demo named, on the descriptor's host.
+
+Once the serving colour was deployed with the key, the answer is 200 and
+nothing is deployed, so the worker may send it on every pass. That is read from
+the slot's state (`servesKey`), never from the slots file: a swap writes the
+slots file before its last checks, so an entry can hold the key while the old
+colour, which has none, still serves.
+
+A swap that fails keeps the old colour serving with its passphrase and data,
+and stops the colour it started. The key is then not tried again for an hour
+(`KEY_RETRY_DELAY_MS`): the worker asks every pass, and a cause that lasts must
+not start a second copy of a live site each time.
 
 ## attemptStopOldColour
 

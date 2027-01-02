@@ -54,6 +54,7 @@ const TRIALS = new Map([
   [OTHER, trial('others-site')],
 ]);
 const ports = {
+  hasOpenRequest: () => Promise.resolve(false),
   ownTrial: (address: string) => Promise.resolve(TRIALS.get(address)),
   // The waiting view is not under test here: no request is waiting.
   ownRequest: () => Promise.resolve(undefined),

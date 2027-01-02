@@ -14,7 +14,10 @@ const LOGO_GATE = 'logoHash = await checkLogo(answers.logo, deps.logo);';
 
 const DEPS = { ports: { ownRequest: () => Promise.resolve(undefined) } };
 const DEMO_DEPS = {
-  ports: { submit: () => Promise.resolve({ demoId: 'x' }) },
+  ports: {
+    hasOpenRequest: () => Promise.resolve(false),
+    submit: () => Promise.resolve({ demoId: 'x' }),
+  },
   choices: {
     themes: [],
     fonts: [],
@@ -64,6 +67,7 @@ describe('sabotage: the demo request route without its logo check', () => {
     const deps = {
       ...DEMO_DEPS,
       ports: {
+        hasOpenRequest: () => Promise.resolve(false),
         submit: () => {
           submitted += 1;
           return Promise.resolve({ demoId: 'x' });
@@ -115,6 +119,7 @@ describe('sabotage: the demo request route without its logo check', () => {
       {
         ...DEMO_DEPS,
         ports: {
+          hasOpenRequest: () => Promise.resolve(false),
           submit: () => {
             submitted += 1;
             return Promise.resolve({ demoId: 'x' });

@@ -72,6 +72,7 @@ function setup(
   options: {
     answer?: (hash: string) => unknown;
     submit?: (input: DemoRequestInput) => Promise<{ demoId: string }>;
+    open?: boolean;
   } = {}
 ) {
   const submitted: DemoRequestInput[] = [];
@@ -89,6 +90,8 @@ function setup(
         submitted.push(input);
         return submit(input);
       },
+      hasOpenRequest: (address: string) =>
+        Promise.resolve(address === ADDRESS && options.open === true),
     },
     choices: CHOICES,
     logo: { verdicts: source },
@@ -104,6 +107,22 @@ function setup(
   });
   return { deps, submitted, source, signedIn };
 }
+
+describe('a person who already has a request or a trial', () => {
+  it('is sent to their trial page instead of the form', async () => {
+    const { deps, signedIn } = setup({ open: true });
+    const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
+    expect(response).toEqual({ status: 302, body: '', location: '/trial' });
+  });
+
+  it('sees the form when they have none', async () => {
+    const { deps, signedIn } = setup();
+    const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
+    expect(response.status).toBe(200);
+    expect(response.location).toBeUndefined();
+    expect(response.body).toContain('<form');
+  });
+});
 
 describe('the demo request form', () => {
   it('links to the paid sign-up on the first step only', () => {
