@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createFrontDoor, type FrontDoorSession } from '../src/frontdoor/app.js';
-import { listedAdmission } from '../src/frontdoor/audience.js';
+import { listedAdmission, signedOutTest } from '../src/frontdoor/audience.js';
 import { createRouter } from '../src/frontdoor/router.js';
 import { refusalPage } from '../src/frontdoor/refusalPage.js';
 import { STATIC_FILES } from '../src/shell/staticFiles.js';
@@ -79,6 +79,7 @@ async function serve(options: {
     frontDoor,
     onError: (line) => errors.push(line),
     staleSession: options.stale,
+    signedOut: signedOutTest(options.session),
     admits: options.listed
       ? listedAdmission({
           session: options.session,
@@ -146,6 +147,10 @@ const exchange = async (port: number, payload: string) => {
 const get = (port: number, path: string) =>
   exchange(port, `GET ${path} HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n`);
 
+/** A GET with no cookie, answered raw: the status, the head (for Location) and the body. */
+const getRaw = (port: number, path: string) =>
+  exchangeRaw(port, `GET ${path} HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n`);
+
 const getWithCookie = (port: number, path: string, cookie: string) =>
   exchangeRaw(
     port,
@@ -174,20 +179,23 @@ const signedInUnlisted = () => Promise.resolve(SIGNED_IN_UNLISTED);
 const signedInListed = () => Promise.resolve(SIGNED_IN_LISTED);
 
 describe('the listed audience refuses every route but the open ones', () => {
-  it('answers a signed-out caller with the bare 404 on every route, /account included', async () => {
+  it('sends a signed-out caller to /login on every gated route, /account included', async () => {
     open = await serve({ session: signedOut, listed: true });
     for (const path of [...GATED_ROUTES, '/no-such-page', '/fonts/other.woff2']) {
-      const answer = await get(open.port, path);
-      expect(answer, path).toEqual({ status: 404, body: 'NOT_FOUND' });
+      const answer = await getRaw(open.port, path);
+      expect(answer.status, path).toBe(302);
+      expect(locationOf(answer.head), path).toBe('/login');
+      expect(answer.body, path).not.toContain('NOT_FOUND');
     }
-    expect(await postCrossOrigin(open.port, '/request')).toEqual({
-      status: 404,
-      body: 'NOT_FOUND',
-    });
-    expect(await postCrossOrigin(open.port, '/account')).toEqual({
-      status: 404,
-      body: 'NOT_FOUND',
-    });
+    for (const path of ['/request', '/account']) {
+      const answer = await exchangeRaw(
+        open.port,
+        `POST ${path} HTTP/1.1\r\nHost: front\r\nOrigin: https://evil.example.test\r\n` +
+          'Content-Length: 0\r\nConnection: close\r\n\r\n'
+      );
+      expect(answer.status, path).toBe(302);
+      expect(locationOf(answer.head), path).toBe('/login');
+    }
   });
 
   it('answers a signed-in address the account list does not accept with the bare 404', async () => {
@@ -270,10 +278,12 @@ describe('a visitor whose session cookie is expired or unknown is sent to log in
     }
   });
 
-  it('keeps the bare 404 for a visitor with no session cookie at all', async () => {
+  it('sends a visitor with no session cookie at all to /login, not the bare 404', async () => {
     open = await serve({ session: signedOut, listed: true, stale: () => false });
     for (const path of GATED_ROUTES) {
-      expect(await get(open.port, path), path).toEqual({ status: 404, body: 'NOT_FOUND' });
+      const answer = await getRaw(open.port, path);
+      expect(answer.status, path).toBe(302);
+      expect(locationOf(answer.head), path).toBe('/login');
     }
   });
 

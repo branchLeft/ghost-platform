@@ -48,7 +48,7 @@ function captureResponse(into: Captured): ServerResponse {
       into.status = status;
       return this;
     },
-    end(body: string) {
+    end(body = '') {
       into.body = body;
     },
   } as unknown as ServerResponse;
@@ -88,8 +88,8 @@ async function answer(
 afterAll(() => clearMutants());
 
 describe('the environment reaches the front door route', () => {
-  it('unset FRONTDOOR_AUDIENCE is listed: a signed-out caller is refused with the bare 404', async () => {
-    expect(await answer(ENV, '/account', undefined)).toEqual({ status: 404, body: 'NOT_FOUND' });
+  it('unset FRONTDOOR_AUDIENCE is listed: a signed-out caller is sent to /login, not the bare 404', async () => {
+    expect(await answer(ENV, '/account', undefined)).toEqual({ status: 302, body: '' });
   });
 
   it('unset FRONTDOOR_AUDIENCE is listed: a signed-in address the list does not accept is refused', async () => {

@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { FrontDoorSession } from './app.js';
 import type { FrontDoorConfig } from './config.js';
-import { listedAdmission } from './audience.js';
+import { listedAdmission, signedOutTest } from './audience.js';
 import { createRouter } from './router.js';
 
 /**
@@ -32,6 +32,7 @@ export function createFrontDoorRoute(config: FrontDoorConfig, deps: FrontDoorRou
     frontDoor: deps.frontDoor,
     onError: deps.onError,
     staleSession: deps.staleSession,
+    signedOut: signedOutTest(deps.session),
     admits:
       config.audience === 'listed'
         ? // A private audience admits only the listed addresses. `everyone` in the account list is

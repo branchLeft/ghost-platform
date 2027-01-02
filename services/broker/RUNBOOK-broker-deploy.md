@@ -106,8 +106,6 @@ the install. Each names its IAC-1 kind (`docs/infrastructure.md` in
 | ---- | --- | ---------- |
 | Cut a release: the signed tag `broker-vX.Y.Z` on `main` | owner | Not on the IAC-1 list. It is the owner's signature on a release, and no API signs it for the owner, so it stays a human act. |
 | Verify a release's attestation before carrying it | owner, before merging the carry PR | Not on the IAC-1 list. It is a review step on a reviewed PR, which the gated apply then delivers. |
-| Generate the request-signing key pair, once | owner | Bootstrap class: a one-time key with no API. |
-| Save the private half of that key in the password manager | owner | The owner's manual CRED-3 escrow export into the password manager, the IAC-1 kind for escrowed secrets. |
 | Set the owner's due-diligence address in the host inputs | owner, by reviewed PR to `ansible/roles/host_inputs/vars/main.yml` | Not a hand step on the host: it is a reviewed PR the gated apply delivers. |
 | Carry a broker release into the role | owner-approved PR to `shared-infra` | Not a hand step on the host: it is a reviewed PR the gated apply delivers. |
 | Mirror a change to `systemd/` or the env example into the role's copies | PR to `shared-infra` | Not a hand step on the host: it is a reviewed PR the gated apply delivers. Today the copies have drifted and need this. |
