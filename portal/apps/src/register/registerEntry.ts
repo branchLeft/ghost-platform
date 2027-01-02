@@ -50,6 +50,8 @@ export interface RegisterEntry {
   readonly tenantId: string;
   /** Normalised the way a customer's sign-up name is. */
   readonly name: string;
+  /** The site's title, in the customer's words. Required: no entry is titled with its slug. */
+  readonly publicationName: string;
   readonly kind: TenantKind;
   /**
    * The identity organisation the register row names. It is unique. A tenant no login may reach
@@ -77,7 +79,22 @@ const isNoSignInOrg = (value: string): boolean =>
   value.startsWith(NO_SIGN_IN_ORG_PREFIX) &&
   NO_SIGN_IN_NAME.test(value.slice(NO_SIGN_IN_ORG_PREFIX.length));
 
-const KEYS = ['tenantId', 'name', 'kind', 'identityOrgId', 'ring', 'host', 'slot'] as const;
+const KEYS = [
+  'tenantId',
+  'name',
+  'publicationName',
+  'kind',
+  'identityOrgId',
+  'ring',
+  'host',
+  'slot',
+] as const;
+
+/** A field that must be text. Anything else is refused by name, never by value. */
+function requiredString(value: unknown): string {
+  if (typeof value !== 'string') throw new RegisterRefused('ENTRY_INVALID');
+  return value;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -111,6 +128,8 @@ export function parseRegisterEntry(text: string): RegisterEntry {
     return {
       tenantId: parseTenantId(raw['tenantId']),
       name: normaliseTenantName(raw['name']),
+      // The title is required. The data layer checks its words; here it must at least be a string.
+      publicationName: requiredString(raw['publicationName']),
       kind: parseTenantKind(raw['kind']),
       identityOrgId,
       placement: { ring: placement.ring, host: placement.host, slot: placement.slot },
@@ -142,6 +161,7 @@ export async function registerEntry(
       {
         tenantId: entry.tenantId,
         name: entry.name,
+        publicationName: entry.publicationName,
         kind: entry.kind,
         identityOrgId: entry.identityOrgId,
         placement: entry.placement,

@@ -12,6 +12,8 @@ import type { PlacementRing } from './tenantSettings.js';
 export interface TenantEntry {
   readonly tenantId: string;
   readonly name: string;
+  /** The site's title, in the customer's words. Required: an entry with none is refused. */
+  readonly publicationName: string;
   readonly kind: TenantKind;
   readonly identityOrgId: string;
   readonly placement: {
@@ -27,6 +29,7 @@ export type RegisterAndPlaceOutcome = 'created' | 'placed' | 'unchanged';
 /** Why an entry was refused. Fixed words; nothing in them is a value. */
 export type EntryRefusal =
   | 'ENTRY_DIFFERS'
+  | 'ENTRY_INVALID'
   | 'NAME_TAKEN'
   | 'ORGANISATION_TAKEN'
   | 'PLACEMENT_DIFFERS'

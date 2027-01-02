@@ -736,8 +736,8 @@ colour? }`, read only by the owner step, and the site address it sends is the st
   row's one host name, and the owner is colour `a`, named by the row's slug. The site's title is
   the publication name the customer gave at sign-up. A sign-up row with no publication name is
   refused by name, so no slug stands in as a title. A promoted trial (`fromTrial`) takes
-  the trial's publication name when its register row is tied to the trial (migration 0060); a
-  `fromTrial` row with none is still titled with its slug. Their tagline is sent when the row holds one. Neither is a plan input or in a log line. The
+  the trial's publication name when its register row is tied to the trial (migration 0060). A row
+  with no publication name is refused at the owner step, `fromTrial` or not: no site is titled with its slug. Their tagline is sent when the row holds one. Neither is a plan input or in a log line. The
   stack file's `stack` and `owner` are not read then. An error names the path, the slot and the
   field, never anything the file held, and not the parser's message.
 - **Trusted files** (`src/trustedFile.ts`): the configuration, the approvals

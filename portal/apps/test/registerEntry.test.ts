@@ -30,6 +30,7 @@ const OTHER_ID = '44444444-4444-4444-8444-444444444444';
 const ENTRY = {
   tenantId: ENTRY_ID,
   name: 'demo-tenant',
+  publicationName: 'Demo Publication',
   kind: 'REAL',
   identityOrgId: 'none:demo-tenant',
   ring: 'slot-0',
@@ -218,6 +219,8 @@ describe('an entry that is not exactly an entry is refused before anything is wr
     ['an extra field', text({ tier: 'ESSENTIAL' })],
     ['an id that is not a UUID', text({ tenantId: 'demo' })],
     ['a name that is not a slug', text({ name: 'Demo Tenant!' })],
+    ['a missing publication name', JSON.stringify(missing('publicationName'))],
+    ['a publication name that is not text', text({ publicationName: 7 })],
     ['a kind in the wrong case', text({ kind: 'real' })],
     ['a ring that is not one', text({ ring: 'later' })],
     ['a host that is not a name', text({ host: 'App T1' })],

@@ -81,21 +81,15 @@ export class RegisterTenantEntryInputs implements TenantEntryInputs {
         `${request.id}: the register row holds no slug to name the site`
       );
     }
-    // The title is the row's publication name whenever it has one, for a promoted trial too (migration
-    // 0060 copies the trial's name onto its row). Only a promoted trial with no name of its own is
-    // titled with its slug; any other row with no name is refused, so no slug stands in as a title.
+    // The title is the row's publication name. A row with none is refused, whether or not it came from
+    // a trial: no slug stands in as a title (workspace#3806, the owner's answer "Require a name").
     const publicationName = row.publicationName;
-    const title =
-      publicationName !== undefined && publicationName !== ''
-        ? publicationName
-        : row.fromTrial === true
-          ? row.slug
-          : undefined;
-    if (title === undefined) {
+    if (publicationName === undefined || publicationName === '') {
       throw new PermanentStepError(
         `${request.id}: the register row holds no publication name to title the site`
       );
     }
+    const title = publicationName;
     return {
       colour: 'a',
       name: row.slug,

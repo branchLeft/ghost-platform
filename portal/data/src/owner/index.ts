@@ -190,6 +190,7 @@ export {
 import { parseTenantId } from '../tenantId.js';
 import { parseTenantKind, type TenantKind } from '../tenantKind.js';
 import { normaliseTenantName, TenantNameTakenError } from '../tenantName.js';
+import { InvalidSiteWordsError, parseSiteWords } from '../siteWords.js';
 import { ACTIVE_DEMO_CONSTRAINT, AccountHasActiveDemoError } from '../demoAccount.js';
 import { FOREIGN_KEY_VIOLATION, readDatabaseError, UNIQUE_VIOLATION } from '../databaseError.js';
 import { TenantNotRegisteredError, type TenantRegistration } from '../tenant/session.js';
@@ -526,6 +527,14 @@ export class OwnerDb {
     const id = parseTenantId(entry.tenantId);
     const kind = parseTenantKind(entry.kind);
     const name = normaliseTenantName(entry.name);
+    // The title is required: an entry with no publication name is refused, never titled with its slug.
+    let words: ReturnType<typeof parseSiteWords>;
+    try {
+      words = parseSiteWords({ publicationName: entry.publicationName });
+    } catch (error) {
+      if (error instanceof InvalidSiteWordsError) throw new EntryRefusedError('ENTRY_INVALID');
+      throw error;
+    }
     const author = parseChangedBy(changedBy);
     const wanted = parsePlacement(entry.placement);
     if (wanted.ring === null || wanted.host === null || wanted.slot === null) {
@@ -566,6 +575,7 @@ export class OwnerDb {
             zitadelOrgId: entry.identityOrgId,
             kind,
             tenantName: name,
+            publicationName: words.publicationName,
             accountId: created.accountId,
             ring,
             host,

@@ -33,6 +33,7 @@ function entry(change: Partial<TenantEntry> = {}): TenantEntry {
   return {
     tenantId: `${n.padStart(8, '0')}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`,
     name: `entry-${n}`,
+    publicationName: `Entry ${n} Gazette`,
     kind: 'REAL',
     identityOrgId: `none:entry-${n}`,
     placement: { ring: 'slot-0', host: `app-e${n}`, slot: 0 },
