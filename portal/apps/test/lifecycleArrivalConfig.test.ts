@@ -102,7 +102,24 @@ describe('trusted pictures: the approved list only', () => {
     expect(config.trustedPicturesAccepts?.('unlisted@example.com')).toBe(false);
   });
 
-  it('gives trusted pictures to the derived sign-up address of a listed one, and to no other', () => {
+  it('gives trusted pictures to a listed person+tag address exactly like any other, and to no base or other tag', () => {
+    const config = loadLifecycleConfig(
+      {
+        ...VALID,
+        [V.arrivalAccounts]: 'listed',
+        [V.arrivalAccountListFile]: LIST_FILE,
+        [V.trialPageUrl]: TRIAL,
+      },
+      files('person+tag@example.com\n').read
+    );
+    expect(config.trustedPicturesAccepts?.('person+tag@example.com')).toBe(true);
+    expect(config.trustedPicturesAccepts?.('PERSON+TAG@example.com')).toBe(true);
+    expect(config.trustedPicturesAccepts?.('person@example.com')).toBe(false);
+    expect(config.trustedPicturesAccepts?.('person+other@example.com')).toBe(false);
+    expect(config.trustedPicturesAccepts?.('person+tag+tag@example.com')).toBe(false);
+  });
+
+  it('gives no trusted pictures to the plus-tagged form of a listed base address', () => {
     const config = loadLifecycleConfig(
       {
         ...VALID,
@@ -112,11 +129,8 @@ describe('trusted pictures: the approved list only', () => {
       },
       files('listed@example.com\n').read
     );
-    expect(config.trustedPicturesAccepts?.('listed+signup@example.com')).toBe(true);
-    expect(config.trustedPicturesAccepts?.('LISTED+SIGNUP@example.com')).toBe(true);
-    expect(config.trustedPicturesAccepts?.('unlisted+signup@example.com')).toBe(false);
+    expect(config.trustedPicturesAccepts?.('listed+signup@example.com')).toBe(false);
     expect(config.trustedPicturesAccepts?.('listed+other@example.com')).toBe(false);
-    expect(config.trustedPicturesAccepts?.('listed+signup+signup@example.com')).toBe(false);
   });
 
   it('gives nobody trusted pictures when the list is empty', () => {
@@ -165,7 +179,7 @@ describe('LIFECYCLE_ARRIVAL_ACCOUNTS = listed', () => {
     expect(source.reads.filter((path) => path === LIST_FILE)).toHaveLength(1);
   });
 
-  it('accepts the derived sign-up address of a listed one, and of no other', () => {
+  it('accepts a listed person+tag address exactly like any other, and no tag on a listed base', () => {
     const config = loadLifecycleConfig(
       {
         ...VALID,
@@ -173,11 +187,11 @@ describe('LIFECYCLE_ARRIVAL_ACCOUNTS = listed', () => {
         [V.arrivalAccountListFile]: LIST_FILE,
         [V.trialPageUrl]: TRIAL,
       },
-      files('listed@example.com\n').read
+      files('person+tag@example.com\n').read
     );
-    expect(config.arrivalAccepts?.('listed+signup@example.com')).toBe(true);
-    expect(config.arrivalAccepts?.('unlisted+signup@example.com')).toBe(false);
-    expect(config.arrivalAccepts?.('listed+other@example.com')).toBe(false);
+    expect(config.arrivalAccepts?.('person+tag@example.com')).toBe(true);
+    expect(config.arrivalAccepts?.('person@example.com')).toBe(false);
+    expect(config.arrivalAccepts?.('person+other@example.com')).toBe(false);
   });
 
   it.each([
