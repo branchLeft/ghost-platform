@@ -159,7 +159,10 @@ export function memoryWorkerStore(
     async boundSlots() {
       calls.push('bound');
       if (store.failOn === 'bound') throw new Error('bound read failed');
-      return [...store.preBound, ...[...bindings].filter(([id]) => holds(id)).map(([, slot]) => slot)];
+      return [
+        ...store.preBound,
+        ...[...bindings].filter(([id]) => holds(id)).map(([, slot]) => slot),
+      ];
     },
     async failedHoldings() {
       return [...states]

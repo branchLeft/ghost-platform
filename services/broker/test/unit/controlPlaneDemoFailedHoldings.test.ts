@@ -72,7 +72,7 @@ describe('a failed trial that still holds its hostname', () => {
     expect(rig.store.retired).toEqual([]);
   });
 
-  it('a reset that throws is that demo's, logged by name, and the pass still ends', async () => {
+  it("a reset that throws is that demo's, logged by name, and the pass still ends", async () => {
     const { rig, resets } = await failedHolding('free');
     rig.broker.reset = async (slot: SlotName) => {
       resets.push(slot);

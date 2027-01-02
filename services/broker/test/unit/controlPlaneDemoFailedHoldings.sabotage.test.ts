@@ -65,7 +65,7 @@ describe('a reset that does not answer clean never releases the place', () => {
   });
 });
 
-describe('a reset never touches a slot that is not the failed trial\'s own', () => {
+describe("a reset never touches a slot that is not the failed trial's own", () => {
   it('RED: with the ownership guard removed, a slot another demo now holds is reset', async () => {
     const mod = await sabotaged(OWNERSHIP_GUARD, 'if (false) {');
     const { resets, retired } = await scenario(mod, 'free', OTHER);
