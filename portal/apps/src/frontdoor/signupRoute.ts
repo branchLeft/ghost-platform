@@ -17,14 +17,8 @@ import {
 import { SIGN_IN_REQUIRED } from './accountPage.js';
 import { SOCIAL_LINKS } from './socialLinks.js';
 import type { Counted, TooMany } from './requestLimit.js';
-import { escapeHtml } from '../shell/html.js';
 import { ALPHA_REFUSAL_SENTENCE, mayUpgradeDuringAlpha } from '../shell/alphaOwner.js';
-
-/** The note a person reads before they start: their trial is not backed up. Owner's words. */
-export const TRIAL_NOT_BACKED_UP_NOTE =
-  '<p class="note">Your trial site is not backed up. Keep a copy of anything you write on it.</p>';
-/** The words before the problem address. Owner's words. */
-export const PROBLEM_REPORT_LEAD = 'If something goes wrong, email us at';
+import { problemLine, TRIAL_NOT_BACKED_UP_NOTE } from './trialNote.js';
 
 /**
  * The front door's sign-up route: `GET /signup` shows the form and `POST /signup`
@@ -97,10 +91,7 @@ function form(problemEmail: string | undefined, refused?: SignupField, reason = 
     `<label>${label} <input type="text" name="${field}" ${attributes}` +
     `${field === refused ? ' aria-invalid="true" aria-describedby="refused"' : ''}></label>`;
   // The note and the problem line come before any input, so a person reads them before they start.
-  const problem =
-    problemEmail === undefined
-      ? ''
-      : `<p>${PROBLEM_REPORT_LEAD} <a href="mailto:${escapeHtml(problemEmail)}">${escapeHtml(problemEmail)}</a></p>`;
+  const problem = problemLine(problemEmail);
   return (
     '<h1>Name your site.</h1><p>This becomes your address, name.sites.publicpress.co.uk, until you bring your own domain. ' +
     'Use 3 to 26 letters, numbers and single hyphens, starting with a letter.</p>' +
