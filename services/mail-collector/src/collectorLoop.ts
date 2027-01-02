@@ -316,6 +316,9 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       deps.dedupe.markSubmitted(message.id, true);
       return 'refused';
     }
+    // The domain the header From check accepted, handed to deliver as the only
+    // thing that may pick the outcome row. Undefined when no check ran or failed.
+    let checkedDomain: string | undefined;
     if (deps.enforceHeaderFrom) {
       // A refused scope (a credential name the site may not send under) and a
       // refused From end the same way below. Only a target with no scope at all
@@ -336,6 +339,9 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         // lost ack is only re-acked on the next offer, never sent or retried.
         deps.dedupe.markSubmitted(message.id, true);
         return 'refused';
+      }
+      if (scope.ok) {
+        checkedDomain = scope.scope;
       }
     }
     // Whether this offer took a demo ceiling place: a stop before the send gives it back.
@@ -575,7 +581,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     }
     mx1Pins.markSubmitted(message.id);
     try {
-      await deps.deliveryClient.deliver(message, target.id);
+      await deps.deliveryClient.deliver(message, target.id, { checkedDomain });
     } catch (error) {
       ip2Slot?.settle(isDefiniteNonAcceptance(error) ? 'not-sent' : 'accepted');
       deps.health.recordFailure();

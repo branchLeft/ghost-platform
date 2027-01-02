@@ -1,0 +1,67 @@
+Delivered-To: outcomes@send.proof.test
+X-Spam-Status: No
+DKIM-Signature: v=1; a=ed25519-sha256; s=v1-ed25519-20261223; d=proof.test; c=relaxed/relaxed; r=y;
+	h=Date:Subject:Message-ID:To:From; t=1798003451; bh=Sc5jS+TESNKXW4iRbOyJlM7
+	J5zMzNmgJrpnon2MTHO8=; b=0zkPRddUJK7PNuVp46DhDIWWfNoAs4pPTpdxYsE6ccv9XTbQM0
+	0bhurbCiG+oeO3zWKe/pIuCoLwJ0vmLRj6CQ==;
+DKIM-Signature: v=1; a=rsa-sha256; s=v1-rsa-20261223; d=proof.test; c=relaxed/relaxed; r=y;
+	h=Date:Subject:Message-ID:To:From; t=1798003451; bh=Sc5jS+TESNKXW4iRbOyJlM7
+	J5zMzNmgJrpnon2MTHO8=; b=VhjXpBnuQvkjcaZIzJAfrkBpOe65COUNAfRG/2nsRNnVsu90H4
+	til9JovIn/vysBEROEBtdWT04fpPb1jHxuQqLgQruGLwz5ETZVgoJoi7IsRGJQ2zBL4ZWOaO3X3
+	OBDZxbeC3ziVfUBNMFffFgBm4EB8+bfjhZGcHaUasC2W9dIQ1/iv4GFltlgr5oIvYwQN3jsrFpS
+	Gyd4uIOmlW2Fl9ek4j+IozCBZ1j00lz6J9j1giLvRLH6m/dhaQRwXz1vTv/DQg/sH3KoK+UprVE
+	F4YQG4HUkaI049skyzTpvHjpvfrkWPDiZoSIWLmcM0u1cuvtjjRGrAatrT9OmKuqk/w==;
+From: "Mail Delivery Subsystem" <MAILER-DAEMON@proof.test>
+To: outcomes@send.proof.test
+Auto-Submitted: auto-generated
+Message-ID: <<18f3ca9ccee02c92.9146ba255a95bdd8.ebb47a11bb5e4476@mx1.proof.test>>
+Subject: Successfully delivered message
+Date: Wed, 23 Dec 2026 05:24:11 +0000
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type="delivery-status"; 
+	boundary="18f3ca9ccee053c5_c65169eef6117665_5ce8a1c2470b950e"
+
+
+--18f3ca9ccee053c5_c65169eef6117665_5ce8a1c2470b950e
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Your message has been successfully delivered to the following recipients:
+
+<probe@dsn.receiver.test> (delivered to '172.30.250.20' with code 250 (2.1.5=
+) 'recipient ok')
+
+
+--18f3ca9ccee053c5_c65169eef6117665_5ce8a1c2470b950e
+Content-Type: message/delivery-status; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Reporting-MTA: dns;mx1.proof.test
+Arrival-Date: Wed, 23 Dec 2026 05:24:11 +0000
+Original-Envelope-Id: case-b-c23fd4635601
+
+Original-Recipient: rfc822;probe@dsn.receiver.test
+Final-Recipient: rfc822;probe@dsn.receiver.test
+Action: delivered
+Status: 2.1.5
+Remote-MTA: dns;172.30.250.20
+
+
+--18f3ca9ccee053c5_c65169eef6117665_5ce8a1c2470b950e
+Content-Type: message/rfc822; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+From: noreply@send.proof.test
+To: probe@dsn.receiver.test
+Subject: delivery notice proof case-b-c23fd4635601
+Message-ID:
+ <case-b-c23fd4635601.1.5bdb0ca91331d26d42a9508fb8660637@70726f6f662d73706f6=
+f6c.outcomes.invalid>
+Date: Wed, 23 Dec 2026 05:24:10 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary=3D"--_NmP-f510a72708534391-Part_1"
+
+
+--18f3ca9ccee053c5_c65169eef6117665_5ce8a1c2470b950e--
+

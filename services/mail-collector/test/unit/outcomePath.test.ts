@@ -78,7 +78,9 @@ describe('outcome path, end to end through the real runtime', () => {
       text: 'hi',
       headers: {},
     });
-    const store = createFakeTargetStore([{ id: 'tenant-a', baseUrl, route: 'mx1' }]);
+    const store = createFakeTargetStore([
+      { id: 'tenant-a', baseUrl, route: 'mx1', sendingDomain: 'tenant-a.example' },
+    ]);
     const drainClient = createDrainClient({ drainToken: TOKEN, drainTimeoutMs: 5000 });
     const deliveryClient = createDeliveryClient({
       host: '127.0.0.1',
@@ -86,13 +88,18 @@ describe('outcome path, end to end through the real runtime', () => {
       secure: false,
       user: 'collector',
       pass: 'sink-secret',
-      outcomes: { returnPath: 'outcomes@collector.example', messageIdKey: KEY },
+      outcomes: {
+        returnPaths: new Map([['tenant-a.example', 'outcomes@tenant-a.example']]),
+        messageIdKey: KEY,
+      },
     });
     const log = createLogger(() => {});
     const runtime = createCollectorRuntime({
       store,
       drainClient,
       deliveryClient,
+      // As server.ts sets it: the checked domain is what picks the outcome row.
+      enforceHeaderFrom: true,
       throttle: createThrottle({ messagesPerHour: 360_000 }),
       dedupe: createSubmittedTracker(60_000),
       health: createHealthState(),
@@ -156,7 +163,9 @@ describe('outcome path, end to end through the real runtime', () => {
       headers: {},
     });
     await writeFile(join(dir, 'bounce.eml'), bounceFor('<x@y.invalid>'));
-    const store = createFakeTargetStore([{ id: 'tenant-a', baseUrl, route: 'mx1' }]);
+    const store = createFakeTargetStore([
+      { id: 'tenant-a', baseUrl, route: 'mx1', sendingDomain: 'tenant-a.example' },
+    ]);
     const deliveryClient = createDeliveryClient({
       host: '127.0.0.1',
       port: sink.port,
@@ -168,6 +177,8 @@ describe('outcome path, end to end through the real runtime', () => {
       store,
       drainClient: createDrainClient({ drainToken: TOKEN, drainTimeoutMs: 5000 }),
       deliveryClient,
+      // As server.ts sets it: the checked domain is what picks the outcome row.
+      enforceHeaderFrom: true,
       throttle: createThrottle({ messagesPerHour: 360_000 }),
       dedupe: createSubmittedTracker(60_000),
       health: createHealthState(),

@@ -107,7 +107,7 @@ const deliveryClient = createDeliveryClient({
   ...(config.outcomes
     ? {
         outcomes: {
-          ...(config.outcomes.returnPath ? { returnPath: config.outcomes.returnPath } : {}),
+          ...(config.outcomes.returnPaths ? { returnPaths: config.outcomes.returnPaths } : {}),
           messageIdKey: config.outcomes.messageIdKey,
         },
       }

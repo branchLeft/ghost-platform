@@ -330,7 +330,7 @@ async function sendOne(
   targetId?: string
 ): Promise<string> {
   try {
-    await client.deliver(message, targetId);
+    await client.deliver(message, targetId, { checkedDomain: SENDER_DOMAIN });
     return 'ok';
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
@@ -387,7 +387,7 @@ async function run(): Promise<number> {
   };
   const withNotices = createDeliveryClient({
     ...base,
-    outcomes: { returnPath: RETURN_ADDRESS, messageIdKey: hex(32) },
+    outcomes: { returnPaths: new Map([[SENDER_DOMAIN, RETURN_ADDRESS]]), messageIdKey: hex(32) },
   });
   const withoutNotices = createDeliveryClient(base);
 

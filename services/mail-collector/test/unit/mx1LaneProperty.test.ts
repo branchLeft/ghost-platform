@@ -91,7 +91,7 @@ describe('lane return paths: every mx1 submission, by class and demo', () => {
         ? {
             outcomes: options.lanes
               ? { messageIdKey: MESSAGE_ID_KEY }
-              : { returnPath: TX, messageIdKey: MESSAGE_ID_KEY },
+              : { returnPaths: new Map([['tenant.example', TX]]), messageIdKey: MESSAGE_ID_KEY },
           }
         : {}),
       transporterFactory: () =>
@@ -250,12 +250,13 @@ describe('lane return paths: every mx1 submission, by class and demo', () => {
   }
 
   it.each(cells.filter((cell) => cell.route === 'mx1'))(
-    'with no lane paths set the envelope sender is the outcome path, else the From: demo $demo, $mailClass, outcomes $outcomes',
+    'with no lane paths set the envelope sender is the outcome row for a checked domain, else the From: demo $demo, $mailClass, outcomes $outcomes',
     async ({ route, demo, mailClass, outcomes }) => {
       shim.enqueue(mailClass === 'bulk' ? NEWSLETTER('m-1') : LOGIN('m-1'));
       const { sent } = run({ route, demo, outcomes, lanes: false });
       await until(() => sent.length === 1, 'one submission to mx1');
-      expect(sent[0]!.envelope?.from).toBe(outcomes ? TX : sent[0]!.from);
+      // This run checks no domain, so no outcome row applies: the envelope sender stays the From address, outcomes on or off.
+      expect(sent[0]!.envelope?.from).toBe(sent[0]!.from);
     }
   );
 });
