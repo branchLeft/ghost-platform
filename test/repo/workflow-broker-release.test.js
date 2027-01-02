@@ -8,9 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { globToRegex, tagPatterns, uncommented } from '../test-support/workflow-text.ts';
 
 const WORKFLOWS = path.join(import.meta.dirname, '..', '..', '.github', 'workflows');
@@ -215,119 +213,6 @@ test('the build job gives a tag run no pnpm cache and every other run the cache'
   );
 });
 
-// --- the runbook section is the contract the consumer follows ---------------
-
-const RUNBOOK_FILE = path.join(
-  import.meta.dirname,
-  '..',
-  '..',
-  'services',
-  'broker',
-  'RUNBOOK-broker-deploy.md'
-);
-const runbook = fs.readFileSync(RUNBOOK_FILE, 'utf-8');
-
-function runbookSection(title) {
-  const start = runbook.indexOf(`\n## ${title}\n`);
-  assert.ok(start > -1, `runbook has the section "${title}"`);
-  const rest = runbook.slice(start + 1);
-  const next = rest.slice(3).search(/^## /m);
-  return next === -1 ? rest : rest.slice(0, next + 3);
-}
-
-const section = runbookSection('Release artifact and how to verify it');
-
-function bashBlocks(text) {
-  return [...text.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]);
-}
-
-function ancestorBlock() {
-  const blocks = bashBlocks(section).filter((block) => block.includes('/compare/'));
-  assert.equal(blocks.length, 1, 'exactly one fenced block runs the ancestor check');
-  return blocks[0];
-}
-
-// The first fenced block: the attestation verify and the digest check.
-function verifyBlock() {
-  const blocks = bashBlocks(section).filter((block) => block.includes('gh attestation verify'));
-  assert.equal(blocks.length, 1, 'exactly one fenced block runs the attestation verify');
-  return blocks[0];
-}
-
-// `refs/heads/main` names the branch. A bare `main` is resolved by GitHub as a
-// tag first, and a tag named `main` is pushable (the `release tags` ruleset
-// covers only `v[0-9]*.[0-9]*.[0-9]*`), so the bare form could be answered
-// about the wrong ref.
-const COMPARE_URL =
-  'https://api.github.com/repos/branchLeft/ghost-platform/compare/refs/heads/main...';
-const SHA_GUARD = '[[ "${SOURCE_COMMIT}" =~ ^[0-9a-f]{40}$ ]]';
-
-test('the runbook states the published-release rule without history', () => {
-  assert.ok(
-    runbook.includes('A published release is never replaced; a fix ships as a new version.'),
-    'the rule, verbatim'
-  );
-  assert.doesNotMatch(
-    runbook,
-    /supersed/i,
-    'no superseded-decision wording anywhere in the runbook'
-  );
-});
-
-test('the runbook does not claim the tag check proves what it cannot', () => {
-  const flat = section.replace(/\s+/g, ' ');
-  assert.match(flat, /runs from the tagged commit's own copy/);
-  assert.match(flat, /guard against mistakes, not a control/);
-  assert.match(flat, /sha256 pinned in reviewed shared-infra code/);
-  assert.match(flat, /consumer's check below that the attested commit is on `main`/);
-});
-
-test('the ancestor check passes behind or identical and nothing else, and fails the deploy', () => {
-  const block = ancestorBlock();
-  assert.ok(
-    block.includes(`"${COMPARE_URL}\${SOURCE_COMMIT}"`),
-    'the anonymous compare URL, exactly'
-  );
-  assert.doesNotMatch(block, /GH_TOKEN|Authorization|--header|-H /, 'anonymous: no token');
-  assert.ok(
-    block.includes(SHA_GUARD),
-    'the whole-string 40-hex guard before the commit goes into a URL'
-  );
-  assert.doesNotMatch(block, /grep -Eq/, 'a line-matching grep is not the guard');
-
-  const passing = block.match(/case "\$\{STATUS\}" in\n\s*([^)\n]+)\) ;;/);
-  assert.ok(passing, 'the first case arm is the passing one and does nothing');
-  assert.deepEqual(
-    passing[1].split('|').map((word) => word.trim()),
-    ['behind', 'identical'],
-    'exactly behind or identical passes'
-  );
-  assert.match(block, /\n\s*\*\)\n/, 'every other answer reaches the catch-all arm');
-  for (const word of ['ahead', 'diverged']) {
-    assert.ok(!block.includes(word), `${word} is not named in the check, so it cannot pass`);
-  }
-  assert.equal(block.split('exit 1').length - 1, 2, 'the bad sha and the bad status each exit 1');
-});
-
-test('no ancestor check anywhere in the runbook asks about a bare main', () => {
-  assert.doesNotMatch(runbook, /compare\/main\.\.\./, 'a bare main can resolve to a tag');
-  assert.ok(runbook.includes(`${COMPARE_URL}\${SOURCE_COMMIT}`), 'the refs/heads/main form');
-});
-
-test('the runbook names the four unobserved items and the ruleset gap', () => {
-  const paragraph = section.match(/\*\*Not yet exercised\.\*\*[\s\S]*?\n\n/);
-  assert.ok(paragraph, 'a "Not yet exercised" paragraph');
-  const text = paragraph[0].replace(/\s+/g, ' ');
-  assert.match(text, /^\*\*Not yet exercised\.\*\* Four things/);
-  assert.match(text, /gh attestation verify --bundle \.\.\. --custom-trusted-root/);
-  assert.match(text, /gh attestation trusted-root/);
-  assert.match(text, /JSON field that carries the source digest/);
-  assert.match(text, /`GITHUB_SHA` on an annotated-tag push is the commit and not the tag object/);
-  assert.match(text, /fails closed/);
-  assert.match(text, /first live tag/);
-  assert.match(section, /broker-v\*/);
-});
-
 // --- what the attestation is said to prove ----------------------------------
 
 const releaseRaw = fs.readFileSync(path.join(WORKFLOWS, 'broker-release.yml'), 'utf-8');
@@ -335,19 +220,16 @@ const flatten = (text) => text.replace(/^[ \t]*#[ \t]?/gm, '').replace(/\s+/g, '
 
 test('the attestation is described as showing the run and the tag commit, not a clean build', () => {
   const header = flatten(releaseRaw.slice(0, releaseRaw.indexOf('\non:')));
-  const flat = section.replace(/\s+/g, ' ');
-  for (const [where, text] of [
-    ['the runbook', flat],
-    ['the workflow header', header],
-  ]) {
-    assert.match(text, /commit the tag named when the run started/, `${where}: which commit`);
-    assert.match(text, /which workflow run produced the bytes/, `${where}: which run`);
-    assert.match(text, /does not show the bytes are a clean build/, `${where}: the limit`);
-  }
-  assert.doesNotMatch(
-    flat,
-    /built by `broker-release\.yml` at `refs\/tags\/broker-vX\.Y\.Z` from the commit that tag names/,
-    'the runbook no longer says the bytes were built from the tag commit'
+  assert.match(
+    header,
+    /commit the tag named when the run started/,
+    'the workflow header: which commit'
+  );
+  assert.match(header, /which workflow run produced the bytes/, 'the workflow header: which run');
+  assert.match(
+    header,
+    /does not show the bytes are a clean build/,
+    'the workflow header: the limit'
   );
   assert.doesNotMatch(
     header,
@@ -373,164 +255,4 @@ test('the workflow says next to --expect-sha that GITHUB_SHA on an annotated tag
   assert.match(text, /commit and not the tag object/);
   assert.match(text, /fails closed/);
   assert.match(text, /first live tag/);
-});
-
-// --- the ancestor check, run -----------------------------------------------
-
-const COMMIT = 'a'.repeat(40);
-
-function runAncestorCheck({ sourceCommit = COMMIT, body = '', curlExit = '', omitField = false }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'broker-ancestor-'));
-  try {
-    const bin = path.join(dir, 'bin');
-    fs.mkdirSync(bin);
-    fs.writeFileSync(
-      path.join(bin, 'curl'),
-      '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STUB_ARGS_FILE"\n' +
-        'if [ -n "$STUB_CURL_EXIT" ]; then exit "$STUB_CURL_EXIT"; fi\nprintf \'%s\' "$STUB_BODY"\n',
-      { mode: 0o755 }
-    );
-    const certificate = omitField ? {} : { sourceRepositoryDigest: sourceCommit };
-    fs.writeFileSync(
-      path.join(dir, 'verified.json'),
-      JSON.stringify([{ verificationResult: { signature: { certificate } } }])
-    );
-    fs.writeFileSync(path.join(dir, 'check.sh'), ancestorBlock());
-    const argsFile = path.join(dir, 'curl-args');
-    const result = spawnSync('bash', ['check.sh'], {
-      cwd: dir,
-      encoding: 'utf-8',
-      env: {
-        PATH: `${bin}:${process.env.PATH}`,
-        STUB_ARGS_FILE: argsFile,
-        STUB_BODY: body,
-        STUB_CURL_EXIT: curlExit,
-      },
-    });
-    assert.ok(!result.error, `bash ran: ${result.error}`);
-    return {
-      status: result.status,
-      stderr: result.stderr,
-      curlArgs: fs.existsSync(argsFile) ? fs.readFileSync(argsFile, 'utf-8') : null,
-    };
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-test('the ancestor check passes a commit that is behind or identical to main', () => {
-  for (const status of ['behind', 'identical']) {
-    const run = runAncestorCheck({ body: JSON.stringify({ status }) });
-    assert.equal(run.status, 0, `${status} passes: ${run.stderr}`);
-    assert.ok(
-      run.curlArgs.includes(`${COMPARE_URL}${COMMIT}`),
-      'asked the compare API about the attested commit'
-    );
-  }
-});
-
-test('the ancestor check fails the deploy on anything else', () => {
-  const cases = {
-    ahead: { body: '{"status":"ahead"}' },
-    diverged: { body: '{"status":"diverged"}' },
-    'an empty answer': { body: '' },
-    'a malformed answer': { body: 'not json' },
-    'an answer with no status': { body: '{}' },
-    'a null status': { body: '{"status":null}' },
-    'a failed request': { body: '{"status":"behind"}', curlExit: '22' },
-  };
-  for (const [name, input] of Object.entries(cases)) {
-    const run = runAncestorCheck(input);
-    assert.notEqual(run.status, 0, `${name} fails the deploy`);
-  }
-});
-
-test('a source commit that is not a 40-hex sha is refused before any request', () => {
-  for (const sourceCommit of [
-    'abc123',
-    'A'.repeat(40),
-    `${'a'.repeat(39)}/`,
-    `${'a'.repeat(40)}0`,
-    '../../x',
-    '',
-    // jq -r prints a newline for the escaped one: the first line is a valid
-    // sha, so a line-matching grep would let the whole value through.
-    `${'a'.repeat(40)}\nzz`,
-    `zz\n${'a'.repeat(40)}`,
-  ]) {
-    const run = runAncestorCheck({ sourceCommit, body: '{"status":"behind"}' });
-    assert.notEqual(run.status, 0, `${JSON.stringify(sourceCommit)} is refused`);
-    assert.equal(run.curlArgs, null, `${JSON.stringify(sourceCommit)}: no request was made`);
-  }
-  const missing = runAncestorCheck({ omitField: true, body: '{"status":"behind"}' });
-  assert.notEqual(missing.status, 0, 'a missing source digest field is refused');
-  assert.equal(missing.curlArgs, null, 'no request was made');
-});
-
-test('the ancestor check asks about refs/heads/main, never a bare main', () => {
-  const run = runAncestorCheck({ body: '{"status":"behind"}' });
-  assert.equal(run.status, 0, run.stderr);
-  const url = run.curlArgs.split('\n').find((arg) => arg.startsWith('https://'));
-  assert.equal(url, `${COMPARE_URL}${COMMIT}`);
-  assert.doesNotMatch(url, /compare\/main\.\.\./);
-});
-
-// --- fail fast: a failed step stops the block --------------------------------
-
-test('both verify blocks start with set -euo pipefail', () => {
-  for (const [name, block] of [
-    ['the attestation verify block', verifyBlock()],
-    ['the ancestor check block', ancestorBlock()],
-  ]) {
-    assert.ok(block.startsWith('set -euo pipefail\n'), `${name} starts with set -euo pipefail`);
-  }
-});
-
-// Runs the attestation verify block with stub curl, gh and sha256sum on PATH.
-// The stub sha256sum leaves a marker file, so a run that reached the digest
-// check is visible whatever the exit status says.
-function runVerifyBlock({ attestExit = '' }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'broker-verify-'));
-  try {
-    const bin = path.join(dir, 'bin');
-    fs.mkdirSync(bin);
-    const stub = (name, body) =>
-      fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-    stub('curl', 'exit 0');
-    stub(
-      'gh',
-      'if [ "$2" = "verify" ] && [ -n "$STUB_ATTEST_EXIT" ]; then exit "$STUB_ATTEST_EXIT"; fi\n' +
-        'if [ "$2" = "verify" ]; then printf \'[]\'; fi\nexit 0'
-    );
-    stub('sha256sum', 'cat > /dev/null\n: > "$STUB_MARKER_FILE"\nexit 0');
-    fs.writeFileSync(path.join(dir, 'verify.sh'), verifyBlock());
-    const marker = path.join(dir, 'digest-checked');
-    const result = spawnSync('bash', ['verify.sh'], {
-      cwd: dir,
-      encoding: 'utf-8',
-      env: {
-        PATH: `${bin}:${process.env.PATH}`,
-        VERSION: '1.2.3',
-        PINNED_SHA256: 'b'.repeat(64),
-        STUB_ATTEST_EXIT: attestExit,
-        STUB_MARKER_FILE: marker,
-      },
-    });
-    assert.ok(!result.error, `bash ran: ${result.error}`);
-    return { status: result.status, stderr: result.stderr, digestChecked: fs.existsSync(marker) };
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-test('the verify block reaches the digest check when the attestation verifies', () => {
-  const run = runVerifyBlock({});
-  assert.equal(run.status, 0, run.stderr);
-  assert.ok(run.digestChecked, 'the digest check ran (the control for the next test)');
-});
-
-test('a failed attestation verify stops the block before the digest check', () => {
-  const run = runVerifyBlock({ attestExit: '1' });
-  assert.notEqual(run.status, 0, 'the block fails');
-  assert.ok(!run.digestChecked, 'the digest check did not run after the failed verify');
 });

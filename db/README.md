@@ -11,7 +11,7 @@ over SSH and Compose, the same boundary `infra/README.md` draws for `app1`.
 | `stack/`                                 | Copied to `/opt/branchleft/db`; MySQL 8 + mysqld-exporter, run by `branchleft-compose@db.service` |
 | `provision/`                             | Tenant DB/user provisioning, the nightly dump and binlog-shipping pipelines, the host-prerequisites installer, and their unit tests |
 | `percona/`                               | The Percona Server image for the tenant database host: fixed operating system packages, no telemetry agent or MySQL Shell, built, scanned and signed by `percona-image.yml` |
-| `RUNBOOK-db.md`                          | Deploy steps and the restore drill (both PITR and host-loss scenarios) |
+| `image-pins.md`                          | The two image digests the checks and proofs read: db1's MySQL server image and the recovery image. The operational runbook is kept privately |
 
 ## Why a top-level directory, not `infra/db`
 

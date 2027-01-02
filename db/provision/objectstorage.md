@@ -29,7 +29,7 @@ one of its probes through `signed_request` below, reached via
 signing implementation is how one of them rots while the tests keep
 passing against the other, so the verifier imports this file rather than
 restating it -- and this file stays here, rather than moving somewhere
-both trees can see, because `db/RUNBOOK-db.md` provisions db1 by copying
+both trees can see, because the operational runbook (kept privately) provisions db1 by copying
 `db/provision/` to the host with `scp -r` and running the scripts in
 place, so every module they import has to be inside that one directory.
 

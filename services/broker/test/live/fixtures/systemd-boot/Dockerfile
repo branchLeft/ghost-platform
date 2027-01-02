@@ -1,4 +1,4 @@
-# A real systemd as PID 1, so RUNBOOK-broker-deploy.md's install steps and
+# A real systemd as PID 1, so the operational runbook's install steps and
 # the unit's own hardening directives (`../../../../systemd/branchleft-broker.service`)
 # can be proven against real `systemctl`, not a stand-in -- the boot proof
 # `broker-systemd-boot-ci.yml` runs. Throwaway container, not the runner's
@@ -9,7 +9,7 @@
 # Built with the repo ROOT as context (`docker build -f
 # services/broker/test/live/fixtures/systemd-boot/Dockerfile .`, from the
 # repo root) so this Dockerfile can COPY the real `demo-host/provision/`
-# wrapper -- the exact files RUNBOOK-broker-deploy.md's install steps 1-3
+# wrapper -- the exact files the operational runbook's install steps 1-3
 # use, never a copy -- alongside `services/broker`'s own built bundle.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
@@ -33,7 +33,7 @@ RUN (cd /lib/systemd/system/sysinit.target.wants/; for unit in *; do \
  && rm -f /lib/systemd/system/basic.target.wants/* \
  && rm -f /lib/systemd/system/anaconda.target.wants/* 2>/dev/null || true
 
-# Node, pinned exactly as RUNBOOK-broker-deploy.md's install step 1 does
+# Node, pinned exactly as the operational runbook's install step 1 does
 # (arch mapping and checksum verification: see systemd/README.md).
 ARG NODE_VERSION=v26.5.0
 RUN case "$(dpkg --print-architecture)" in \
@@ -49,7 +49,7 @@ RUN case "$(dpkg --print-architecture)" in \
  && rm "node-${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" SHASUMS256.txt \
  && /opt/branchleft/broker/node/bin/node --version
 
-# The real wrapper and sudoers generator (RUNBOOK-broker-deploy.md step 3),
+# The real wrapper and sudoers generator (the operational runbook, kept privately step 3),
 # straight from the repo-root build context -- never a copy pasted into
 # this fixture.
 COPY demo-host/provision/render_slot_sudoers.py demo-host/provision/branchleft_slot.py demo-host/provision/render_colour_units.py /repo-demo-host-provision/
@@ -74,7 +74,7 @@ RUN useradd --system --home-dir /var/lib/branchleft-broker --shell /usr/sbin/nol
 # container actually boots (`ENTRYPOINT`, below).
 RUN printf '[Unit]\nDescription=stand-in for the per-colour compose unit\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\nExecStop=/bin/true\n' > /etc/systemd/system/branchleft-compose@.service
 
-# The bundle: built on the host by `pnpm run bundle` (RUNBOOK-broker-deploy.md
+# The bundle: built on the host by `pnpm run bundle` (the operational runbook, kept privately
 # step 4) and copied in exactly as the runbook's rsync step would ship it --
 # this Dockerfile never runs `pnpm install`/`pnpm run bundle` itself, so it never
 # needs the GitHub Packages token render-core's own registry requires.

@@ -47,7 +47,7 @@ def _load_configure_backup_bucket():
     module = importlib.util.module_from_spec(spec)
     # configure_backup_bucket.py imports its OWN sibling, `objectstorage`,
     # by bare module name (it is normally run with db/provision/ as its own
-    # directory, per db/RUNBOOK-db.md's `scp -r` deployment). Loading it by
+    # directory, per the operational runbook's `scp -r` deployment). Loading it by
     # path from a different directory needs that sibling importable the
     # same way its own script entry point already makes it -- inserted
     # ahead of anything else on sys.path so it cannot pick up an unrelated

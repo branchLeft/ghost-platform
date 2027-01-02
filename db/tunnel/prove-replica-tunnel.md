@@ -48,7 +48,7 @@ against real sshd.
 
 ## Image notes
 
-`SOURCE_IMAGE` defaults to the digest `db/RUNBOOK-db.md` pins (MySQL 8.0.46).
+`SOURCE_IMAGE` defaults to the digest `db/image-pins.md` pins (MySQL 8.0.46).
 That digest's local copy is amd64; on an arm64 workstation without emulation,
 set `SOURCE_IMAGE=mysql:8.0.46`, the same version. `REPLICA_IMAGE` is the
 Percona 8.0.46-37 digest the promotion gate's proof used.

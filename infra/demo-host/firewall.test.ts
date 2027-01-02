@@ -36,7 +36,7 @@ describe('demoHostFirewallRules', () => {
 
 describe('edge1SshSource', () => {
   it('returns a single-host CIDR', () => {
-    expect(edge1SshSource('46.225.95.167')).toBe('46.225.95.167/32');
+    expect(edge1SshSource('8.8.4.4')).toBe('8.8.4.4/32');
     expect(edge1SshSource('1.1.1.1')).toBe('1.1.1.1/32');
   });
 

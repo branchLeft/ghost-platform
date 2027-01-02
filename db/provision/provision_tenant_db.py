@@ -31,7 +31,7 @@ DEFAULT_SQL_TIMEOUT_S = 60
 
 # The socket bind-mounted out of the mysql container by db/stack/compose.yml
 # (`./run/mysqld:/var/run/mysqld`), reachable from the bare host at this path
-# once the stack is copied to /opt/branchleft/db per db/RUNBOOK-db.md.
+# once the stack is copied to /opt/branchleft/db per the operational runbook (kept privately).
 DEFAULT_SOCKET = "/opt/branchleft/db/run/mysqld/mysqld.sock"
 
 

@@ -1,7 +1,7 @@
 # Recovery image
 
 A pinned container carrying the same `age` + MySQL-8.0-matched client
-toolchain (`mysql`, `mysqldump`, `mysqlbinlog`) that `db/RUNBOOK-db.md` §1
+toolchain (`mysql`, `mysqldump`, `mysqlbinlog`) that the operational runbook (kept privately) §1
 installs onto `db1` itself. It exists because recovery does not run on the
 tenant database host — in the scenario it matters most (the host is gone),
 a fresh machine has none of that toolchain and would otherwise be assembled
@@ -32,7 +32,7 @@ fails the build, not a later check.
 python3 db/recovery/check_toolchain_version.py --recovery-image branchleft-recovery:ci
 ```
 
-Reads the server's pin live out of `db/RUNBOOK-db.md` (the
+Reads the server's pin live out of `db/image-pins.md` (the
 `branchleft-deploy db mysql:...@sha256:...` command, not a second copy of
 the digest) and fails if `mysql`, `mysqldump` or `mysqlbinlog` inside the
 image do not report the same major.minor line. `--server-image` overrides
@@ -46,7 +46,7 @@ failure would otherwise surface only when the image is actually needed,
 under incident conditions, against a server that cannot be changed to
 suit it. This check moves that failure to build time instead.
 
-The pin lives only in `db/RUNBOOK-db.md`, never duplicated as a constant
+The pin lives only in `db/image-pins.md`, never duplicated as a constant
 here: that runbook carries the one command that actually re-pins `db1`,
 and a second copy of the digest in this script would be exactly the kind
 of drift this design otherwise guards against — two things meant to
@@ -60,7 +60,7 @@ This compares against the runbook's pin, not against what `db1` itself
 currently reports running — there is no way to read
 `/etc/branchleft/db.image.env` back from CI. A green run here is evidence
 the runbook is internally consistent, not evidence it matches what `db1`
-is currently running; `db/RUNBOOK-db.md` carries the step that closes
+is currently running; the operational runbook (kept privately) carries the step that closes
 that gap by hand.
 
 The comparison is major.minor, not the full patch version, matching
@@ -85,7 +85,7 @@ CI's fast, mocked test path.
 `.github/workflows/recovery-image.yml`'s `push` job publishes this image to
 `ghcr.io/branchleft/db-recovery` on every push to `main` that touches
 `db/recovery/**`, `db/provision/install_host_prereqs.py`,
-`db/RUNBOOK-db.md` or the workflow file itself — tagged with the git SHA
+`db/image-pins.md` or the workflow file itself — tagged with the git SHA
 and `latest`, same shape as `registry-push.yml`'s tenant image push. `main`
 being protected by required review is the whole of the gate: a publish only
 ever follows a reviewed and approved merge, and there is deliberately no
@@ -94,7 +94,7 @@ a weekly schedule (build-and-verify only, no publish) so upstream drift —
 `repo.mysql.com`'s apt index, the MySQL signing key, a Debian trixie
 package change — is caught even when nothing here changes.
 
-`db/RUNBOOK-db.md` records the published image **by digest**, not by tag —
+`db/image-pins.md` records the published image **by digest**, not by tag —
 see its own instructions for exactly how. A recovery drill or
 incident pulls that digest, never `latest`: `latest` can move at any
 merge, and recovery under incident conditions must pull the exact,

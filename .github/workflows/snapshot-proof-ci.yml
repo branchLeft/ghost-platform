@@ -26,7 +26,7 @@ on:
       - 'db/provision/prove-percona-snapshot.sh'
       - 'db/provision/bounded_snapshot.py'
       - 'db/provision/extract_tenant_binlog.py'
-      - 'db/RUNBOOK-db.md'
+      - 'db/image-pins.md'
       - 'db/stack/conf.d/branchleft.cnf'
       - '.github/image-mirror/images.json'
       - '.python-version'
@@ -44,7 +44,7 @@ on:
       - 'db/provision/prove-percona-snapshot.sh'
       - 'db/provision/bounded_snapshot.py'
       - 'db/provision/extract_tenant_binlog.py'
-      - 'db/RUNBOOK-db.md'
+      - 'db/image-pins.md'
       - 'db/stack/conf.d/branchleft.cnf'
       - '.github/image-mirror/images.json'
       - '.python-version'
@@ -83,13 +83,13 @@ jobs:
           echo "runner architecture: $arch"
           test "$arch" = x86_64
 
-      # The one digest db/RUNBOOK-db.md pins, pulled by digest before the proof
+      # The one digest db/image-pins.md pins, pulled by digest before the proof
       # starts, so a pull failure is visible here rather than inside the proof.
       - name: Pull the pinned mysql digest
         run: |
-          pins="$(grep -oE 'mysql:8\.0@sha256:[0-9a-f]{64}' db/RUNBOOK-db.md | sort -u)"
+          pins="$(grep -oE 'mysql:8\.0@sha256:[0-9a-f]{64}' db/image-pins.md | sort -u)"
           if [ "$(printf '%s\n' "$pins" | wc -l | tr -d ' ')" != "1" ]; then
-            echo "db/RUNBOOK-db.md must pin exactly one mysql:8.0 digest, found: $pins" >&2
+            echo "db/image-pins.md must pin exactly one mysql:8.0 digest, found: $pins" >&2
             exit 1
           fi
           docker pull "$pins"

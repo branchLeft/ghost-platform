@@ -660,7 +660,7 @@ def stray_grants(grant_lines: Iterable[str], allowed_scopes: Iterable[str]) -> l
 
 
 def pinned_image(runbook_text: str) -> str:
-    """The one mysql:8.0 digest db/RUNBOOK-db.md pins."""
+    """The one mysql:8.0 digest db/image-pins.md pins."""
     pins = set(re.findall(r"mysql:8\.0@sha256:[0-9a-f]{64}", runbook_text))
     if len(pins) != 1:
         raise ValueError(f"expected exactly one mysql:8.0 digest, found {sorted(pins)}")

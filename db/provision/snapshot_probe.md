@@ -9,7 +9,7 @@ replica seeded from the two under continuing writes, and no instance-wide
 lock at any point.
 
 It runs on **throwaway local containers of the digest pinned in
-`db/RUNBOOK-db.md`** (read from there, never copied) with
+`db/image-pins.md`** (read from there, never copied) with
 `db/stack/conf.d/branchleft.cnf`, a source and a replica, on
 `linux/amd64` as the hosts are. Nothing here reaches db1 or any host: no
 ssh, no ansible, no Docker or mysql against anything but its own

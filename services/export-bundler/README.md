@@ -220,7 +220,7 @@ path. Nothing is created on the tenant's database server; the snapshot is
 a read.
 
 - **MySQL tier.**
-  - A fresh MySQL 8.0 container, the server image `db/RUNBOOK-db.md` pins
+  - A fresh MySQL 8.0 container, the server image `db/image-pins.md` pins
     for db1, on the run's own network. It has no published port, and its
     root password reaches it through an env file.
   - `mysqldump --single-transaction` of the tenant's one schema is streamed

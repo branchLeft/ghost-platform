@@ -1,5 +1,5 @@
 # Prunes current dump and binlog objects that have aged out of the backup
-# retention window -- see db/RUNBOOK-db.md's "Backup retention" section.
+# retention window -- see the operational runbook's "Backup retention" section.
 # Triggered daily by branchleft-db-prune.timer. Talks only to Object
 # Storage, never to MySQL, so this has no dependency on branchleft-compose@db.
 [Unit]
