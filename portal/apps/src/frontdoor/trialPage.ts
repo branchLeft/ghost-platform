@@ -85,6 +85,12 @@ const EXTENDABLE_STATES: readonly string[] = ['LIVE', 'EXPIRING'];
  */
 const EXTENSION_LINK = '<p><a href="/extension">Extend my trial</a></p>';
 
+/** The states a holder may end their trial from; the link to `/end` is shown only in these. */
+const ENDABLE_STATES: readonly string[] = ['LIVE', 'EXPIRING', 'EXTENDED'];
+
+/** The link to `/end`. Its words are an ALL_CAPS placeholder until the owner approves them. */
+const END_LINK = '<p><a href="/end">END_TRIAL_LINK</a></p>';
+
 /** The answer to a customer with no trial: a plain message, not an error. */
 export const NO_TRIAL =
   '<h1>No trial yet.</h1><p>There is no trial on this log-in.</p>' +
@@ -118,6 +124,7 @@ export function renderTrialPage(
   // The link is shown only where the route is mounted: unmounted, /extension answers 404.
   const extendLink =
     extensionMounted && EXTENDABLE_STATES.includes(trial.state) ? EXTENSION_LINK : '';
+  const endLink = ENDABLE_STATES.includes(trial.state) ? END_LINK : '';
   if (trial.endsAt === null) {
     return (
       '<h1>Your trial</h1>' +
@@ -125,7 +132,8 @@ export function renderTrialPage(
       `<dt>Ends</dt><dd>No end date</dd>` +
       `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
       link +
-      extendLink
+      extendLink +
+      endLink
     );
   }
   const share = elapsedShare({ startsAt: trial.startsAt, endsAt: trial.endsAt }, now);
@@ -137,6 +145,7 @@ export function renderTrialPage(
     `<dt>State</dt><dd>${escapeHtml(stateWords)}</dd></dl>` +
     `<progress value="${percent}" max="100" aria-label="Time used">${percent}%</progress>` +
     link +
-    extendLink
+    extendLink +
+    endLink
   );
 }

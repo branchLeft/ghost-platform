@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseProblemEmail } from '../src/frontdoor/config.js';
+import { parseExtensionContact, parseProblemEmail } from '../src/frontdoor/config.js';
 import { handleSignup, type SignupDeps } from '../src/frontdoor/signupRoute.js';
 import { ConfigError } from '../src/shell/config.js';
 
@@ -70,5 +70,35 @@ describe('FRONTDOOR_PROBLEM_EMAIL', () => {
   it('stops the process at start when it is not one plain address', () => {
     expect(() => parseProblemEmail('not an address')).toThrow(ConfigError);
     expect(() => parseProblemEmail('a@b@example.invalid')).toThrow(ConfigError);
+  });
+});
+
+describe('the extension contact configuration', () => {
+  it('is absent when neither variable is set, so /extension stays unmounted', () => {
+    expect(parseExtensionContact({})).toBeUndefined();
+  });
+
+  it('takes one address and one https booking link together', () => {
+    expect(
+      parseExtensionContact({
+        FRONTDOOR_CONTACT_ADDRESS: 'contact@example.invalid',
+        FRONTDOOR_BOOKING_URL: 'https://book.example.invalid/call',
+      })
+    ).toEqual({
+      address: 'contact@example.invalid',
+      bookingUrl: 'https://book.example.invalid/call',
+    });
+  });
+
+  it('refuses one of the two on its own, and a booking link that is not https', () => {
+    expect(() => parseExtensionContact({ FRONTDOOR_CONTACT_ADDRESS: 'a@example.invalid' })).toThrow(
+      ConfigError
+    );
+    expect(() =>
+      parseExtensionContact({
+        FRONTDOOR_CONTACT_ADDRESS: 'a@example.invalid',
+        FRONTDOOR_BOOKING_URL: 'http://book.example.invalid',
+      })
+    ).toThrow(ConfigError);
   });
 });

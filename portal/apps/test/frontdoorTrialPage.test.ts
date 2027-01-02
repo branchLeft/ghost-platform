@@ -38,6 +38,24 @@ describe('the signed-in customer trial page', () => {
     expect(html).not.toContain('Extend my trial');
   });
 
+  it('links to /end from a running trial, with the placeholder words until the owner approves them', () => {
+    const html = renderTrialPage(
+      { ...trial, state: 'LIVE' },
+      new Date('2027-01-05T00:00:00Z'),
+      ZONE
+    );
+    expect(html).toContain('<a href="/end">END_TRIAL_LINK</a>');
+  });
+
+  it('does not link to /end once the trial has ended', () => {
+    const html = renderTrialPage(
+      { ...trial, state: 'KILLED' },
+      new Date('2027-01-05T00:00:00Z'),
+      ZONE
+    );
+    expect(html).not.toContain('href="/end"');
+  });
+
   it('shows the approved state words for a state the owner gave words to', () => {
     const html = renderTrialPage(
       { ...trial, state: 'LIVE' },
