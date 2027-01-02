@@ -3,13 +3,12 @@ import * as committed from '../src/prospectInvites.js';
 import type { InviteClient, InviteScope } from '../src/prospectInvites.js';
 import { removeSabotageCopies, withCuts } from './sabotage.js';
 
-const { ensureProspectLogins, invitableAddresses, signupAddress } = committed;
+const { ensureProspectLogins, invitableAddresses } = committed;
 
 afterAll(removeSabotageCopies);
 
 // The gate that decides who may be invited: only FRONTDOOR_ACCOUNTS=listed invites anybody,
-// and only the address in FRONTDOOR_ACCOUNT_LIST_FILE (or its +signup form) is ever made or
-// invited. The plain tests run against the committed source; the sabotage cases run the same
+// and only the address in FRONTDOOR_ACCOUNT_LIST_FILE is ever made or invited. The plain tests run against the committed source; the sabotage cases run the same
 // input against a copy with the gate cut out, and show the address then comes back.
 
 const SCOPE: InviteScope = {
@@ -82,13 +81,21 @@ describe('the invite gate: who is invited', () => {
     expect(invited).toEqual([`id-${LISTED}`]);
   });
 
-  it('makes only the listed address or its +signup form when the listed address is taken elsewhere', async () => {
+  it('makes and invites nobody when the listed address is already a login elsewhere', async () => {
     const env = { FRONTDOOR_ACCOUNTS: 'listed', FRONTDOOR_ACCOUNT_LIST_FILE: FILE };
     const { client, created, invited } = recordingClient([LISTED]);
     await ensureProspectLogins(client, SCOPE, invitableAddresses(env, read));
-    expect(created).toEqual([signupAddress(LISTED)]);
-    expect(created).toEqual(['owner+signup@example.test']);
-    expect(invited).toEqual(['id-owner+signup@example.test']);
+    expect(created).toEqual([]);
+    expect(invited).toEqual([]);
+  });
+
+  it('invites a listed person+tag@example.test under exactly that address', async () => {
+    const TAGGED = 'person+tag@example.test';
+    const env = { FRONTDOOR_ACCOUNTS: 'listed', FRONTDOOR_ACCOUNT_LIST_FILE: FILE };
+    const { client, created, invited } = recordingClient([]);
+    await ensureProspectLogins(client, SCOPE, invitableAddresses(env, (): string => `${TAGGED}\n`));
+    expect(created).toEqual([TAGGED]);
+    expect(invited).toEqual([`id-${TAGGED}`]);
   });
 });
 
