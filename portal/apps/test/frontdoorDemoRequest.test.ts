@@ -125,13 +125,13 @@ describe('a person who already has a request or a trial', () => {
 });
 
 describe('the demo request form', () => {
-  it('links to the paid sign-up on the first step only', () => {
+  it('links to the paid sign-up on the first step only, and only when it is offered', () => {
     const link = `<p><a href="/signup">${approved['essentials-link.1']}</a></p>`;
-    expect(renderDemoRequestForm(CHOICES)).toContain(link);
-    for (const step of [2, 3, 4]) {
-      expect(renderDemoRequestForm(CHOICES, { step, text: {}, refused: [] })).not.toContain(
-        'href="/signup"'
-      );
+    expect(renderDemoRequestForm(CHOICES, undefined, true)).toContain(link);
+    expect(renderDemoRequestForm(CHOICES)).not.toContain('href="/signup"');
+    for (const step of [2, 3, 4] as const) {
+      const html = renderDemoRequestForm(CHOICES, { step, text: {}, refused: [] }, true);
+      expect(html).not.toContain('href="/signup"');
     }
   });
 
@@ -313,6 +313,17 @@ describe('the demo request route', () => {
   });
 });
 
+/** What a browser reads from an attribute or text: the character references the page writes. */
+function decoded(text: string): string {
+  return text
+    .replaceAll('&#95;', '_')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
+}
+
 /** The answers a page would post again: what its inputs hold, hidden ones included. */
 function held(body: string): Record<string, string> {
   const found: Record<string, string> = {};
@@ -321,13 +332,13 @@ function held(body: string): Record<string, string> {
     const value = /value="([^"]*)"/.exec(tag)?.[1];
     if (name === undefined || value === undefined || value === '') continue;
     if (/type="(?:radio|checkbox)"/.test(tag) && !tag.includes(' checked')) continue;
-    found[name] = value;
+    found[name] = decoded(value);
   }
   const description = /<textarea[^>]*>([^<]*)<\/textarea>/.exec(body)?.[1];
-  if (description !== undefined && description !== '') found['description'] = description;
+  if (description !== undefined && description !== '') found['description'] = decoded(description);
   for (const [, name, options] of body.matchAll(/<select name="([^"]*)"[^>]*>(.*?)<\/select>/g)) {
     const chosen = /value="([^"]*)"(?: data-own-words)? selected/.exec(options!)?.[1];
-    if (chosen !== undefined) found[name!] = chosen;
+    if (chosen !== undefined) found[name!] = decoded(chosen);
   }
   return found;
 }
@@ -635,7 +646,7 @@ describe("an answer in the prospect's own words", () => {
     for (const go of ['1', '2', '3', '4']) {
       const { body } = await handleDemoRequest(signedIn({ ...answers, go }), deps);
       expect(held(body)).toEqual(answers);
-      if (go === '4') expect(body).toContain('<dd>OWN_WORDS</dd>');
+      if (go === '4') expect(body).toContain('<dd>OWN&#95;WORDS</dd>');
     }
     await handleDemoRequest(signedIn({ ...answers, go: 'send' }), deps);
     expect(submitted[0]?.[choice === 'outletType' ? 'outletTypeOther' : 'importSource']).toBe(
@@ -658,7 +669,7 @@ describe("an answer in the prospect's own words", () => {
         const answers = { ...ANSWERS, [choice]: listed, [own]: value };
         const { status, body } = await handleDemoRequest(signedIn({ ...answers, go: '4' }), deps);
         expect(status).toBe(200);
-        expect(body).not.toContain(value);
+        expect(body).not.toContain(value.replaceAll('_', '&#95;'));
         await handleDemoRequest(signedIn({ ...answers, go: 'send' }), deps);
       }
       expect(submitted).toHaveLength(2);

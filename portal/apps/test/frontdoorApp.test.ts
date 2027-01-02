@@ -219,7 +219,23 @@ describe('the origin check on every post', () => {
     expect(reply.status).toBe(200);
   });
 
-  it('links a signed-in visitor on the first step to the paid sign-up, and not on later steps', async () => {
+  it('shows the paid sign-up to nobody but the one person who may use it', async () => {
+    session = () => Promise.resolve({ ...SIGNED_IN, subject: 'another-subject' });
+    try {
+      const form = await send('GET', '/');
+      expect(form.status).toBe(200);
+      expect(form.body).toContain('<form');
+      expect(form.body).not.toContain('href="/signup"');
+      expect((await send('GET', '/signup')).status).toBe(403);
+      // A step that is sent back to the first shows them no link either.
+      const back = await postForm({ origin }, `go=1&${FORM.replace('go=send&', '')}`);
+      expect(back.body).not.toContain('href="/signup"');
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+
+  it('links that person on the first step to the paid sign-up, and not on later steps', async () => {
     session = () => Promise.resolve(SIGNED_IN);
     const first = await send('GET', '/');
     expect(first.body).toContain('href="/signup"');

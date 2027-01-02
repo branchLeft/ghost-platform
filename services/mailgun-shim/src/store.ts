@@ -20,7 +20,7 @@ import {
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { hashApiKey, keyMatchesSync, verifyApiKey } from './crypto.js';
 import { createLogger } from './log.js';
-import { MAIL_CLASS_RANK } from './mailClass.js';
+import { MAIL_CLASS_RANK, mailClassOf, type MailClass } from './mailClass.js';
 import { migrateStore } from './migrate.js';
 import { isSafeRecipientAddress } from './recipientSafety.js';
 import {
@@ -402,7 +402,7 @@ export interface ShimStore {
     now: number,
     leaseSeconds: number,
     limit: number,
-    canSend?: () => boolean
+    canSend?: (messageClass: MailClass) => boolean
   ): DrainedRecipient[];
 
   /**
@@ -1077,7 +1077,7 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
               continue;
             }
 
-            if (canSend && !canSend()) {
+            if (canSend && !canSend(mailClassOf(row.emailId))) {
               // Throttled: this row and every later candidate stay exactly as they were,
               // a lapsed lease keeping its original held_until. See store.md#claiming-for-drain.
               break;

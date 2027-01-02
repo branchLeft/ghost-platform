@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isSafeRecipientAddress } from '../../../src/recipientSafety.js';
 import { SUPPRESSION_TYPES } from '../../../src/store.js';
+import { mailClassOf } from '../../../src/mailClass.js';
 import type {
   AckDrainResult,
   OutcomeRequest,
@@ -265,7 +266,7 @@ export function createFakeStore(): FakeShimStore {
             continue;
           }
 
-          if (canSend && !canSend()) {
+          if (canSend && !canSend(mailClassOf(batch.emailId))) {
             break outer;
           }
 

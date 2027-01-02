@@ -1,5 +1,5 @@
 import type { AccountRequestInput } from 'ghost-platform-portal-data/prospect';
-import { escapeHtml } from '../shell/html.js';
+import { echoed } from './placeholderGuard.js';
 import { LEGEND, STAR } from './demoRequestPage.js';
 
 /**
@@ -35,7 +35,7 @@ export function renderAccountForm(typed: AccountRequestInput = {}, refused?: Fie
       ? `<p class="required" role="alert" id="refused">${TEXTS[field][1]}</p>`
       : '') +
     `<p><label>${TEXTS[field][0]}${STAR} <input name="${ACCOUNT_FIELDS[field]}" ${attributes} required ` +
-    `value="${escapeHtml(typed[field] ?? '')}"` +
+    `value="${echoed(typed[field] ?? '')}"` +
     `${field === refused ? ' aria-invalid="true" aria-describedby="refused"' : ''}></label></p>`;
   return (
     '<h1>Make your log-in.</h1><p>You log in with your email address. We send a link to it, and you choose a password from there.</p>' +

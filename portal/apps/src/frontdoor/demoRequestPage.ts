@@ -1,5 +1,6 @@
 import { OTHER, type CuratedChoice } from 'ghost-platform-portal-data/prospect';
 import { escapeHtml } from '../shell/html.js';
+import { echoed } from './placeholderGuard.js';
 import { DEMO_LOGO_COPY } from './demoLogoCopy.js';
 import { LOOK_SCRIPT_PATH } from './lookScript.js';
 
@@ -357,7 +358,7 @@ function stepInputs(
   { text, refused }: DemoRequestStep,
   choices: DemoRequestChoices
 ): Readonly<Record<CarriedField, () => string>> {
-  const value = (name: CarriedField) => escapeHtml(text[name] ?? '');
+  const value = (name: CarriedField) => echoed(text[name] ?? '');
   const refusal = (name: CarriedField) =>
     refused.includes(name)
       ? `<p id="${name}-refused" data-field="${name}">${refusalOf(name, text[name])}</p>`
@@ -431,8 +432,10 @@ function summary(text: DemoRequestText, choices: DemoRequestChoices): string {
   const rows = CARRIED.flatMap((name) => {
     const value = text[name];
     if (value === undefined) return [];
-    const shown = lists[name]?.find((choice) => choice.slug === value)?.label ?? value;
-    return [`<dt>${LABELS[name]}</dt><dd>${escapeHtml(shown)}</dd>`];
+    const label = lists[name]?.find((choice) => choice.slug === value)?.label;
+    // A choice is shown by its label, which is owner copy; a typed answer is echoed.
+    const shown = label === undefined ? echoed(value) : escapeHtml(label);
+    return [`<dt>${LABELS[name]}</dt><dd>${shown}</dd>`];
   });
   return `<dl>${rows.join('')}</dl>`;
 }
@@ -442,11 +445,13 @@ const button = (go: string, label: string) =>
 
 /**
  * One step of the form; with no page given, the first one, empty. The consent
- * box is never ticked for the prospect and is not required.
+ * box is never ticked for the prospect and is not required. `offersSignup` adds the
+ * link to the paid sign-up, for a person who may use it.
  */
 export function renderDemoRequestForm(
   choices: DemoRequestChoices,
-  page: DemoRequestStep = { step: 1, text: {}, refused: [] }
+  page: DemoRequestStep = { step: 1, text: {}, refused: [] },
+  offersSignup = false
 ): string {
   const { step, text, refused } = page;
   const { heading, body } = STEPS[step - 1]!;
@@ -460,7 +465,7 @@ export function renderDemoRequestForm(
       ({ name }, index) => `<li${index + 1 === step ? ' aria-current="step"' : ''}>${name}</li>`
     ).join('') +
     `</ol><h1>${heading}</h1><p>${body}</p>` +
-    (step === 1 ? `<p><a href="/signup">Ask for Essentials</a></p>` : '') +
+    (step === 1 && offersSignup ? `<p><a href="/signup">Ask for Essentials</a></p>` : '') +
     (refused.length === 0
       ? ''
       : `<p role="alert">We can't use all of your answers yet. The reason is beside each one.</p>`) +
@@ -468,7 +473,7 @@ export function renderDemoRequestForm(
     // The browser's own messages are off, or they would show in place of the ones here.
     `<form method="post" action="/request" novalidate>` +
     carried
-      .map((name) => `<input type="hidden" name="${name}" value="${escapeHtml(text[name] ?? '')}">`)
+      .map((name) => `<input type="hidden" name="${name}" value="${echoed(text[name] ?? '')}">`)
       .join('') +
     (step === HOW_IT_LOOKS_STEP
       ? `<div class="look"><div class="fields">${here.map((name) => inputs[name]()).join('')}</div>${LOOK_SKETCH}</div>`

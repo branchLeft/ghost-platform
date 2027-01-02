@@ -163,7 +163,7 @@ def run_arguments(
     read-only, the counter directory read-write, the key file read-only;
     nothing else of the host. With `sign_in`, the folder of spent links is
     mounted read-write and both sign-in settings are passed. The trial page
-    address is passed only when given."""
+    address is passed only when given and non-empty."""
     signing_in = [] if sign_in is None else [
         "--mount", f"type=bind,src={INVITE_STATE_DIR},dst={INVITE_STATE_DIR}",
         "-e", f"GATE_INVITE_STATE_DIR={INVITE_STATE_DIR}",

@@ -1,5 +1,6 @@
 import type { OwnRequestView } from 'ghost-platform-portal-data/prospect';
 import { escapeHtml } from '../shell/html.js';
+import { echoed } from './placeholderGuard.js';
 import { SIGN_IN_REQUIRED } from './accountPage.js';
 
 /**
@@ -47,7 +48,7 @@ export async function handleProvision(
     status: 200,
     body:
       '<h1>Your request is in.</h1><p>This is what we have on record for your trial.</p>' +
-      `<p>${escapeHtml(found.publicationName)}</p>` +
+      `<p>${echoed(found.publicationName)}</p>` +
       `<p><time datetime="${escapeHtml(found.submittedAt.toISOString())}">` +
       `${escapeHtml(found.submittedAt.toISOString())}</time></p>`,
   };

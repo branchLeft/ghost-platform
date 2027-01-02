@@ -220,8 +220,11 @@ export function createDrainRouter(
         // stat() call when nothing changed, so this costs nothing on the
         // common path.
         throttle.reload();
-        const drained = store.claimForDrain(now(), options.leaseSeconds, options.batchLimit, () =>
-          throttle.tryTake()
+        const drained = store.claimForDrain(
+          now(),
+          options.leaseSeconds,
+          options.batchLimit,
+          (messageClass) => throttle.tryTake(messageClass)
         );
         if (drained.length > 0) {
           log.info('drain', { count: drained.length, ids: drained.map((r) => r.id) });
