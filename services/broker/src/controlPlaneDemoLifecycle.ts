@@ -63,6 +63,10 @@ export interface LifecycleWorkerStore extends LifecycleStore {
   boundSlots(): Promise<readonly number[]>;
   /** Moves each demo stuck in PROVISIONING for longer than `staleAfterSeconds` to FAILED; returns their ids. */
   sweepStaleProvisioning(staleAfterSeconds: number): Promise<readonly string[]>;
+  /** The FAILED demos whose hostname is not retired, with that hostname: each still holds a place. Read only. */
+  failedHoldings(): Promise<readonly { readonly demoId: string; readonly label: string }[]>;
+  /** The slot a demo's binding names; undefined when none was recorded. Read only. */
+  boundSlot(demoId: string): Promise<number | undefined>;
   /**
    * Runs `work` while no other pass does. Resolves undefined, without running
    * `work`, when another pass holds the guard.
@@ -174,6 +178,47 @@ export async function countUnhealthySlots(
   return unhealthy;
 }
 
+/** Whether the broker answers that the slot is free; any other answer, or none, is not. */
+async function readsFree(broker: Pick<DemoBroker, 'status'>, slot: number): Promise<boolean> {
+  return (await broker.status(String(slot) as SlotName))?.phase === 'free';
+}
+
+/**
+ * Releases the place (retires the hostname) of each FAILED demo whose site is
+ * seen to be gone: its own slot reads free, or, with no slot recorded, every
+ * slot no demo holds does. Nothing is reset here: nothing recorded says whether
+ * the passphrase was mailed, so a running site may be a person's. Returns how
+ * many places were released.
+ */
+async function releaseFailedHoldings(deps: LifecycleDeps): Promise<number> {
+  const { store, log } = deps;
+  const { broker } = deps.provision;
+  let released = 0;
+  for (const { demoId, label } of await store.failedHoldings()) {
+    try {
+      const bound = await store.boundSlot(demoId);
+      const held = bound === undefined ? new Set(await store.boundSlots()) : undefined;
+      const slots = held === undefined ? [bound!] : deps.slots.filter((slot) => !held.has(slot));
+      let free = true;
+      for (const slot of slots) free &&= await readsFree(broker, slot);
+      if (!free) {
+        log('lifecycle: failed demo slot not seen free, not reset, place held for a person');
+        continue;
+      }
+      try {
+        await store.retireHostname(label);
+      } catch (error) {
+        // Already retired by an earlier pass whose retirement landed: the end state is the same.
+        if (nameOf(error) !== 'HostnameRetiredError') throw error;
+      }
+      released += 1;
+    } catch (error) {
+      log(`lifecycle: failed demo not released (${nameOf(error)})`);
+    }
+  }
+  return released;
+}
+
 /**
  * One pass. A throw from the guard, the sweep or a store read fails the pass
  * (it rejects, and no heartbeat is written); a throw from one demo's
@@ -186,6 +231,9 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
   const report = await store.exclusive(async (): Promise<CompletedPass> => {
     const swept = (await store.sweepStaleProvisioning(staleSeconds)).length;
     if (swept > 0) log(`lifecycle: swept ${swept} stale provisioning`);
+    // Before the promotion, so a place released here is filled from the waiting list in this pass.
+    const released = await releaseFailedHoldings(deps);
+    if (released > 0) log(`lifecycle: released ${released} failed places`);
     const promoted = (await store.promoteWaiting(deps.slots.length)).length;
     if (promoted > 0) log(`lifecycle: promoted ${promoted} waiting to CLAIMED`);
 
