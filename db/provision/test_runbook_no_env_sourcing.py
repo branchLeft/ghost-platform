@@ -45,7 +45,7 @@ class RunbookEnvSourcingTests(unittest.TestCase):
         """A glob that matched nothing would pass every assertion below."""
         found = runbooks()
         self.assertGreaterEqual(
-            len(found), 3, f"expected at least 3 RUNBOOK-*.md files, found {found}"
+            len(found), 2, f"expected at least 2 RUNBOOK-*.md files, found {found}"
         )
 
     def test_no_runbook_sources_an_env_file_with_bash(self):

@@ -770,6 +770,15 @@ components:
             gets a reconcile; that slot's record has no `demo_id`, and an export
             of it refuses by name.
           pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        keepPassphrase:
+          type: boolean
+          description: >-
+            Gives a running demo its break-glass key and changes nothing else a
+            visitor sees. The descriptor's passphrase hash must be empty: the slot
+            keeps the hash it already holds. Refused unless the slot is running
+            this `demoId` on this descriptor's host and the descriptor enables
+            break-glass. Answers 200 without a deploy when the slot already
+            carries that key.
       additionalProperties: false
     SlotColourPhase:
       type: object
@@ -1369,6 +1378,10 @@ components:
           type: boolean
         exact:
           type: boolean
+        verdictSource:
+          description: 'Which verdict source the images feature is given. Absent means none. trusted-pictures stores pictures only, for an approved-list owner.'
+          type: string
+          enum: [none, production, trusted-pictures]
       additionalProperties: false
     BreakGlassSpec:
       description: "The break-glass triple: the broker's Ed25519 public key, the tenant name a token's audience must equal, and the identity the adapter may produce a session for."
@@ -1443,6 +1456,13 @@ components:
           type: string
           pattern: '^[a-z]([a-z0-9-]*[a-z0-9])?$'
           maxLength: 63
+        siteTitle:
+          type: string
+          minLength: 1
+          description: >-
+            The title a new trial site opens with: the publication name its
+            owner typed. Optional; absent, the site opens with the
+            placeholder. render-core's own `validateSiteTitle` judges it.
         siteUrl:
           type: string
           description: >-
@@ -1459,7 +1479,7 @@ components:
           type: string
           maxLength: 254
           description: >-
-            The one piece of prospect data this schema carries -- the address
+            Prospect data, as `siteTitle` is -- the address
             Ghost creates the owner account with. Its form is judged by
             render-core's own `validateEmailAddress` (one `@`, no whitespace, a
             dotted domain), not by this schema, because that is deliberately

@@ -93,7 +93,7 @@ jobs:
           cp "${RUNNER_TEMP}/bundle-a/${name}" "${RUNNER_TEMP}/bundle-a/${name}.sha256" "${RUNNER_TEMP}/release/"
 
       - name: Attest the bundle
-        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
+        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@bbe80d9cb286c42a88da610aca6e9893dc841c6b # v1.8.0
         with:
           tarball: ${{ runner.temp }}/release/ring-controller-bundle-${{ steps.pack.outputs.version }}.tgz
           repo: branchLeft/ghost-platform

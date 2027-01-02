@@ -7,6 +7,7 @@
  * adapters/scanning-storage/probe/probe_model.py, so the two agree on every
  * link; the title and tagline rule is this module's own.
  */
+import { createHash } from 'node:crypto';
 
 type Json = Record<string, unknown>;
 
@@ -82,6 +83,11 @@ export class ExportShapeError extends Error {
     super(`not a Ghost content export: ${detail}`);
     this.name = 'ExportShapeError';
   }
+}
+
+/** A deterministic 24-hex id for the author link the rewrite adds to a post that has none. */
+function ownerLinkId(postId: string): string {
+  return createHash('sha256').update(`author:${postId}`).digest('hex').slice(0, 24);
 }
 
 function isRecord(value: unknown): value is Json {
@@ -176,13 +182,27 @@ export function rewriteExport(exported: unknown, options: RewriteOptions): Rewri
       if (removed.has(post[column])) post[column] = options.ownerId;
     }
   }
-  if (Array.isArray(data.posts_authors)) {
+  // Every post keeps exactly one author: the tenant's owner. A post the export gives no author
+  // row for gets one, so no post reaches the new site without an author.
+  const posts = rowsOf(data, 'posts');
+  if (Array.isArray(data.posts_authors) || posts.length > 0) {
     const seenPosts = new Set<unknown>();
-    data.posts_authors = rowsOf(data, 'posts_authors').flatMap((link) => {
+    const links: Json[] = rowsOf(data, 'posts_authors').flatMap((link) => {
       if (seenPosts.has(link.post_id)) return [];
       seenPosts.add(link.post_id);
       return [{ ...link, author_id: options.ownerId }];
     });
+    for (const post of posts) {
+      if (seenPosts.has(post.id)) continue;
+      seenPosts.add(post.id);
+      links.push({
+        id: ownerLinkId(String(post.id)),
+        post_id: post.id,
+        author_id: options.ownerId,
+        sort_order: 0,
+      });
+    }
+    data.posts_authors = links;
   }
 
   if (Array.isArray(data.settings)) {

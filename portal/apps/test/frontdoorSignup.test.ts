@@ -22,7 +22,8 @@ const SOURCE = 'frontdoor/signupRoute.ts';
 const SIGNED_OUT_REFUSAL = `  if (verifiedSubject === undefined || verifiedAddress === undefined) {
     return { status: 401, body: SIGN_IN_REQUIRED };
   }`;
-const SUBJECT_FROM_SESSION = 'await deps.ports.signUp(verifiedSubject, name, site);';
+const SUBJECT_FROM_SESSION =
+  'await deps.ports.signUp(verifiedSubject, name, site, verifiedAddress);';
 const SUBJECT = 'subject-of-a-visitor';
 const ADDRESS = 'visitor@example.test';
 const SIGNED_IN = { verifiedSubject: SUBJECT, verifiedAddress: ADDRESS };
@@ -42,6 +43,7 @@ function deps(outcome: 'created' | 'repeat' | Error = 'created'): SignupDeps & {
   const asked: Asked[] = [];
   return {
     asked,
+    alphaOwnerSubject: SUBJECT,
     limit: () => ({ giveBack: () => undefined }),
     ports: {
       signUp: (subject, name, site) => {
@@ -72,7 +74,7 @@ describe('the sign-up route', () => {
     }
   });
 
-  it('shows a signed-in visitor a form of three inputs, only the tagline optional, and records nothing on a GET', async () => {
+  it('shows a signed-in visitor a form of four inputs, only the name and publication required, and records nothing on a GET', async () => {
     const d = deps();
     const response = await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, d);
     expect(response.status).toBe(200);
@@ -85,6 +87,7 @@ describe('the sign-up route', () => {
     expect(inputs).toEqual([
       ['name', '64', true],
       ['publicationName', '100', true],
+      ['byline', '100', false],
       ['tagline', '200', false],
     ]);
     expect(d.asked).toEqual([]);
@@ -124,7 +127,7 @@ describe('the sign-up route', () => {
       d
     );
     expect(d.asked).toEqual([{ subject: SUBJECT, name: 'nice-name', site: NO_WORDS }]);
-    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'tagline']);
+    expect(Object.keys(d.asked[0]?.site ?? {})).toEqual(['publicationName', 'byline', 'tagline']);
   });
 
   it('answers a repeat exactly as the first sign-up', async () => {
@@ -162,6 +165,7 @@ describe('the sign-up route', () => {
     const fields = { name: 'nice-name', publicationName: 'refused-word', tagline: 'refused-word' };
     for (const [field, message] of [
       ['publicationName', words['paid-publication.bad']],
+      ['byline', words['paid-byline.bad']],
       ['tagline', words['paid-tagline.bad']],
     ] as const) {
       const response = await handleSignup(
@@ -268,10 +272,11 @@ describe('sabotage: the sign-up route', () => {
       SOURCE
     );
     const d = deps();
+    // The configured owner is signed in, so the owner gate passes and the removed check is what is tested.
     const response = await mutant.handleSignup(
       {
         method: 'POST',
-        verifiedSubject: undefined,
+        verifiedSubject: SUBJECT,
         verifiedAddress: undefined,
         fields: { name: 'nice-name' },
       },
@@ -285,7 +290,7 @@ describe('sabotage: the sign-up route', () => {
     const mutant = await importSabotaged<SignupModule>(
       'signup-form-subject',
       SUBJECT_FROM_SESSION,
-      "await deps.ports.signUp(request.fields['subject'] ?? verifiedSubject, name, site);",
+      "await deps.ports.signUp(request.fields['subject'] ?? verifiedSubject, name, site, verifiedAddress);",
       SOURCE
     );
     const d = deps();

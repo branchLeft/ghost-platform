@@ -14,9 +14,9 @@ import { escapeHtml } from '../shell/html.js';
  * not move it. The completion screen restates the expectations whatever the
  * position is.
  *
- * The failure page carries a real address and the bookable call together,
- * never one without the other, and nothing of why it failed: no error, host,
- * slot or hostname detail reaches it.
+ * The failure page carries a real address to write to, and nothing of why it
+ * failed: no error, host, slot or hostname detail reaches it. It carries no
+ * booking link (owner's answer on workspace#3808: email only).
  */
 
 export interface ProspectContact {
@@ -35,6 +35,16 @@ export class ContactConfigError extends Error {
 }
 
 const ADDRESS = /^[^@\s<>"']+@[^@\s<>"']+[.][^@\s<>"']+$/;
+
+/** What the progress page needs from the contact configuration: one real, monitored address. */
+export interface ProgressContact {
+  readonly address: string;
+}
+
+export function parseProgressAddress(address: string): string {
+  if (!ADDRESS.test(address)) throw new ContactConfigError('address');
+  return address;
+}
 
 export function parseProspectContact(input: ProspectContact): ProspectContact {
   if (!ADDRESS.test(input.address)) throw new ContactConfigError('address');
@@ -69,7 +79,6 @@ export const PROVISION_COPY = {
   failedHeading: 'PROVISION_FAILED_HEADING',
   failedBody: 'PROVISION_FAILED_BODY',
   failedAddressLabel: 'PROVISION_FAILED_ADDRESS_LABEL',
-  failedBookCallLabel: 'PROVISION_FAILED_BOOK_CALL_LABEL',
 } as const;
 
 /** How often a page that is still waiting asks again. */
@@ -131,13 +140,13 @@ export function clampPanel(requested: number): number {
  */
 export function renderProvisioningPage(
   state: string,
-  contact: ProspectContact,
+  contact: ProgressContact,
   address: string | null,
   panel = 0
 ): ProspectDemoPage | undefined {
   if (state === 'FAILED')
     return {
-      body: renderFailed(parseProspectContact(contact)),
+      body: renderFailed(parseProgressAddress(contact.address)),
       refreshSeconds: null,
     };
   if (IN_PROGRESS.includes(state)) {
@@ -183,11 +192,10 @@ function renderInProgress(activeStep: number, position: number): string {
   );
 }
 
-function renderFailed(contact: ProspectContact): string {
+function renderFailed(address: string): string {
   return (
     `<h1>${PROVISION_COPY.failedHeading}</h1><p>${PROVISION_COPY.failedBody}</p>` +
-    `<p>${PROVISION_COPY.failedAddressLabel} <a href="mailto:${escapeHtml(contact.address)}">` +
-    `${escapeHtml(contact.address)}</a></p>` +
-    `<p><a href="${escapeHtml(contact.bookingUrl)}">${PROVISION_COPY.failedBookCallLabel}</a></p>`
+    `<p>${PROVISION_COPY.failedAddressLabel} <a href="mailto:${escapeHtml(address)}">` +
+    `${escapeHtml(address)}</a></p>`
   );
 }

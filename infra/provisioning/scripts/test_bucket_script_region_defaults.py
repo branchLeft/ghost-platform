@@ -1,6 +1,6 @@
 """The bucket scripts must not default their endpoint or their region.
 
-RUNBOOK-media-backup-lifecycle.md records the owner's 2026-09-29 ruling that every
+The owner ruled on 2026-09-29 that every
 bucket leaves the ruled-out region, and the lead's ruling for this change is that
 no region is guessed. The endpoint is a host address and the region is a location
 name; both are required inputs with no default. Each script refuses with exit 2

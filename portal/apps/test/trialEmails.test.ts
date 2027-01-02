@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createOwnerMailer, type OwnerMailerOptions } from '../src/lifecycle/ownerMailer.js';
 import {
   trialReadyEmail,
+  trialEndedEmail,
   trialReminderEmail,
   TrialEmailError,
   type TrialEmail,
@@ -14,6 +15,7 @@ const cert = newCertificate();
 const PASSPHRASE = 'amber-lantern-harbour-seven';
 const SITE = 'https://newsroom.trypublicpress.co.uk';
 const PORTAL = 'https://portal.publicpress.co.uk';
+const TRIAL_PAGE = 'https://publicpress.co.uk/trial';
 const WINTER_END = new Date('2026-12-29T12:00:00Z');
 const SUMMER_END = new Date('2026-07-02T23:30:00Z'); // 00:30 on 3 July in London
 
@@ -25,32 +27,21 @@ const READY_TEXT = [
   `Start writing: ${SITE}/ghost`,
   'Yours until: Tuesday 29 December 2026',
   '',
-  'Keep it on our Essentials plan from your portal, or it is deleted after that date.',
-  `Your portal: ${PORTAL}`,
+  'Keep it on our Essentials plan, or it is deleted after that date.',
+  `Manage your trial \u2192 ${TRIAL_PAGE}`,
   '',
   'PublicPress, operated by BRANCHLEFT LTD',
 ].join('\n');
 
-const REMINDER_TEXT = [
-  'Your trial site is yours for two more days. After that it is deleted.',
-  '',
-  `Address: ${SITE}`,
-  'Yours until: Tuesday 29 December 2026',
-  '',
-  'Keep it on our Essentials plan from your portal before that date.',
-  `Your portal: ${PORTAL}`,
-  '',
-  "If you don't need it any more, there is nothing to do.",
-  '',
-  'PublicPress, operated by BRANCHLEFT LTD',
-].join('\n');
+const REMINDER_TEXT =
+  'Your PublicPress trial site is about to end. You can extend it once yourself from your trial page. To keep it after that, email us at contact@branchleft.co.uk.';
 
 function ready(overrides: Partial<Parameters<typeof trialReadyEmail>[0]> = {}): TrialEmail {
   return trialReadyEmail({
     siteUrl: SITE,
     passphrase: PASSPHRASE,
     endsAt: WINTER_END,
-    portalUrl: PORTAL,
+    trialPageUrl: TRIAL_PAGE,
     ...overrides,
   });
 }
@@ -82,22 +73,31 @@ describe('the trial emails carry the approved words', () => {
 
   it('the reminder has the subject and the exact plain text', () => {
     const email = reminder();
-    expect(email.subject).toBe('Two days left on your trial site');
+    expect(email.subject).toBe('Your trial is ending soon');
     expect(email.text).toBe(REMINDER_TEXT);
   });
 
   it('writes the date with no comma, in London time, in winter and in British Summer Time', () => {
     expect(ready({ endsAt: WINTER_END }).text).toContain('Yours until: Tuesday 29 December 2026');
     const summer = reminder({ endsAt: SUMMER_END });
-    expect(summer.text).toContain('Yours until: Friday 3 July 2026');
     expect(summer.html).toContain('Friday 3 July 2026');
-    expect(summer.text).not.toMatch(/\d{4},|,\s*\d{1,2} /);
+    expect(summer.html).not.toMatch(/\d{4},|,\s*\d{1,2} /);
   });
 });
 
 describe('the trial email links and pictures', () => {
-  it('every href is the site, the editor at /ghost, or the portal', () => {
-    const allowed = new Set([SITE, `${SITE}/ghost`, PORTAL]);
+  it('the ready email links the trial page with the approved words, and never the portal', () => {
+    const { html, text } = ready();
+    const links = hrefs(html);
+    expect(links).toContain(TRIAL_PAGE);
+    expect(html).toContain('>Manage your trial \u2192</a>');
+    expect(text).not.toContain('->');
+    expect(links).not.toContain(PORTAL);
+    expect(ready().text).not.toContain(PORTAL);
+  });
+
+  it('every href is the site, the editor at /ghost, the trial page or the portal', () => {
+    const allowed = new Set([SITE, `${SITE}/ghost`, TRIAL_PAGE, PORTAL]);
     for (const email of [ready(), reminder()]) {
       const links = hrefs(email.html);
       expect(links.length).toBeGreaterThan(0);
@@ -174,7 +174,9 @@ describe('the trial emails escape what they show and keep the passphrase where i
       expect(caught).toBeInstanceOf(TrialEmailError);
       expect((caught as Error).message).not.toContain(PASSPHRASE);
     }
-    expect(() => ready({ portalUrl: 'http://portal.example.org' })).toThrow(TrialEmailError);
+    expect(() => ready({ trialPageUrl: 'http://start.example.org/trial' })).toThrow(
+      TrialEmailError
+    );
     expect(() => reminder({ portalUrl: 'http://portal.example.org' })).toThrow(TrialEmailError);
   });
 });
@@ -204,6 +206,36 @@ describe('the trial emails go out through the owner mailer', () => {
     expect(raw).toContain('text/plain');
     expect(raw).toContain('text/html');
     expect(raw).toMatch(/content-id: <publicpress-wordmark>/i);
+    // The arrow travels as UTF-8 in both parts.
+    expect(raw.match(/Manage your trial =E2=86=92/g)).toHaveLength(2);
     expect(raw).toContain('image/png');
+  });
+});
+
+describe('the ended email carries the approved words', () => {
+  const ENDED_TEXT = [
+    'Your trial has ended.',
+    '',
+    'Thank you for trying PublicPress. Your trial site is being deleted.',
+    'If you would like a paid site, we would love to hear from you: contact@branchleft.co.uk',
+    '',
+    'PublicPress, operated by BRANCHLEFT LTD',
+  ].join('\n');
+
+  it('has the subject and the exact plain text, with the address as the contact line', () => {
+    const email = trialEndedEmail();
+    expect(email.subject).toBe('Your trial site has ended');
+    expect(email.text).toBe(ENDED_TEXT);
+  });
+
+  it('makes the address a mailto link whose text is the address', () => {
+    const email = trialEndedEmail();
+    expect(hrefs(email.html)).toContain('mailto:contact@branchleft.co.uk');
+    expect(email.html).toContain('>contact@branchleft.co.uk</a>');
+  });
+
+  it('never mentions the admin console', () => {
+    const email = trialEndedEmail();
+    expect(`${email.text}${email.html}`.toLowerCase()).not.toContain('admin');
   });
 });

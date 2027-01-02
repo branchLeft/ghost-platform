@@ -2,8 +2,10 @@ import * as pulumi from '@pulumi/pulumi';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { GhostTenant as GhostTenantClass } from './index';
 import { TEST_ZONES, tenantZeroEquivalent } from './test/fixtures';
-import { created, installMocks } from './test/harness';
+import { created, installMocks, pictureCheckOn } from './test/harness';
 import { findLeaks, gatherExposures } from './test/leaks';
+
+pictureCheckOn();
 
 /**
  * A tenant stack's state holds no secret value. The component takes no

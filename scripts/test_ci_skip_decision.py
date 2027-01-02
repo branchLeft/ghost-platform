@@ -32,7 +32,7 @@ IMAGE_TABLE: list[tuple[str, bytes, str]] = [
     ("adapters source", diff(("M", "adapters/sso/src/x.js")), "run"),
     ("services source", diff(("A", "services/broker/x.ts")), "run"),
     ("scripts file", diff(("M", "scripts/smoke-test.sh")), "run"),
-    ("test-support file", diff(("M", "test-support/ghost-admin.mjs")), "run"),
+    ("test-support file", diff(("M", "test/test-support/ghost-admin.mjs")), "run"),
     ("root package.json", diff(("M", "package.json")), "run"),
     ("lockfile", diff(("M", "pnpm-lock.yaml")), "run"),
     ("render-core source", diff(("M", "render-core/src/environment.ts")), "run"),

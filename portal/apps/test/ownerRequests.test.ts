@@ -26,9 +26,9 @@ describe('the owner console request queue', () => {
     const r = await up();
     const page = await (await r.ownerBrowser()).request('/requests');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('REQUESTS_EMPTY');
-    expect(page.body).toContain('NAV_REQUESTS');
-    expect(page.body).not.toContain('APPROVE');
+    expect(page.body).toContain('Nothing is waiting.');
+    expect(page.body).toContain('>Approvals<');
+    expect(page.body).not.toContain('>Approve<');
   });
 
   it("lists the mock's pending requests, oldest first, each with its id, tier and time", async () => {
@@ -44,12 +44,12 @@ describe('the owner console request queue', () => {
     expect(first).toBeGreaterThan(-1);
     expect(second).toBeGreaterThan(first ?? 0);
     expect(third).toBeGreaterThan(second ?? 0);
-    expect(body).toContain('TIER_ESSENTIALS');
-    expect(body).toContain('TIER_PROFESSIONAL_ENQUIRY');
+    expect(body).toContain('<td>Essentials</td>');
+    expect(body).toContain('<td>Professional enquiry</td>');
     expect(body).toContain('2026-01-01T00:00:00.000Z');
-    expect(body).not.toContain('REQUESTS_EMPTY');
+    expect(body).not.toContain('Nothing is waiting.');
     // One Approve button per approvable row; an enquiry has none.
-    expect(body.match(/<button type="submit">APPROVE<\/button>/g)).toHaveLength(2);
+    expect(body.match(/<button type="submit">Approve<\/button>/g)).toHaveLength(2);
   });
 
   it('pressing Approve once approves the request in the mock and removes it from the queue', async () => {
@@ -62,10 +62,10 @@ describe('the owner console request queue', () => {
     expect(r.mock.store.listRequests('approved').map((x) => x.request_id)).toEqual([requestId(1)]);
     expect(r.mock.store.listRequests('pending')).toEqual([]);
     const page = await browser.request('/requests');
-    expect(page.body).toContain('REQUESTS_EMPTY');
-    expect(page.body).not.toContain('<button type="submit">APPROVE</button>');
+    expect(page.body).toContain('Nothing is waiting.');
+    expect(page.body).not.toContain('<button type="submit">Approve</button>');
     // The queue shows it as approved.
-    expect(page.body).toContain('REQUESTS_APPROVED_HEADING');
+    expect(page.body).toContain('<h2>Approved.</h2>');
     expect(page.body).toContain(requestId(1));
   });
 
@@ -125,11 +125,11 @@ describe('the owner console request queue', () => {
     const browser = await r.ownerBrowser();
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<a href="/logout">Log out</a>');
     expect(r.mock.store.listRequests('approved')).toEqual([]);
     const page = await browser.request('/requests');
     expect(page.status).toBe(500);
-    expect(page.body).toBe('FAILED');
+    expect(page.body).toContain('<a href="/logout">Log out</a>');
     expect(r.errors.every((line) => !line.includes('TEST_WRONG_CREDENTIAL'))).toBe(true);
     expect(OWNER_CREDENTIAL).not.toBe('TEST_WRONG_CREDENTIAL');
   });
@@ -140,10 +140,10 @@ describe('the owner console request queue', () => {
     await r.api.close();
     const page = await browser.request('/requests');
     expect(page.status).toBe(500);
-    expect(page.body).toBe('FAILED');
+    expect(page.body).toContain('<a href="/logout">Log out</a>');
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<a href="/logout">Log out</a>');
     expect(r.errors.some((line) => line.includes('ProvisioningError'))).toBe(true);
   });
 
@@ -152,8 +152,8 @@ describe('the owner console request queue', () => {
     const browser = await r.ownerBrowser();
     const home = await browser.request('/');
     expect(home.status).toBe(200);
-    expect(home.body).not.toContain('NAV_REQUESTS');
-    expect(home.body).toContain('NAV_HOME');
+    expect(home.body).not.toContain('>Approvals<');
+    expect(home.body).toContain('>Home<');
     expect((await browser.request('/requests')).status).toBe(404);
     expect((await r.post(browser, '/requests/approve', { request_id: requestId(1) })).status).toBe(
       404
@@ -163,7 +163,7 @@ describe('the owner console request queue', () => {
   it('with it, the nav entry is on the landing page', async () => {
     const r = await up();
     const home = await (await r.ownerBrowser()).request('/');
-    expect(home.body).toContain('NAV_REQUESTS');
+    expect(home.body).toContain('>Approvals<');
   });
 
   it('refuses an approval posted from another origin, and approves nothing', async () => {
@@ -193,8 +193,20 @@ describe('the owner console request queue', () => {
       const text = (await browser.request(path)).body
         .replace(/<[^>]*>/g, ' ')
         .replace(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, ' ');
-      const words = text.split(/\s+/).filter((word) => word !== '' && word !== 'OWNER_CONSOLE');
-      expect(words.filter((word) => !/^[A-Z][A-Z0-9_]*$/.test(word))).toEqual([]);
+      // Pages B and C carry the owner's approved English words, so the check is that no
+      // placeholder of the approved screens is left on them. The sign-in reason, the site address
+      // label and the two error pages have no approved words yet.
+      const leftovers =
+        text.match(
+          /\b(REQUESTS?|APPROVALS?|APPROVE|PAYMENT|SIGN_IN|PLACE|TIER|NAV|TRIAL|HOLDS)_[A-Z_]+\b/g
+        ) ?? [];
+      const unapproved = [
+        'APPROVE_BLOCKED_SIGN_IN',
+        'REQUEST_SITE_ADDRESS',
+        'REQUEST_NOT_FOUND',
+        'REQUEST_NOT_APPROVABLE',
+      ];
+      expect(leftovers.filter((word) => !unapproved.includes(word))).toEqual([]);
     }
   });
 });

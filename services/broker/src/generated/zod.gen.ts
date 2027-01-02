@@ -217,7 +217,12 @@ export const zResourceCaps = z.object({
  */
 export const zSafetySpec = z.object({
     exact: z.boolean(),
-    near: z.boolean()
+    near: z.boolean(),
+    verdictSource: z.enum([
+        'none',
+        'production',
+        'trusted-pictures'
+    ]).optional()
 });
 
 /**
@@ -394,6 +399,7 @@ export const zTenantDescriptor = z.object({
     ownerEmail: z.string().max(254),
     ports: zPortTriple,
     safety: zSafetySpec,
+    siteTitle: z.string().min(1).optional(),
     siteUrl: z.string(),
     slug: z.string().max(63).regex(/^[a-z]([a-z0-9-]*[a-z0-9])?$/),
     transport: zTransportSpec,
@@ -404,6 +410,7 @@ export const zTenantDescriptor = z.object({
 export const zReconcileRequest = z.object({
     demoId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).optional(),
     descriptor: zTenantDescriptor,
+    keepPassphrase: z.boolean().optional(),
     slot: zSlotName
 });
 

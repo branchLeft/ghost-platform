@@ -147,6 +147,9 @@ async function planOf(config: string): Promise<PlanReport> {
   return JSON.parse(run.stdout) as PlanReport;
 }
 
+/** The configured alpha owner: the person who signs up from a trial and asks to upgrade it. */
+const ALPHA_OWNER = 'alpha-owner-from-trial';
+
 let fx: Fixture;
 let owner: OwnerDb;
 let files: ServiceRig;
@@ -156,6 +159,15 @@ let console_: Rig;
 const errors: string[] = [];
 /** What happens after the API has approved and before the console writes: nothing, unless a test says so. */
 let beforeWrite: () => Promise<unknown>;
+
+/**
+ * The customer's own pending request. The owner's queue also holds a request for every real tenant
+ * with no trial, such as the one registered by hand in this fixture, so the first pending request
+ * is not necessarily this test's customer.
+ */
+function requestOf(tenantId: string) {
+  return api.service.store.listRequests('pending').find((r) => r.tenant_id === tenantId);
+}
 
 beforeEach(async () => {
   beforeWrite = () => Promise.resolve();
@@ -174,7 +186,12 @@ beforeEach(async () => {
     credentialFor: (tenantId: string) => tenantCredential(TENANT_KEY, tenantId),
   };
   portal = await serve((origin) =>
-    portalOn(origin, new TenantDb(fx.tenant), { provisioning }, errors)
+    portalOn(
+      origin,
+      new TenantDb(fx.tenant),
+      { provisioning, alphaOwnerSubject: ALPHA_OWNER },
+      errors
+    )
   );
   console_ = await startRig({
     baseUrl: api.baseUrl,
@@ -208,7 +225,7 @@ describe('a customer who signed up from a trial', () => {
         fx,
         1,
         'from-trial',
-        undefined,
+        ALPHA_OWNER,
         state
       );
       const customer = await signedInAsCustomer(portal.origin, subject);
@@ -224,7 +241,7 @@ describe('a customer who signed up from a trial', () => {
         mail: 'ours',
       });
       expect(asked.location).toBe('/essentials/sent');
-      const [request] = api.service.store.listRequests('pending');
+      const request = requestOf(tenantId);
       expect(request).toMatchObject({ tenant_id: tenantId, demo_id: demoId });
       await owner.markPaid(tenantId, 'INV-1');
 
@@ -269,14 +286,14 @@ describe('a customer who signed up from a trial', () => {
   );
 
   it('is refused while unpaid, and neither side records an approval', async () => {
-    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'unpaid');
+    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'unpaid', ALPHA_OWNER);
     const customer = await signedInAsCustomer(portal.origin, subject);
     await postForm(customer, portal.origin, '/essentials/request', {
       consent: 'yes',
       period: 'monthly',
       mail: 'ours',
     });
-    const [request] = api.service.store.listRequests('pending');
+    const request = requestOf(tenantId);
     const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {
       request_id: request?.request_id ?? '',
     });
@@ -287,14 +304,14 @@ describe('a customer who signed up from a trial', () => {
   });
 
   it('is seen by the database-backed controller and not by one reading empty files', async () => {
-    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'seen-by-controller');
+    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'seen-by-controller', ALPHA_OWNER);
     const customer = await signedInAsCustomer(portal.origin, subject);
     await postForm(customer, portal.origin, '/essentials/request', {
       consent: 'yes',
       period: 'monthly',
       mail: 'ours',
     });
-    const [request] = api.service.store.listRequests('pending');
+    const request = requestOf(tenantId);
     await owner.markPaid(tenantId, 'INV-2');
     const reply = await console_.post(await console_.ownerBrowser(), '/requests/approve', {
       request_id: request?.request_id ?? '',
@@ -318,7 +335,7 @@ describe('a customer who signed up from a trial', () => {
 describe('a customer who asks for erasure between the approval and its record', () => {
   it('is refused on a page of its own, is kept and not approved, and holds nobody else back', async () => {
     const tenant = new TenantDb(fx.tenant);
-    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'erasure-between');
+    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'erasure-between', ALPHA_OWNER);
     const other = await signUpFromTrial(fx, 2, 'erasure-other');
     await tenant.requestOwnErasure(bindTenant(other.tenantId));
     const customer = await signedInAsCustomer(portal.origin, subject);
@@ -328,7 +345,7 @@ describe('a customer who asks for erasure between the approval and its record', 
       mail: 'ours',
     });
     await owner.markPaid(tenantId, 'INV-1');
-    const [request] = api.service.store.listRequests('pending');
+    const request = requestOf(tenantId);
     beforeWrite = () => tenant.requestOwnErasure(bindTenant(tenantId));
     const browser = await console_.ownerBrowser();
     const reply = await console_.post(browser, '/requests/approve', {

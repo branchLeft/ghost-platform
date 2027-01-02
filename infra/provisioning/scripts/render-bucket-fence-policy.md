@@ -88,7 +88,7 @@ evidence: an engine that ignores an unsupported element leaves the bucket open
 while reporting success, and one that reads a `NotPrincipal` deny as naming
 everybody locks it. Both directions are settled only by
 `verify-bucket-fence.py` against the live bucket, run before the operator
-walks away -- see RUNBOOK-bucket-fencing.md.
+walks away. The operational runbook is kept privately.
 
 Nor can it establish that a project id is the right project. Each principal
 is built from the project id it is given, so `assert_recoverable()` below

@@ -29,13 +29,19 @@ export interface OidcClient {
   readonly redirectUri: string;
   /** Scopes added to the defaults. A customer's sign-in asks for `email`, without which the sign-in service gives no address. */
   readonly extraScopes?: readonly string[];
+  /**
+   * Asks the sign-in service to show its account chooser, even when the browser
+   * already holds a session there. Without it, a refused account is returned
+   * again at once, and a refusal's way back loops on the same session.
+   */
+  readonly selectAccount?: boolean;
 }
 
 const trimSlash = (url: string): string => (url.endsWith('/') ? url.slice(0, -1) : url);
 
 export function authorizeUrl(client: OidcClient, state: string, challenge: string): string {
   const url = new URL(`${trimSlash(client.issuer)}/oauth/v2/authorize`);
-  url.search = new URLSearchParams({
+  const params = new URLSearchParams({
     client_id: client.clientId,
     redirect_uri: client.redirectUri,
     response_type: 'code',
@@ -43,6 +49,22 @@ export function authorizeUrl(client: OidcClient, state: string, challenge: strin
     code_challenge: challenge,
     code_challenge_method: 'S256',
     state,
+  });
+  if (client.selectAccount === true) params.set('prompt', 'select_account');
+  url.search = params.toString();
+  return url.toString();
+}
+
+/**
+ * Where the browser goes to end the sign-in service's own session, so that the
+ * next sign-in asks for a password instead of returning the person at once.
+ * The return must be a registered post-logout URI of this client.
+ */
+export function endSessionUrl(client: OidcClient, postLogoutRedirectUri: string): string {
+  const url = new URL(`${trimSlash(client.issuer)}/oidc/v1/end_session`);
+  url.search = new URLSearchParams({
+    client_id: client.clientId,
+    post_logout_redirect_uri: postLogoutRedirectUri,
   }).toString();
   return url.toString();
 }

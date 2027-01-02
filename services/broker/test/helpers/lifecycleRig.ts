@@ -76,6 +76,12 @@ export interface MemoryWorkerStore extends LifecycleWorkerStore {
   swept: string[];
   /** The threshold each sweep was asked for. */
   readonly sweepAsked: number[];
+  /** Hostname labels retired by the pass, in the order they were retired. */
+  readonly retired: string[];
+  /** Demos whose extension the prospect asked for and no pass has granted yet, oldest first. */
+  readonly extensionAsks: string[];
+  /** The error each named grant throws, as a refused extension would. */
+  readonly extensionRefusals: Map<string, Error>;
 }
 
 export function memoryWorkerStore(
@@ -87,15 +93,22 @@ export function memoryWorkerStore(
   const labels = new Map<string, string>();
   const leases = new Map<string, Date>();
   const calls: string[] = [];
+  const retired: string[] = [];
   let locked = false;
   const event = (id: string): StoredEvent => ({
     toState: states.get(id) ?? 'UNKNOWN',
     leaseEndsAt: leases.get(id) ?? null,
   });
+  // A FAILED demo whose hostname is retired no longer holds its slot.
+  const holds = (id: string): boolean => {
+    const label = labels.get(id);
+    return !(states.get(id) === 'FAILED' && label !== undefined && retired.includes(label));
+  };
   const store: MemoryWorkerStore = {
     calls,
     states,
     bindings,
+    retired,
     preBound: [],
     requestFails: new Map(),
     failOn: undefined,
@@ -114,6 +127,30 @@ export function memoryWorkerStore(
       for (const id of moved) states.set(id, 'CLAIMED');
       return moved;
     },
+    async unadmittedRequests() {
+      return [...states]
+        .filter(([, state]) => state === 'REQUESTED' || state === 'VERIFIED')
+        .map(([demoId, state]) => ({ demoId, begun: state === 'VERIFIED' }));
+    },
+    async beginDemo(demoId: string) {
+      states.set(demoId, 'VERIFIED');
+    },
+    async admit(demoId: string) {
+      states.set(demoId, 'CLAIMED');
+      return { state: 'CLAIMED' as const };
+    },
+    extensionAsks: [],
+    extensionRefusals: new Map(),
+    async extensionRequestsToGrant() {
+      return [...store.extensionAsks];
+    },
+    async grantExtension(demoId: string) {
+      calls.push(`grantExtension:${demoId}`);
+      const refusal = store.extensionRefusals.get(demoId);
+      if (refusal !== undefined) throw refusal;
+      store.extensionAsks.splice(store.extensionAsks.indexOf(demoId), 1);
+      return undefined;
+    },
     async claimedDemoIds() {
       calls.push('claimed');
       if (store.failOn === 'claimed') throw new Error('claimed read failed');
@@ -122,7 +159,18 @@ export function memoryWorkerStore(
     async boundSlots() {
       calls.push('bound');
       if (store.failOn === 'bound') throw new Error('bound read failed');
-      return [...store.preBound, ...bindings.values()];
+      return [
+        ...store.preBound,
+        ...[...bindings].filter(([id]) => holds(id)).map(([, slot]) => slot),
+      ];
+    },
+    async failedHoldings() {
+      return [...states]
+        .filter(([id, state]) => state === 'FAILED' && labels.has(id) && holds(id))
+        .map(([demoId]) => ({ demoId, label: labels.get(demoId) as string }));
+    },
+    async boundSlot(demoId) {
+      return bindings.get(demoId);
     },
     async sweepStaleProvisioning(seconds) {
       calls.push('sweep');
@@ -170,8 +218,8 @@ export function memoryWorkerStore(
       states.set(demoId, to);
       return event(demoId);
     },
-    async retireHostname() {
-      return undefined;
+    async retireHostname(label) {
+      retired.push(label);
     },
     async bindSlot(demoId, slot) {
       bindings.set(demoId, slot);

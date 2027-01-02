@@ -64,8 +64,8 @@ describe('an unpaid customer', () => {
     const r = await start([TENANT_ONE]);
     const browser = await r.ownerBrowser();
     const page = (await browser.request('/requests')).body;
-    expect(page).toContain('PAYMENT_UNPAID');
-    expect(page).toContain('<button type="submit" disabled>APPROVE</button>');
+    expect(page).toContain('<td>Not paid</td>');
+    expect(page).toContain('<button type="submit" disabled>Approve</button>');
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.location).toBe('/requests/blocked/not-paid');
     expect(r.approveCalls).toEqual([]);
@@ -115,7 +115,7 @@ describe('an unpaid customer', () => {
     expect(await owner.approvalsOf(TENANT_A)).toEqual([]);
 
     // Opening the queue writes the approval again, by its own id.
-    expect((await browser.request('/requests')).body).not.toContain('APPROVALS_WAITING');
+    expect((await browser.request('/requests')).body).not.toContain('Approved, waiting for');
     expect(await owner.approvalsOf(TENANT_A)).toHaveLength(1);
     expect(await placementOf(TENANT_A)).toEqual({ ring: 'entry', host: 'app-t1', slot: 1 });
   });
@@ -144,12 +144,12 @@ describe('a tenant with no trial to promote', () => {
       const r = await start([tenantId]);
       const browser = await r.ownerBrowser();
       const page = (await browser.request('/requests')).body;
-      expect(page).toContain('APPROVE_BLOCKED_NO_TRIAL');
-      expect(page).not.toContain('MARK_PAID_AND_APPROVE');
+      expect(page).toContain('There is no trial to move.');
+      expect(page).not.toContain('Mark paid and approve');
       const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
       expect(reply.location).toBe('/requests/blocked/no-trial');
       expect((await browser.request(reply.location ?? '')).body).toContain(
-        'APPROVE_BLOCKED_NO_TRIAL'
+        'There is no trial to move.'
       );
       expect(r.approveCalls).toEqual([]);
       expect(r.mock.store.listRequests('approved')).toEqual([]);
@@ -180,12 +180,12 @@ describe('an approval the database holds back', () => {
     expect(await owner.approvalsOf(TENANT_THREE)).toHaveLength(1);
 
     const waiting = (await browser.request('/requests')).body;
-    expect(waiting).toContain('APPROVALS_WAITING_NOT_PAID 1');
-    expect(waiting).not.toContain('APPROVALS_NOT_RECORDED');
+    expect(waiting).toContain('Approved, waiting for payment: 1');
+    expect(waiting).not.toContain('Approvals not yet recorded');
 
     await owner.markPaid(TENANT_A, 'INV-1');
     const healed = (await browser.request('/requests')).body;
-    expect(healed).not.toContain('APPROVALS_WAITING');
+    expect(healed).not.toContain('Approved, waiting for');
     expect(await owner.approvalsOf(TENANT_A)).toHaveLength(1);
     expect(await placementOf(TENANT_A)).toMatchObject({ host: 'app-t1' });
   });

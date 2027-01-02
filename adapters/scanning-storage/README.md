@@ -555,6 +555,18 @@ record, the copy ledger and what happens when a bucket will not let a copy go.
 What happens to a demo slot on a tier-two match is the control plane's
 (`services/broker/src/matchAction.md`).
 
+When the store refuses to remove a withheld copy, its path is given the blank
+picture in `src/blank-picture.js`, written only after the copy is sealed and
+reads back whole. The blank is not a copy: it is never checked, sealed or
+entered in the ledger, and a lift writes the real bytes back over it. A lift
+cut short leaves its family marked as being lifted; at start-up that family is
+logged (`LIFT_STALE`) and counted as incomplete, and it stays as it is until a
+person runs the lift for its digest again, or a new match takes it down. Its missing or blank copies are not
+restored by the start-up check. The log lines are in `src/metrics.md`. A takedown that failed is tried
+again at start-up and every 60 seconds, for each frozen family still served,
+by a pass that never overlaps another and whose timer does not keep the
+process alive.
+
 ## Icon size variants (size-variants)
 
 On object storage Ghost core rewrites a stored image's absolute bucket URL
@@ -720,7 +732,7 @@ directory had become the container user's.
 and network the image tests make carries `branchleft.component=<test>` and
 `branchleft.run=<pid>` labels, and every container is removed with
 `docker rm -f -v` through `removeContainerProven`
-(`test-support/image-harness.mjs`): it reads the container's anonymous volumes
+(`test/test-support/image-harness.mjs`): it reads the container's anonymous volumes
 first, removes it, then asks Docker for the container and each volume and
 fails naming any that remain. The last test of each file fails if anything
 labelled for the run is left. The storage contract test runs its teardown as
@@ -755,6 +767,7 @@ caller, asserted per scenario in the test:
 | admin media inliner (`saveRaw`) | `HeadObject`, `PutObject` |
 | oEmbed thumbnail and icon (`saveRaw`) | `PutObject` |
 | same-name media thumbnail (`delete`, then `save`) | `HeadObject`, `PutObject` |
+| freeze takedown the store refuses, the blank picture (`saveRaw`, after the seal) | `PutObject` |
 
 Every request is also checked for the properties the gateway relies on:
 header-signed SigV4 with a signed payload hash, no presigned URL, no chunked

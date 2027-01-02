@@ -8,6 +8,10 @@
 const PROTOCOL_VERSION = 1;
 const MAX_LINE_BYTES = 1024;
 const OP_ASK = 'ask';
+// A status line asks only whether the host end runs and answers. It is answered
+// by the host end itself: it is never queued, never forwarded, and carries no key.
+const OP_STATUS = 'status';
+const STATUS_RUNNING = 'running';
 
 const PDQ_BYTES = 32;
 
@@ -32,6 +36,10 @@ function encodeReply({ key, classification, matchType }) {
   const reply = { v: PROTOCOL_VERSION, key, classification };
   if (typeof matchType === 'string') reply.matchType = matchType;
   return encodeLine(reply);
+}
+
+function encodeStatus() {
+  return encodeLine({ v: PROTOCOL_VERSION, status: STATUS_RUNNING });
 }
 
 function encodeError(reason) {
@@ -91,9 +99,12 @@ module.exports = {
   PROTOCOL_VERSION,
   MAX_LINE_BYTES,
   OP_ASK,
+  OP_STATUS,
+  STATUS_RUNNING,
   isPdqKey,
   encodeAsk,
   encodeReply,
+  encodeStatus,
   encodeError,
   readLine,
   parseJsonObject,

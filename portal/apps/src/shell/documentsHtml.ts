@@ -81,8 +81,13 @@ const names = (entries: readonly { readonly name: string }[]): string =>
  * live, when it takes effect, which entries are added or dropped, and how to
  * object. It carries no accept form.
  */
-export function renderUpcoming(upcoming: UpcomingShown): string {
+export function renderUpcoming(upcoming: UpcomingShown, objectPath?: string): string {
   const { document } = upcoming;
+  // The objection link exists only where the support form does; otherwise the words stay as a placeholder.
+  const how =
+    objectPath === undefined
+      ? '<p>HOW_TO_OBJECT_PLACEHOLDER</p>'
+      : `<p><a href="${escapeHtml(objectPath)}">HOW_TO_OBJECT_LINK_PLACEHOLDER</a></p>`;
   return (
     `<section class="upcoming"><h3>${escapeHtml(document.title)}</h3>` +
     `<p><strong>UPCOMING_NOT_YET_LIVE</strong> <strong>${BEST_EFFORT_MARKING}</strong></p>` +
@@ -90,16 +95,21 @@ export function renderUpcoming(upcoming: UpcomingShown): string {
     `<dt>TAKES_EFFECT</dt><dd><time datetime="${document.effectiveAt.toISOString()}">${day(document.effectiveAt)}</time></dd></dl>` +
     `<h4>ENTRIES_ADDED</h4>${names(upcoming.added)}` +
     `<h4>ENTRIES_REMOVED</h4>${names(upcoming.removed)}` +
-    `<p>HOW_TO_OBJECT_PLACEHOLDER</p></section>`
+    `${how}</section>`
   );
 }
 
-/** The whole documents page: each document in force, then what the tenant has accepted. */
+/**
+ * The whole documents page: each document in force, then what the tenant has
+ * accepted, then any announced change. `objectPath` is the objection form's
+ * path, given only when support is on.
+ */
 export function renderDocuments(
   documents: readonly DocumentShown[],
   pending: ReadonlySet<string>,
   accepted: readonly AcceptanceShown[],
-  upcoming: readonly UpcomingShown[] = []
+  upcoming: readonly UpcomingShown[] = [],
+  objectPath?: string
 ): string {
   const key = (kind: string, version: number): string => `${kind}:${version}`;
   const sections =
@@ -122,6 +132,6 @@ export function renderDocuments(
   const coming =
     upcoming.length === 0
       ? ''
-      : `<h2>UPCOMING_HEADING</h2>${upcoming.map(renderUpcoming).join('')}`;
+      : `<h2>UPCOMING_HEADING</h2>${upcoming.map((u) => renderUpcoming(u, objectPath)).join('')}`;
   return `<h1>DOCUMENTS_HEADING</h1>${sections}${coming}<h2>ACCEPTED_HEADING</h2>${history}`;
 }

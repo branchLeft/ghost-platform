@@ -5,12 +5,15 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   inArray,
   isNotNull,
   isNull,
-  lte,
   not,
+  notInArray,
   or,
+  type SQL,
+  type SQLWrapper,
   sql,
 } from 'drizzle-orm';
 import type { Tx } from './db.js';
@@ -25,6 +28,8 @@ import {
 import { deriveRequestView, type DemoRequestView } from './demoRequest.js';
 import {
   demoEndRequest,
+  demoExtensionRequest,
+  demoOpenTerm,
   demoRequest,
   demoSlotBinding,
   demoStateEvent,
@@ -111,6 +116,77 @@ export async function listRequests(tx: Tx): Promise<DemoRequestView[]> {
   return rows.map(deriveRequestView);
 }
 
+/** An open request the lifecycle has not admitted yet; `begun` when it is already at VERIFIED. */
+export interface UnadmittedRequest {
+  readonly demoId: string;
+  readonly begun: boolean;
+}
+
+/**
+ * The open requests with no state event, or whose latest state is VERIFIED,
+ * oldest submission first.
+ */
+export async function unadmittedRequestsOldestFirst(tx: Tx): Promise<UnadmittedRequest[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const rows = await tx
+    .select({ demoId: demoRequest.demoId, toState: latest.toState })
+    .from(demoRequest)
+    .leftJoin(latest, eq(latest.demoId, demoRequest.demoId))
+    .where(
+      and(
+        eq(demoRequest.claimOpen, true),
+        or(isNull(latest.demoId), eq(latest.toState, 'VERIFIED'))
+      )
+    )
+    .orderBy(asc(demoRequest.submittedAt), asc(demoRequest.demoId));
+  return rows.map((row) => ({ demoId: row.demoId, begun: row.toState !== null }));
+}
+
+/**
+ * The demos whose prospect asked for an extension that the lifecycle worker
+ * has not granted yet, oldest request first. A demo is listed only while its
+ * latest state is LIVE or EXPIRING (the states an extension may start from),
+ * it holds no extension already, and its prospect has not asked to end it.
+ * Read only: the worker grants each one in its own step, through
+ * `grantExtension`, which applies the same rules again.
+ */
+export async function demoIdsAwaitingExtensionOldestFirst(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const extended = tx
+    .select({ demoId: demoStateEvent.demoId })
+    .from(demoStateEvent)
+    .where(gt(demoStateEvent.extensionDays, 0));
+  const ended = tx.select({ demoId: demoEndRequest.demoId }).from(demoEndRequest);
+  const rows = await tx
+    .select({ demoId: demoExtensionRequest.demoId })
+    .from(demoExtensionRequest)
+    .innerJoin(demoRequest, eq(demoRequest.demoId, demoExtensionRequest.demoId))
+    .innerJoin(latest, eq(latest.demoId, demoExtensionRequest.demoId))
+    .where(
+      and(
+        inArray(latest.toState, ['LIVE', 'EXPIRING']),
+        notInArray(demoExtensionRequest.demoId, extended),
+        notInArray(demoExtensionRequest.demoId, ended)
+      )
+    )
+    .orderBy(asc(demoRequest.submittedAt), asc(demoExtensionRequest.demoId));
+  return rows.map((row) => row.demoId);
+}
+
 /**
  * How many demos are in any of `states` right now: each demo counts once, by
  * its latest row. Read inside the caller's transaction, so a count taken under
@@ -137,6 +213,25 @@ export async function countDemosIn(tx: Tx, states: readonly DemoState[]): Promis
  * record that the slot is not free. A demo that failed before it had a hostname
  * never held one. Read inside the caller's transaction, like `countDemosIn`.
  */
+export async function failedHoldingRows(
+  tx: Tx
+): Promise<{ readonly demoId: string; readonly label: string }[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  return tx
+    .select({ demoId: latest.demoId, label: hostnameRegister.label })
+    .from(latest)
+    .innerJoin(hostnameRegister, eq(hostnameRegister.demoId, latest.demoId))
+    .leftJoin(hostnameRetirement, eq(hostnameRetirement.label, hostnameRegister.label))
+    .where(and(eq(latest.toState, 'FAILED'), isNull(hostnameRetirement.label)));
+}
+
 export async function countFailedHoldingSlot(tx: Tx): Promise<number> {
   const latest = tx
     .selectDistinctOn([demoStateEvent.demoId], {
@@ -162,8 +257,21 @@ export interface ExpiredTermRow {
 }
 
 /**
- * The demos in LIVE, EXTENDED or EXPIRING whose term end is at or before the
- * database's clock now, read in the caller's transaction. The term end is the
+ * Whether a slot-holding demo's term has passed, by the database's clock now.
+ * A LIVE or EXTENDED term runs to the end of its last day in Europe/London, so
+ * a trial whose email says "Yours until: DATE" keeps its site until that day
+ * ends. An EXPIRING demo is due as soon as `lease_ends_at` has passed, so a
+ * trial its customer ended goes at once. One expression, used by both reads.
+ */
+export function termPassedSql(leaseEndsAt: SQLWrapper, toState: SQLWrapper): SQL {
+  return sql`(CASE WHEN ${toState} = 'EXPIRING' THEN ${leaseEndsAt} <= now() ELSE (date_trunc('day', ${leaseEndsAt} AT TIME ZONE 'Europe/London') + interval '1 day') AT TIME ZONE 'Europe/London' <= now() END)`;
+}
+
+/**
+ * The demos in LIVE, EXTENDED or EXPIRING whose term has passed (see
+ * `termPassedSql`), read in the caller's transaction. A LIVE or EXTENDED demo
+ * the owner gave no end date (`demoOpenTerm`) is left out; an EXPIRING one is
+ * not, since what made it EXPIRING was already decided (its customer's own end). The term end is the
  * latest event's `lease_ends_at`, which the database's CHECK keeps set for
  * every slot-holding state.
  */
@@ -180,10 +288,12 @@ export async function expiredTermRows(tx: Tx): Promise<ExpiredTermRow[]> {
   const rows = await tx
     .select({ demoId: latest.demoId, toState: latest.toState })
     .from(latest)
+    .leftJoin(demoOpenTerm, eq(demoOpenTerm.demoId, latest.demoId))
     .where(
       and(
         inArray(latest.toState, ['LIVE', 'EXTENDED', 'EXPIRING']),
-        lte(latest.leaseEndsAt, sql`now()`)
+        termPassedSql(latest.leaseEndsAt, latest.toState),
+        or(eq(latest.toState, 'EXPIRING'), isNull(demoOpenTerm.demoId))
       )
     );
   return rows.map((row) => ({ demoId: row.demoId, state: row.toState as DemoState }));
@@ -191,15 +301,15 @@ export async function expiredTermRows(tx: Tx): Promise<ExpiredTermRow[]> {
 
 /**
  * The demo's latest row, when that row is in a slot-holding state (LIVE,
- * EXTENDED or EXPIRING) and its term end is at or before the database's clock
- * now; undefined otherwise. Read in the caller's transaction, so a write that
+ * EXTENDED or EXPIRING) and its term has passed (see `termPassedSql`);
+ * undefined otherwise, and for a LIVE or EXTENDED demo with no end date. Read in the caller's transaction, so a write that
  * follows it in the same transaction decides on the row it read.
  */
 export async function dueSlotHolder(tx: Tx, demoId: string): Promise<DemoEventView | undefined> {
   const [row] = await tx
     .select({
       ...getTableColumns(demoStateEvent),
-      due: sql<boolean>`${demoStateEvent.leaseEndsAt} <= now()`,
+      due: sql<boolean>`${termPassedSql(demoStateEvent.leaseEndsAt, demoStateEvent.toState)}`,
     })
     .from(demoStateEvent)
     .where(eq(demoStateEvent.demoId, demoId))
@@ -207,6 +317,7 @@ export async function dueSlotHolder(tx: Tx, demoId: string): Promise<DemoEventVi
     .limit(1);
   if (row === undefined || row.due !== true) return undefined;
   if (!['LIVE', 'EXTENDED', 'EXPIRING'].includes(row.toState)) return undefined;
+  if (row.toState !== 'EXPIRING' && (await openTermExists(tx, demoId))) return undefined;
   const { due: _due, ...event } = row;
   return deriveEventView(event);
 }
@@ -255,6 +366,15 @@ export async function stopRequestedDemoIds(tx: Tx): Promise<string[]> {
     .where(not(eq(latest.toState, 'KILLED')))
     .orderBy(asc(demoStopRequest.requestedAt), asc(latest.demoId));
   return rows.map((row) => row.demoId);
+}
+
+/** Whether the owner has given this demo no end date. */
+export async function openTermExists(tx: Tx, demoId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ demoId: demoOpenTerm.demoId })
+    .from(demoOpenTerm)
+    .where(eq(demoOpenTerm.demoId, demoId));
+  return row !== undefined;
 }
 
 /** Whether the owner has put this demo on record to stop. */
@@ -335,6 +455,14 @@ export async function waitingDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
  * the caller's transaction.
  */
 export async function heldSlotBindings(tx: Tx): Promise<number[]> {
+  return (await heldDemoBindings(tx)).map((row) => row.slot);
+}
+
+/**
+ * The same accounting as `heldSlotBindings`, with each held slot's demo beside it, ascending by
+ * slot. The lifecycle worker writes this into the file the promotion controller reads.
+ */
+export async function heldDemoBindings(tx: Tx): Promise<{ demoId: string; slot: number }[]> {
   const latest = tx
     .selectDistinctOn([demoStateEvent.demoId], {
       demoId: demoStateEvent.demoId,
@@ -350,12 +478,12 @@ export async function heldSlotBindings(tx: Tx): Promise<number[]> {
     isNull(hostnameRetirement.retiredAt)
   );
   const rows = await tx
-    .select({ slot: demoSlotBinding.slot })
+    .select({ demoId: demoSlotBinding.demoId, slot: demoSlotBinding.slot })
     .from(demoSlotBinding)
     .innerJoin(latest, eq(latest.demoId, demoSlotBinding.demoId))
     .leftJoin(hostnameRegister, eq(hostnameRegister.demoId, demoSlotBinding.demoId))
     .leftJoin(hostnameRetirement, eq(hostnameRetirement.label, hostnameRegister.label))
     .where(or(holding, failedStillHolding))
     .orderBy(asc(demoSlotBinding.slot));
-  return rows.map((row) => row.slot);
+  return rows;
 }

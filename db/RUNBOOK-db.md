@@ -57,9 +57,9 @@ versioning, a lifecycle rule and its fence set — see "The backup bucket" below
 ## The backup bucket
 
 > **`configure_backup_bucket.py` below refuses to write anything unless it is
-> given `--engine-diagnostic-passed`.** Pass it only after section 0 of
-> [`RUNBOOK-bucket-fencing.md`](../RUNBOOK-bucket-fencing.md) — reversible, writes
-> no fence, one command — has reported that a bucket policy can fence one key
+> given `--engine-diagnostic-passed`.** Pass it only after section 0 of the
+> bucket-fencing procedure (the operational runbook is kept privately) — reversible,
+> writes no fence, one command — has reported that a bucket policy can fence one key
 > from another on this account.
 
 Console-only (no `hcloud` API for Object Storage), one time, before `db.env`
@@ -97,9 +97,8 @@ credential in that project. It also cannot be treated as applied until it has
 been proven in both directions against the live bucket — a successful
 `put-bucket-policy` says nothing, and a single `AccessDenied` says nothing
 either. The apply order, the verification, and what to do if the policy locks
-the bucket are in
-[`RUNBOOK-bucket-fencing.md`](../RUNBOOK-bucket-fencing.md); read its lockout
-section before running either command above.
+the bucket are in the operational runbook, which is kept privately; read its
+lockout section before running either command above.
 
 The credential must be the operator's because the fence withholds every
 bucket-configuration action from `db1`'s backup key: once it lands, that key
@@ -510,24 +509,13 @@ writes to with a put-only key is aged out by its lifecycle alone, and there
 the newest dump expires on the same clock as the oldest. The pruner's own
 design is in `db/provision/prune_backups.md`.
 
-## 6. Provision a tenant database
+## 6. Tenant database accounts
 
-```bash
-read -rs MYSQL_PWD; export MYSQL_PWD
-```
-
-```bash
-python3 /opt/branchleft/db/provision/provision_tenant_db.py --admin-user root <tenant-name>
-```
-
-Connects over the same socket by default (`--socket` overrides it, though
-there is normally no reason to). Prints the generated password exactly
-once, to stdout, on first creation. Re-running against an existing tenant
-reapplies `MAX_USER_CONNECTIONS` without changing the password. For an existing
-account it ADDS the escaped grant beside any existing one and does not remove
-an old unescaped row. Removing that row is a separate REVOKE, which must use
-the exact stored form: the unescaped target removes only the old row, and an
-absent form fails with error 1141. See `provision_tenant_db.md`.
+Nothing to do by hand. A tenant's database and DB user are created by the
+provisioning controller on `db-t1`, never on db1, and no person runs a command
+for them. `provision_tenant_db.py` stays on db1 only for accounts db1 already
+has: the `db1_grants` role in shared-infra runs it for those and it stops rather
+than create an account. See `provision_tenant_db.md`.
 
 ---
 

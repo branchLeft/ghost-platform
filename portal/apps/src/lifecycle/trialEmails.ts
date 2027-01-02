@@ -13,7 +13,8 @@ export interface TrialReadyInput {
   readonly siteUrl: string;
   readonly passphrase: string;
   readonly endsAt: Date;
-  readonly portalUrl: string;
+  /** The front door's trial page: where a trial holder sees their trial and opens their site. */
+  readonly trialPageUrl: string;
 }
 
 export interface TrialReminderInput {
@@ -35,6 +36,12 @@ export class TrialEmailError extends Error {
 export const WORDMARK_CONTENT_ID = 'publicpress-wordmark';
 
 const FOOTER = 'PublicPress, operated by BRANCHLEFT LTD';
+
+/** The owner-approved reminder words: the subject and the plain-text body. */
+export const REMINDER_SUBJECT = 'Your trial is ending soon';
+export const REMINDER_BODY =
+  'Your PublicPress trial site is about to end. You can extend it once yourself from your trial page. To keep it after that, email us at contact@branchleft.co.uk.';
+
 const DATE_FORMAT = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/London',
   weekday: 'long',
@@ -124,7 +131,10 @@ function page(subject: string, inner: string): string {
   ].join('\n');
 }
 
-function readyHtml(site: string, portal: string, passphrase: string, date: string): string {
+/** The approved words of the link to the trial page; the arrow is U+2192. */
+const TRIAL_PAGE_LINK_TEXT = 'Manage your trial \u2192';
+
+function readyHtml(site: string, trialPage: string, passphrase: string, date: string): string {
   const ghost = `${site}/ghost`;
   return [
     logo(),
@@ -140,7 +150,8 @@ function readyHtml(site: string, portal: string, passphrase: string, date: strin
     `<p style="${ADDRESS}">${escapeHtml(site)}</p>`,
     '<div style="max-width:416px;margin:12px auto 24px;padding:20px 0 0;border-top:2px solid #000000;">',
     `<p style="${P}margin-bottom:10px;">Yours until <b>${escapeHtml(date)}</b></p>`,
-    `<p style="${P}">Keep it on our Essentials plan from <a href="${escapeHtml(portal)}" style="${LINK}">your portal</a>, or it is deleted after that date.</p>`,
+    `<p style="${P}">Keep it on our Essentials plan, or it is deleted after that date.</p>`,
+    `<p style="${P}"><a href="${escapeHtml(trialPage)}" style="${LINK}">${TRIAL_PAGE_LINK_TEXT}</a></p>`,
     '</div>',
     `<p style="${SMALL}">${FOOTER}</p>`,
   ].join('\n');
@@ -165,17 +176,15 @@ function dayBlocks(totalDays: number): string {
 function reminderHtml(site: string, portal: string, date: string, totalDays: number): string {
   return [
     logo(),
-    `<h1 class="pp-title" style="${H1}">Two days left on your trial site.</h1>`,
+    `<h1 class="pp-title" style="${H1}">${REMINDER_SUBJECT}</h1>`,
     '<div style="max-width:416px;margin:0 auto 20px;">',
     `<p style="${P}margin-bottom:10px;">Yours until <b>${escapeHtml(date)}</b></p>`,
     dayBlocks(totalDays),
     '</div>',
-    `<p style="${P}">Your trial site is yours for two more days. After that it is deleted.</p>`,
-    `<p style="${P}">Keep it on our Essentials plan from your portal before that date.</p>`,
+    `<p style="${P}">${REMINDER_BODY}</p>`,
     `<a href="${escapeHtml(portal)}" style="${BUTTON}">Open your portal</a>`,
     `<p style="${ADDRESS}">${escapeHtml(portal)}</p>`,
     `<p style="${P}">Your site: <a href="${escapeHtml(site)}" style="${LINK}">${escapeHtml(site)}</a></p>`,
-    `<p style="${P}">If you don't need it any more, there is nothing to do.</p>`,
     `<p style="${SMALL}">${FOOTER}</p>`,
   ].join('\n');
 }
@@ -188,7 +197,7 @@ function reminderHtml(site: string, portal: string, date: string, totalDays: num
  */
 export function trialReadyEmail(input: TrialReadyInput): TrialEmail {
   const site = httpsBase(input.siteUrl);
-  const portal = httpsBase(input.portalUrl);
+  const trialPage = httpsBase(input.trialPageUrl);
   const date = londonDate(input.endsAt);
   const subject = 'Your trial site is ready';
   const text = [
@@ -199,15 +208,15 @@ export function trialReadyEmail(input: TrialReadyInput): TrialEmail {
     `Start writing: ${site}/ghost`,
     `Yours until: ${date}`,
     '',
-    'Keep it on our Essentials plan from your portal, or it is deleted after that date.',
-    `Your portal: ${portal}`,
+    'Keep it on our Essentials plan, or it is deleted after that date.',
+    `${TRIAL_PAGE_LINK_TEXT} ${trialPage}`,
     '',
     FOOTER,
   ].join('\n');
   return {
     subject,
     text,
-    html: page(subject, readyHtml(site, portal, input.passphrase, date)),
+    html: page(subject, readyHtml(site, trialPage, input.passphrase, date)),
     attachments: [wordmark()],
   };
 }
@@ -222,24 +231,38 @@ export function trialReminderEmail(input: TrialReminderInput): TrialEmail {
   const portal = httpsBase(input.portalUrl);
   const date = londonDate(input.endsAt);
   checkDays(input.totalDays);
-  const subject = 'Two days left on your trial site';
-  const text = [
-    'Your trial site is yours for two more days. After that it is deleted.',
-    '',
-    `Address: ${site}`,
-    `Yours until: ${date}`,
-    '',
-    'Keep it on our Essentials plan from your portal before that date.',
-    `Your portal: ${portal}`,
-    '',
-    "If you don't need it any more, there is nothing to do.",
-    '',
-    FOOTER,
-  ].join('\n');
+  const subject = REMINDER_SUBJECT;
+  const text = REMINDER_BODY;
   return {
     subject,
     text,
     html: page(subject, reminderHtml(site, portal, date, input.totalDays)),
     attachments: [wordmark()],
   };
+}
+
+const CONTACT_ADDRESS = 'contact@branchleft.co.uk';
+
+/**
+ * The email sent when a trial has ended. It has no site, date or passphrase, so it takes no input.
+ * The contact address is the text of a mailto link.
+ */
+export function trialEndedEmail(): TrialEmail {
+  const subject = 'Your trial site has ended';
+  const text = [
+    'Your trial has ended.',
+    '',
+    'Thank you for trying PublicPress. Your trial site is being deleted.',
+    `If you would like a paid site, we would love to hear from you: ${CONTACT_ADDRESS}`,
+    '',
+    FOOTER,
+  ].join('\n');
+  const inner = [
+    logo(),
+    `<h1 class="pp-title" style="${H1}">Your trial has ended.</h1>`,
+    `<p style="${P}">Thank you for trying PublicPress. Your trial site is being deleted.</p>`,
+    `<p style="${P}">If you would like a paid site, we would love to hear from you: <a href="mailto:${CONTACT_ADDRESS}" style="${LINK}">${CONTACT_ADDRESS}</a></p>`,
+    `<p style="${SMALL}">${FOOTER}</p>`,
+  ].join('\n');
+  return { subject, text, html: page(subject, inner), attachments: [wordmark()] };
 }

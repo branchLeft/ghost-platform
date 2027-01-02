@@ -18,13 +18,13 @@ name: Demo path end to end
 # report, so a green run is a green slice, never the whole path. The epic's
 # Done needs every stage built; `--require-complete` is the flag that makes a
 # pending stage a failure, and is switched on when the last stage lands.
-# The tool and what each stage covers: test-support/demo-path-e2e/README.md.
+# The tool and what each stage covers: test/test-support/demo-path-e2e/README.md.
 
 on:
   push:
     branches: [main]
     paths:
-      - 'test-support/demo-path-e2e/**'
+      - 'test/test-support/demo-path-e2e/**'
       - 'services/demo-gate/**'
       - 'services/request-guard/**'
       - 'demo-host/provision/render_demo_site.py'
@@ -36,7 +36,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'test-support/demo-path-e2e/**'
+      - 'test/test-support/demo-path-e2e/**'
       - 'services/demo-gate/**'
       - 'services/request-guard/**'
       - 'demo-host/provision/render_demo_site.py'
@@ -80,11 +80,11 @@ jobs:
           python-version-file: .python-version
 
       - name: Unit tests
-        run: python3 -m unittest discover -s test-support/demo-path-e2e -p 'test_*.py' -v
+        run: python3 -m unittest discover -s test/test-support/demo-path-e2e -p 'test_*.py' -v
 
       # A wheel only, at an exact version: nothing is built or run at install.
       - name: Type check (mypy, strict)
-        working-directory: test-support/demo-path-e2e
+        working-directory: test/test-support/demo-path-e2e
         run: |
           python3 -m pip install --disable-pip-version-check --only-binary :all: mypy==2.4.1
           python3 -m mypy .
@@ -105,18 +105,18 @@ jobs:
             .
 
       - name: Drive the path on a clean environment
-        working-directory: test-support/demo-path-e2e
+        working-directory: test/test-support/demo-path-e2e
         run: python3 -m demo_path_e2e run --gate-image demo-gate:ci --report "$RUNNER_TEMP/reports/clean.json"
 
       - name: Control case, break each built stage in turn
-        working-directory: test-support/demo-path-e2e
+        working-directory: test/test-support/demo-path-e2e
         run: python3 -m demo_path_e2e prove-sabotage --gate-image demo-gate:ci --report-dir "$RUNNER_TEMP/reports/sabotage"
 
       # From the files the steps above wrote, also when they failed: the
       # verdict on the run's page is the reports', never a line of the log.
       - name: Summary of what was driven
         if: ${{ always() }}
-        working-directory: test-support/demo-path-e2e
+        working-directory: test/test-support/demo-path-e2e
         run: |
           set -eu
           reports="$(find "$RUNNER_TEMP/reports" -name '*.json' 2>/dev/null | sort)"

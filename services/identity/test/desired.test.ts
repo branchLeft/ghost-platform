@@ -46,6 +46,13 @@ describe('desiredState', () => {
     expect(b?.requiredRole).toBe(ROLE_TENANT_ADMIN);
   });
 
+  it('registers the sign-in page as a post-logout URI of every application, beside the home page', () => {
+    for (const application of state().applications) {
+      const origin = new URL(application.redirectUris[0] ?? '').origin;
+      expect(application.postLogoutRedirectUris).toEqual([`${origin}/`, `${origin}/login`]);
+    }
+  });
+
   it('grants each tenant the tenant role only', () => {
     for (const grant of state().grants) expect(grant.roleKeys).toEqual([ROLE_TENANT_ADMIN]);
   });

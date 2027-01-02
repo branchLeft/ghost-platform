@@ -14,13 +14,17 @@ import { clearMutants, importSabotaged } from './sourceSabotage.js';
 interface EssentialsModule {
   readonly createEssentialsRoutes: (
     settings: ProvisioningSettings | undefined,
-    reader: TrialReader & UpgradeHolds
+    reader: TrialReader & UpgradeHolds,
+    thirdPartyOff?: undefined,
+    alphaOwnerSubject?: string
   ) => RouteSet;
 }
 type CreateRoutes = EssentialsModule['createEssentialsRoutes'];
 
 const FILE = 'tenant/essentialsRoutes.ts';
 const SEND = '/essentials/request';
+/** The configured alpha owner: the signed-in subject these cases send as, so the gate lets them through. */
+const OWNER_SUBJECT = 'user-1';
 
 let api: RunningMock;
 
@@ -53,12 +57,12 @@ const noTrial: TrialReader & UpgradeHolds = { ownTrial: async () => null, ...hol
  */
 async function postAsBNamingA(create: CreateRoutes): Promise<string[]> {
   const before = api.mock.store.listRequests(undefined).length;
-  const routes = create(settingsFor(api.baseUrl), fromTrial);
+  const routes = create(settingsFor(api.baseUrl), fromTrial, undefined, OWNER_SUBJECT);
   const act = routes.actions[SEND];
   if (act === undefined) throw new Error('the action is not registered');
   await act(
     bindTenant(TENANT_B),
-    { subject: 'user-1' },
+    { subject: OWNER_SUBJECT },
     new URLSearchParams({
       tenant: TENANT_A,
       tenant_id: TENANT_A,
@@ -83,8 +87,8 @@ describe('sabotage: the tenant comes from the bound scope and from nothing the r
   it('RED: a handler that reads the tenant from a form field files the request under another tenant', async () => {
     const broken = await importSabotaged<EssentialsModule>(
       'tenant-from-form',
-      '[ESSENTIALS_SEND_PATH]: async (scope, _identity, form) => {\n      const tenant = scope.tenantId;',
-      "[ESSENTIALS_SEND_PATH]: async (scope, _identity, form) => {\n      const tenant = form.get('tenant') ?? scope.tenantId;",
+      "      const tenant = scope.tenantId;\n      // Only the box is read. The consent's id and time are made here",
+      "      const tenant = form.get('tenant') ?? scope.tenantId;\n      // Only the box is read. The consent's id and time are made here",
       FILE
     );
     expect(await postAsBNamingA(broken.createEssentialsRoutes)).toEqual([TENANT_A]);
@@ -100,13 +104,14 @@ describe('sabotage: the trial check is what keeps a tenant with none out of the 
     create: CreateRoutes
   ): Promise<{ made: number; refused: boolean }> {
     const before = api.mock.store.listRequests(undefined).length;
-    const act = create(settingsFor(api.baseUrl), noTrial).actions[SEND];
+    const routes = create(settingsFor(api.baseUrl), noTrial, undefined, OWNER_SUBJECT);
+    const act = routes.actions[SEND];
     if (act === undefined) throw new Error('the action is not registered');
     let refused = false;
     try {
       await act(
         bindTenant(TENANT_A),
-        { subject: 'user-1' },
+        { subject: OWNER_SUBJECT },
         new URLSearchParams({ consent: 'yes', period: 'monthly', mail: 'ours' })
       );
     } catch {

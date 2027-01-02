@@ -136,12 +136,18 @@ describe('accepting a document', () => {
     expect((await a.request('/documents')).body).toContain('NOTHING_ACCEPTED_YET');
   });
 
-  it('refuses a version that is not in force, a kind that is not accepted, and a huge body', async () => {
+  it('sends back to the page, with nothing recorded, a version not in force or a kind not accepted', async () => {
     const a = await signedIn(ORG_A, 'user-a');
-    expect((await accept(a, 'kind=terms&version=99')).status).toBe(400);
-    expect((await accept(a, 'kind=subprocessors&version=1')).status).toBe(400);
-    expect((await accept(a, 'kind=terms')).status).toBe(400);
-    expect((await accept(a, 'version=1')).status).toBe(400);
+    for (const fields of [
+      'kind=terms&version=99',
+      'kind=subprocessors&version=1',
+      'kind=terms',
+      'version=1',
+    ]) {
+      const reply = await accept(a, fields);
+      expect(reply.status).toBe(303);
+      expect(reply.location).toBe('/documents');
+    }
     expect((await accept(a, `kind=terms&version=1&pad=${'x'.repeat(5000)}`)).status).toBe(413);
     expect((await a.request('/documents')).body).toContain('NOTHING_ACCEPTED_YET');
   });
@@ -195,7 +201,11 @@ describe('a new version', () => {
     expect(page.body).toContain('ACCEPT_THIS_VERSION');
     expect(page.body).toContain('TERMS VERSION 1 ACCEPTED_BY');
 
-    expect((await accept(a, 'kind=terms&version=1')).status).toBe(400);
+    // The version in force has moved on: the stale post goes back to the page, with no words and nothing recorded.
+    const stale = await accept(a, 'kind=terms&version=1');
+    expect(stale.status).toBe(303);
+    expect(stale.location).toBe('/documents');
+    expect(stale.body).not.toContain('REFUSED');
     expect((await accept(a, 'kind=terms&version=2')).status).toBe(303);
     const after = await a.request('/documents');
     expect(after.body).not.toContain('ACCEPT_THIS_VERSION');

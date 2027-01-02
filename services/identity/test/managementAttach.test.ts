@@ -18,11 +18,12 @@ interface Call {
 function harness(answer: (call: Call) => { status?: number; body: unknown }) {
   const calls: Call[] = [];
   const fetch: FetchLike = async (url, init) => {
+    const text = typeof init.body === 'string' ? init.body : 'null';
     const call = {
       url,
       method: init.method,
       headers: init.headers,
-      body: JSON.parse(init.body ?? 'null') as Record<string, unknown>,
+      body: JSON.parse(text) as Record<string, unknown>,
     };
     calls.push(call);
     const { status = 200, body } = answer(call);
@@ -278,5 +279,33 @@ describe('the new login', () => {
   it('returns the project grant id it made', async () => {
     const { client } = harness(() => ({ body: { grantId: 'pg9' } }));
     expect(await client.createGrant('o', 'p', 'o3', ['tenant-admin'])).toEqual({ id: 'pg9' });
+  });
+});
+
+describe('findUser', () => {
+  // Zitadel's management _search names the verified flag isEmailVerified (as getPerson reads it).
+  const search = (email: Record<string, unknown>) => () => ({
+    body: {
+      result: [
+        {
+          id: 'u1',
+          userName: 'owner@x.test',
+          state: 'USER_STATE_ACTIVE',
+          human: { profile: { firstName: 'O', lastName: 'W' }, email },
+        },
+      ],
+    },
+  });
+
+  it('reads a verified address from isEmailVerified, as Zitadel returns it', async () => {
+    const { client } = harness(search({ email: 'owner@x.test', isEmailVerified: true }));
+    const user = await client.findUser('org1', 'owner@x.test');
+    expect(user?.emailVerified).toBe(true);
+  });
+
+  it('reports an unverified address as unverified', async () => {
+    const { client } = harness(search({ email: 'owner@x.test', isEmailVerified: false }));
+    const user = await client.findUser('org1', 'owner@x.test');
+    expect(user?.emailVerified).toBe(false);
   });
 });

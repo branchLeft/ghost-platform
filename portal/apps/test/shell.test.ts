@@ -155,7 +155,8 @@ describe("the shell's extra pages and actions", () => {
     expect(landed.body).toContain('HELLO');
     expect(landed.body).not.toContain('SHADOWED');
     const out = await post(browser, '/logout', '');
-    expect(out.location).toBe('/login');
+    expect(out.status).toBe(200);
+    expect(out.body).toContain(`${ISSUER}/oidc/v1/end_session?`);
   });
 
   it('runs an action for a same-origin post, and answers a failure with a fixed refusal', async () => {
@@ -176,6 +177,57 @@ describe("the shell's extra pages and actions", () => {
     act = async () => '/extra';
     expect((await post(browser, '/act', 'field=V', 'https://evil.example')).status).toBe(403);
     expect((await browser.request('/act')).status).toBe(405);
+  });
+});
+
+describe('sign-out ends the sign-in service session too', () => {
+  async function signedInBrowser(): Promise<Browser> {
+    bind = async () => 'bound';
+    const browser = new Browser(app.origin);
+    await browser.finish(issuer.issue(token()));
+    return browser;
+  }
+  // The end-session URL, read back: where it goes, which client, and where the sign-in service returns.
+  const endSessionOf = (location: string | null) => {
+    const url = new URL(location ?? '');
+    return {
+      base: `${url.origin}${url.pathname}`,
+      client: url.searchParams.get('client_id'),
+      back: url.searchParams.get('post_logout_redirect_uri'),
+    };
+  };
+  const expected = () => ({
+    base: `${ISSUER}/oidc/v1/end_session`,
+    client: CLIENT_PORTAL,
+    back: `${app.origin}/login`,
+  });
+
+  it('GET clears our session and sends the browser to the end-session endpoint', async () => {
+    const browser = await signedInBrowser();
+    const out = await browser.request('/logout');
+    expect(out.status).toBe(302);
+    expect(endSessionOf(out.location)).toEqual(expected());
+    expect(browser.cookie('portal_session')).toBeUndefined();
+    expect((await browser.request('/')).status).toBe(302);
+  });
+
+  it('POST clears our session and answers with a refresh to the same end-session URL', async () => {
+    const browser = await signedInBrowser();
+    const out = await browser.request('/logout', {
+      method: 'POST',
+      headers: { origin: app.origin },
+    });
+    expect(out.status).toBe(200);
+    const target = /content="0;url=([^"]+)"/.exec(out.body)?.[1] ?? '';
+    expect(endSessionOf(target.replaceAll('&amp;', '&'))).toEqual(expected());
+    expect(browser.cookie('portal_session')).toBeUndefined();
+  });
+
+  it('refuses a cross-site GET and keeps the session', async () => {
+    const browser = await signedInBrowser();
+    const out = await browser.request('/logout', { headers: { 'sec-fetch-site': 'cross-site' } });
+    expect(out.status).toBe(403);
+    expect((await browser.request('/')).status).toBe(200);
   });
 });
 

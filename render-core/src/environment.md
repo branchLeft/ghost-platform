@@ -202,6 +202,28 @@ not refused by the key alone; the demo network fence is what keeps a pasted
 Stripe key from leaving the demo, and a pasted key can still be stored in a
 demo database until the slot is reset.
 
+## Trial sign-up terms
+
+For a demo (`kind === 'demo'`), `tenantEnvironment()` renders
+`hostSettings__settingsOverrides__portal_signup_terms_html` set to the approved
+trial line (`DEMO_SIGN_UP_TERMS_HTML`), and
+`hostSettings__settingsOverrides__portal_signup_checkbox_required` set to
+`false`. Paying tenants render neither key.
+
+Portal reads `portal_signup_terms_html` only in its sign-up views, which the
+pinned bundle (`widgets/dist/portal.min.js`, pins in `widgets/pins.json`)
+renders as follows:
+
+- `signup` page (the sign-up pop-up): shows the terms above the submit button.
+- `offer` page (a sign-up from an offer link): shows the terms.
+- `signin` page (the log-in pop-up): does not read the setting.
+- `magiclink` page (the check-your-inbox view): does not read the setting.
+
+So the trial line reaches the sign-up pop-up only. The log-in pop-up has no
+site setting in this bundle (its copy is compiled in), so it is not covered by
+this override. The checkbox pin keeps the line a notice: a required checkbox
+would stop a visitor signing up.
+
 ## Gravatar
 
 Ghost fills a member's `avatar_image` with a Gravatar address built from a
@@ -318,3 +340,11 @@ The tenant writes this volume, so nothing read from it can be trusted to
 name the right tenant: the `tenant` label in the file is the tenant's own
 claim. The host-side reader must take the label from the volume it read, not
 from the file (`app/provision/provision_tenant_volume.md#the-metrics-volume`).
+
+## Trial mail trust
+
+A demo with `mail.trust: trusted` pins `members_signup_access` to `invite`, so it
+never combines mail to any address with a public sign-up form, and replaces the
+sign-up terms with `DEMO_TRUSTED_SIGN_UP_TERMS_HTML`. A demo with
+`mail.trust: untrusted` replaces them with `DEMO_UNTRUSTED_MAIL_NOTICE`. An
+absent `trust` changes neither. Both strings are the owner's words.

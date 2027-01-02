@@ -31,8 +31,12 @@ export interface DroppedOutcomes {
   offered(id: string, drainCount: number): void;
   /** An ack went through: the dropped messages it covers can now be reported. */
   acked(result: AckResult): void;
-  /** Reports what is due for this spool. Never throws: a failure is logged and tried again later. */
-  flush(target: DrainTarget): Promise<void>;
+  /**
+   * Reports what is due for this spool. Never throws: a failure is logged and tried again later.
+   * A `signal` that aborts (a stop) ends the flush at once; the reports not yet answered stay
+   * queued on disk and are sent after the next start.
+   */
+  flush(target: DrainTarget, signal?: AbortSignal): Promise<void>;
   /** Reports still waiting, for tests and signals. */
   readonly pending: number;
   /** State-file writes that failed. The queue stays in memory and the failure is logged. */
@@ -247,7 +251,7 @@ export function createDroppedOutcomes(options: DroppedOutcomesOptions): DroppedO
         persist();
       }
     },
-    async flush(target) {
+    async flush(target, signal) {
       const at = now();
       const due: Array<[string, Entry]> = [];
       let changed = false;
@@ -260,6 +264,10 @@ export function createDroppedOutcomes(options: DroppedOutcomesOptions): DroppedO
         }
       }
       for (let from = 0; from < due.length; from += MAX_PER_REQUEST) {
+        if (signal?.aborted) {
+          // A stop: the rest stays queued, unchanged, for the next start.
+          break;
+        }
         const batch = due.slice(from, from + MAX_PER_REQUEST);
         const reports: OutcomeReport[] = batch.map(([id, entry]) => ({
           id,
@@ -270,8 +278,12 @@ export function createDroppedOutcomes(options: DroppedOutcomesOptions): DroppedO
         }));
         let result;
         try {
-          result = await client.reportOutcomes(target, reports);
+          result = await client.reportOutcomes(target, reports, signal);
         } catch (error) {
+          if (signal?.aborted) {
+            // Aborted by the stop, not failed: no retry time is set, so the next start sends it at once.
+            break;
+          }
           for (const [, entry] of batch) {
             entry.nextTryAt = at + retryMs;
           }

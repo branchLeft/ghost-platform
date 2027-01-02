@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { hashIdOf, validateSlotName } from '@branchleft/ghost-platform-render-core';
+import { generateKeyPair } from '../helpers/invitations.js';
 import {
   createLeaseReader,
   createSlotsSource,
@@ -197,5 +198,49 @@ describe('files on disk', () => {
   it('throws on a lease record missing hashId (an old-shape record the broker must never write)', async () => {
     writeFileSync(join(dir, '0.json'), JSON.stringify({ slot: '0', lease: LEASE }));
     await expect(createLeaseReader(dir)(validateSlotName('0'))).rejects.toThrow(/hashId/);
+  });
+});
+
+describe('the arrival key on an entry', () => {
+  const HOST_A = 'a1b2.demo.example';
+  const HOST_B = 'c3d4.demo.example';
+
+  it('gives the host its own arrival key, read as an Ed25519 key', () => {
+    const { publicKeyBase64 } = generateKeyPair();
+    const gated = parseSlots(file(entry({ arrivalPublicKey: publicKeyBase64 }))).get(HOST_A);
+    expect(gated?.arrivalKey?.asymmetricKeyType).toBe('ed25519');
+    expect(gated?.arrivalKey?.export({ format: 'der', type: 'spki' }).toString('base64')).toBe(
+      publicKeyBase64
+    );
+  });
+
+  it('gives an entry with no key no arrival key, and keeps its passphrase', () => {
+    const gated = parseSlots(file(entry())).get(HOST_A);
+    expect(gated?.arrivalKey).toBeUndefined();
+    expect(gated?.hash.memoryKiB).toBe(8192);
+  });
+
+  it('keeps an entry whose key cannot be read, with no arrival key, and refuses nothing else', () => {
+    const slots = parseSlots(
+      file(entry({ arrivalPublicKey: 'nonsense!' }), entry({ host: HOST_B, slot: '1' }))
+    );
+    expect(slots.get(HOST_A)?.arrivalKey).toBeUndefined();
+    expect(slots.get(HOST_A)?.hash.memoryKiB).toBe(8192);
+    expect(slots.get(HOST_B)?.slot).toBe('1');
+  });
+
+  it('keeps each host on its own key when two demos share one file', () => {
+    const first = generateKeyPair().publicKeyBase64;
+    const second = generateKeyPair().publicKeyBase64;
+    const slots = parseSlots(
+      file(
+        entry({ arrivalPublicKey: first }),
+        entry({ host: HOST_B, slot: '1', arrivalPublicKey: second })
+      )
+    );
+    const der = (host: string) =>
+      slots.get(host)?.arrivalKey?.export({ format: 'der', type: 'spki' }).toString('base64');
+    expect(der(HOST_A)).toBe(first);
+    expect(der(HOST_B)).toBe(second);
   });
 });

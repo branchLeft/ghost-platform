@@ -12,6 +12,7 @@ import {
 import { removeFileIfPresent, writeFileAtomic } from './atomicFile.js';
 import { generateLeaseId } from './ulid.js';
 import { removeSlotEntry, upsertSlotEntry, type SlotsFileEntry } from './slotsFile.js';
+import type { TenantDescriptor } from '@branchleft/ghost-platform-render-core';
 
 /**
  * A lease record is group-readable (0640), like the slots file: the demo gate
@@ -19,6 +20,16 @@ import { removeSlotEntry, upsertSlotEntry, type SlotsFileEntry } from './slotsFi
  * nothing else of the broker's (demo-host/provision/demo_gate.md).
  */
 export const LEASE_RECORD_MODE = 0o640;
+
+/**
+ * The arrival key a slot's entry carries for `descriptor`: its break-glass
+ * public key when break-glass is enabled, nothing when it is disabled.
+ */
+export function arrivalPublicKeyOf(
+  descriptor: Pick<TenantDescriptor, 'breakGlass'>
+): string | undefined {
+  return descriptor.breakGlass.kind === 'enabled' ? descriptor.breakGlass.publicKey : undefined;
+}
 
 export interface LeaseStoreConfig {
   readonly slotsPath: string;
@@ -49,10 +60,19 @@ export async function writeLeaseAndHash(
      * always mint a new lease, which is what evicts the previous visitor.
      */
     readonly keepTiedLease?: boolean;
+    /** The slot's arrival key for its descriptor; see `arrivalPublicKeyOf`. */
+    readonly arrivalPublicKey?: string;
   } = {}
 ): Promise<{ readonly lease: LeaseId; readonly hashId: HashId }> {
   const hashId = hashIdOf(argon2idHash);
-  const entry: SlotsFileEntry = { host, slot, gate: { kind: 'passphrase', argon2idHash } };
+  const entry: SlotsFileEntry = {
+    host,
+    slot,
+    gate: { kind: 'passphrase', argon2idHash },
+    ...(options.arrivalPublicKey === undefined
+      ? {}
+      : { arrivalPublicKey: options.arrivalPublicKey }),
+  };
   await upsertSlotEntry(config.slotsPath, entry);
 
   const kept = options.keepTiedLease ? await tiedLeaseOf(config.leaseDir, slot, hashId) : null;

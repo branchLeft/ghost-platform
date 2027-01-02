@@ -78,6 +78,7 @@ import {
   type ListableRegister,
 } from './rolloutWiring.js';
 import type { RolloutPorts, RolloutResult, RolloutSettings } from './siteRollout.js';
+import { guardTrialRegister } from './trialRegister.js';
 
 /** What the caller sees: 0 the run is complete, 1 it stopped, 2 the approval refused it, 3 bad input, 4 anything else. */
 export const EXIT = { complete: 0, stopped: 1, refused: 2, usage: 3, failed: 4 } as const;
@@ -110,6 +111,8 @@ const MESSAGE_LIMIT = 300;
 /** What a switched-on rollout pass needs, built once at start-up and used only after a complete onboarding. */
 interface RolloutRun {
   readonly sites: readonly RolloutSite[];
+  /** Paid tenants left out for having no image digest. */
+  readonly leftOut: readonly string[];
   readonly settings: RolloutSettings;
   readonly ports: RolloutPorts;
   /** Writes the pass's textfile, when the configuration names one. */
@@ -130,7 +133,10 @@ async function rolloutRunFor(
 ): Promise<RolloutRun> {
   const ssh = config.sshEntry as SshEntryConfig;
   const releaseRecord = ssh.releaseRecord as ReleaseRecordSettings;
-  const sites = await resolveRolloutSites(register, rollout.sites);
+  const leftOut: string[] = [];
+  const sites = await resolveRolloutSites(register, rollout.sites, rollout.holdSites, (slug) =>
+    leftOut.push(slug)
+  );
   const keys = new FileSlotKeys(join(dirname(config.stateFile), 'slot-keys'));
   const now = (): string => new Date().toISOString();
   const proofs = new AwsCliProofStore(releaseRecord.store);
@@ -140,6 +146,7 @@ async function rolloutRunFor(
   const metricsFile = rollout.metricsFile;
   return {
     sites,
+    leftOut,
     settings: rolloutSettings(),
     ...(metricsFile !== undefined && {
       writeMetrics: (result, nowSeconds) =>
@@ -376,7 +383,7 @@ async function rolloutOnly(configPath: string, io: CliIo): Promise<number> {
       return EXIT.complete;
     }
     await runRolloutOnly(
-      { now: Date.now(), sites: run.sites, settings: run.settings },
+      { now: Date.now(), sites: run.sites, settings: run.settings, leftOut: run.leftOut },
       run.ports,
       io.stderr,
       run.writeMetrics
@@ -508,6 +515,12 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       reads = { ...reads, register: promotion.guard(reads.register) };
       hosts = promotion.hosts(hosts);
     }
+    // The stop on an empty site comes after the promotion's own guard, so its refusals keep their
+    // reasons, and before any host is built into the run's plan.
+    reads = {
+      ...reads,
+      register: guardTrialRegister(reads.register, config.emptySiteAllowedFor ?? []),
+    };
     ports = {
       ...reads,
       hosts,
@@ -540,7 +553,12 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     // The rollout's pass runs after the run's own work, and only when that work had no failure.
     if (rollout !== undefined && result.status === 'complete') {
       await runLoggedRolloutPass(
-        { now: Date.now(), sites: rollout.sites, settings: rollout.settings },
+        {
+          now: Date.now(),
+          sites: rollout.sites,
+          settings: rollout.settings,
+          leftOut: rollout.leftOut,
+        },
         rollout.ports,
         io.stderr,
         rollout.writeMetrics

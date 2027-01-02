@@ -19,7 +19,7 @@ import {
   assertNothingLeft,
   reclaimHostOwnership,
   teardownOnce,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 import {
   COMPONENT,
   GhostContainer,

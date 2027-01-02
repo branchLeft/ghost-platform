@@ -49,7 +49,7 @@ volumes (content, adapters and metrics), owned as
 `app/provision/provision_tenant_volume.md` describes, before its unit can
 start — ported from
 `infra/tenant/index.ts`'s `hostProvisioningCommand`, at the path
-`RUNBOOK-tenant-onboarding.md` actually invokes it from (a bare command name
+the onboarding runbook (kept privately) invokes it from (a bare command name
 would fail "command not found" as a standalone script).
 
 A demo renders no equivalent command: its one directory is host-provisioned

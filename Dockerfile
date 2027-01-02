@@ -13,7 +13,7 @@
 # The Ghost base, the one line a version bump changes. Both stages below name it
 # as ${GHOST_BASE}, so a bump is one diff hunk. The release watcher rewrites this
 # ARG and nothing else (services/release-watcher).
-ARG GHOST_BASE=ghost:6.85.1-alpine@sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8
+ARG GHOST_BASE=ghost:6.85.2-alpine@sha256:34646fdc9991ab58ad74b0713bb9c1222d0af35fb656fe138a664658799a8fb1
 
 # The themes stage. Its one RUN runs Node, and under arm64 emulation Node dies
 # at random with "Illegal instruction" (exit 132). Everything it writes is a
@@ -225,8 +225,9 @@ RUN apk add --no-cache 'zlib>=1.4' su-exec \
     && rm -rf /usr/local/lib/ghost-cli /usr/local/bin/ghost
 
 # Ghost's own dependency tree in the pinned base carries packages with a fixed
-# release that the base's Ghost may not pick up: ws 8.21.0 and 8.22.0 (high,
-# fixed in 8.23.0) and minimatch 11.0.5 (high, fixed in 11.0.7), and dompurify
+# release that the base's Ghost may not pick up: ws 8.21.0, 8.22.0 and 8.23.1
+# (high; 8.21.0 and 8.22.0 are fixed in 8.23.0, 8.23.1 in 8.23.4; the fixed
+# 8.23.4 release covers all three) and minimatch 11.0.5 (high, fixed in 11.0.7), and dompurify
 # 3.4.17 (high, fixed in 3.5.0). Each directory is replaced in place with the
 # fixed npm release, so pnpm's links from its dependents still resolve. Every
 # tarball is checked against its pinned sha512 before it is unpacked. The Ghost
@@ -238,17 +239,17 @@ RUN set -eux; \
     case "$ghost_dir" in /var/lib/ghost/versions/?*) ;; *) echo "ERROR: current is not a versions/ directory: $ghost_dir" >&2; exit 1 ;; esac; \
     pnpm_dir="$ghost_dir/node_modules/.pnpm"; \
     mkdir -p /tmp/dep-fix; cd /tmp/dep-fix; \
-    wget -q -O ws.tgz https://registry.npmjs.org/ws/-/ws-8.23.0.tgz; \
+    wget -q -O ws.tgz https://registry.npmjs.org/ws/-/ws-8.23.4.tgz; \
     wget -q -O minimatch.tgz https://registry.npmjs.org/minimatch/-/minimatch-11.0.7.tgz; \
     wget -q -O dompurify.tgz https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz; \
-    echo "c029265fc40c3ab2a380ef075b65b20db4d219eaa4a1cc600f34bd891efdac401ec6dcbaff6ab38a5c77020f13a9ff72928a778ab2ca95ed0cb559f9aa3567a1  ws.tgz" | sha512sum -c -; \
+    echo "7c2bc15bde74b023d0771b7d867c4cbc135f12ea155feca85f8ec07c557596b3641f65156b9d5e93d338e0c6cd62a27cc8be9a901dc935dcd26068de0efdc333  ws.tgz" | sha512sum -c -; \
     echo "4e793e33d98f8ea28366551defb78c4a33e386794121ad660013b07ad32bc88b215308b562638174615f4271e09f867c03ae9e2d3f0437326bc7062629faab66  minimatch.tgz" | sha512sum -c -; \
     echo "2d80b466413c3f5578d89b11613c0c7667bfd844fc4a939ce4003678e1633ff21a76f45dd9fc224f84d5cf9be47f2d17531d76692d946919139df54f34ebfdbf  dompurify.tgz" | sha512sum -c -; \
-    for dir in "$pnpm_dir/ws@8.21.0/node_modules/ws" "$pnpm_dir/ws@8.22.0/node_modules/ws"; do \
+    for dir in "$pnpm_dir/ws@8.21.0/node_modules/ws" "$pnpm_dir/ws@8.22.0/node_modules/ws" "$pnpm_dir/ws@8.23.1/node_modules/ws"; do \
       if [ ! -d "$dir" ]; then echo "ws fix skipped: $dir is not in this base" >&2; continue; fi; \
       rm -rf "$dir"; mkdir -p "$dir"; \
       tar -xzf ws.tgz -C "$dir" --strip-components=1; \
-      grep -q '"version": *"8.23.0"' "$dir/package.json"; \
+      grep -q '"version": *"8.23.4"' "$dir/package.json"; \
     done; \
     dir="$pnpm_dir/minimatch@11.0.5/node_modules/minimatch"; \
     if [ -d "$dir" ]; then \

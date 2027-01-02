@@ -15,6 +15,8 @@ The tenant Ghost image ships a set of open-source Ghost themes and a set of open
 
 Themes (Ghost-authored, MIT): Casper and Source (shipped in the digest-pinned Ghost base image, checked in place), London, Ruby, Edition, Digest, Bulletin, Journal, Headline, Solo, Episode, Starter.
 
+The log-in service ships one font that is not a theme's: Jost (SIL OFL 1.1), under `serviceFonts` in the manifest, with its licence at `licences/jost/OFL.txt` and a copy beside the font in `services/identity/assets/`. Its reserved names are none, and the manifest test pins every copy.
+
 Fonts (SIL OFL 1.1): Inter, Lora, EB Garamond, Mulish, JetBrains Mono, Source Serif 4, IBM Plex Sans, IBM Plex Serif, IBM Plex Mono, Space Grotesk. Lora, Source Serif 4 and IBM Plex declare a Reserved Font Name, so their files are the upstream bytes, unmodified (no subsetting, no conversion). A modified file under a reserved name would have to be renamed; the manifest refuses an entry that says otherwise.
 
 ## What is excluded, and why

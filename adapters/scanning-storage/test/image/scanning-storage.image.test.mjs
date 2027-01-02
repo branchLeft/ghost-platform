@@ -20,7 +20,7 @@ import {
   reservePort,
   runStep,
   sleep,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 import { buildThemeZip } from '../helpers/theme-zip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

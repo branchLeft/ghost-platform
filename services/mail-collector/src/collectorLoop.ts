@@ -1,5 +1,6 @@
 import { createSubmittedTracker, type SubmittedTracker } from './dedupe.js';
 import type { DrainClient, WireMessage } from './drainClient.js';
+import type { LastDrainRecorder } from './lastDrain.js';
 import type { DeadMansSwitch } from '@branchleft/ghost-platform-deadmans-switch';
 import type { DeliveryClient } from './deliveryClient.js';
 import type { DemoContainment } from './demoContainment.js';
@@ -112,6 +113,8 @@ export interface CollectorLoopDeps {
    */
   ip2Lane?: Ip2Lane;
   dedupe: SubmittedTracker;
+  /** Optional: told the time of each drain poll that returns, so the host look can show the last drain. */
+  lastDrain?: LastDrainRecorder;
   health: HealthState;
   /**
    * Optional so every existing test double that builds deps by hand does
@@ -702,8 +705,9 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         await sleep(deps.drainRetryBackoffMs, stopping.signal);
         continue;
       }
+      deps.lastDrain?.recordDrain(new Date());
       if (messages.length === 0) {
-        await deps.droppedOutcomes?.flush(target);
+        await deps.droppedOutcomes?.flush(target, stopping.signal);
         deps.heartbeat?.onCycleComplete(initialTarget.id);
         await sleep(deps.emptyPollBackoffMs, stopping.signal);
         continue;
@@ -770,7 +774,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         }
       }
 
-      await deps.droppedOutcomes?.flush(target);
+      await deps.droppedOutcomes?.flush(target, stopping.signal);
 
       // A cycle that drained and (attempted to) submit something still
       // completed -- report it regardless of whether every delivery in it

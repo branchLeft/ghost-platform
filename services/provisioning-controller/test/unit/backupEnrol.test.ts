@@ -140,6 +140,30 @@ describe('BackupEnrolHost', () => {
     ]);
   });
 
+  it('records a receipt for a post-quantum recipient, as enrolment returns one from age 1.4.0', async () => {
+    const receipts = new Receipts();
+    const { host } = hostWith(receipts);
+    const pq = `age1pq1${'q'.repeat(1952)}`;
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', {
+      code: 0,
+      id,
+      status: 'enrolled',
+      recipient: pq,
+      dump: 'drill:spares/demo_tenant.dump',
+    });
+    await host.run(step('demo-tenant'));
+    expect(receipts.got).toEqual([
+      {
+        tenant: 'demo-tenant',
+        status: 'enrolled',
+        recipient: pq,
+        dump: 'drill:spares/demo_tenant.dump',
+      },
+    ]);
+  });
+
   it('an already-enrolled result is not a receipt: the step stays incomplete', async () => {
     const receipts = new Receipts();
     const { host } = hostWith(receipts);
@@ -271,6 +295,39 @@ describe('FileBackupRequests', () => {
   it('writes no leftover temporary file beside the request', async () => {
     await new FileBackupRequests(base).writeRequest('demo-tenant');
     expect((await readdir(join(base, 'requests'))).sort()).toEqual(['demo-tenant.json']);
+  });
+
+  it('keeps the pinned request shape when no media is given', async () => {
+    const id = await new FileBackupRequests(base).writeRequest('demo-tenant');
+    const raw = JSON.parse(await readFile(join(base, 'requests', 'demo-tenant.json'), 'utf8'));
+    expect(Object.keys(raw).sort()).toEqual(['id', 'slug']);
+    expect(raw.id).toBe(id);
+  });
+
+  it('carries the bucket and folder on the request when given, and reads the id back', async () => {
+    const requests = new FileBackupRequests(base);
+    const id = await requests.writeRequest('demo-tenant', {
+      bucket: 'media-eu-1',
+      folder: 'demo-tenant-media-opaque',
+    });
+    const raw = JSON.parse(await readFile(join(base, 'requests', 'demo-tenant.json'), 'utf8'));
+    expect(raw).toEqual({
+      id,
+      slug: 'demo-tenant',
+      bucket: 'media-eu-1',
+      folder: 'demo-tenant-media-opaque',
+    });
+    expect(await requests.currentId('demo-tenant')).toBe(id);
+  });
+
+  it('refuses a request whose bucket is not text: malformed, owner must look', async () => {
+    await writeFile(
+      join(base, 'requests', 'demo-tenant.json'),
+      JSON.stringify({ id: '0'.repeat(32), slug: 'demo-tenant', bucket: 1, folder: 'f' })
+    );
+    await expect(new FileBackupRequests(base).currentId('demo-tenant')).rejects.toBeInstanceOf(
+      PermanentStepError
+    );
   });
 });
 

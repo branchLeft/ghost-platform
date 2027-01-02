@@ -46,7 +46,7 @@ function parseRecord(line: string): StateRecord | string {
     return 'missing at, approvalId or event';
   }
   if (!EVENTS.includes(r['event'])) return 'unknown event';
-  for (const field of ['key', 'inputDigest', 'reason']) {
+  for (const field of ['key', 'inputDigest', 'reason', 'tenantSlug']) {
     if (r[field] !== undefined && !isString(r[field])) return `${field} is not text`;
   }
   if (r['attempt'] !== undefined && !Number.isInteger(r['attempt']))

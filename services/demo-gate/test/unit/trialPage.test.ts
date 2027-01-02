@@ -9,20 +9,17 @@ const NOTICES: readonly ArrivalNotice[] = [
   'DEMO_ARRIVAL_LINK_INVALID',
   'DEMO_ARRIVAL_LINK_EXPIRED',
   'DEMO_ARRIVAL_LINK_USED',
-  'DEMO_ARRIVAL_NOT_READY',
   'DEMO_ARRIVAL_TOO_MANY_ATTEMPTS',
 ];
 
 const APPROVED: Record<ArrivalNotice, string> = {
   DEMO_ARRIVAL_LINK_INVALID:
-    'That link did not work. Part of it may be missing: open it again from our email.',
+    'That link did not work. Go to your trial page and open your site again.',
   DEMO_ARRIVAL_LINK_EXPIRED:
     'That link has expired. A link to your site lasts a short time and works once.',
   DEMO_ARRIVAL_LINK_USED: 'That link has already been used. A link works once.',
-  DEMO_ARRIVAL_NOT_READY:
-    'Your site is not ready yet. Wait a minute, then open the link again: it has not been used up.',
   DEMO_ARRIVAL_TOO_MANY_ATTEMPTS:
-    'Too many tries. Wait a while, then open the link from our email again.',
+    'Too many tries. Wait a while, then open your site from your trial page.',
 };
 
 /** The notice page as it was before the trial link existed, written out in full. */
@@ -34,7 +31,8 @@ function legacyNoticePage(notice: ArrivalNotice): string {
     `<meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title><style>${GATE_STYLESHEET}</style></head>`,
     '<body>',
     '<main>',
-    '<h1>DEMO_ARRIVAL_HEADING</h1>',
+    '<h1>A PublicPress trial site</h1>',
+    '<p>We could not open your site.</p>',
     `<p role="alert">${APPROVED[notice]}</p>`,
     '</main>',
     '</body>',
@@ -86,8 +84,8 @@ describe('the notice page', () => {
     expect(arrivalNoticePage('DEMO_ARRIVAL_LINK_USED')).toBe(
       legacyNoticePage('DEMO_ARRIVAL_LINK_USED')
     );
-    expect(arrivalNoticePage('DEMO_ARRIVAL_NOT_READY')).toBe(
-      legacyNoticePage('DEMO_ARRIVAL_NOT_READY')
+    expect(arrivalNoticePage('DEMO_ARRIVAL_LINK_INVALID')).toBe(
+      legacyNoticePage('DEMO_ARRIVAL_LINK_INVALID')
     );
   });
 

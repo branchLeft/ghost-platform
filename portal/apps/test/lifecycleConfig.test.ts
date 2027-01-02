@@ -89,6 +89,15 @@ describe('a valid environment', () => {
     });
   });
 
+  it('names the break-glass public key file only when the setting is given, and gives its path', () => {
+    expect(loadLifecycleConfig(VALID, files().read).breakGlassPublicKeyFile).toBeUndefined();
+    const named = loadLifecycleConfig(
+      { ...VALID, [V.breakGlassPublicKeyFile]: '/run/lifecycle/break-glass.pub' },
+      files().read
+    );
+    expect(named.breakGlassPublicKeyFile).toBe('/run/lifecycle/break-glass.pub');
+  });
+
   it('reads each credential file once and no other file', () => {
     const source = files();
     loadLifecycleConfig(VALID, source.read);
@@ -127,7 +136,13 @@ describe('a valid environment', () => {
 });
 
 /** Settings whose absence means nobody and no page: not asked of an environment. */
-const OPTIONAL: readonly string[] = [V.arrivalAccounts, V.arrivalAccountListFile, V.trialPageUrl];
+const OPTIONAL: readonly string[] = [
+  V.arrivalAccounts,
+  V.arrivalAccountListFile,
+  V.trialPageUrl,
+  V.demoBindingsFile,
+  V.breakGlassPublicKeyFile,
+];
 const REQUIRED = Object.values(V).filter((name) => !OPTIONAL.includes(name));
 
 describe('anything missing or malformed is refused, naming the variable and no value', () => {
@@ -144,6 +159,7 @@ describe('anything missing or malformed is refused, naming the variable and no v
     [V.brokerUrl, ''],
     [V.brokerKeyFile, 'key'],
     [V.estateFile, 'estate.json'],
+    [V.breakGlassPublicKeyFile, 'break-glass.pub'],
     [V.sinkDir, 'sink'],
     [V.stateDir, '  '],
     [V.slots, ''],

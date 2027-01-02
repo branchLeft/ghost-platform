@@ -19,6 +19,7 @@ import {
   createInMemoryNonceStore,
   type AdminAuthDeps,
 } from '../src/credentials/adminAuth.js';
+import { MAX_UPLOAD_CEILING_MIB } from '../src/credentials/admin.js';
 import { MasterSecret } from '../src/credentials/masterSecret.js';
 import { credentials } from '../src/credentials/schema.js';
 import { SqliteCredentialStore } from '../src/credentials/store.js';
@@ -178,7 +179,7 @@ describe('a per-tenant upload ceiling, enforced by the body stage', () => {
   });
 
   it('refuses a mint whose ceiling is above the maximum, and stores nothing', () => {
-    const above = mint(FOLDER_A, String(5 * 1024 + 1));
+    const above = mint(FOLDER_A, String(MAX_UPLOAD_CEILING_MIB + 1));
 
     expect(above.status).toBe(400);
     expect(above.body).not.toContain('secret');
@@ -186,10 +187,10 @@ describe('a per-tenant upload ceiling, enforced by the body stage', () => {
   });
 
   it('mints a ceiling of exactly the maximum', () => {
-    const at = mint(FOLDER_A, String(5 * 1024));
+    const at = mint(FOLDER_A, String(MAX_UPLOAD_CEILING_MIB));
 
     expect(at.status).toBe(201);
-    expect(store.listByFolder(FOLDER_A)[0]?.uploadCeilingMib).toBe(5 * 1024);
+    expect(store.listByFolder(FOLDER_A)[0]?.uploadCeilingMib).toBe(MAX_UPLOAD_CEILING_MIB);
   });
 
   it('refuses a mint whose ceiling is not a positive whole number of MiB, and stores nothing', () => {

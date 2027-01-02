@@ -32,7 +32,7 @@ The binary check is skipped when the static check already failed.
 ## Exports
 
 `readPins`, `problems` (static) and `compareReports` (pure: takes the observed
-outputs as strings) are exported so `workflow-demo-edge-image.test.js` can break
+outputs as strings) are exported so `test/repo/workflow-demo-edge-image.test.js` can break
 each pin in a copy of the real text and require a named problem.
 
 ## Where it runs

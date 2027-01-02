@@ -16,7 +16,7 @@ import {
   removeContainerProven,
   reservePort,
   runStep,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -178,7 +178,7 @@ export async function startEdge(options: {
       if (req.headers['content-type']) forwarded['content-type'] = req.headers['content-type'];
 
       let answer: Reply;
-      if (path === '/__gate/login' || path === '/__gate/enter') {
+      if (path === '/__gate/login' || path === '/__gate/start' || path === '/__gate/enter') {
         answer = await call(options.gatePort, req.method ?? 'GET', url, forwarded, body);
       } else {
         const verdict = await call(options.gatePort, 'GET', '/__gate/verify', {
@@ -245,11 +245,21 @@ export class Browser {
     private readonly host: string
   ) {}
 
+  /** Puts a cookie in the jar, as an earlier visit would have left it. */
+  hold(name: string, value: string): void {
+    this.jar.set(name, value);
+  }
+
   get cookieNames(): string[] {
     return [...this.jar.keys()];
   }
 
-  async request(method: string, path: string, form?: Record<string, string>): Promise<Reply> {
+  async request(
+    method: string,
+    path: string,
+    form?: Record<string, string>,
+    json?: unknown
+  ): Promise<Reply> {
     const headers: Record<string, string> = { host: this.host, origin: `https://${this.host}` };
     if (this.jar.size > 0) {
       headers.cookie = [...this.jar].map(([name, value]) => `${name}=${value}`).join('; ');
@@ -258,6 +268,9 @@ export class Browser {
     if (form) {
       body = new URLSearchParams(form).toString();
       headers['content-type'] = 'application/x-www-form-urlencoded';
+    } else if (json !== undefined) {
+      body = JSON.stringify(json);
+      headers['content-type'] = 'application/json';
     }
     const reply = await call(this.edgePort, method, path, headers, body);
     for (const cookie of reply.setCookies) {

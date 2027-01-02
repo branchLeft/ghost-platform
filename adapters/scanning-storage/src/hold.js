@@ -14,6 +14,8 @@ const {
   releaseBytes,
   sweepReleasing,
   sweepOrphans,
+  digestsBeingLifted,
+  digestsKeptByLedgers,
   HOLDS_SUFFIX,
   SPLIT_ASIDE_NAME,
 } = require('./quarantine');
@@ -21,6 +23,19 @@ const {
 // Incidental, like the verdict budget in checks.js: how often a held digest
 // is re-asked, not whether it is re-asked at all.
 const DEFAULT_RETRY_INTERVAL_MS = 2000;
+// Per site: the bytes and the files that may wait for a verdict at once. A
+// site at its limit refuses new holds (HoldCapacityError); it never drops a
+// hold or a sealed record to make room, and another site has its own limit.
+const DEFAULT_MAX_HELD_BYTES = 256 * 1024 * 1024;
+const DEFAULT_MAX_HELD_FILES = 1000;
+
+class HoldCapacityError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'HoldCapacityError';
+    this.code = 'HOLD_CAPACITY';
+  }
+}
 // Incidental, like the retry interval: how long a write to the wrapped
 // adapter may stay unsettled before it counts as failed. It only turns
 // "waits forever" into "failed", never changes what is written or allowed.
@@ -50,12 +65,20 @@ const STUCK_LOG_PREFIX = 'ScanningStorageAdapter: hold stuck';
 // Logged when an upload request's own write to the wrapped adapter times out.
 const REQUEST_WRITE_TIMEOUT_LOG_PREFIX = 'ScanningStorageAdapter: request write timed out';
 
+// What an onAllow answers when its target cannot take the upload for now. The
+// upload stays held for that target; it is not a failed retry.
+const HOLD_STILL_PENDING = Symbol('hold-still-pending');
+
 // The errors withWriteTimeout raised, so a caller can tell its timeout from
 // a storage error whose message happens to read the same.
 const writeTimeoutErrors = new WeakSet();
 
 // A budget that is not a finite number in (0, 2147483647] would make
 // setTimeout fire at once or never, so it falls back to the default.
+function resolveLimit(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
 function resolveTimerMs(value, fallback) {
   const usable =
     typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= MAX_TIMER_DELAY_MS;
@@ -90,9 +113,9 @@ function isWriteTimeoutError(err) {
 // non-allow decision, or {decision: 'allow'} once every check clears it.
 // Shared by the synchronous scan and a held item's later retries, so a
 // retry is judged by exactly the policy a live upload would be.
-async function evaluate(checks, policy, buffer) {
+async function evaluate(checks, policy, buffer, options = {}) {
   for (const check of checks) {
-    const verdict = await check.run({ buffer });
+    const verdict = await check.run({ buffer, ...options });
     const decision = policy.decide(verdict, { kind: check.kind });
     if (decision !== 'allow') {
       return { decision, verdict };
@@ -390,6 +413,8 @@ class HoldRegistry {
     retryIntervalMs = DEFAULT_RETRY_INTERVAL_MS,
     maxRetryIntervalMs = DEFAULT_MAX_RETRY_INTERVAL_MS,
     maxConsecutiveFailures = DEFAULT_MAX_CONSECUTIVE_FAILURES,
+    maxHeldBytes = DEFAULT_MAX_HELD_BYTES,
+    maxHeldFiles = DEFAULT_MAX_HELD_FILES,
     writeTimeoutMs,
     orphanMinAgeMs,
     orphanSweepIntervalMs,
@@ -419,6 +444,8 @@ class HoldRegistry {
     this.retryIntervalMs = retryIntervalMs;
     this.maxRetryIntervalMs = maxRetryIntervalMs;
     this.maxConsecutiveFailures = maxConsecutiveFailures;
+    this.maxHeldBytes = resolveLimit(maxHeldBytes, DEFAULT_MAX_HELD_BYTES);
+    this.maxHeldFiles = resolveLimit(maxHeldFiles, DEFAULT_MAX_HELD_FILES);
     this.writeTimeoutMs = resolveWriteTimeoutMs(writeTimeoutMs);
     // A non-positive or non-numeric age would make the sweep treat a live
     // writer's bytes as abandoned, so it falls back to the default.
@@ -447,6 +474,9 @@ class HoldRegistry {
     // targetPath and its own promote/refuse callback, so every place that
     // content was ever promised to a caller is written on promotion.
     this.entries = new Map();
+    // Room promised to holds still writing their bytes: not yet in `entries`,
+    // but counted against the limit so concurrent holds cannot overshoot it.
+    this.reserved = new Set();
     // digest -> reason. Terminal for this process; persisted in the sidecar
     // so a restart does not quietly start the loop again.
     this.stuck = new Map();
@@ -471,7 +501,20 @@ class HoldRegistry {
   // storage-adapter specifics.
   async hold(digest, buffer, { targetPath, onAllow, onRefuse }) {
     if (this.#joinExisting(digest, { targetPath, onAllow, onRefuse })) return;
+    // Checked before any byte is written: a refused hold leaves nothing behind.
+    // The room is reserved here, synchronously, so a concurrent hold() that
+    // awaits below sees it taken and cannot pass the same check.
+    this.#assertRoom(buffer.length);
+    const reservation = { bytes: buffer.length };
+    this.reserved.add(reservation);
+    try {
+      await this.#writeAndRegister(digest, buffer, { targetPath, onAllow, onRefuse });
+    } finally {
+      this.reserved.delete(reservation);
+    }
+  }
 
+  async #writeAndRegister(digest, buffer, { targetPath, onAllow, onRefuse }) {
     // Bytes already on disk that match their digest are left alone (another
     // feature may be reading them); anything else -- nothing yet, or a copy
     // that does not hash to its name -- is replaced by the bytes in hand.
@@ -508,8 +551,26 @@ class HoldRegistry {
       failures: 0,
     };
     entry.sinceMs = Date.now();
+    entry.bytes = buffer.length;
     this.entries.set(digest, entry);
     this.#scheduleRetry(digest);
+  }
+
+  // Refuses a new hold once this registry's files or bytes would pass its
+  // limit. Bytes of holds resumed from quarantine count at their size on disk.
+  #assertRoom(incomingBytes) {
+    let bytes = 0;
+    for (const entry of this.entries.values()) bytes += entry.bytes || 0;
+    let files = this.entries.size;
+    for (const reservation of this.reserved) {
+      files += 1;
+      bytes += reservation.bytes;
+    }
+    if (files + 1 > this.maxHeldFiles || bytes + incomingBytes > this.maxHeldBytes) {
+      throw new HoldCapacityError(
+        `hold limit reached for owner ${this.owner}: ${files} files, ${bytes} bytes held`
+      );
+    }
   }
 
   // The orphan sweep may have removed bytes this hold found already on disk
@@ -602,6 +663,7 @@ class HoldRegistry {
         intervalMs: this.retryIntervalMs,
         failures: 0,
         sinceMs: this.#heldSinceMs(digest),
+        bytes: this.#sizeOnDisk(digest),
       });
       this.#scheduleRetry(digest);
     }
@@ -675,6 +737,11 @@ class HoldRegistry {
         minAgeMs: this.orphanMinAgeMs,
         now: this.now,
         logger: this.logger,
+        // The bytes of a family being lifted are its only record while the lift runs.
+        protect: new Set([
+          ...digestsBeingLifted(this.quarantinePath, this.owner),
+          ...digestsKeptByLedgers(this.quarantinePath, this.owner),
+        ]),
       });
     } catch (err) {
       this.logger.error('ScanningStorageAdapter: orphan sweep failed', err);
@@ -769,11 +836,12 @@ class HoldRegistry {
       // Sealed before any callback runs, so every other owner's next
       // retry sees the refusal even if this one fails partway.
       await sealRefusal(this.quarantinePath, digest, buffer, verdict, this.computeDigest);
-      await this.#resolveRefused(digest, entry);
+      await this.#resolveRefused(digest, entry, { buffer, verdict });
       return;
     }
 
     if (decision === 'allow') {
+      const waiting = [];
       for (const hold of entry.holds) {
         // Another owner can seal a refusal while an earlier promotion in
         // this loop is awaiting its backend.
@@ -781,11 +849,20 @@ class HoldRegistry {
           await this.#resolveRefused(digest, entry);
           return;
         }
-        await withWriteTimeout(hold.onAllow(buffer), this.writeTimeoutMs);
+        const answer = await withWriteTimeout(hold.onAllow(buffer), this.writeTimeoutMs);
+        if (answer === HOLD_STILL_PENDING) waiting.push(hold);
       }
-      this.#forget(digest);
-      this.#release(digest, { keepBytes: false });
-      return;
+      if (waiting.length === 0) {
+        this.#forget(digest);
+        this.#release(digest, { keepBytes: false });
+        return;
+      }
+      // Only the targets still waiting stay, here and in the sidecar.
+      entry.holds = waiting;
+      this.#writeOwnTargets(
+        digest,
+        waiting.map((h) => h.targetPath)
+      );
     }
 
     // Still 'hold' (or an out-of-scope 'flag', which this decorator never
@@ -799,9 +876,9 @@ class HoldRegistry {
   // The bytes stay: they are the sealed record, indistinguishable from a
   // synchronous refusal. Nothing was ever written to a served location for
   // a hold, so onRefuse has nothing of this registry's to undo.
-  async #resolveRefused(digest, entry) {
+  async #resolveRefused(digest, entry, evidence) {
     for (const hold of entry.holds) {
-      await hold.onRefuse(digest);
+      await hold.onRefuse(digest, evidence);
     }
     this.#forget(digest);
     this.#release(digest, { keepBytes: true });
@@ -867,6 +944,14 @@ class HoldRegistry {
     }
   }
 
+  #sizeOnDisk(digest) {
+    try {
+      return fsSync.statSync(path.join(this.quarantinePath, digest)).size;
+    } catch {
+      return 0;
+    }
+  }
+
   #forget(digest) {
     const entry = this.entries.get(digest);
     this.entries.delete(digest);
@@ -886,6 +971,8 @@ class HoldRegistry {
 
 module.exports = {
   HoldRegistry,
+  HoldCapacityError,
+  HOLD_STILL_PENDING,
   evaluate,
   withWriteTimeout,
   isWriteTimeoutError,

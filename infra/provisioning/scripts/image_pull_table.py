@@ -149,9 +149,10 @@ ROWS: tuple[Row, ...] = (
         ".github/workflows/image-attestation-tokenless.yml",
         "portal-apps",
         ROUTE_CI_READ,
-        CRED_ANON,
+        CRED_RUN_TOKEN,
         "digest lookup from the newest publish run, before the attestation check; "
-        "the anonymous token request is the read",
+        "the token request carries the run's token (GH_TOKEN) as basic auth; this "
+        "job has no packages: read, so a private image's read is branchLeft/workspace#5766's",
         pull_site=_RESOLVE_READ,
     ),
     Row(
@@ -189,8 +190,8 @@ ROWS: tuple[Row, ...] = (
         "portal-apps",
         ROUTE_CI_PULL,
         CRED_RUN_TOKEN,
-        "login with the run's token (after the anonymous reads), then docker pull "
-        "of the verified digest",
+        "login with the run's token (the login is about line 145, before any read), "
+        "then docker pull of the verified digest",
         declared=True,
         how="a path is set to branchleft/portal-apps, and the name is built "
         'as "ghcr.io/$path"',
@@ -202,15 +203,15 @@ ROWS: tuple[Row, ...] = (
         ".github/workflows/portal-apps-journey.yml",
         "portal-apps",
         ROUTE_CI_READ,
-        CRED_ANON,
-        "anonymous reads before the login: the token request and manifest read "
-        "(curl, about line 166), resolve-published-image.sh (about line 173), and "
-        "verify-image-attestation.sh --bundle-from-oci (about lines 218 and 228) "
-        "read the registry with no credential; the login is about line 236",
+        CRED_RUN_TOKEN,
+        "reads with the run's token: the token request (curl, about line 179) and "
+        "manifest read, resolve-published-image.sh (token request about line 40, "
+        "when GH_TOKEN is set, about line 186), and verify-image-attestation.sh "
+        "--bundle-from-oci (about lines 231 and 241); the login is about line 145",
         declared=True,
         how="a path is set to branchleft/portal-apps, and the name is built "
         'as "ghcr.io/$path"',
-        step="anonymous reads before the login",
+        step="reads after the login with the run's token",
         pull_site=PullSite(REPO_GHOST, ".github/workflows/portal-apps-journey.yml"),
     ),
     Row(
@@ -251,14 +252,14 @@ ROWS: tuple[Row, ...] = (
         ".github/workflows/release-record.yml",
         "portal-apps",
         ROUTE_CI_READ,
-        CRED_ANON,
-        "the attestation check on each name=digest pair runs before the login, "
-        "with the attestation script, which reads the image with no credential; "
-        "the login is about line 158",
+        CRED_RUN_TOKEN,
+        "the attestation check on each name=digest pair runs after the login, "
+        "with the attestation script, which reads the image with the run's token "
+        "from the docker login config (about line 157); the login is about line 136",
         declared=True,
         how="a loop reads each name from an input list; a case arm maps it to "
         'its workflow; the reference is "ghcr.io/branchleft/$name@$digest"',
-        step="attestation check before the login",
+        step="attestation check after the login",
         pull_site=_VERIFY_READ,
     ),
     Row(
@@ -266,13 +267,13 @@ ROWS: tuple[Row, ...] = (
         ".github/workflows/release-record.yml",
         "demo-edge",
         ROUTE_CI_READ,
-        CRED_ANON,
-        "the attestation check on each name=digest pair runs before the login, "
-        "with the attestation script, which reads the image with no credential; "
-        "the login is about line 158",
+        CRED_RUN_TOKEN,
+        "the attestation check on each name=digest pair runs after the login, "
+        "with the attestation script, which reads the image with the run's token "
+        "from the docker login config (about line 267); the login is about line 246",
         declared=True,
-        how="the same loop and case arm as the portal-apps anonymous row",
-        step="attestation check before the login",
+        how="the same loop and case arm as the portal-apps attestation row",
+        step="attestation check after the login",
         pull_site=_VERIFY_READ,
     ),
     Row(
@@ -321,6 +322,16 @@ ROWS: tuple[Row, ...] = (
         REPO_GHOST,
         "services/broker/src/controlPlaneSidecarPush.ts",
         "drain-sidecar",
+        ROUTE_CONTROL_PULL,
+        CRED_NOT_ESTABLISHED,
+        "the control plane pulls this digest before it pushes it to the demo host; "
+        "the pull runs with the process environment, which is not in the trees",
+        pull_site=_BROKER_PULL,
+    ),
+    Row(
+        REPO_GHOST,
+        "services/broker/src/controlPlaneDemoEdgePush.ts",
+        "demo-edge",
         ROUTE_CONTROL_PULL,
         CRED_NOT_ESTABLISHED,
         "the control plane pulls this digest before it pushes it to the demo host; "

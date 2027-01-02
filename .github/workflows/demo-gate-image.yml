@@ -32,8 +32,8 @@ on:
       - scripts/demo-edge-proof/**
       - demo-host/provision/render_demo_site.py
       - demo-host/provision/render_demo_edge.py
-      - test-support/publish-job-checks.mjs
-      - workflow-demo-gate-image.test.js
+      - test/test-support/publish-job-checks.mjs
+      - test/repo/workflow-demo-gate-image.test.js
       - .github/workflows/demo-gate-image.yml
   workflow_dispatch:
   pull_request:
@@ -46,8 +46,8 @@ on:
       - scripts/demo-edge-proof/**
       - demo-host/provision/render_demo_site.py
       - demo-host/provision/render_demo_edge.py
-      - test-support/publish-job-checks.mjs
-      - workflow-demo-gate-image.test.js
+      - test/test-support/publish-job-checks.mjs
+      - test/repo/workflow-demo-gate-image.test.js
       - .github/workflows/demo-gate-image.yml
 
 # `packages: read` because the image's build stage installs
@@ -139,7 +139,7 @@ jobs:
           fi
 
       - name: Workflow shape and Dockerfile tests
-        run: node --test workflow-demo-gate-image.test.js
+        run: node --test test/repo/workflow-demo-gate-image.test.js
 
       # Only reached when everything above passed: the four proofs, the three
       # sabotage steps and the shape lint. The image ID is read from the tag the
@@ -263,7 +263,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
+    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@66d81d6897e0e31755c6fe436a95cdba6198f7e2 # v2.6.0
     with:
       image: ${{ needs.push.outputs.image }}
 
@@ -297,7 +297,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Attest and verify the pushed image
-        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@66d81d6897e0e31755c6fe436a95cdba6198f7e2 # v2.6.0
         with:
           image: ${{ env.IMAGE }}
           digest: ${{ needs.push.outputs.digest }}

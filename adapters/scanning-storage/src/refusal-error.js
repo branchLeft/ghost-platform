@@ -153,7 +153,35 @@ function buildNameLapsedError(GhostErrors, fileName) {
   });
 }
 
+// A picture with bytes after its own end, or one that cannot be walked to its
+// end. Declined before anything is stored: those bytes would be served with it.
+const PICTURE_REFUSED_MESSAGE = 'Unsupported media error, cannot upload image.';
+const PICTURE_REFUSED_CONTEXT =
+  'This image could not be accepted. It has data after the end of the picture, or is damaged.';
+
+function buildPictureRefusedError(GhostErrors) {
+  return new GhostErrors.UnsupportedMediaTypeError({
+    message: PICTURE_REFUSED_MESSAGE,
+    context: PICTURE_REFUSED_CONTEXT,
+  });
+}
+
+// This site already has as many uploads waiting for a verdict as its limit
+// allows. Nothing is quarantined; another site is unaffected.
+const HOLD_FULL_MESSAGE = 'Uploads are temporarily unavailable on this site.';
+const HOLD_FULL_CONTEXT =
+  'Too many uploads on this site are waiting for their safety check. Try again later.';
+
+function buildHoldFullError(GhostErrors) {
+  return new GhostErrors.MaintenanceError({
+    message: HOLD_FULL_MESSAGE,
+    context: HOLD_FULL_CONTEXT,
+  });
+}
+
 module.exports = {
+  buildPictureRefusedError,
+  buildHoldFullError,
   AUDIENCE,
   buildRefusalError,
   buildNamesFullError,

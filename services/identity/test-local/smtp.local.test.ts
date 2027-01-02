@@ -10,6 +10,7 @@ import { reconcile } from '../src/reconcile.js';
 import { readSmtpPassword } from '../src/smtp.js';
 import { instanceUrl } from './signin.js';
 import { readSinkEntries } from './sinkLog.js';
+import { readBrandingAssets } from '../src/brandingAssets.js';
 
 const tokenFile = process.env['ZITADEL_TOKEN_FILE'] ?? '';
 const stateDir = process.env['PROOF_STATE_DIR'] ?? '';
@@ -46,9 +47,14 @@ function passwordFile(value: string): string {
   return path;
 }
 const apply = () =>
-  reconcile(client, desiredState(config), {
-    smtpPassword: readSmtpPassword(join(secretsDir, 'smtp-password')),
-  });
+  reconcile(
+    client,
+    desiredState(config),
+    {
+      smtpPassword: readSmtpPassword(join(secretsDir, 'smtp-password')),
+    },
+    readBrandingAssets()
+  );
 
 interface SinkEntry {
   at: number;

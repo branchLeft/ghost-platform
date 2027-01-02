@@ -17,6 +17,13 @@ Every visible string is an ALL_CAPS placeholder; real copy needs the owner's
 authorisation. Both applications render the same empty shell (navigation, a
 landing area, sign-out), and nothing else.
 
+The console's sign-in names the owner organisation in its scope
+(`urn:zitadel:iam:org:id:<ownerOrgId>`). A browser holds one session at the sign-in service
+for every application, and the service uses a single open session without asking. Without
+the scope, a browser already signed in on the front door is refused at the console with no
+way to log in as the owner. The scope chooses which log-in is asked for; the verifier still
+decides who gets in.
+
 ## How the tenant is bound
 
 The tenant comes from the signed-in session's verified identity and from nothing
@@ -435,7 +442,7 @@ Each state in the contract's `DemoState` has its own placeholder
 (`DEMO_STATE_LIVE`, `DEMO_STATE_EXPIRING` and so on, one per state in
 `portal/data/src/demoStates.ts`); a state the screen does not know renders
 `DEMO_STATE_UNKNOWN`, never a blank page. An address or expiry the API has not
-set yet renders `NO_ADDRESS_YET` or `NO_EXPIRY_YET`; a tenant the API says has
+set yet renders `None yet` or `No end date`; a tenant the API says has
 no demo renders `NO_DEMO_FOUND`. When the API is unreachable, refuses the call,
 redirects, times out (5 seconds) or answers something that is not a demo, the
 page answers 500 `FAILED` and logs one line with the step and the error name
@@ -456,9 +463,10 @@ Two pages, each for one sort of tenant, read fresh from the register row.
 `/essentials` is for the customer who signed up from a trial: signing up makes
 them a `REAL` tenant whose row names that trial (`TenantDb.ownTrial`), and the
 owner's Approve promotes it. `/professional` is for a **demo** tenant
-(`TenantDb.ownKind` is `DEMO`). Any other tenant, on `/essentials` a customer with
-no trial and a demo slot among them, reads "This page is for trial sites."
-where the form would be, and a post is refused (`REFUSED`, the error name
+(`TenantDb.ownKind` is `DEMO`). Anyone who is not the alpha owner, on `/essentials`,
+reads the owner's refusal sentence where the form would be (the trial is not read
+for them). Any other tenant, on `/essentials` a customer with no trial among them,
+reads "This page is for trial sites." where the form would be, and a post is refused (`REFUSED`, the error name
 `PromotionError` logged, nothing sent or recorded).
 
 **`/essentials`** is one button and no field. It posts to `/essentials/request`,
@@ -518,9 +526,9 @@ imported by tests only), never a hand-rolled fetch.
 
 `FRONTDOOR_AUDIENCE` sets who may reach the front door at all. Unset or `listed`:
 every route, `/account` included, answers a bare 404 unless the caller is signed in
-with a verified address that `FRONTDOOR_ACCOUNTS` accepts. `/healthz` and the
-sign-in start and return paths always answer. `public` serves the front door to
-anybody, as before. Any other value stops the process at start. The gate is
+with a verified address that `FRONTDOOR_ACCOUNTS` accepts. `/healthz`, the
+sign-in start and return paths, sign-out, and the shell's stylesheet and fonts
+always answer. `public` serves the front door to anybody, as before. Any other value stops the process at start. The gate is
 `createRouter`'s `admits` option, set in `src/frontdoor/main.ts`; its test is
 `test/frontdoorAudienceRoutes.test.ts`, and `test/frontdoorAudienceSabotage.test.ts`
 removes the gate to show that test goes red.
@@ -556,9 +564,8 @@ a real address is refused.
 A wrong or missing value stops the worker at start, and the error names the
 variable, never its value or the file path. The mail goes to the prospect's
 address alone; the owner still gets their own separate copy, with the
-passphrase. Addresses that are never mailed a
-trial site: any address on `.invalid` (held in the test sink), and any address
-the setting does not accept.
+passphrase. An address on `.invalid` goes only to the test sink, and an address
+the setting does not accept is refused.
 
 ## Running
 
@@ -708,6 +715,10 @@ In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit
   try when its request could not be stored, because no link will come of it.
 - **The `429` page here is not the sign-in's.** That one says to wait a few minutes; this one
   says 24 hours, the longest wait there can be. The `retry-after` header has the seconds left.
+
+`FRONTDOOR_PROBLEM_EMAIL` is optional: one e-mail address where a person reports a problem.
+The sign-up form shows it beside the trial note. Unset, the line does not render; set to
+anything that is not one plain address, the process stops at start.
 
 `FRONTDOOR_TRUSTED_PROXIES` is required: the address the edge connects from, with the
 meaning `PORTAL_TRUSTED_PROXIES` has below. The front door's sign-in is limited by it too.
@@ -1020,3 +1031,22 @@ provider and the mail double are never in the image.
   shows that an unattested image is refused, pulls that exact digest, and checks
   the image holds no test identity provider or credential. Each walk's screenshots
   are the artifact `portal-journey-<directory>`.
+
+## Signing in to a trial site
+
+A running trial's page has one button. It opens the trial's own `/__gate/start`
+(`services/demo-gate/README.md`, "The arrival link"), which sends the browser to
+`GET /trial/open?site=&slot=&tie=`. The front door signs a link only for the signed-in customer's
+own running trial at `site`, and sends the browser back to it. The link lasts 60 seconds, works
+once, and only in the browser whose secret hashes to `tie`. One address may have 20 in ten minutes.
+
+`slot` is taken from the request: the front door's database login cannot read the slot binding.
+That is safe because the trial's Ghost accepts only its own name and its own owner's address, so a
+wrong slot makes a link that opens nothing.
+
+| Variable                           | Notes                                                                             |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `FRONTDOOR_TRIAL_ZONE`             | The zone trial sites sit under. Set with the key, or not at all.                  |
+| `FRONTDOOR_TRIAL_SIGN_IN_KEY_FILE` | The control plane's Ed25519 private key (PEM). Unset: no button, no `/trial/open`. |
+
+This program then holds a key that opens every trial's admin, and no paid site's.

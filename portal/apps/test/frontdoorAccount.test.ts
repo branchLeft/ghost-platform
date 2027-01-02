@@ -159,6 +159,7 @@ describe('whose address may ask', () => {
     };
     const env = {
       FRONTDOOR_PUBLIC_ORIGIN: 'https://start.example.test',
+      FRONTDOOR_DEMO_ZONE: 'demo.example.test',
       FRONTDOOR_ISSUER_URL: 'https://id.example.test',
       FRONTDOOR_OUTPUTS_FILE: '/outputs',
       FRONTDOOR_DATABASE_URL_FILE: '/database',

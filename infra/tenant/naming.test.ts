@@ -13,6 +13,9 @@ import {
   stackName,
   validateTenantSlug,
 } from './naming';
+import { pictureCheckOn } from './test/harness';
+
+pictureCheckOn();
 
 describe('validateTenantSlug', () => {
   it.each(['blog', 'a', 'example-news', 'news2', 'a1-b2-c3', 'blog-x'])('accepts %s', (slug) => {

@@ -23,7 +23,9 @@ REPO = HERE.parents[1]
 PROVISION = "demo-host/provision"
 GO_LIVE = f"{PROVISION}/demo_go_live.py"
 EVIDENCE = f"{PROVISION}/demo_verdict_evidence.py"
-BROKER_FILES = ("services/broker/openapi.yaml", "services/broker/src/app.ts")
+# The suite also reads one sample edge description from render-core.
+BROKER_FILES = (
+    "services/broker/openapi.yaml", "services/broker/src/app.ts", "render-core/test/golden/demo.edge.json")
 
 # (name, old text, new text[, repo-relative file]) -- the file defaults to
 # demo_go_live.py.
@@ -120,6 +122,8 @@ SABOTAGES: list[tuple[str, ...]] = [
     ("the reader accepts a front-door match whose header names another slot",
      "if named != value or named not in SLOT_NAMES:",
      "if named not in SLOT_NAMES:"),
+    ("the reader does not know the wait in the production tls block (the real config is refused)",
+     '"propagation_delay", ', ''),
     ("the reader names no directive it does not write (php_fastcgi to a slot passes)",
      '        raise _unplaced(number, f"names directive {first}, which the renderer does not write")',
      "        pass"),
@@ -133,20 +137,23 @@ SABOTAGES: list[tuple[str, ...]] = [
      "        if target != GATE_UPSTREAM:",
      "        if False:"),
     ("the reader accepts any directive name",
-     '    if not (line.startswith((">", "@", "*.")) or first in RENDERED_DIRECTIVES):',
+     '    if not (line.startswith((">", "+", "@", "*.")) or first in RENDERED_DIRECTIVES):',
+     "    if False:"),
+    ("the reader accepts a request body set to any text",
+     '    if first == "set" and line != SET_BODY:',
      "    if False:"),
     ("the reader reads environment placeholders as text",
      "    if ENV_PLACEHOLDER in line:",
      "    if False:"),
-    ("the option takes three slots",
-     "OWN_TRIAL_MAX_SLOTS = 2",
-     "OWN_TRIAL_MAX_SLOTS = 3"),
+    ("the option takes six slots (a seventh slot is refused)",
+     "OWN_TRIAL_MAX_SLOTS = 7",
+     "OWN_TRIAL_MAX_SLOTS = 6"),
     ("the option takes a repeated slot",
      "    if len(set(values)) != len(values):",
      "    if False:"),
     ("the configuration is installed before its routes are read",
-     "    if own_trial is not None:\n        check_routes(content, own_trial)\n    write_generated_file(install_path, content)\n",
-     "    write_generated_file(install_path, content)\n    if own_trial is not None:\n        check_routes(content, own_trial)\n"),
+     "    if own_trial is not None:\n        check_routes(content, own_trial)\n    # Caddy runs as uid 65532 and reads this file through a bind mount, so it must be\n    # world-readable. It holds no secret: the DNS token is read at run time, never written here.\n    write_generated_file(install_path, content, mode=LIVE_CADDYFILE_MODE)\n",
+     "    # Caddy runs as uid 65532 and reads this file through a bind mount, so it must be\n    # world-readable. It holds no secret: the DNS token is read at run time, never written here.\n    write_generated_file(install_path, content, mode=LIVE_CADDYFILE_MODE)\n    if own_trial is not None:\n        check_routes(content, own_trial)\n"),
     ("the broker's status answer drops the verdict field",
      "    productionVerdictSource: await slotNamesProductionVerdictSource(\n      deps.slotDirBase,\n      slot,\n      deps.claimProbe\n    ),\n",
      "",

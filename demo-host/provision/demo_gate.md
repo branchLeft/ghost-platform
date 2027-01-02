@@ -30,9 +30,17 @@ loaded image is tagged by the reference the host pins"), with:
   `no-new-privileges`, a pid and memory limit;
 - four bind mounts and nothing else of the host (see below);
 - `GATE_SIGNING_KEY_FILE`, `GATE_SLOTS_FILE`, `GATE_LEASE_DIR` and
-  `GATE_TRAFFIC_COUNTER_DIR` naming them. The arrival link
-  (`GATE_INVITE_PUBLIC_KEY_FILE`) is not set, so `/__gate/enter` answers 404
-  and the passphrase form is the only way in.
+  `GATE_TRAFFIC_COUNTER_DIR` naming them.
+- Signing in from the portal is on only where `GATE_PORTAL_SIGN_IN_URL` is set in
+  `/etc/branchleft/demo-gate.sign-in.env`, the unit's second, optional `EnvironmentFile=-`
+  (not `demo-gate.image.env`, which the slot wrapper accepts as one line only): the runner then mounts
+  `/var/lib/branchleft/demo-gate/invites` (the record of spent links, mode 0700) and passes
+  both settings. Unset, `/__gate/start` and `/__gate/enter` answer 404 and the passphrase form
+  is the only way in. Each demo's own key comes from its slots entry (`arrivalPublicKey`,
+  written by the broker when the demo's break-glass is enabled).
+- `GATE_TRIAL_PAGE_URL`, only when the launcher's own environment sets it to a
+  non-empty value. Unset, it is not passed and the gate's notices are as before;
+  the gate itself checks the value and refuses to start on a bad one.
 
 ## Reading the broker's files: the broker's group, mounted narrowly
 

@@ -16,8 +16,8 @@ on:
       - 'services/provisioning-controller/**'
       - '.github/workflows/provisioning-controller-ci.yml'
       - '.github/workflows/provisioning-controller-bundle.yml'
-      - 'workflow-provisioning-controller-bundle.test.ts'
-      - 'test-support/workflow-text.ts'
+      - 'test/repo/workflow-provisioning-controller-bundle.test.ts'
+      - 'test/test-support/workflow-text.ts'
       - 'services/storage-gateway/src/**'
       - 'render-core/**'
   # A pull request starts this only when its diff touches something the job
@@ -30,8 +30,8 @@ on:
       - 'services/provisioning-controller/**'
       - '.github/workflows/provisioning-controller-ci.yml'
       - '.github/workflows/provisioning-controller-bundle.yml'
-      - 'workflow-provisioning-controller-bundle.test.ts'
-      - 'test-support/workflow-text.ts'
+      - 'test/repo/workflow-provisioning-controller-bundle.test.ts'
+      - 'test/test-support/workflow-text.ts'
       - 'services/storage-gateway/src/**'
       - 'render-core/**'
 
@@ -91,7 +91,7 @@ jobs:
       # The bundle workflow's grants, pins and refusals, read as text from the repository root.
       - name: Test the bundle workflow
         working-directory: .
-        run: node --test workflow-provisioning-controller-bundle.test.ts
+        run: node --test test/repo/workflow-provisioning-controller-bundle.test.ts
 
       # The mock is started the way the package README says, on the built
       # output, and answers each of the contract's five operations over HTTP.
@@ -103,3 +103,18 @@ jobs:
       # still has the approval.
       - name: The built service answers every operation and keeps its state
         run: python3 contract/smoke_service.py
+
+      # Last, so the steps above keep the runner's own Python. 3.12 is the version
+      # mypy.ini names.
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # The package's Python (the two smokes, the release tooling, the sabotage
+      # proof and their tests) is annotated throughout. Strict settings are
+      # services/provisioning-controller/mypy.ini.
+      - name: Type check the Python (mypy, strict)
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: mypy==2.4.1
+          python3 -m mypy .

@@ -18,7 +18,7 @@ import {
   runStep,
   sleep,
   untilSignedIn,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 import { provisionSupportAccount } from '../../scripts/provision-support-account.mjs';
 
 const IMAGE = process.env.IMAGE;

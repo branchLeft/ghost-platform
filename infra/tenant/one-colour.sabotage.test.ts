@@ -10,8 +10,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { GhostTenant as GhostTenantClass } from './index';
 import { TEST_ZONES, tenantZeroEquivalent } from './test/fixtures';
 import { ghostServices } from './test/composeServices';
-import { installMocks } from './test/harness';
+import { installMocks, pictureCheckOn } from './test/harness';
 import { cleanupSabotageTmp, importSabotaged } from './test/sabotage';
+
+pictureCheckOn();
 
 const DEFAULTED =
   'activeColour: args.activeColour === undefined ? DEFAULT_ACTIVE_COLOUR : args.activeColour,';

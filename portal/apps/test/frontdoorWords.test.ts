@@ -12,7 +12,8 @@ import {
 } from 'ghost-platform-portal-data/prospect';
 import { ACCOUNT_RECEIVED, renderAccountForm } from '../src/frontdoor/accountPage.js';
 import { DESCRIPTION_MIN } from '../src/frontdoor/demoRequestPage.js';
-import { handleDemoRequest } from '../src/frontdoor/demoRequestRoute.js';
+import { FACT_GATES, shownSentences } from '../src/frontdoor/factGates.js';
+import { handleDemoRequest, RECEIVED_SENTENCES } from '../src/frontdoor/demoRequestRoute.js';
 import { handleEnd } from '../src/frontdoor/endRoute.js';
 import { handleProvision } from '../src/frontdoor/provisionRoute.js';
 import { refusalPage } from '../src/frontdoor/refusalPage.js';
@@ -62,6 +63,8 @@ const signUp = async (method: string, outcome?: Error, who: typeof WHO | typeof 
       {
         ports: { signUp: () => (outcome ? Promise.reject(outcome) : Promise.resolve('created')) },
         limit: () => ({ giveBack: () => undefined }),
+        // The configured owner is the signed-in person, so the gate passes and the page under test renders.
+        alphaOwnerSubject: WHO.verifiedSubject,
       }
     )
   ).body;
@@ -103,7 +106,10 @@ describe('the front door pages say what the owner approved', () => {
     const form = await handleDemoRequest(
       { method: 'GET', ...NOBODY, fields: {} },
       {
-        ports: { submit: () => Promise.reject(new Error('not asked')) },
+        ports: {
+          hasOpenRequest: () => Promise.resolve(false),
+          submit: () => Promise.reject(new Error('not asked')),
+        },
         choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
         logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
       }
@@ -138,25 +144,36 @@ describe('the front door pages say what the owner approved', () => {
 
   it('the paid sign-up', async () => {
     const form = seen(await signUp('GET'));
-    const start = said('paid-form.1', 'paid-form.2');
-    const [name, publication, tagline, send] = [
+    const start = said('paid-form.1', 'paid-form.2', 'paid-form.note');
+    const [name, publication, byline, tagline, send] = [
       words['paid-form.3'],
       formWords['form-about.1'],
+      words['paid-byline.label'],
       words['paid-tagline.label'],
       words['paid-form.4'],
     ];
-    expect(form).toBe([start, name, publication, tagline, send].join(' '));
+    expect(form).toBe([start, name, publication, byline, tagline, send].join(' '));
     // Each refusal stands before the box it is about.
     for (const [refusal, page] of [
-      [new InvalidTenantNameError(), [start, words['paid-name.1'], name, publication, tagline]],
-      [new TenantNameTakenError(), [start, words['paid-name.2'], name, publication, tagline]],
+      [
+        new InvalidTenantNameError(),
+        [start, words['paid-name.1'], name, publication, byline, tagline],
+      ],
+      [
+        new TenantNameTakenError(),
+        [start, words['paid-name.2'], name, publication, byline, tagline],
+      ],
       [
         new InvalidSiteWordsError('publicationName'),
-        [start, name, words['paid-publication.bad'], publication, tagline],
+        [start, name, words['paid-publication.bad'], publication, byline, tagline],
+      ],
+      [
+        new InvalidSiteWordsError('byline'),
+        [start, name, publication, words['paid-byline.bad'], byline, tagline],
       ],
       [
         new InvalidSiteWordsError('tagline'),
-        [start, name, publication, words['paid-tagline.bad'], tagline],
+        [start, name, publication, byline, words['paid-tagline.bad'], tagline],
       ],
     ] as const) {
       expect(seen(await signUp('POST', refusal))).toBe([...page, send].join(' '));
@@ -197,7 +214,10 @@ describe('the front door pages say what the owner approved', () => {
     const { body } = await handleDemoRequest(
       { method: 'POST', ...WHO, fields: TRIAL_FIELDS },
       {
-        ports: { submit: () => Promise.reject(new DemoRequestErasureOwedError()) },
+        ports: {
+          hasOpenRequest: () => Promise.resolve(false),
+          submit: () => Promise.reject(new DemoRequestErasureOwedError()),
+        },
         choices: TRIAL_CHOICES,
         logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
       }
@@ -209,13 +229,25 @@ describe('the front door pages say what the owner approved', () => {
     const { status, body } = await handleDemoRequest(
       { method: 'POST', ...WHO, fields: TRIAL_FIELDS },
       {
-        ports: { submit: () => Promise.resolve({ demoId: 'demo-words' }) },
+        ports: {
+          hasOpenRequest: () => Promise.resolve(false),
+          submit: () => Promise.resolve({ demoId: 'demo-words' }),
+        },
         choices: TRIAL_CHOICES,
         logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
       }
     );
     expect(status).toBe(200);
-    expect(seen(body)).toBe(`Thank you. We're on it. ${said('trial-received.1')}`);
+    // Every fact the sentences state is still false on the live system, so their sentences are held back.
+    expect(seen(body)).toBe("Thank you. We're on it.");
+  });
+
+  it('holds back each sentence of the sent page whose fact is not yet true, and no approved word is changed', () => {
+    for (const sentence of RECEIVED_SENTENCES) {
+      expect(words['trial-received.1']).toContain(sentence.text);
+    }
+    expect(Object.values(FACT_GATES)).toEqual([false, false, false]);
+    expect(shownSentences(RECEIVED_SENTENCES)).toEqual([]);
   });
 
   it('the page for a full register, with each place to follow behind its logo', async () => {

@@ -630,7 +630,6 @@ class RunbookInvocationTests(unittest.TestCase):
         """A parser that matched nothing would pass every assertion below."""
         buckets = [self.bucket(tokens) for _, tokens in self.found()]
         self.assertGreaterEqual(buckets.count(self.DELETING_WRITER_BUCKET), 2, buckets)
-        self.assertGreaterEqual(buckets.count(self.PUT_ONLY_WRITER_BUCKET), 1, buckets)
 
     def test_the_database_runbook_names_the_deleting_writer_bucket_without_the_flag(self):
         runbook = self.REPO_ROOT / "db" / "RUNBOOK-db.md"
@@ -1256,7 +1255,7 @@ class MainTests(unittest.TestCase):
     def test_refuses_to_apply_a_fence_until_the_engine_question_is_settled(self):
         # THE SECOND PATH TO AN APPLY. An operator rebuilding db1 follows
         # db/RUNBOOK-db.md and reaches this script without ever opening
-        # RUNBOOK-bucket-fencing.md, so the gate has to be in the script and not
+        # the bucket-fencing runbook, so the gate has to be in the script and not
         # only in the prose. A fence that locks the operator out is
         # unrecoverable from inside the account, and every signal this script
         # can see -- a 2xx on the PUT, a green second PUT -- looks identical

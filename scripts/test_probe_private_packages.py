@@ -25,10 +25,11 @@ LEGACY_GHOST = "branchleft/mirror/ghost"
 # mistake, informational only, never a failure.
 RETIRED_PRIVATE_GHOST = "branchleft/mirror-private/ghost"
 DERIVED_RECOVERY = "branchleft/db-recovery"
-# Published by storage-gateway-image.yml under the owner's priv/ namespace, not
-# under the mirror: private, and not a name the mirror list or the derived list holds.
-STORAGE_GATEWAY = "branchleft/priv/storage-gateway"
 REAL_REGISTER = REPO_ROOT / "registers" / "packages.json"
+# A made-up owner-level private package. The tests write their own listing that
+# names it; the real list is never used as the example of an owner_private entry.
+EXAMPLE_PATH = "priv/example"
+EXAMPLE = "branchleft/" + EXAMPLE_PATH
 
 
 def real_private_repos() -> set[str]:
@@ -38,7 +39,7 @@ def real_private_repos() -> set[str]:
     prefix = images["registry"].split("/", 1)[1]
     repos = {f"{prefix}/{name}" for name in private["mirror"]}
     repos |= {f"branchleft/{name}" for name in private["derived"]}
-    repos |= {f"branchleft/{path}" for path in private["owner_private"]}
+    repos |= {f"branchleft/{path}" for path in private.get("owner_private", [])}
     return repos
 
 
@@ -55,6 +56,27 @@ def real_retired_private_repos() -> set[str]:
 def scope_repo(path: str) -> str:
     scope = parse_qs(urlsplit(path).query)["scope"][0]
     return scope[len("repository:") : -len(":pull")]
+
+
+def unlisted_private_priv(register_path: Path, list_path: Path) -> set[str]:
+    """Private packages under priv/ on the register that the list does not probe."""
+    register = json.loads(register_path.read_text())
+    registered = {
+        entry["name"]
+        for entry in register["packages"]
+        if entry["name"].startswith("priv/") and entry["visibility"] == "private"
+    }
+    listed = set(json.loads(list_path.read_text()).get("owner_private", []))
+    return registered - listed
+
+
+def example_listing(tmp: Path) -> Path:
+    """The real list with one made-up owner_private package, written by the test."""
+    data = json.loads(REAL_LIST.read_text())
+    data["owner_private"] = [EXAMPLE_PATH]
+    path = tmp / "private.json"
+    path.write_text(json.dumps(data))
+    return path
 
 
 class FakeRegistry:
@@ -126,49 +148,74 @@ class RealFilesTest(unittest.TestCase):
         self.assertIn(f"served {MIRROR_GHOST}", out)
         self.assertIn("PRIVATE PROBE FAILED", out)
 
-    def test_red_when_the_storage_gateway_package_is_served(self) -> None:
-        # Sabotage: the storage gateway image is made readable to anyone.
-        registry = FakeRegistry(served={CONTROL, STORAGE_GATEWAY})
-        code, out = run_probe(REAL_IMAGES, REAL_LIST, registry)
+    def test_red_when_the_example_owner_package_is_served(self) -> None:
+        # Sabotage: the owner-level private package is made readable to anyone.
+        with tempfile.TemporaryDirectory() as raw:
+            listing = example_listing(Path(raw))
+            existing = real_private_repos() | {EXAMPLE}
+            registry = FakeRegistry(served={CONTROL, EXAMPLE}, existing=existing)
+            code, out = run_probe(REAL_IMAGES, listing, registry)
         self.assertEqual(code, 1, out)
-        self.assertIn(f"served {STORAGE_GATEWAY}", out)
-        self.assertIn(f"[{STORAGE_GATEWAY!r}]", out)
+        self.assertIn(f"served {EXAMPLE}", out)
+        self.assertIn(f"[{EXAMPLE!r}]", out)
         self.assertIn("PRIVATE PROBE FAILED", out)
 
-    def test_red_when_the_storage_gateway_package_is_missing(self) -> None:
+    def test_red_when_the_example_owner_package_is_missing(self) -> None:
         # 403 from a namespace that holds nothing is not a refusal.
-        existing = real_private_repos() - {STORAGE_GATEWAY}
-        registry = FakeRegistry(served={CONTROL}, existing=existing)
-        code, out = run_probe(REAL_IMAGES, REAL_LIST, registry)
+        with tempfile.TemporaryDirectory() as raw:
+            listing = example_listing(Path(raw))
+            registry = FakeRegistry(served={CONTROL}, existing=real_private_repos())
+            code, out = run_probe(REAL_IMAGES, listing, registry)
         self.assertEqual(code, 1, out)
-        self.assertIn(f"missing {STORAGE_GATEWAY}", out)
+        self.assertIn(f"missing {EXAMPLE}", out)
 
-    def test_green_when_the_storage_gateway_package_is_refused(self) -> None:
-        registry = FakeRegistry(served={CONTROL})
-        code, out = run_probe(REAL_IMAGES, REAL_LIST, registry)
+    def test_green_when_the_example_owner_package_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            listing = example_listing(Path(raw))
+            registry = FakeRegistry(
+                served={CONTROL}, existing=real_private_repos() | {EXAMPLE}
+            )
+            code, out = run_probe(REAL_IMAGES, listing, registry)
         self.assertEqual(code, 0, out)
-        self.assertIn(f"refused {STORAGE_GATEWAY}", out)
+        self.assertIn(f"refused {EXAMPLE}", out)
         self.assertIn(
-            STORAGE_GATEWAY,
+            EXAMPLE,
             {scope_repo(path) for path, _ in registry.calls if path.startswith("/token?")},
         )
 
-    def test_the_real_list_names_the_storage_gateway_package(self) -> None:
+    def test_the_real_list_probes_no_owner_private_package(self) -> None:
+        # Nothing under the owner's priv/ is private today, so the key is absent.
         private = json.loads(REAL_LIST.read_text())
-        self.assertIn("priv/storage-gateway", private["owner_private"])
+        self.assertNotIn("owner_private", private)
+
+    def test_storage_gateway_is_public_on_the_register(self) -> None:
+        # Public on GitHub and cannot be made private again: registered public and
+        # not probed as a private package.
+        register = json.loads(REAL_REGISTER.read_text())
+        visibility = {e["name"]: e["visibility"] for e in register["packages"]}
+        self.assertEqual(visibility["priv/storage-gateway"], "public")
 
     def test_every_private_priv_package_on_the_register_is_probed(self) -> None:
         # A new image under the priv/ namespace cannot be registered private and
         # then left out of the probe: the register and the list must agree.
-        register = json.loads(REAL_REGISTER.read_text())
-        registered = {
-            entry["name"]
-            for entry in register["packages"]
-            if entry["name"].startswith("priv/") and entry["visibility"] == "private"
-        }
-        listed = set(json.loads(REAL_LIST.read_text())["owner_private"])
-        self.assertTrue(registered)
-        self.assertEqual(registered - listed, set())
+        self.assertEqual(unlisted_private_priv(REAL_REGISTER, REAL_LIST), set())
+
+    def test_an_unlisted_private_priv_package_on_the_register_is_red(self) -> None:
+        # The same check on a register the test writes: a private priv/ package that
+        # the list does not probe is reported, and one that is listed is not.
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            register = tmp / "packages.json"
+            register.write_text(
+                json.dumps(
+                    {"packages": [{"name": EXAMPLE_PATH, "visibility": "private"}]}
+                )
+            )
+            unlisted = tmp / "unlisted.json"
+            unlisted.write_text(json.dumps({"mirror": ["ghost"]}))
+            listed = example_listing(tmp)
+            self.assertEqual(unlisted_private_priv(register, unlisted), {EXAMPLE_PATH})
+            self.assertEqual(unlisted_private_priv(register, listed), set())
 
     def test_derived_image_served_is_inventory_and_does_not_fail(self) -> None:
         # The derived images are public today; serving them must not fail the run.
@@ -541,9 +588,9 @@ class ListValidationTest(unittest.TestCase):
         )
 
     def test_owner_private_list_unreadable_is_a_list_error(self) -> None:
-        bad = (
+        bad: tuple[object, ...] = (
             [],
-            "priv/storage-gateway",
+            "priv/example",
             ["Bad Name"],
             ["priv//x"],
             ["/priv/x"],
@@ -562,11 +609,11 @@ class ListValidationTest(unittest.TestCase):
                 self.assertEqual(code, 2, repr(value))
 
     def test_owner_private_package_is_probed_and_must_be_refused(self) -> None:
-        sg = "branchleft/priv/storage-gateway"
+        sg = EXAMPLE
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             images = self.images(tmp)
-            listing = self.owner_listing(tmp, ["priv/storage-gateway"])
+            listing = self.owner_listing(tmp, [EXAMPLE_PATH])
             base = {"branchleft/mirror-private2/ghost", sg}
             cases = {
                 "refused": (FakeRegistry(served={CONTROL}, existing=base), 0),

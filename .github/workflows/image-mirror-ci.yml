@@ -46,6 +46,9 @@ jobs:
       - name: Mirror script and guard tests
         run: python3 -m unittest discover -s scripts -p 'test_image_mirror.py' -v
 
+      - name: Attestation skip condition tests
+        run: python3 -m unittest discover -s scripts -p 'test_unattested_subjects.py' -v
+
       - name: Private package probe tests
         run: python3 -m unittest discover -s scripts -p 'test_probe_private_packages.py' -v
 

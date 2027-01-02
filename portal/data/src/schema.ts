@@ -3,6 +3,7 @@ import {
   AnyPgColumn,
   boolean,
   check,
+  date,
   integer,
   jsonb,
   pgPolicy,
@@ -21,7 +22,7 @@ import { SUPPORT_ACCESS_STATES, SUPPORT_LANES, SUPPORT_REQUEST_STATUSES } from '
 import { ERASURE_STATUSES } from './tenantErasure.js';
 import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
-import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
+import { BYLINE_MAX, PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
 import { ACCEPTED_IDENTITY_MAX_CHARS } from './acceptedIdentity.js';
 import {
@@ -95,7 +96,9 @@ export const tenantRegister = portal
     'tenant_register',
     {
       tenantId: uuid('tenant_id').primaryKey(),
-      zitadelOrgId: text('zitadel_org_id').notNull().unique(),
+      // Not unique: many tenant rows may share one account, and the account holds
+      // the identity organisation's uniqueness.
+      zitadelOrgId: text('zitadel_org_id').notNull(),
       createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       kind: text('kind').notNull(),
       tenantName: text('tenant_name'),
@@ -142,6 +145,8 @@ export const tenantRegister = portal
       // title, and a tagline they may leave out. Null for a tenant made without them.
       publicationName: text('publication_name'),
       tagline: text('tagline'),
+      // The byline on the holder's posts before they change their name (`siteWords.ts`). Null when none was given.
+      byline: text('byline'),
     },
     (table) => [
       check(
@@ -235,6 +240,10 @@ export const tenantRegister = portal
         'tenant_register_tagline_shape',
         sql`char_length(${table.tagline}) <= ${sql.raw(String(TAGLINE_MAX))} AND ${table.tagline} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
       ),
+      check(
+        'tenant_register_byline_shape',
+        sql`char_length(${table.byline}) <= ${sql.raw(String(BYLINE_MAX))} AND ${table.byline} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
+      ),
       pgPolicy('tenant_isolation', {
         as: 'permissive',
         for: 'all',
@@ -242,11 +251,12 @@ export const tenantRegister = portal
         using: sql`${table.tenantId} = public.bound_tenant()`,
         withCheck: sql`${table.tenantId} = public.bound_tenant()`,
       }),
+      // An organisation reads every tenant of the account it names.
       pgPolicy('organisation_lookup', {
         as: 'permissive',
         for: 'select',
         to: portalTenant,
-        using: sql`${table.zitadelOrgId} = public.bound_organisation()`,
+        using: sql`${table.accountId} = portal.organisation_account_id()`,
       }),
       // The provisioning controller reads every tenant's row, and nothing else.
       pgPolicy('controller_read', {
@@ -1389,6 +1399,44 @@ export const demoStopRequest = portal
   .enableRLS();
 
 /**
+ * A trial the owner has given no end date: one row per demo, added from the admin
+ * screen by the owner's login alone. While it stands the reaper does not expire
+ * the trial (see `expiredTermRows`); the owner's stop still ends it. A row is
+ * never edited. It goes with the trial's request when the trial's record is erased.
+ */
+export const demoOpenTerm = portal
+  .table(
+    'demo_open_term',
+    {
+      demoId: uuid('demo_id')
+        .primaryKey()
+        .references(() => demoRequest.demoId, { onDelete: 'cascade' }),
+      setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      pgPolicy('open_term_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalOwner,
+        withCheck: sql`EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = ${table.demoId})`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+      pgPolicy('own_open_term', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProspect,
+        using: sql`${table.demoId} IN (SELECT r.demo_id FROM portal.demo_request r WHERE r.verified_address = public.bound_address())`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
  * A stranger's request for an account: the address they typed, which nobody has
  * proved is theirs, and their name. The front door may add a row and nothing
  * else. A row is one waiting request, keyed on the address: asking again while it
@@ -1418,6 +1466,38 @@ export const accountRequest = portal.table(
     ),
   ]
 );
+
+/**
+ * The verified address a sign-up was made with: who the new site's owner is, when there is no trial
+ * to say. Written only by `portal.accept_signup`, read by the owner role alone, and gone with the
+ * sign-up or the tenant's erasure.
+ */
+export const signupAddress = portal
+  .table(
+    'signup_address',
+    {
+      tenantId: uuid('tenant_id')
+        .primaryKey()
+        .references(() => tenantRegister.tenantId, { onDelete: 'cascade' }),
+      address: text('address').notNull(),
+    },
+    (table) => [
+      check(
+        'signup_address_shape',
+        sql`${table.address} = lower(${table.address}) AND char_length(${table.address}) <= ${sql.raw(String(ADDRESS_MAX))} AND ${table.address} ~ ${sql.raw(`'${ADDRESS_PATTERN}'`)}`
+      ),
+      // The tenant role holds no grant on it; every tenant table carries this policy.
+      pgPolicy('tenant_isolation', {
+        as: 'permissive',
+        for: 'all',
+        to: portalTenant,
+        using: sql`${table.tenantId} = public.bound_tenant()`,
+        withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+      pgPolicy('owner_read', { for: 'select', to: portalOwner, using: sql`true` }),
+    ]
+  )
+  .enableRLS();
 
 /**
  * What is still owed to a customer who was never approved and asked to erase their records. Keyed
@@ -1503,6 +1583,54 @@ export const demoUpgradeHold = portal
   )
   .enableRLS();
 
+/**
+ * The key of the coded marks of erased trial addresses: one row, read only by the definer
+ * functions of migration 0046. No application role reads it.
+ */
+export const trialMarkKey = portal.table(
+  'trial_mark_key',
+  {
+    id: boolean('id').primaryKey().default(true),
+    key: text('key').notNull(),
+  },
+  (table) => [
+    check('trial_mark_key_one_row', sql`${table.id}`),
+    check('trial_mark_key_shape', sql`${table.key} ~ '^[0-9a-f]{64}$'`),
+  ]
+);
+
+/**
+ * One coded mark per erased trial address: a keyed hash of the address (never the address),
+ * and when its trial was erased. Only `portal.erase_ended_trials` writes it; a new trial request
+ * for a marked address is refused until the owner rules.
+ */
+export const trialErasureMark = portal.table(
+  'trial_erasure_mark',
+  {
+    mark: text('mark').primaryKey(),
+    erasedAt: timestamp('erased_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [check('trial_erasure_mark_shape', sql`${table.mark} ~ '^[0-9a-f]{64}$'`)]
+);
+
+/**
+ * What the erasure of ended trials did, one row a day (UTC): how many records it erased that
+ * day, how many its latest run held back, and when that run was. Only
+ * `portal.erase_ended_trials` writes it. It names no trial and no person.
+ */
+export const trialErasureDay = portal.table(
+  'trial_erasure_day',
+  {
+    day: date('day').primaryKey(),
+    erased: integer('erased').notNull(),
+    heldBack: integer('held_back').notNull(),
+    ranAt: timestamp('ran_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    check('trial_erasure_day_counts', sql`${table.erased} >= 0 AND ${table.heldBack} >= 0`),
+  ]
+);
+
 /** What a queue item is about; the content itself is never stored. */
 export const SUBJECT_KINDS = ['comment', 'post'] as const;
 export type SubjectKind = (typeof SUBJECT_KINDS)[number];
@@ -1578,6 +1706,130 @@ export const moderationItem = portal
         to: portalTenant,
         using: sql`${table.tenantId} = public.bound_tenant()`,
         withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/** The outcomes an owner can record for a sealed item: a real report made, or a test of the recording. */
+export const SAFETY_REPORT_OUTCOMES = ['reported', 'test'] as const;
+
+/**
+ * One row for each sealed item the owner records as dealt with, per site. The site is the metrics
+ * label the adapter writes, stored as it is (not the slug). A second report of the same item is a
+ * second row, and the newest counts: nothing here is unique, so a repeat is kept, not refused. The
+ * table holds no hash, no digest, no name of a reporting body and no free text.
+ *
+ * Written only by the owner role, through the column grant in migration 0047: the four data columns.
+ * `recorded_at` and `recorded_by_login` are set by the database from their defaults, so no writer
+ * can say when or by whom a row was written. No role may UPDATE, DELETE or TRUNCATE a row (a trigger).
+ */
+export const safetyReport = portal
+  .table(
+    'safety_report',
+    {
+      safetyReportId: uuid('safety_report_id').primaryKey().defaultRandom(),
+      siteLabel: text('site_label').notNull(),
+      itemNumber: integer('item_number').notNull(),
+      outcome: text('outcome').notNull(),
+      reportMadeAt: timestamp('report_made_at', { withTimezone: true }).notNull(),
+      recordedAt: timestamp('recorded_at', { withTimezone: true })
+        .notNull()
+        .default(sql`clock_timestamp()`),
+      recordedByLogin: text('recorded_by_login')
+        .notNull()
+        .default(sql`session_user`),
+    },
+    (table) => [
+      index('safety_report_site_item').on(table.siteLabel, table.itemNumber),
+      check('safety_report_site_label_known', sql`length(${table.siteLabel}) > 0`),
+      check('safety_report_item_number_positive', sql`${table.itemNumber} > 0`),
+      check(
+        'safety_report_outcome_known',
+        sql`${table.outcome} IN (${sql.raw(sqlList(SAFETY_REPORT_OUTCOMES))})`
+      ),
+      check('safety_report_made_not_future', sql`${table.reportMadeAt} <= ${table.recordedAt}`),
+      pgPolicy('owner_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalOwner,
+        withCheck: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * One trial reminder per demo and end date: the sweep claims a row before it sends, so a
+ * second pass never repeats the mail. A failed send deletes its row, so the next pass retries.
+ */
+export const demoReminder = portal
+  .table(
+    'demo_reminder',
+    {
+      demoId: uuid('demo_id')
+        .notNull()
+        .references(() => demoRequest.demoId, { onDelete: 'cascade' }),
+      endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+      claimedAt: timestamp('claimed_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      primaryKey({ columns: [table.demoId, table.endsAt] }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+      pgPolicy('provisioner_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalProvisioner,
+        withCheck: sql`true`,
+      }),
+      pgPolicy('provisioner_delete', {
+        as: 'permissive',
+        for: 'delete',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * One ended-trial mail per demo and end date: the sweep claims a row before it sends, so a
+ * second pass never repeats the mail. A failed send deletes its row, so the next pass retries.
+ */
+export const demoEndedMail = portal
+  .table(
+    'demo_ended_mail',
+    {
+      demoId: uuid('demo_id')
+        .notNull()
+        .references(() => demoRequest.demoId, { onDelete: 'cascade' }),
+      endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+      claimedAt: timestamp('claimed_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      primaryKey({ columns: [table.demoId, table.endsAt] }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+      pgPolicy('provisioner_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalProvisioner,
+        withCheck: sql`true`,
+      }),
+      pgPolicy('provisioner_delete', {
+        as: 'permissive',
+        for: 'delete',
+        to: portalProvisioner,
+        using: sql`true`,
       }),
     ]
   )

@@ -7,7 +7,9 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest';
 import { requiredSecretKeys, type GhostTenant as GhostTenantClass } from './index';
 import { TEST_ZONES, demoDescriptor, tenantZeroEquivalent } from './test/fixtures';
-import { created, installMocks, settle, unwrap } from './test/harness';
+import { created, installMocks, settle, unwrap, pictureCheckOn } from './test/harness';
+
+pictureCheckOn();
 
 /**
  * Runs `GhostTenant` under Pulumi's mocks and inspects what it registers and

@@ -1,7 +1,7 @@
 name: Release record workflow CI
 
 # Runs the text checks that pin the release record workflow
-# (workflow-release-record.test.ts): who may run it, which job holds which key,
+# (test/repo/workflow-release-record.test.ts): who may run it, which job holds which key,
 # that a record is verified before it is written. Node built-ins only, no
 # install, no secret and no network.
 
@@ -11,15 +11,15 @@ on:
     paths:
       - .github/workflows/release-record.yml
       - .github/workflows/release-record-workflow-ci.yml
-      - workflow-release-record.test.ts
-      - test-support/workflow-text.ts
+      - test/repo/workflow-release-record.test.ts
+      - test/test-support/workflow-text.ts
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/release-record.yml
       - .github/workflows/release-record-workflow-ci.yml
-      - workflow-release-record.test.ts
-      - test-support/workflow-text.ts
+      - test/repo/workflow-release-record.test.ts
+      - test/test-support/workflow-text.ts
 
 permissions:
   contents: read
@@ -48,4 +48,4 @@ jobs:
           node-version-file: .nvmrc
 
       - name: Test
-        run: node --test workflow-release-record.test.ts
+        run: node --test test/repo/workflow-release-record.test.ts

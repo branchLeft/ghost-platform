@@ -18,7 +18,7 @@ import {
   SIGNUPS_PER_DOMAIN,
   type RequestLimits,
 } from '../src/frontdoor/requestLimit.js';
-import { STYLESHEET } from '../src/shell/html.js';
+import { staticFile } from '../src/shell/staticFiles.js';
 import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
@@ -37,9 +37,11 @@ interface Reply {
 let server: Server;
 let origin: string;
 let submitted: DemoRequestInput[];
+let openRequest = false;
 let ended: string[];
 let signedUp: { subject: string; name: string; site: SiteWordsInput }[];
 let accounts: (NewAccountRequest | undefined)[];
+let reported: string[] = [];
 const EDGE = '127.0.0.1';
 const newLimits = (): RequestLimits =>
   createRequestLimits({ trustedProxies: parseTrustedProxies(EDGE) });
@@ -56,14 +58,23 @@ function options(
 ): FrontDoorOptions {
   return {
     publicOrigin,
+    demoZone: 'demo.example.test',
     allowPlaceholderCopy: true,
+    // The signed-in prospect is the configured alpha owner, so these sign-up tests run as the owner.
+    alphaOwnerSubject: SIGNED_IN.subject,
     session: () => session(),
+    onError: (line) => {
+      reported.push(line);
+    },
     demo: {
       submit: (input) => {
         submitted.push(input);
         return Promise.resolve({ demoId: 'demo-id' });
       },
       ownRequest: () => Promise.resolve(undefined),
+      ownQueue: () => Promise.resolve(undefined),
+      hasOpenRequest: () => Promise.resolve(openRequest),
+      ownTrial: () => Promise.resolve(undefined),
       requestEnd: (address) => {
         ended.push(address);
         return Promise.resolve({ demoId: 'demo-id' });
@@ -134,6 +145,25 @@ function sendHeaders(method: string, path: string): Promise<Record<string, strin
   });
 }
 
+/** The status and the location a route answers with, for a redirect. */
+function sendRedirect(
+  method: string,
+  path: string
+): Promise<{ status: number; location: string | undefined }> {
+  return new Promise((resolve, reject) => {
+    const port = Number(new URL(origin).port);
+    const req = httpRequest({ host: '127.0.0.1', port, method, path }, (res) => {
+      res.resume();
+      res.on('end', () => {
+        const location = res.headers.location;
+        resolve({ status: res.statusCode ?? 0, location });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 const postForm = (headers: Record<string, string> = {}, body = FORM) =>
   send(
     'POST',
@@ -188,6 +218,15 @@ describe('the origin check on every post', () => {
     const reply = await send('GET', '/');
     expect(reply.status).toBe(200);
   });
+
+  it('links a signed-in visitor on the first step to the paid sign-up, and not on later steps', async () => {
+    session = () => Promise.resolve(SIGNED_IN);
+    const first = await send('GET', '/');
+    expect(first.body).toContain('href="/signup"');
+    const second = await postForm({ origin }, `go=2&${FORM.replace('go=send&', '')}`);
+    expect(second.status).toBe(200);
+    expect(second.body).not.toContain('href="/signup"');
+  });
 });
 
 describe('the end route through the server', () => {
@@ -228,6 +267,22 @@ describe('the end route through the server', () => {
   });
 });
 
+describe('the alpha owner by verified address, through the server', () => {
+  it.each([
+    [SIGNED_IN.address, 200],
+    ['other@example.test', 403],
+  ])('answers /signup with the owner address %s with %i', async (alphaOwnerAddress, status) => {
+    const { alphaOwnerSubject: _unused, ...rest } = options(origin);
+    const before = handler;
+    handler = createFrontDoor({ ...rest, alphaOwnerAddress });
+    try {
+      expect((await send('GET', '/signup')).status).toBe(status);
+    } finally {
+      handler = before;
+    }
+  });
+});
+
 describe('the sign-up route through the server', () => {
   const FORM_TYPE = { 'content-type': 'application/x-www-form-urlencoded' };
   const postSignup = (headers: Record<string, string>, body: string) =>
@@ -245,7 +300,8 @@ describe('the sign-up route through the server', () => {
   it('passes the session subject, the name and the words, and nothing else a visitor sends', async () => {
     signedUp = [];
     const hostile =
-      'name=nice-name&publicationName=Caf%C3%A9+PLACEHOLDER&tagline=100%25+%26+more' +
+      'name=nice-name&publicationName=Caf%C3%A9+PLACEHOLDER&byline=Ren%C3%A9e+%C3%85ngstr%C3%B6m' +
+      '&tagline=100%25+%26+more' +
       '&subject=another-subject&host=app-t1&slot=3&tier=ESSENTIAL&ring=entry' +
       '&organisation=org-a&zitadelOrgId=org-a&tenantId=81000000-0000-4000-8000-000000000001&kind=DEMO';
     const reply = await postSignup({ origin }, hostile);
@@ -254,7 +310,11 @@ describe('the sign-up route through the server', () => {
       {
         subject: SIGNED_IN.subject,
         name: 'nice-name',
-        site: { publicationName: 'Café PLACEHOLDER', tagline: '100% & more' },
+        site: {
+          publicationName: 'Café PLACEHOLDER',
+          byline: 'Renée Ångström',
+          tagline: '100% & more',
+        },
       },
     ]);
   });
@@ -285,6 +345,32 @@ describe('the front door refuses what it cannot read', () => {
     const reply = await postForm({ origin }, oversized).catch(() => ({ status: 413, body: '' }));
     expect(reply.status).toBe(413);
     expect(submitted).toHaveLength(0);
+  });
+
+  it.each(['/', '/request'])(
+    'sends a person who already has a request from %s to their trial page',
+    async (path) => {
+      openRequest = true;
+      try {
+        expect(await sendRedirect('GET', path)).toEqual({ status: 302, location: '/trial' });
+        expect((await sendHeaders('GET', path))['cache-control']).toBe('no-store');
+      } finally {
+        openRequest = false;
+      }
+    }
+  );
+
+  it('shows the paid sign-up on the trial page to the one person who may use it, and nobody else', async () => {
+    const link = '<a href="/signup">Ask for Essentials</a>';
+    expect((await send('GET', '/trial')).body).toContain(link);
+    session = () => Promise.resolve({ ...SIGNED_IN, subject: 'another-subject' });
+    try {
+      const other = await send('GET', '/trial');
+      expect(other.status).toBe(200);
+      expect(other.body).not.toContain('/signup');
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
   });
 
   it('answers 503 when the session cannot be read, and reads no route', async () => {
@@ -349,7 +435,7 @@ describe('the stylesheet path', () => {
     try {
       const reply = await send('GET', '/shell.css');
       expect(reply.status).toBe(200);
-      expect(reply.body).toBe(STYLESHEET);
+      expect(reply.body).toBe(staticFile('/shell.css')?.body.toString('utf8'));
       expect(reads).toBe(0);
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
@@ -390,6 +476,48 @@ describe('the stylesheet path', () => {
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
     }
+  });
+});
+
+/** One GET or HEAD on the real server, returning the status, type and the bytes exactly. */
+function fetchBytes(
+  method: string,
+  path: string
+): Promise<{ status: number; type: string | undefined; body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const port = Number(new URL(origin).port);
+    const req = httpRequest({ host: '127.0.0.1', port, method, path }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () =>
+        resolve({
+          status: res.statusCode ?? 0,
+          type: res.headers['content-type'],
+          body: Buffer.concat(chunks),
+        })
+      );
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('the fonts', () => {
+  it.each(['/fonts/jost.woff2', '/fonts/courier-prime.woff2'])(
+    'serves %s signed out, as font/woff2 with the file’s exact bytes',
+    async (path) => {
+      const asset = staticFile(path);
+      expect(asset).toBeDefined();
+      const reply = await fetchBytes('GET', path);
+      expect(reply.status).toBe(200);
+      expect(reply.type).toBe('font/woff2');
+      expect(reply.body.equals(asset?.body ?? Buffer.alloc(0))).toBe(true);
+    }
+  );
+
+  it('answers 404 to a font name the table does not list', async () => {
+    expect((await fetchBytes('GET', '/fonts/nope.woff2')).status).toBe(404);
+    expect((await fetchBytes('GET', '/static/shell.css')).status).toBe(404);
   });
 });
 
@@ -460,13 +588,10 @@ describe('asking for an account', () => {
       new URLSearchParams({ address, given_name: 'GIVEN', family_name: 'FAMILY' }).toString()
     );
 
-  it('serves the form and takes a request from someone signed out, and reads no session', async () => {
+  it('takes a request from someone signed out, and reads no session for it', async () => {
     session = () => Promise.reject(new Error('the session was read'));
     accounts = [];
     try {
-      const form = await send('GET', '/account');
-      expect(form.status).toBe(200);
-      expect(form.body).toContain('action="/account"');
       expect((await ask('listed@example.test')).status).toBe(200);
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
@@ -474,6 +599,38 @@ describe('asking for an account', () => {
     expect(accounts).toEqual([
       { address: 'listed@example.test', givenName: 'GIVEN', familyName: 'FAMILY' },
     ]);
+  });
+
+  it('sends a signed-in caller who asks for the form on to the front page', async () => {
+    session = () => Promise.resolve(SIGNED_IN);
+    const reply = await sendRedirect('GET', '/account');
+    expect(reply.status).toBe(302);
+    expect(reply.location).toBe('/');
+  });
+
+  it('serves the form to someone signed out', async () => {
+    session = () => Promise.resolve(undefined);
+    try {
+      const form = await send('GET', '/account');
+      expect(form.status).toBe(200);
+      expect(form.body).toContain('action="/account"');
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+
+  it('shows the form, and reports the failure, when the session cannot be read', async () => {
+    reported = [];
+    const before = session;
+    session = () => Promise.reject(new Error('identity down'));
+    try {
+      const form = await send('GET', '/account');
+      expect(form.status).toBe(200);
+      expect(form.body).toContain('action="/account"');
+    } finally {
+      session = before;
+    }
+    expect(reported).toContain('frontdoor.session Error');
   });
 
   it('answers an address off the list with the same page, and stores nothing', async () => {

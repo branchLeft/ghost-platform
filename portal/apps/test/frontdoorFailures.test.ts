@@ -49,11 +49,16 @@ async function start(overrides: {
   const record = (line: string): void => void lines.push(line);
   handler = createFrontDoor({
     publicOrigin: origin,
+    demoZone: 'demo.example.test',
     allowPlaceholderCopy: true,
+    alphaOwnerSubject: SIGNED_IN.subject,
     session: overrides.session ?? (() => Promise.resolve(SIGNED_IN)),
     demo: {
       submit: () => Promise.resolve({ demoId: 'demo-id' }),
       ownRequest: () => Promise.resolve(undefined),
+      ownQueue: () => Promise.resolve(undefined),
+      hasOpenRequest: () => Promise.resolve(false),
+      ownTrial: () => Promise.resolve(undefined),
       requestEnd: () => Promise.resolve({ demoId: 'demo-id' }),
       signUp: overrides.signUp ?? (() => Promise.resolve('created')),
       requestAccount: () => Promise.resolve(),

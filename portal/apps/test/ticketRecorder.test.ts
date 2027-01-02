@@ -108,7 +108,7 @@ describe('the recorder the portal uses', () => {
     const recorder = createTicketRecorder(settingsFor(await deadBaseUrl()), (line) =>
       lines.push(line)
     );
-    await expect(recorder.record(TENANT_B, 'support', TEXT)).resolves.toBeUndefined();
+    await expect(recorder.record(TENANT_B, 'support', TEXT)).resolves.toBe(false);
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0] ?? '')).toEqual({
       event: 'portal.error',
@@ -121,6 +121,6 @@ describe('the recorder the portal uses', () => {
 
   it('never throws with nobody listening for the line', async () => {
     const recorder = createTicketRecorder(settingsFor(await deadBaseUrl()));
-    await expect(recorder.record(TENANT_B, 'support', TEXT)).resolves.toBeUndefined();
+    await expect(recorder.record(TENANT_B, 'support', TEXT)).resolves.toBe(false);
   });
 });

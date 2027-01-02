@@ -53,7 +53,7 @@ same unmodified code, not a plaintext-HTTP shortcut. The backup job never
 deletes, so this proof exercises no deletion by it (its own `delete`
 helper only simulates a missing marker or destroys the live bucket); expiry
 of old copies is the bucket lifecycle's job, proven against real Hetzner
-Object Storage by `RUNBOOK-media-backup-lifecycle.md`.
+Object Storage; the operational runbook is kept privately.
 
 Prerequisites on the workstation running this: `docker`, `age`
 (`age-keygen`), `ssh-keygen`, `openssl`, `curl`, `jq`, `python3`, `comm` (present in

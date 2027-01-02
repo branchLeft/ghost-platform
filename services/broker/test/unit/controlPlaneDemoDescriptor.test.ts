@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { validate } from '@branchleft/ghost-platform-render-core';
 import { buildDemoDescriptor } from '../../src/controlPlaneDemoDescriptor.js';
@@ -26,6 +27,16 @@ function build(slot = '3', overrides: Partial<Parameters<typeof buildDemoDescrip
 }
 
 describe('buildDemoDescriptor', () => {
+  it('names the trusted-pictures verdict source only for an approved-list owner', () => {
+    expect(build('3', { trustedPictures: true }).safety).toEqual({
+      near: true,
+      exact: true,
+      verdictSource: 'trusted-pictures',
+    });
+    expect(build('3', { trustedPictures: false }).safety).toEqual({ near: true, exact: true });
+    expect(build().safety).toEqual({ near: true, exact: true });
+  });
+
   it('builds a demo descriptor the broker accepts, expiring exactly at the term it was given', () => {
     const descriptor = build();
     expect(descriptor.kind).toBe('demo');
@@ -35,6 +46,25 @@ describe('buildDemoDescriptor', () => {
     expect(descriptor.hostname).toEqual({ kind: 'ours', sub: LABEL, gated: true });
     expect(descriptor.gate).toEqual({ kind: 'passphrase', argon2idHash: HASH });
     // The broker's own validation, with the broker's own zones, agrees.
+    expect(validate(descriptor, TEST_ZONES)).toBe(descriptor);
+  });
+
+  it('refuses pictures by default: no trustedPictures input leaves the verdict source unset', () => {
+    expect(build().safety).toEqual({ near: true, exact: true });
+  });
+
+  it('refuses pictures for an owner not on the approved list (trustedPictures false)', () => {
+    expect(build('3', { trustedPictures: false }).safety).toEqual({ near: true, exact: true });
+    expect(build('3', { trustedPictures: false }).safety.verdictSource).toBeUndefined();
+  });
+
+  it('renders the trusted-pictures verdict only for an approved-list owner (trustedPictures true)', () => {
+    const descriptor = build('3', { trustedPictures: true });
+    expect(descriptor.safety).toEqual({
+      near: true,
+      exact: true,
+      verdictSource: 'trusted-pictures',
+    });
     expect(validate(descriptor, TEST_ZONES)).toBe(descriptor);
   });
 
@@ -77,5 +107,39 @@ describe('buildDemoDescriptor', () => {
     expect(() => build('3', { label: 'Not A Label' })).toThrow();
     expect(() => build('3', { expiresAt: new Date(Number.NaN) })).toThrow();
     expect(() => build('3', { argon2idHash: '   ' })).toThrow();
+  });
+});
+
+describe('buildDemoDescriptor — break-glass from the worker settings', () => {
+  // A fresh key each run: the test never holds a fixed key, only the public half's shape.
+  const { publicKey } = generateKeyPairSync('ed25519');
+  const PUBLIC = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const ZONES_WITH_ADAPTER = {
+    ...ESTATE.zones,
+    imagesWithBreakGlassAdapter: [ESTATE.image],
+  };
+
+  it('stays disabled when the worker names no key, as before', () => {
+    expect(build().breakGlass).toEqual({ kind: 'disabled' });
+  });
+
+  it("is enabled with the key, this demo's slug as tenant and its owner as the one identity", () => {
+    const descriptor = buildDemoDescriptor(
+      {
+        slot: '3' as SlotName,
+        label: LABEL,
+        ownerEmail: OWNER,
+        expiresAt: END,
+        argon2idHash: HASH,
+      },
+      { ...ESTATE, zones: ZONES_WITH_ADAPTER, breakGlassPublicKey: PUBLIC }
+    );
+    expect(descriptor.breakGlass).toEqual({
+      kind: 'enabled',
+      publicKey: PUBLIC,
+      tenant: 'demo-3',
+      supportIdentity: OWNER,
+    });
+    expect(validate(descriptor, ZONES_WITH_ADAPTER)).toBe(descriptor);
   });
 });

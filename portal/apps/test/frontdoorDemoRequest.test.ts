@@ -15,7 +15,8 @@ import {
 } from '../src/frontdoor/demoRequestPage.js';
 import { handleDemoRequest, type DemoRequestRequest } from '../src/frontdoor/demoRequestRoute.js';
 import type { LogoVerdictSource } from '../src/frontdoor/logoCheck.js';
-import { escapeHtml, STYLESHEET } from '../src/shell/html.js';
+import { escapeHtml } from '../src/shell/html.js';
+import { staticFile } from '../src/shell/staticFiles.js';
 import approved from './fixtures/approvedFormWords.json' with { type: 'json' };
 
 const CHOICES: DemoRequestChoices = {
@@ -71,6 +72,7 @@ function setup(
   options: {
     answer?: (hash: string) => unknown;
     submit?: (input: DemoRequestInput) => Promise<{ demoId: string }>;
+    open?: boolean;
   } = {}
 ) {
   const submitted: DemoRequestInput[] = [];
@@ -88,6 +90,8 @@ function setup(
         submitted.push(input);
         return submit(input);
       },
+      hasOpenRequest: (address: string) =>
+        Promise.resolve(address === ADDRESS && options.open === true),
     },
     choices: CHOICES,
     logo: { verdicts: source },
@@ -104,7 +108,33 @@ function setup(
   return { deps, submitted, source, signedIn };
 }
 
+describe('a person who already has a request or a trial', () => {
+  it('is sent to their trial page instead of the form', async () => {
+    const { deps, signedIn } = setup({ open: true });
+    const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
+    expect(response).toEqual({ status: 302, body: '', location: '/trial' });
+  });
+
+  it('sees the form when they have none', async () => {
+    const { deps, signedIn } = setup();
+    const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
+    expect(response.status).toBe(200);
+    expect(response.location).toBeUndefined();
+    expect(response.body).toContain('<form');
+  });
+});
+
 describe('the demo request form', () => {
+  it('links to the paid sign-up on the first step only', () => {
+    const link = `<p><a href="/signup">${approved['essentials-link.1']}</a></p>`;
+    expect(renderDemoRequestForm(CHOICES)).toContain(link);
+    for (const step of [2, 3, 4]) {
+      expect(renderDemoRequestForm(CHOICES, { step, text: {}, refused: [] })).not.toContain(
+        'href="/signup"'
+      );
+    }
+  });
+
   it('shows the two onboarding questions, the new-to-Ghost answer and the import source', () => {
     const html = renderDemoRequestForm(CHOICES, { step: 2, text: {}, refused: [] });
     expect(html).toContain(approved['form-ghost.1']);
@@ -263,7 +293,11 @@ describe('the demo request route', () => {
     expect(refused.status).toBe(422);
     expect(refused.body).toContain('data-field="publicationName"');
     const exists = setup({ submit: () => Promise.reject(new DemoRequestExistsError()) });
-    expect((await handleDemoRequest(exists.signedIn(FORM), exists.deps)).status).toBe(409);
+    const open = await handleDemoRequest(exists.signedIn(FORM), exists.deps);
+    expect(open.status).toBe(409);
+    expect(open.body).toContain('You already have a trial.');
+    // No link until the owner's words exist: a placeholder link would make the front door answer 404.
+    expect(open.body).not.toContain('TRIAL_LINK_TEXT');
   });
 
   it('answers someone who asked to be erased with 409 and a page of its own', async () => {
@@ -376,7 +410,7 @@ describe('the words the owner approved', () => {
     expect(sent.body).toContain(`<h1>${approved['sent-thanks.1']}</h1>`);
     const again = setup({ submit: () => Promise.reject(new DemoRequestExistsError()) });
     expect((await handleDemoRequest(again.signedIn(FORM), again.deps)).body).toBe(
-      `<h1>${approved['sent-exists.1']}</h1><p>${approved['sent-exists.2']}</p>`
+      `<h1><a href="/trial">${approved['sent-exists.1']}</a></h1><p>${approved['sent-exists.2']}</p>`
     );
   });
 
@@ -589,8 +623,8 @@ describe("an answer in the prospect's own words", () => {
       );
       expect(html.match(/ value="other" data-own-words/g)).toHaveLength(1);
       expect(html.match(/ data-own-words/g)).toHaveLength(1);
-      expect(STYLESHEET).toContain(
-        'form:not(:has([data-own-words]:checked)) .own-words{display:none}'
+      expect(staticFile('/shell.css')?.body.toString('utf8')).toMatch(
+        /form:not\(:has\(\[data-own-words\]:checked\)\) \.own-words\s*\{\s*display:\s*none;?\s*\}/
       );
     }
   );

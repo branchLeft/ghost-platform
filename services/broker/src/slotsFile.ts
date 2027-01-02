@@ -14,6 +14,13 @@ export interface SlotsFileEntry {
   readonly host: string;
   readonly slot: SlotName;
   readonly gate: { readonly kind: 'passphrase'; readonly argon2idHash: string };
+  /**
+   * The public half of this demo's break-glass key, base64 SPKI DER, present
+   * only when the descriptor's break-glass is enabled. The gate checks the
+   * arrival link for this host against it, so each demo's link is checked
+   * with its own key. Absent: the arrival route answers as if off.
+   */
+  readonly arrivalPublicKey?: string;
 }
 
 interface SlotsFileShape {
@@ -106,6 +113,12 @@ export async function hostHeldByAnotherSlot(
 export async function hostOfSlotEntry(path: string, slot: SlotName): Promise<string | null> {
   const entries = await readEntries(path);
   return entries.find((e) => e.slot === slot)?.host ?? null;
+}
+
+/** `slot`'s own entry, or `null` if it has none. */
+export async function slotEntryOf(path: string, slot: SlotName): Promise<SlotsFileEntry | null> {
+  const entries = await readEntries(path);
+  return entries.find((e) => e.slot === slot) ?? null;
 }
 
 export async function removeSlotEntry(path: string, slot: SlotName): Promise<void> {

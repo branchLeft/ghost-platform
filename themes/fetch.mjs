@@ -24,9 +24,16 @@ export function repoOf(upstream) {
   return upstream.replace('https://github.com/', '');
 }
 
+// Waits before attempts 2 and 3. A transient 5xx from the upstream host can
+// outlast back-to-back retries, so the pause gives it time to recover.
+const RETRY_DELAYS_MS = [5_000, 15_000];
+
 async function download(url, dest) {
   let lastError;
   for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt - 2]));
+    }
     try {
       const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(180_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

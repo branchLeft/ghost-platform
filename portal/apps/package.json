@@ -1,6 +1,6 @@
 {
   "name": "ghost-platform-portal-apps",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "SEE LICENSE IN ../../LICENSE",
   "packageManager": "pnpm@11.28.11",
@@ -15,7 +15,9 @@
     "start:tenant": "node dist/tenant/main.js",
     "start:console": "node dist/console/main.js",
     "start:lifecycle": "node dist/lifecycle/main.js",
-    "start:demo-stop": "node dist/lifecycle/stopMain.js"
+    "start:demo-stop": "node dist/lifecycle/stopMain.js",
+    "start:trial-reminder": "node dist/lifecycle/reminderMain.js",
+    "start:trial-ended": "node dist/lifecycle/endedMain.js"
   },
   "dependencies": {
     "ghost-platform-broker": "link:../../services/broker",

@@ -145,6 +145,21 @@ describe('loadConfig', () => {
     expect(config.zones.ownedDomains).toEqual(['a.example.test', 'b.example.test']);
   });
 
+  it('reads the site images that carry the sign-in adapter, and names none when unset', () => {
+    const images = [
+      `ghcr.io/a/site@sha256:${'1'.repeat(64)}`,
+      `ghcr.io/a/site@sha256:${'2'.repeat(64)}`,
+    ];
+    const set = loadConfig(
+      validEnv({ BROKER_BREAK_GLASS_IMAGES: ` ${images.join(' , ')}, ` }),
+      readKey32
+    );
+    expect(set.zones.imagesWithBreakGlassAdapter).toEqual(images);
+    for (const env of [validEnv(), validEnv({ BROKER_BREAK_GLASS_IMAGES: ' , ' })]) {
+      expect(loadConfig(env, readKey32).zones).not.toHaveProperty('imagesWithBreakGlassAdapter');
+    }
+  });
+
   it('reads the verify key through the injected readKey function, at the required path', () => {
     const calls: string[] = [];
     loadConfig(validEnv({ BROKER_VERIFY_KEY_FILE: '/custom/path' }), (path) => {

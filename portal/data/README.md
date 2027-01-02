@@ -63,8 +63,9 @@ register exposes nothing.
 `public.bound_tenant()` raises when neither a tenant nor an organisation is
 bound, so an unbound statement fails instead of returning nothing or
 everything. When only an organisation is bound it returns null: no tenant row
-matches, and the `organisation_lookup` policy exposes just that organisation's
-register row, which is how a session's organisation becomes a bound tenant.
+matches, and the `organisation_lookup` policy exposes the register rows
+of that organisation's account, which is how a session's organisation becomes a
+bound tenant. It finds the account through `portal.organisation_account_id()`.
 
 The register's writes are pinned twice (`test/registerWrites.test.ts`). The
 manifest grants `portal_tenant` `SELECT` only, so the test shows the role holds
@@ -125,8 +126,10 @@ one open sign-up (`SignupAlreadyOpenError`), so that holds whatever the row's
 organisation says. `signupKeyFor`,
 `pendingOrganisationFor` and `isPendingOrganisation` (exported from `prospect` and
 `owner`) build and recognise the mark; a test
-pins its exact format. The record keeps no address and no plain subject, only that
-one-way key. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`) nulls
+pins its exact format. The record keeps no plain subject, only that one-way key. The
+verified address is kept beside it (`portal.signup_address`), read by the owner role alone, so
+that the approval of a sign-up with no trial can name the new site's owner; it goes when the
+sign-up lapses or the tenant is erased. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`) nulls
 the key and overwrites a `pending:` mark, which ends the login's way in, unless another tenant of the account has
 not yet been erased.
 
@@ -138,6 +141,14 @@ is kept as typed but for outer space: one line, in any script, with no first hyp
 100 characters for the name and 200 for the tagline (`InvalidSiteWordsError`). The table's
 checks hold the same rule. A repeat writes nothing, so the first words stay. The controller
 titles the site with them. Tenant erasure empties both.
+
+The visitor may also give a byline, the name on their posts before they change it (column
+`byline`, migration `0058_signup_byline`, at most 100 characters, the same rule). `signUp`
+passes it to a six-argument `accept_signup`, which calls the four-argument one and sets the
+byline in the same transaction. The provisioning manifest grants that six-argument form to the
+prospect role (`portal_prospect`), and no other role (see `provision/manifest.ts`). Tenant
+erasure empties it with the other words. Nothing reads the byline yet: the controller does not
+title the first posts with it.
 
 The function refuses, leaving no row and naming no name, a name that is not the stored
 shape (`signup_name_shape`; plain ASCII only, so a letter from another script or the
@@ -787,6 +798,35 @@ table; the term read back from the stored row; the extension's before and
 after record; a rebuild's end; the label's uniqueness, with two simultaneous
 allocations; and the provisioner's `UPDATE` and `DELETE` refused with `42501`.
 
+## A trial with no end date
+
+The owner may give one running trial no end date, from the console's trials
+screen. It is a row in `portal.demo_open_term` (migration
+`0051_demo_open_term`): the demo and the database's time. The term itself is not
+changed, so the stored end stays as it was issued.
+
+**Who writes and reads it.** `portal_owner` can `SELECT` and `INSERT`
+(`OwnerDb.giveNoEndDate`, `noEndDateDemoIds`), and `portal_provisioner` can
+`SELECT`. No role updates or deletes a row. `giveNoEndDate` refuses a demo that
+is not LIVE or EXTENDED (`TrialNotRunningError`).
+
+The front door (`portal_prospect`) reads the demo id of such a row, and only for
+its own demo: migration `0054_open_term_front_door_read` adds a column grant and
+an own-row policy, the same condition as the request's own-row policy. The
+customer's trial page then shows no end date while the trial is LIVE or EXTENDED
+(`ProspectDb.ownTrial`). Once it is EXPIRING or KILLED the stored end is shown.
+
+**What it changes.** The reaper's two reads (`expiredTerms`, `expireIfDue`)
+leave such a LIVE or EXTENDED demo alone. `expireIfDue` and `giveNoEndDate`
+both take the demo's hold lock first, so an expiry under way cannot miss a row
+being written. The owner's stop ends it as it ends any trial. Its customer's own
+end request still ends it too: that makes it EXPIRING, which these reads do not
+skip. The row goes with the request when the trial's record is erased (cascade).
+
+Control cases (`test/demoOpenTerm.test.ts`): a flagged and an unflagged trial
+past their terms; a flagged EXTENDED one; the stop and the customer's end; the
+refused states and logins; an expiry racing the write.
+
 ## The front door's request
 
 A prospect who has signed in through the identity service submits one request
@@ -811,8 +851,44 @@ process a stranger can reach therefore appends a request and can neither
 allocate a name, sign a descriptor nor read another prospect's answers.
 `portal_provisioner` (`ProvisionerDb.request`) and `portal_owner`
 (`OwnerDb.listRequests`, `OwnerDb.demoRequest`) read every request; no role
-updates or deletes one. The prospect login is a member of the prospect role
+updates or deletes one itself (its erasure is below). The prospect login is a member of the prospect role
 alone and is admitted to the portal database alone, like every login.
+
+**The record is erased 30 days after the trial ended.** `portal.erase_ended_trials()`
+(migration 0046), called by the owner console's timer at start and every 15 minutes, is the
+one thing that deletes a request. With it go the extension request, the end request, the
+place binding and the state history. The 30 days start when `PURGED`, `FAILED` or `KILLED`
+was recorded; they are one named constant inside the function, which takes no argument.
+
+| Kept | Counted as held back |
+|---|---|
+| a trial a register row names, and any trial of a person who has an account here | no |
+| `FROZEN` (it may be evidence) and `PROMOTED` | no |
+| a request that still waits for a place, however old | no |
+| a trial whose address is not retired | yes |
+| a trial that a row of another table names by a foreign key, which refuses | yes |
+
+- The hostname register keeps the random label and the opaque demo id, so an address is
+  never given twice.
+- A new table that names a trial needs a foreign key, or the trial goes from under it.
+  `portal.move_approval` has none; the register row of its tenant keeps the trial.
+- Backups keep an erased record until they expire (the `control_plane_backup` role in
+  `branchLeft/shared-infra` sets when).
+- A customer's own trial record stays when the customer is erased: `erase_tenant_history`
+  leaves the register row, and the row still names the trial.
+- A person is known by their sign-in. A customer registered by hand, or one who signed up
+  with another sign-in than they tried with, counts as somebody without an account.
+- An abandoned sign-up holds its person's trial until the sign-up is let go ("Expiry" above).
+- Once the record is gone, the address keeps only a coded mark: `portal.trial_erasure_mark`
+  holds a keyed SHA-256 of the address, made with the key in `portal.trial_mark_key`, and never
+  the address. A new request for a marked address is refused as a PURGED one is, until the mark
+  expires. The mark is kept for `mark_retention` (two years) after the erasure, then deleted at the next run. The key
+  is one row in the same database, so whoever can read the whole database can test a guessed
+  address against the marks; no role is granted either table.
+- A new state that ends a trial or a wait has to be added to the function's list. A test
+  fails for a state with no way out that is neither on it nor left alone on purpose.
+- `portal.trial_erasure_day` holds the counts, one row a day. The owner role reads it
+  (`OwnerDb.trialErasures`); only the function writes it.
 
 **The front door reads its own row.** `ProspectDb.ownRequest(address)` binds
 the verified address to the transaction (`portal.prospect_address`) and selects
@@ -910,6 +986,14 @@ policy (the address the transaction bound) narrows what it finds. A prospect
 cannot file for another address's demo; with nothing bound it is
 refused. `portal_provisioner` can `SELECT` (`ProvisionerDb.extensionRequest`).
 No role updates or deletes a row, so consent once recorded cannot be altered.
+
+**Who applies it.** The front door records the request and does not grant it. Each
+lifecycle pass (`services/broker` `runLifecyclePass`, after the admissions) reads
+`ProvisionerDb.extensionRequestsToGrant()`: the demos with a request whose latest
+state is LIVE or EXPIRING, with no extension already and no end request, oldest
+request first. The pass calls `grantExtension` for each; a refused grant is logged
+by error name and is not a pass error. No role gains a grant for this: the front
+door keeps its one INSERT, and the worker reads what it already reads.
 
 **The grant.** `ProvisionerDb.grantExtension(demoId)` refuses unless the demo
 has a request carrying consent wording, then calls `extend`: the end of the

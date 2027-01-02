@@ -5,7 +5,7 @@ name: live-journey
 # this workflow holds no tenancy secret. The full journey (taking a slot as a
 # prospect, the arrival link, and ending the tenancy) waits on the workspace's
 # live rig, mail sink and test-user work. What the stage covers:
-# test-support/demo-path-e2e/README.md, section "Against public names".
+# test/test-support/demo-path-e2e/README.md, section "Against public names".
 #
 # Main only: a manual run from another branch is refused by the job's `if:`.
 # The origin is read from the `live-journey` environment variable
@@ -49,7 +49,7 @@ jobs:
           python-version-file: .python-version
 
       - name: Drive the landing stage against the public origin
-        working-directory: test-support/demo-path-e2e
+        working-directory: test/test-support/demo-path-e2e
         env:
           LIVE_JOURNEY_BASE_URL: ${{ vars.LIVE_JOURNEY_BASE_URL }}
           LIVE_JOURNEY_REPORT_DIR: ${{ runner.temp }}/live-journey
@@ -65,7 +65,7 @@ jobs:
       # run's page is the report's, never a line of the log.
       - name: Summary of what was driven
         if: ${{ always() }}
-        working-directory: test-support/demo-path-e2e
+        working-directory: test/test-support/demo-path-e2e
         env:
           LIVE_JOURNEY_REPORT_DIR: ${{ runner.temp }}/live-journey
         run: |

@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { loadFrontDoorConfig } from '../src/frontdoor/config.js';
 import { ConfigError } from '../src/shell/config.js';
@@ -17,6 +18,9 @@ const files: Record<string, string> = {
   '/outputs-no-client.json': outputs({ prospectOrgId: 'org-prospect' }),
   '/outputs-blank-org.json': outputs({ prospectOrgId: '' }, { prospect: 'client-prospect' }),
   '/db-url': 'postgres://login@db/portal\n',
+  '/trial-key': generateKeyPairSync('ed25519')
+    .privateKey.export({ format: 'pem', type: 'pkcs8' })
+    .toString(),
 };
 const read = (path: string): string => {
   const content = files[path];
@@ -27,6 +31,7 @@ const read = (path: string): string => {
 const BASE = {
   FRONTDOOR_OUTPUTS_FILE: '/outputs.json',
   FRONTDOOR_PUBLIC_ORIGIN: 'https://signup.example.test',
+  FRONTDOOR_DEMO_ZONE: 'demo.example.test',
   FRONTDOOR_ISSUER_URL: 'https://id.example.test',
   FRONTDOOR_DATABASE_URL_FILE: '/db-url',
   FRONTDOOR_TRUSTED_PROXIES: '10.0.0.0/8',
@@ -36,6 +41,7 @@ describe('the front door configuration', () => {
   it('is built from its own variables, using only the prospect client and organisation', () => {
     expect(loadFrontDoorConfig(BASE, read)).toEqual({
       publicOrigin: 'https://signup.example.test',
+      demoZone: 'demo.example.test',
       secureCookies: true,
       issuer: 'https://id.example.test',
       clientId: 'client-prospect',
@@ -48,12 +54,56 @@ describe('the front door configuration', () => {
       accountsEveryone: false,
       allowPlaceholderCopy: false,
       port: 8082,
+      pictureCheck: false,
     });
+  });
+
+  it('refuses to start with the image check off and sign-up open to anyone', () => {
+    expect(() => loadFrontDoorConfig({ ...BASE, FRONTDOOR_ACCOUNTS: 'everyone' }, read)).toThrow(
+      ConfigError
+    );
+    expect(() => loadFrontDoorConfig({ ...BASE, FRONTDOOR_AUDIENCE: 'public' }, read)).toThrow(
+      ConfigError
+    );
+  });
+
+  it('starts with sign-up open only when the image check is on', () => {
+    const on = { ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'true', FRONTDOOR_ACCOUNTS: 'everyone' };
+    expect(loadFrontDoorConfig(on, read).pictureCheck).toBe(true);
+  });
+
+  it('reads the picture check as the gateway does, and refuses any other value', () => {
+    expect(
+      loadFrontDoorConfig({ ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'false' }, read).pictureCheck
+    ).toBe(false);
+    expect(() =>
+      loadFrontDoorConfig({ ...BASE, STORAGE_GATEWAY_PICTURE_CHECK: 'yes' }, read)
+    ).toThrow(ConfigError);
   });
 
   it('takes its port from PORT, and refuses one that is not a port', () => {
     expect(loadFrontDoorConfig({ ...BASE, PORT: '9100' }, read).port).toBe(9100);
     expect(() => loadFrontDoorConfig({ ...BASE, PORT: '0' }, read)).toThrow(ConfigError);
+  });
+
+  it('reads the demo zone the site addresses sit under, and refuses to start without it', () => {
+    expect(loadFrontDoorConfig(BASE, read).demoZone).toBe('demo.example.test');
+    const { FRONTDOOR_DEMO_ZONE: _zone, ...withoutZone } = BASE;
+    expect(() => loadFrontDoorConfig(withoutZone, read)).toThrow(ConfigError);
+  });
+
+  it('refuses a trial zone that differs from the demo zone, so the page and its button name one host', () => {
+    const trial = {
+      ...BASE,
+      FRONTDOOR_TRIAL_SIGN_IN_KEY_FILE: '/trial-key',
+    };
+    expect(
+      loadFrontDoorConfig({ ...trial, FRONTDOOR_TRIAL_ZONE: 'demo.example.test' }, read).trialSignIn
+        ?.zone
+    ).toBe('demo.example.test');
+    expect(() =>
+      loadFrontDoorConfig({ ...trial, FRONTDOOR_TRIAL_ZONE: 'trials.example.test' }, read)
+    ).toThrow('FRONTDOOR_TRIAL_ZONE must equal FRONTDOOR_DEMO_ZONE');
   });
 
   it('marks cookies Secure for https, and not for a loopback origin over plain HTTP', () => {

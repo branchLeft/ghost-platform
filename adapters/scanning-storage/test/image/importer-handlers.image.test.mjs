@@ -16,7 +16,7 @@ import {
   assertNothingLeft,
   dockerSync,
   labelArgs,
-} from '../../../../test-support/image-harness.mjs';
+} from '../../../../test/test-support/image-harness.mjs';
 import { mp4Bytes, pdfBytes } from '../helpers/media-bytes.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

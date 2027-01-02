@@ -16,7 +16,6 @@ const OWNER = 'owner@example.org';
 const PROSPECT = 'prospect@example.com';
 const INVALID = 'journey-test@example.invalid';
 const PASSPHRASE = 'plum-river-ladder-47';
-const TRIAL = 'https://trial.example.org/start';
 const DEMO_ZONE = 'demo.example.org';
 const HOSTNAME = 'k7m-vale-bright';
 const SITE = `https://${HOSTNAME}.${DEMO_ZONE}`;
@@ -25,13 +24,14 @@ const LIST_NAMES = {
   listFile: 'LIFECYCLE_ARRIVAL_ACCOUNT_LIST_FILE',
 };
 
+const TRIAL_PAGE = 'https://start.example.org/trial';
 const ENDS = new Date('2026-12-14T00:00:00.000Z');
 /** What the prospect is meant to receive: the merged email, filled with this arrival's values. */
 const MEANT = trialReadyEmail({
   siteUrl: SITE,
   passphrase: PASSPHRASE,
   endsAt: ENDS,
-  portalUrl: TRIAL,
+  trialPageUrl: TRIAL_PAGE,
 });
 
 function arrival(address: string): Arrival {
@@ -106,7 +106,7 @@ function rig(port: number, accepts: ((address: string) => boolean) | undefined):
     sendToProspect: createTrialArrivalSender({
       mailer: createOwnerMailer(optionsFor(port)),
       demoZone: DEMO_ZONE,
-      trialPageUrl: TRIAL,
+      trialPageUrl: TRIAL_PAGE,
     }),
     ...(accepts === undefined ? {} : { acceptsProspect: accepts }),
     log: (line) => logs.push(line),

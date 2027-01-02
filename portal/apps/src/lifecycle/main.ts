@@ -8,9 +8,17 @@ import { assertOwnerDueDiligenceEmail } from 'ghost-platform-broker/owner-due-di
 import { FileMailSink } from 'ghost-platform-broker/mail-sink-files';
 import { ControllerFactStore, ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createPortalPool } from '../shell/pool.js';
-import { LifecycleConfigError, loadLifecycleConfig, type LifecycleConfig } from './config.js';
+import {
+  LIFECYCLE_VARIABLES,
+  LifecycleConfigError,
+  loadLifecycleConfig,
+  type LifecycleConfig,
+} from './config.js';
+import { BreakGlassKeyError, readBreakGlassPublicKey } from './breakGlassKey.js';
 import { EstateFileError, parseEstate } from './estate.js';
 import { createTrialArrivalSender } from './arrivalMail.js';
+import { prospectWiring } from './prospectWiring.js';
+import { writeDemoBindings } from './demoBindingsFile.js';
 import { createOwnerMailer } from './ownerMailer.js';
 import { fileHoldLedger } from './promotionMail.js';
 import { promotionStepsEnabled, runPromotionPass, unbuiltMailQueue } from './promotionPass.js';
@@ -43,7 +51,16 @@ function loadInputs(): {
   const config = loadLifecycleConfig(process.env);
   const key = readFileSync(config.brokerKeyFile);
   if (key.length !== SIGNING_KEY_BYTES) throw new Error('the broker signing key is not 32 bytes');
-  return { config, key, estate: parseEstate(readFileSync(config.estateFile, 'utf8')) };
+  // Named but unreadable or not an Ed25519 public key: the start stops here, before any demo is touched.
+  const breakGlassPublicKey =
+    config.breakGlassPublicKeyFile === undefined
+      ? undefined
+      : readBreakGlassPublicKey(config.breakGlassPublicKeyFile);
+  const estate = {
+    ...parseEstate(readFileSync(config.estateFile, 'utf8')),
+    ...(breakGlassPublicKey !== undefined && { breakGlassPublicKey }),
+  };
+  return { config, key, estate };
 }
 
 async function main(): Promise<number> {
@@ -56,7 +73,9 @@ async function main(): Promise<number> {
         ? error.variables
         : error instanceof EstateFileError
           ? error.keys
-          : [];
+          : error instanceof BreakGlassKeyError
+            ? [LIFECYCLE_VARIABLES.breakGlassPublicKeyFile]
+            : [];
     writeLine(JSON.stringify({ event: 'lifecycle_inputs_unusable', error: nameOf(error), names }));
     return 2;
   }
@@ -68,17 +87,13 @@ async function main(): Promise<number> {
     const ownerMailer = createOwnerMailer(config.smtp);
     // Nothing is passed for a real prospect unless the setting names someone: then
     // a real address is refused before anything is sent.
-    const prospect =
-      config.arrivalAccepts !== undefined && config.trialPageUrl !== undefined
-        ? {
-            sendToProspect: createTrialArrivalSender({
-              mailer: ownerMailer,
-              demoZone: estate.zones.demoZone,
-              trialPageUrl: config.trialPageUrl,
-            }),
-            acceptsProspect: config.arrivalAccepts,
-          }
-        : {};
+    const prospect = prospectWiring(config.arrivalAccepts, config.trialPageUrl, (trialPageUrl) =>
+      createTrialArrivalSender({
+        mailer: ownerMailer,
+        demoZone: estate.zones.demoZone,
+        trialPageUrl,
+      })
+    );
     const sendArrival = createSendArrival({
       sink: new FileMailSink(config.sinkDir, Date.now),
       ownerCopy: {
@@ -89,12 +104,16 @@ async function main(): Promise<number> {
       ...prospect,
       log: writeLine,
     });
+    const demoBroker = createTunnelBroker({ baseUrl: config.brokerUrl, privateKeyRaw: key });
     await runLifecyclePass({
       store,
+      keys: { store, broker: demoBroker },
       provision: {
         store,
-        broker: createTunnelBroker({ baseUrl: config.brokerUrl, privateKeyRaw: key }),
+        broker: demoBroker,
         estate,
+        // The sealed approved list only; unset means nobody.
+        trustedPictures: config.trustedPicturesAccepts,
         gate: issueDemoGate,
         sleep,
         nowMs: Date.now,
@@ -109,6 +128,10 @@ async function main(): Promise<number> {
       writeHeartbeat: (heartbeat) => writeHeartbeat(config.stateDir, heartbeat),
       log: writeLine,
     });
+    if (config.demoBindingsFile !== undefined) {
+      // The held demos, for the promotion controller to read. Absent setting: nothing is written.
+      writeDemoBindings(config.demoBindingsFile, await store.boundDemos());
+    }
     if (promotionStepsEnabled(process.env)) {
       await runPromotionPass({
         facts: new ControllerFactStore(pool),

@@ -5,6 +5,7 @@ import {
   type PromotionRequest,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
 import {
+  APPROVAL_CONFLICT,
   ProvisioningError,
   recordApprovalOf,
   refusedForGoodPathOf,
@@ -160,6 +161,14 @@ export function createApprovalReconciler(
         } else if (refusedForGoodPathOf(error) !== undefined) {
           refusedIds.add(approval.approval_id);
           report(approval.approval_id, `is refused for good: ${(error as Error).message}`);
+        } else if (error instanceof ProvisioningError && error.message === APPROVAL_CONFLICT) {
+          // Can never heal: the id is recorded with other content, and the table will not take it
+          // again. Reported once by id, not counted as unrecorded, and not tried again.
+          refusedIds.add(approval.approval_id);
+          report(
+            approval.approval_id,
+            'is recorded under its id with a different tenant, time or scopes, so it cannot be written again: the owner must check the database row'
+          );
         } else if (error instanceof ProvisioningError && error.message === TENANT_NOT_REGISTERED) {
           // No row to write against: say so once, keep the approval, try it again next pass.
           missing += 1;

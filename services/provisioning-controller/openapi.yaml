@@ -104,6 +104,45 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
   /tenants/{tenant}/promotion-requests:
+    get:
+      operationId: getOpenPromotionRequest
+      summary: Read the tenant's open request
+      description: >-
+        The one open request of `{tenant}`, in state `pending`, as recorded by
+        `createPromotionRequest`. Only that tenant's own request is ever
+        returned: the tenant credential is checked against `{tenant}`, and no
+        other tenant's request is read. Answers 404 `request-not-found` when the
+        tenant has no open request.
+      security:
+        - tenantCredential: []
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          description: >-
+            The platform tenant id, taken from the scope bound at sign-in,
+            never from a request field.
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: The tenant's open request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionRequest'
+        '400':
+          $ref: '#/components/responses/Rejected'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The tenant has no open request (`request-not-found`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: createPromotionRequest
       summary: Ask for the Essentials tier, or open the Professional enquiry
@@ -126,7 +165,8 @@ paths:
         the request and returned with it. Asking again while the request is
         pending, with consent, records it: the first consent stays in
         `consent`, and a later one is kept in `repeat_consents`. An `essentials` request approved
-        without one is refused (409 `consent-missing`).
+        without one is refused (409 `consent-missing`). A request keeps at most 50
+        repeat consents; a repeat past that is refused (409 `consent-limit`) and kept nowhere.
       security:
         - tenantCredential: []
       parameters:
@@ -170,7 +210,8 @@ paths:
           description: >-
             `demo-not-promotable`: the demo is not in a state it can be
             promoted from. `request-already-open`: the tenant has an open
-            request for the other tier.
+            request for the other tier. `consent-limit`: the request already holds 50
+            repeat consents, so the consent given now is refused and not kept.
           content:
             application/json:
               schema:
@@ -605,6 +646,7 @@ components:
         - documents-not-accepted
         - documents-gate-not-configured
         - consent-missing
+        - consent-limit
         - slug-unavailable
         - demo-id-unavailable
       description: >-
@@ -905,17 +947,20 @@ components:
         consent:
           description: >-
             The consent recorded with the request; null when none was recorded.
-            An `essentials` request with null consent cannot be approved. The
-            first consent recorded is kept here and is never replaced.
+            An `essentials` request with null consent cannot be approved, unless
+            its `demo_id` is the nil UUID: a sign-up with no trial, which has no
+            move to consent to. The first consent recorded is kept here and is
+            never replaced.
           oneOf:
             - $ref: '#/components/schemas/ConsentRecord'
             - type: 'null'
         repeat_consents:
           type: array
+          maxItems: 50
           description: >-
             Consents the customer gave on asking again while this request was
             still pending, oldest first. Each is kept on record; none replaces
-            `consent`.
+            `consent`. At most 50; a later one is refused (`consent-limit`).
           items:
             $ref: '#/components/schemas/ConsentRecord'
         earlier_approvals:

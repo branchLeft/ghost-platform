@@ -150,6 +150,8 @@ const APPS_DIR = fileURLToPath(new URL('../../', import.meta.url));
 function sabotagedDist(sabotage: FrontDoorSabotage): { root: string; remove: () => void } {
   const root = join(MUTANT_DIR, `journey-${randomBytes(6).toString('hex')}`);
   cpSync(join(APPS_DIR, 'dist'), join(root, 'dist'), { recursive: true });
+  // The copy reads the stylesheet and fonts from beside its `dist`, as the built checkout does.
+  cpSync(join(APPS_DIR, 'static'), join(root, 'static'), { recursive: true });
   const path = join(root, 'dist', 'frontdoor', sabotage.file);
   const source = readFileSync(path, 'utf8');
   if (source.split(sabotage.from).length !== 2) {
@@ -437,6 +439,8 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         PORTAL_OUTPUTS_FILE: outputs,
         PORTAL_PUBLIC_ORIGIN: portalOrigin,
         PORTAL_ISSUER_URL: idp.issuer,
+        // The configured alpha owner: the customer the Essentials journey signs in as. Without it the gate refuses them.
+        PORTAL_ALPHA_OWNER_SUBJECT: CUSTOMER_SUBJECT,
         PORTAL_DATABASE_URL_FILE: tenantDatabase,
         PORTAL_PROVISIONING_URL: provisioningUrl,
         PORTAL_PROVISIONING_TENANT_KEY_FILE: tenantKeyFile,
@@ -481,11 +485,15 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
       ...(sabotaged === undefined ? {} : { distRoot: sabotaged.root }),
       env: {
         FRONTDOOR_PUBLIC_ORIGIN: frontdoorOrigin,
+        FRONTDOOR_DEMO_ZONE: 'demo.example.test',
         FRONTDOOR_ISSUER_URL: idp.issuer,
         FRONTDOOR_OUTPUTS_FILE: outputs,
         FRONTDOOR_DATABASE_URL_FILE: prospectDatabase,
         FRONTDOOR_TRUSTED_PROXIES: '192.0.2.250',
         FRONTDOOR_AUDIENCE: 'public',
+        // Sign-up is open here, so the image check must be on: config refuses
+        // open sign-up while it is off.
+        STORAGE_GATEWAY_PICTURE_CHECK: 'true',
         // The same ring switch as the tenant portal: a ring under inspection may show the placeholders.
         ...(options.allowPlaceholderCopy === false ? {} : { PORTAL_ALLOW_PLACEHOLDER_COPY: '1' }),
       },

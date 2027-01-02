@@ -80,7 +80,7 @@ outside it.
 `createSmtpFrontDoor` builds the listener Ghost's transactional sender
 connects to (LLD-6 §01-§03): a durable local write, answered at once, with
 nothing awaited past the SQLite transaction that makes the message durable.
-It shares `enqueueBatch`/`claimDueRecipients` with the Mailgun-shaped HTTP
+It shares `enqueueBatch` with the Mailgun-shaped HTTP
 route (`routes/messages.ts`) — one queue, two front doors, exactly the
 LOAD-BEARING shape LLD-6 §03 sets out.
 

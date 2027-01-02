@@ -173,6 +173,10 @@ describe('the argument vector', () => {
     expect(argv).not.toContain('-J');
   });
 
+  it("accepts restack, so a move's release-mail reaches the host through the real verb list", () => {
+    expect(SSH_ENTRY_VERBS).toContain('restack');
+  });
+
   it('always carries BatchMode and StrictHostKeyChecking, for every verb', async () => {
     await fakeSsh('exit 0');
     for (const verb of SSH_ENTRY_VERBS) {

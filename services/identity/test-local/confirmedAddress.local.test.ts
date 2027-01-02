@@ -6,6 +6,7 @@ import { withConfirmedAddress } from '../src/confirmedAddress.js';
 import { desiredState, ROLE_PROSPECT } from '../src/desired.js';
 import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
+import { readBrandingAssets } from '../src/brandingAssets.js';
 import type { Outputs } from '../src/reconcile.js';
 import { createTokenVerifier } from '../src/verifier.js';
 import type { TokenVerifier } from '../src/verifier.js';
@@ -59,7 +60,7 @@ const claimsOf = (token: string): Record<string, unknown> =>
   >;
 
 beforeAll(async () => {
-  outputs = (await reconcile(client, desiredState(config))).outputs;
+  outputs = (await reconcile(client, desiredState(config), {}, readBrandingAssets())).outputs;
   const { prospectOrgId } = outputs;
   if (prospectOrgId === undefined || outputs.clientIds.prospect === undefined) {
     throw new Error('no prospect organisation or front door client');

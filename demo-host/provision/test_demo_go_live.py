@@ -19,6 +19,7 @@ import unittest
 import demo_go_live as dgl
 import demo_verdict_evidence as dve
 import render_demo_edge as rde
+import render_demo_site as rds
 
 CLEAN = {
     "slot": "0", "phase": "running", "healthy": True, "notReal": [], "interim": [],
@@ -65,6 +66,16 @@ def front_door_caddyfile(*slots):
 
 
 RENDERED = front_door_caddyfile()
+GOLDEN_EDGE = pathlib.Path(__file__).resolve().parents[2] / "render-core/test/golden/demo.edge.json"
+
+
+def production_caddyfile() -> str:
+    """What render_demo_site itself writes for one slot with the production TLS source."""
+    edge = json.loads(GOLDEN_EDGE.read_text(encoding="utf-8"))
+    edge["displayHostname"] = "demo-0.base.example"
+    return rds.render_caddyfile(
+        "base.example", [("0", edge)], tls=None, dns_directive="dns hetzner {file./etc/demo-edge/dns-token}",
+        trial_form_url="https://trial-form.example.test/start-form")
 
 
 class GoLiveTests(unittest.TestCase):
@@ -81,6 +92,9 @@ class GoLiveTests(unittest.TestCase):
     def test_clean_broker_opens_the_demo(self):
         self.attempt(serve())
         self.assertEqual(self.dest.read_text(encoding="utf-8"), RENDERED)
+
+    def test_the_reader_knows_every_line_of_the_production_tls_block(self):
+        self.assertEqual(dgl.routed_slots(production_caddyfile()), frozenset({"0"}))
 
     def test_a_stand_in_refuses_and_writes_nothing(self):
         with self.assertRaisesRegex(dgl.GoLiveRefused, "noop-admin-api"):
@@ -545,12 +559,13 @@ class OwnTrialOnlyTests(unittest.TestCase):
             self.attempt(serve(**{**UNWIRED_EVERYWHERE, "0": {**UNWIRED, "notReal": ["x"]}}))
         self.assertEqual(self.dest.read_text(encoding="utf-8"), "old\n")
 
-    def test_the_flag_takes_one_or_two_different_slots_or_none(self):
+    def test_the_flag_takes_one_to_seven_different_slots_or_none(self):
         self.assertIsNone(dgl.own_trial_slots(None))
         self.assertEqual(dgl.own_trial_slots(["4"]), ("4",))
         self.assertEqual(dgl.own_trial_slots(["1", "2"]), ("1", "2"))
         self.assertEqual(dgl.own_trial_slots(["none"]), ())
-        for values in ([], ["0", "1", "2"], ["1", "1"], ["9"], ["x"], ["1\nREFUSED"],
+        self.assertEqual(dgl.own_trial_slots(list(dgl.SLOT_NAMES)), dgl.SLOT_NAMES)
+        for values in ([], ["0", "1", "2", "3", "4", "5", "6", "0"], ["1", "1"], ["9"], ["x"], ["1\nREFUSED"],
                        ["none", "none"], ["none", "1"], ["1", "none"], ["0", "1", "1"]):
             with self.subTest(values=values), self.assertRaises(dgl.GoLiveRefused):
                 dgl.own_trial_slots(values)
@@ -581,7 +596,7 @@ class OwnTrialOnlyTests(unittest.TestCase):
     def test_cli_with_no_slot_refuses(self):
         code, stdout, stderr = self.run_cli(["--own-trial-only"], UNWIRED)
         self.assertEqual(code, 1)
-        self.assertIn("one or two different slot numbers, or none; got 0 values", stderr)
+        self.assertIn("one to seven different slot numbers, or none; got 0 values", stderr)
         self.assertEqual(stdout, "")
         self.assertFalse(self.dest.exists())
 
@@ -599,10 +614,10 @@ class OwnTrialOnlyTests(unittest.TestCase):
         self.assertIn("demo open for no slot (own trial)", stdout)
         self.assertTrue(self.dest.exists())
 
-    def test_cli_with_three_slots_refuses(self):
-        code, _, stderr = self.run_cli(["--own-trial-only", "1", "2", "3"], UNWIRED)
+    def test_cli_with_eight_values_refuses(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "0", "1", "2", "3", "4", "5", "6", "0"], UNWIRED)
         self.assertEqual(code, 1)
-        self.assertIn("got 3 values", stderr)
+        self.assertIn("got 8 values", stderr)
         self.assertFalse(self.dest.exists())
 
     def test_cli_with_a_repeated_slot_refuses(self):
@@ -740,6 +755,16 @@ class SnippetAndFormTests(unittest.TestCase):
         with self.assertRaisesRegex(dgl.GoLiveRefused, "names directive php_fastcgi, which the renderer does not write"):
             dgl.routed_slots(text)
 
+    def test_a_request_body_set_to_anything_but_itself_is_refused(self):
+        for value, accepted in (("{http.request.body}", True), ("{http.request.uri}", False)):
+            text = front_door_caddyfile("1").replace("respond 403", f"request_body {{\nset {value}\n}}\nrespond 403", 1)
+            with self.subTest(value=value):
+                if accepted:
+                    self.assertEqual(dgl.routed_slots(text), {"1"})
+                else:
+                    with self.assertRaisesRegex(dgl.GoLiveRefused, "sets a request body to something other than itself"):
+                        dgl.routed_slots(text)
+
     def test_an_environment_placeholder_is_refused(self):
         text = front_door_caddyfile("1").replace("respond 403", "respond {$SLOT_ENV}", 1)
         with self.assertRaisesRegex(dgl.GoLiveRefused, "holds an environment placeholder"):
@@ -765,6 +790,11 @@ class OwnTrialRoutesTests(unittest.TestCase):
         with self.assertRaisesRegex(dgl.GoLiveRefused, "routes slot 0, 2, 3, 4, 5, 6, which --own-trial-only does not name"):
             self.go(per_slot_caddyfile(*dgl.SLOT_NAMES), own=("1",))
         self.assertFalse(self.dest.exists())
+
+    def test_all_seven_slots_named_install_the_front_door_that_routes_all_seven(self):
+        text = front_door_caddyfile(*dgl.SLOT_NAMES)
+        self.go(text, own=dgl.SLOT_NAMES)
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), text)
 
     def test_a_named_pair_installs_the_front_door_that_routes_exactly_that_pair(self):
         text = front_door_caddyfile("1", "2")
@@ -801,6 +831,21 @@ class OwnTrialRoutesTests(unittest.TestCase):
         self.src.write_text(text, encoding="utf-8")
         dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
                     fetch=serve(), clock=lambda: True)
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), text)
+
+    def test_the_installed_live_caddyfile_is_world_readable(self):
+        self.src.write_text(RENDERED, encoding="utf-8")
+        dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                    fetch=serve(), clock=lambda: True)
+        self.assertEqual(stat.S_IMODE(os.stat(self.dest).st_mode), 0o644)
+
+    def test_a_redir_line_in_the_front_door_is_accepted(self):
+        text = front_door_caddyfile().replace(
+            "handle {\nrespond 403", "redir https://start.example/ 302\nhandle {\nrespond 403", 1)
+        self.assertIn("redir https://start.example/ 302", text)
+        self.src.write_text(text, encoding="utf-8")
+        dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                    fetch=serve(), clock=lambda: True, own_trial=())
         self.assertEqual(self.dest.read_text(encoding="utf-8"), text)
 
 

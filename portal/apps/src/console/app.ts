@@ -11,15 +11,18 @@ import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
 import { renderSupportQueue } from '../shell/supportAccessHtml.js';
 import { createShell, type Signed } from '../shell/app.js';
+import { portalRefusalPage } from '../shell/portalRefusalPage.js';
 import { createApprovalReconciler } from './approvalReconcile.js';
 import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createBillingScreen } from './billingScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
 import { createSettingsScreen } from './settingsScreen.js';
 import { createHoldsScreen } from './holdsScreen.js';
+import { createSafetyScreen } from './safetyScreen.js';
 import {
   approvalRecorder,
   createRequestsScreen,
+  NO_TRIAL_DEMO_ID,
   QUEUE_PATH,
   WAITING_STEPS,
   type ProvisioningOptions,
@@ -31,10 +34,10 @@ import { createTrialsScreen } from './trialsScreen.js';
 
 /** The line under a list for approvals the API has and the database is holding back, by reason. */
 const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
-  'not-paid': 'APPROVALS_WAITING_NOT_PAID',
-  'name-missing': 'APPROVALS_WAITING_NO_NAME',
-  'sign-in-not-ready': 'APPROVALS_WAITING_SIGN_IN',
-  'no-free-place': 'APPROVALS_WAITING_NO_FREE_PLACE',
+  'not-paid': 'Approved, waiting for payment:',
+  'name-missing': 'Approved, waiting for a name:',
+  'sign-in-not-ready': 'Approved, waiting for a log-in:',
+  'no-free-place': 'Approved, waiting for a server place:',
 };
 
 export interface OwnerConsoleOptions {
@@ -97,7 +100,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   // estate's settings; the console asks the same questions before it calls the provisioning API.
   const estate = options.estate;
   const checks = {
-    readinessOf: (tenantId: string, demoId: string) =>
+    readinessOf: (tenantId: string, demoId: string | undefined) =>
       options.db.approvalReadinessOf(tenantId, estate, demoId),
     markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
     recordReference: (tenantId: string, reference: string) =>
@@ -106,7 +109,10 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,
-    async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
+    async (demoId, tenantId) =>
+      demoId === NO_TRIAL_DEMO_ID
+        ? options.db.signupAddressOf(tenantId)
+        : (await options.db.demoRequest(demoId))?.verifiedAddress,
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
@@ -137,12 +143,15 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ]);
       return new Set([...moved, ...held]);
     },
-    (demoId) => options.db.requestDemoStop(demoId)
+    (demoId) => options.db.requestDemoStop(demoId),
+    () => options.db.noEndDateDemoIds(),
+    (demoId) => options.db.giveNoEndDate(demoId)
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
   const billing = createBillingScreen(options.db, options.ownerOrgId, options.onError);
   const settings = createSettingsScreen(options.db, options.ownerOrgId, options.onError);
   const holds = createHoldsScreen(options.db);
+  const safety = createSafetyScreen(options.db, options.ownerOrgId, options.onError);
   // An approval the API accepted but the database write lost is written again when the owner
   // opens either list (and on the timer in main.ts): see approvalReconcile.ts.
   const reconciler =
@@ -166,7 +175,9 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
               // database refused: the notice counts both, and clears when it is written.
               const waiting = outcome === undefined ? 0 : outcome.failed + outcome.missing;
               const unrecorded =
-                waiting > 0 ? `<p>APPROVALS_NOT_RECORDED ${String(waiting)}</p>` : '';
+                waiting > 0
+                  ? `<p>Approvals not yet recorded, being tried again: ${String(waiting)}</p>`
+                  : '';
               const held = WAITING_STEPS.flatMap((step) => {
                 const count = outcome?.waiting?.[step] ?? 0;
                 return count > 0 ? [`<p>${WAITING_NOTICE[step]} ${String(count)}</p>`] : [];
@@ -182,20 +193,22 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'console',
+    refusalPage: portalRefusalPage({ title: 'Owner console', signOutLabel: 'Log out' }),
+    // The sign-in service reuses a browser's single open session without asking, whatever
+    // organisation it belongs to. Naming the owner's organisation makes it pass over every other
+    // one and ask for the owner's log-in, so a customer's session cannot shut the owner out.
+    extraScopes: [`urn:zitadel:iam:org:id:${options.ownerOrgId}`],
     verifier,
     secureCookies: options.secureCookies,
-    title: 'OWNER_CONSOLE',
-    nav: [
-      { label: 'NAV_HOME', href: '/' },
-      ...requests.nav,
-      ...tickets.nav,
-      ...departures.nav,
-      ...trials.nav,
-      ...documents.nav,
-      ...billing.nav,
-      ...holds.nav,
-      ...settings.nav,
-    ],
+    title: 'Owner console',
+    // The owner's own look, approved with the wording: black, with a neon-green reverse pilcrow and
+    // ADMIN CONSOLE in monospace at the head of the header. It is the only dark page, and it has no switch.
+    pageTheme: 'dark',
+    headerBrand: { mark: '\u204B', text: 'ADMIN CONSOLE' },
+    // Approvals, Trials, Upgrade requests, Home, then the way out (the sign-out is always last).
+    // The other screens have no approved menu words yet, so they are not in the menu; their pages
+    // stay served by address until their words are approved.
+    nav: [...requests.nav, ...trials.nav, ...holds.nav, { label: 'Home', href: '/' }],
     pages: {
       ...reconciling(requests.pages, [QUEUE_PATH]),
       ...tickets.pages,
@@ -204,10 +217,11 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...documents.pages,
       ...billing.pages,
       ...holds.pages,
+      ...safety.pages,
       ...settings.pages,
     },
     formLimits: documents.formLimits,
-    signOutLabel: 'SIGN_OUT',
+    signOutLabel: 'Log out',
     clock: options.clock,
     fetch: options.fetch,
     sessionSeconds: options.sessionSeconds,
@@ -217,18 +231,23 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       : { clientLimit: { trustedProxies: options.trustedProxies } }),
     bind: async () => true,
     landing: async () => {
-      const [tenants, requests, waiting, erasures, enquiries, owed] = await Promise.all([
+      const [tenants, requests, waiting, erasures, enquiries, owed, trials] = await Promise.all([
         options.db.listHealth(),
         options.db.listSupportRequests(),
         options.db.waitingCount(),
         options.db.listErasureRequests(),
         options.db.countProfessionalEnquiries(),
         options.db.erasuresWaiting(),
+        options.db.trialErasures(),
       ]);
       const rows = tenants
         .map((t) => `<li><code>${escapeHtml(t.tenantId)}</code>${renderHealth(t.health)}</li>`)
         .join('');
-      return `<h1>LANDING_PLACEHOLDER</h1><p>TENANTS_REGISTERED ${tenants.length}</p><p>DEMOS_WAITING ${waiting}</p><p>PROFESSIONAL_ENQUIRIES ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasuresWaiting(owed)}${renderErasureQueue(erasures)}`;
+      const erased =
+        trials.ranAt === null
+          ? '<p>TRIAL_ERASURE_NOT_RUN_YET</p>'
+          : `<p>TRIAL_RECORDS_ERASED ${trials.erased}</p><p>TRIAL_RECORDS_HELD_BACK ${trials.heldBack}</p><p>TRIAL_ERASURE_LAST_RUN ${trials.ranAt.toISOString()}</p>`;
+      return `<h1>Home.</h1><p>Tenants registered: ${tenants.length}</p><p>Trials waiting for a place: ${waiting}</p>${erased}<p>Professional enquiries: ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasuresWaiting(owed)}${renderErasureQueue(erasures)}`;
     },
     actions: {
       ...requests.actions,
@@ -237,6 +256,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...trials.actions,
       ...documents.actions,
       ...billing.actions,
+      ...safety.actions,
       ...settings.actions,
       // The only thing the queue can do: mark one tenant's open request dealt
       // with. It writes the status and nothing else, and deletes nothing.

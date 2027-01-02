@@ -8,6 +8,36 @@ All notable changes to `@branchleft/ghost-platform-render-core` are recorded her
 
 - **Rendered output changed:** the default footer credit reads "Published on PublicPress. Powered by Ghost." (the owner's wording) instead of "Powered by PublicPress. Published with Ghost.". The same two links (PublicPress and Ghost) and the same segment shape; only the `text` values of segments 0, 2 and 4 change. `ghost-settings.json` goldens and the bundled-theme partial follow.
 
+## 0.17.0
+
+### Minor Changes
+
+- 5cc11ce: A demo descriptor may carry `mail.trust`. A trusted trial's sign-up is invite-only; an untrusted trial's site says why its mail is not sent.
+
+### Patch Changes
+
+- 759c489: A gateway tenant's Ghost container mounts its read-only gateway CA volume at `/var/lib/ghost/gateway-ca`, so `NODE_EXTRA_CA_CERTS` points at a file that exists.
+
+## 0.16.0
+
+### Minor Changes
+
+- f06b0bb: One image check switch: trial logos and the owner's blog gate read one picture check setting.
+
+### Patch Changes
+
+- 395f827: Trusted pictures: the `trusted-pictures` verdict source is accepted in the descriptor, and renders the images-feature switch only.
+
+## 0.15.0
+
+### Minor Changes
+
+- a22210a: The demo host's mail spool takes its drain token as `SHIM_DRAIN_TOKEN_SHA256`, the SHA-256 of the token, the same as the customers' host, and no longer the plain `SHIM_DRAIN_TOKEN`. The posture check refuses the plain token on either form. Both goldens pin the image that reads a hash (`mailgun-shim` `02f1abd4`); the demo spool proof passes the hash and keeps the plain token only as its bearer.
+
+### Patch Changes
+
+- 069d7fb: A demo's sign-up pop-up shows the approved trial line, and its sign-up checkbox is never required.
+
 ## 0.14.1
 
 ### Patch Changes

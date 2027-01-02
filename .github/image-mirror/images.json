@@ -56,15 +56,6 @@
       "licenceSource": "https://github.com/TryGhost/Ghost/blob/main/LICENSE"
     },
     {
-      "name": "ghost",
-      "source": "docker.io/library/ghost",
-      "digest": "sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8",
-      "upstreamTags": ["6.85.1-alpine"],
-      "licence": "MIT",
-      "redistribution": "permitted",
-      "licenceSource": "https://github.com/TryGhost/Ghost/blob/main/LICENSE"
-    },
-    {
       "name": "caddy",
       "source": "docker.io/library/caddy",
       "digest": "sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b",
@@ -511,23 +502,23 @@
       "reason": "Unit tests of the checkout gate over a faked docker: the strings are fixture names for the fake and its expected output, never pulled."
     },
     {
-      "path": "workflow-image-scan-before-attest.test.js",
+      "path": "test/repo/workflow-image-scan-before-attest.test.js",
       "reason": "Asserts the shape of the publish workflows' scan-before-attest job; the image names are the repositories the workflows publish, compared as text."
     },
     {
-      "path": "workflow-percona-image.test.js",
+      "path": "test/repo/workflow-percona-image.test.js",
       "reason": "Asserts the shape of the percona publish workflow and its Dockerfile; the references are text it compares and the rejected variants it builds."
     },
     {
-      "path": "workflow-demo-edge-image.test.js",
+      "path": "test/repo/workflow-demo-edge-image.test.js",
       "reason": "Asserts the shape of the demo-edge publish workflow; the references are text it compares and sabotaged variants it must reject."
     },
     {
-      "path": "workflow-demo-gate-image.test.js",
+      "path": "test/repo/workflow-demo-gate-image.test.js",
       "reason": "Asserts the base pin written in the demo-gate Dockerfile; the reference is a text comparison, never pulled."
     },
     {
-      "path": "portal-apps-image.test.js",
+      "path": "test/repo/portal-apps-image.test.js",
       "reason": "Asserts the base pin written in the portal Dockerfile; the reference is a text comparison, never pulled."
     },
     {

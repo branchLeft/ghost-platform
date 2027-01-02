@@ -5,3 +5,4 @@
 d /var/lib/branchleft/demo-gate 0755 root root -
 d /var/lib/branchleft/demo-gate/traffic 0755 1000 1000 -
 d /etc/branchleft/demo-gate 0755 root root -
+d /var/lib/branchleft/demo-gate/invites 0700 1000 1000 -
