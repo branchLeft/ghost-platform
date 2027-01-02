@@ -89,7 +89,7 @@ export interface FakeIssue {
 export interface FakeTracker {
   fetch: typeof fetch;
   issues: FakeIssue[];
-  /** Labels that exist. An issue create names its labels, and any it lacks are made. */
+  /** Labels that exist. An issue create that names one it lacks is refused. */
   labels: Set<string>;
   /** Every request as `METHOD path`. */
   requests: string[];
@@ -164,8 +164,11 @@ export function fakeTracker(appId: string, repo: string): FakeTracker {
           FakeIssue,
           'number' | 'html_url' | 'state'
         >;
-        // Assumed GitHub behaviour, not verified here: a label the create names and the tracker lacks is made on the way.
-        for (const l of body.labels) tracker.labels.add(l);
+        // Conservative: a label the create names and the tracker lacks is refused, and nothing is made.
+        const names = body.labels ?? [];
+        if (names.some((l) => !tracker.labels.has(l))) {
+          return json(422, { message: 'Validation Failed: label does not exist' });
+        }
         const number = 500 + tracker.issues.length;
         const issue: FakeIssue = {
           ...body,

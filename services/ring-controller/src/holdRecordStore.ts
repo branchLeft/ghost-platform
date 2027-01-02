@@ -34,6 +34,11 @@ export interface HoldRecord {
   readonly resolvedAt?: number;
   /** Set only from an answer of the filer, never from an attempt. */
   readonly filed?: FiledHoldItem;
+  /**
+   * Set before a create is sent and cleared only by a definite refusal. While it stands with no
+   * `filed`, the answer to that create was lost, so the filer is never called again for this hold.
+   */
+  readonly attemptedAt?: number;
   readonly attempts: number;
   /** A short code, never a message: this file is read by people and tools. */
   readonly lastFailure?: string;
@@ -99,6 +104,7 @@ function isRecord(value: unknown): value is HoldRecord {
         typeof (filed as Record<string, unknown>)['url'] === 'string' &&
         num((filed as Record<string, unknown>)['at']))) &&
     num(r['attempts']) &&
+    (r['attemptedAt'] === undefined || num(r['attemptedAt'])) &&
     (r['lastFailure'] === undefined || typeof r['lastFailure'] === 'string')
   );
 }

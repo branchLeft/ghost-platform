@@ -71,6 +71,7 @@ async function failure(promise: Promise<unknown>): Promise<HoldFilingError> {
 describe('the filer files an incident issue, writes only', () => {
   it('proves itself as the App, asks for issue write on the one repository, then files the item', async () => {
     const { tracker, filer } = await setup();
+    for (const name of ITEM_LABELS) tracker.labels.add(name);
     const filed = await filer.file(recordFor({ tenantId: 'member-0001' }));
 
     expect(filed).toEqual({ number: 500, url: 'https://tracker.invalid/500' });
@@ -101,9 +102,38 @@ describe('the filer files an incident issue, writes only', () => {
 
   it('sends the labels in the create call and makes no label request', async () => {
     const { tracker, filer } = await setup();
+    for (const name of ITEM_LABELS) tracker.labels.add(name);
     await filer.file(recordFor());
     expect(tracker.requests.filter((r) => r.includes('/labels'))).toEqual([]);
     expect(tracker.issues[0]?.labels).toEqual([...ITEM_LABELS]);
+  });
+
+  it('retries the create once without labels when the tracker refuses the labels', async () => {
+    const { tracker, filer } = await setup();
+    const filed = await filer.file(recordFor());
+    expect(filed.number).toBe(500);
+    expect(tracker.issues[0]?.labels ?? []).toEqual([]);
+    expect(tracker.requests.filter((r) => r === 'POST /repos/branchLeft/workspace/issues')).toHaveLength(2);
+  });
+
+  it('a create whose answer is lost is create-unanswered, and the filer does not retry it', async () => {
+    const { tracker, keyPath } = await setup();
+    const inner = tracker.fetch;
+    const lost = createGitHubAppHoldFiler(
+      { appId: '123', installationId: '456', keyPath },
+      {
+        fetch: async (url, init) => {
+          if (init?.method === 'POST' && new URL(String(url)).pathname.endsWith('/issues')) {
+            tracker.requests.push('POST /repos/branchLeft/workspace/issues');
+            throw new TypeError('socket hang up');
+          }
+          return inner(url, init);
+        },
+        now: () => T0,
+      }
+    );
+    expect((await failure(lost.file(recordFor()))).code).toBe('create-unanswered');
+    expect(tracker.requests.filter((r) => r.endsWith('/issues'))).toHaveLength(1);
   });
 
   it('files another item for another key', async () => {

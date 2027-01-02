@@ -10,7 +10,6 @@ import {
 import {
   createGitHubAppHoldFiler,
   createUnconfiguredHoldFiler,
-  HoldFilingError,
   type HoldFiler,
 } from './holdFiler.js';
 import type { Held } from './ringController.js';
@@ -44,6 +43,15 @@ export interface HoldSink {
   fileUnfiled(): Promise<FileUnfiledResult>;
   /** Marks every open hold on `digest` resolved, so the gauge stops reporting it. Returns how many. */
   resolve(digest: string): Promise<number>;
+}
+
+/**
+ * The code of a filer's refusal, or undefined for anything else. Matched by name and code rather than
+ * by class, so an error from another copy of the filer module still counts.
+ */
+function filingCode(error: unknown): string | undefined {
+  const e = error as { name?: unknown; code?: unknown } | null;
+  return e?.name === 'HoldFilingError' && typeof e.code === 'string' ? e.code : undefined;
 }
 
 export function createHoldSink(options: HoldSinkOptions): HoldSink {
@@ -96,9 +104,16 @@ export function createHoldSink(options: HoldSinkOptions): HoldSink {
     // A corrupt record cannot be filed; it is counted by the gauge, and the rest are still filed.
     for (const record of (await store.scan()).records) {
       if (record.filed !== undefined) continue;
+      // A create whose answer was lost: an item may exist, so it is never created again.
+      if (record.attemptedAt !== undefined) {
+        failed += 1;
+        continue;
+      }
+      const marked: HoldRecord = { ...record, attemptedAt: clock.now() };
+      await store.write(marked);
       try {
         const item = await filer.file(record);
-        const { lastFailure: _lastFailure, ...rest } = record;
+        const { lastFailure: _lastFailure, attemptedAt: _attemptedAt, ...rest } = record;
         await store.write({
           ...rest,
           attempts: record.attempts + 1,
@@ -107,8 +122,17 @@ export function createHoldSink(options: HoldSinkOptions): HoldSink {
         filed += 1;
       } catch (error) {
         failed += 1;
-        const code = error instanceof HoldFilingError ? error.code : 'unexpected';
-        await store.write({ ...record, attempts: record.attempts + 1, lastFailure: code });
+        const code = filingCode(error);
+        if (code === undefined || code === 'create-unanswered') {
+          await store.write({
+            ...marked,
+            attempts: record.attempts + 1,
+            lastFailure: 'unanswered',
+          });
+        } else {
+          // A definite refusal: nothing was created, so the next tick may try again.
+          await store.write({ ...record, attempts: record.attempts + 1, lastFailure: code });
+        }
       }
     }
     await publish();
@@ -177,10 +201,12 @@ export function createHoldSinkFromEnv(
   fetchImpl?: typeof fetch
 ): HoldSink {
   const stateDir = required(env, HOLD_ENV.stateDir, true);
-  const appInputs = [HOLD_ENV.appId, HOLD_ENV.installationId, HOLD_ENV.appKeyFile];
-  // No App configured at all is a valid host state: holds are still recorded and alerted, and nothing
-  // is filed. Part of the App configured is a mistake, and it throws.
-  const unconfigured = appInputs.every((name) => (env[name] ?? '') === '');
+  // Unconfigured is decided by the two ids alone: the host renders the key file path even with no
+  // App, so its value says nothing. Both ids empty is a valid host state: holds are recorded and
+  // alerted, and nothing is filed. Exactly one id set is a mistake, and it throws naming the other.
+  const unconfigured = [HOLD_ENV.appId, HOLD_ENV.installationId].every(
+    (name) => (env[name] ?? '') === ''
+  );
   return createHoldSink({
     store: createFileHoldRecordStore(join(stateDir, HOLD_RECORD_DIR)),
     gaugeDir: required(env, HOLD_ENV.gaugeDir, true),

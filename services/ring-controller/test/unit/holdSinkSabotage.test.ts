@@ -312,7 +312,8 @@ describe('a missing key never counts as filed', () => {
   it('a sink that records a failed filing as filed hides the incident (red); the real sink keeps it unfiled (green)', async () => {
     const mutated = await sabotagedSink({
       file: 'holdSink.ts',
-      find: 'await store.write({ ...record, attempts: record.attempts + 1, lastFailure: code });',
+      find:
+        'await store.write({ ...record, attempts: record.attempts + 1, lastFailure: code });',
       replace:
         'await store.write({ ...record, attempts: record.attempts + 1, filed: { number: 0, url: "", at: clock.now() } });',
     });
@@ -322,12 +323,13 @@ describe('a missing key never counts as filed', () => {
 });
 
 describe('empty App inputs build a sink that records and alerts, and files nothing', () => {
+  // The host's rendered shape: both ids empty, the key file path still set.
   const env = (root: string): Record<string, string | undefined> => ({
     RING_CONTROLLER_STATE_DIR: join(root, 'state'),
     RING_CONTROLLER_HOLD_GAUGE_DIR: join(root, 'gauge'),
     RING_CONTROLLER_HOLD_APP_ID: '',
     RING_CONTROLLER_HOLD_APP_INSTALLATION_ID: '',
-    RING_CONTROLLER_HOLD_APP_KEY_FILE: '',
+    RING_CONTROLLER_HOLD_APP_KEY_FILE: '/keys/app.pem',
   });
 
   /** Builds from empty inputs, holds, and ticks. It must not throw and must leave the hold recorded and the gauge set. */
@@ -348,15 +350,89 @@ describe('empty App inputs build a sink that records and alerts, and files nothi
     return filed.filed === 0 && gauge.includes('ring_controller_hold_open{');
   }
 
-  it('a sink that throws on empty App inputs (red); the real one builds and records (green)', async () => {
+  it('a sink that reads the key path when deciding unconfigured throws on the host shape (red); the real one builds (green)', async () => {
     await pair(
       sabotagedSink({
         file: 'holdSink.ts',
-        find: "const unconfigured = appInputs.every((name) => (env[name] ?? '') === '');",
-        replace: 'const unconfigured = false;',
+        find: "(name) => (env[name] ?? '') === ''",
+        replace:
+          "(name) => (env[name] ?? '') === '' && (env['RING_CONTROLLER_HOLD_APP_KEY_FILE'] ?? '') === ''",
       }),
       realSink,
       buildsAndRecords
+    );
+  });
+});
+
+describe('a lost create answer is never created again', () => {
+  /** The create's answer is lost on the first tick; a later tick must not create again. */
+  async function oneCreate(mod: SinkModule): Promise<boolean> {
+    const root = await dir();
+    const gaugeDir = join(root, 'gauge');
+    await mkdir(gaugeDir);
+    const store = createFileHoldRecordStore(join(root, 'holds'));
+    const filer = fakeFiler();
+    const clock = fakeClock();
+    const sink = mod.createHoldSink({ store, gaugeDir, filer, clock });
+    await sink.hold(held());
+    filer.failWith = new realFiler.HoldFilingError('create-unanswered');
+    await sink.fileUnfiled();
+    filer.failWith = undefined;
+    clock.advance(30 * 60_000);
+    await sink.fileUnfiled();
+    return filer.calls.length === 1;
+  }
+
+  it('a sink that ignores the attempted mark creates again (red); the real sink does not (green)', async () => {
+    await pair(
+      sabotagedSink({
+        file: 'holdSink.ts',
+        find: '      if (record.attemptedAt !== undefined) {',
+        replace: '      if (false) {',
+      }),
+      realSink,
+      oneCreate
+    );
+  });
+});
+
+describe('a refused label is retried once without labels', () => {
+  /** The tracker has no `incident` label; the item must still be filed, once. */
+  async function filedWithoutLabels(mod: FilerModule): Promise<boolean> {
+    const root = await dir();
+    const keyPath = await writeAppKey(root);
+    const tracker = fakeTracker('1', realFiler.TRACKER_REPO);
+    const filer = mod.createGitHubAppHoldFiler(
+      { appId: '1', installationId: '2', keyPath },
+      { fetch: tracker.fetch, now: () => T0 }
+    );
+    const filed = await filer
+      .file({
+        schema: 1,
+        key: holdKey(held()),
+        digest: held().digest,
+        releaseVersion: held().version,
+        reason: held().reason,
+        ring: held().at,
+        raisedAt: T0,
+        attempts: 0,
+      })
+      .then(
+        () => true,
+        () => false
+      );
+    return filed && tracker.issues.length === 1;
+  }
+
+  it('a filer that does not retry a refused label cannot file (red); the real filer retries (green)', async () => {
+    await pair(
+      sabotagedFiler({
+        file: 'holdFiler.ts',
+        find: '        created = await createIssue(token, { title: item.title, body: item.body });',
+        replace: "        throw new HoldFilingError('tracker-refused');",
+      }),
+      realFiler,
+      filedWithoutLabels
     );
   });
 });

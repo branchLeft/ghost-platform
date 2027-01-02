@@ -258,7 +258,32 @@ describe('filing is retried every tick and never counted before it happens', () 
     await sink.hold(held());
     filer.failWith = new Error('boom');
     await expect(sink.fileUnfiled()).resolves.toEqual({ filed: 0, failed: 1 });
-    expect((await store.list())[0]?.lastFailure).toBe('unexpected');
+    expect((await store.list())[0]?.lastFailure).toBe('unanswered');
+  });
+
+  it('a create whose answer was lost is never created again, and its record says so', async () => {
+    const { sink, store, filer, clock } = await setup();
+    await sink.hold(held());
+    filer.failWith = new HoldFilingError('create-unanswered');
+    expect(await sink.fileUnfiled()).toEqual({ filed: 0, failed: 1 });
+    expect((await store.list())[0]).toMatchObject({ lastFailure: 'unanswered' });
+    expect((await store.list())[0]?.attemptedAt).toBeDefined();
+
+    filer.failWith = undefined;
+    clock.advance(30 * 60_000);
+    expect(await sink.fileUnfiled()).toEqual({ filed: 0, failed: 1 });
+    expect(filer.calls).toHaveLength(1);
+    expect((await store.list())[0]?.filed).toBeUndefined();
+  });
+
+  it('a definite refusal clears the mark, so the next tick may file', async () => {
+    const { sink, store, filer } = await setup();
+    await sink.hold(held());
+    filer.failWith = new HoldFilingError('tracker-refused');
+    await sink.fileUnfiled();
+    expect((await store.list())[0]?.attemptedAt).toBeUndefined();
+    filer.failWith = undefined;
+    expect(await sink.fileUnfiled()).toEqual({ filed: 1, failed: 0 });
   });
 
   it('counts holds sharing reason and ring as one series, so the file never repeats a series', async () => {
@@ -324,6 +349,37 @@ describe('createHoldSinkFromEnv', () => {
   it('builds with all five inputs, reading no key yet', () => {
     expect(createHoldSinkFromEnv(good).hold).toBeTypeOf('function');
   });
+
+  it('builds with both ids empty even when the key file path is rendered: the host shape', async () => {
+    const root = await makeTempDir('ring-controller-hold-roleshape-');
+    dirs.push(root);
+    const gaugeDir = join(root, 'gauge');
+    await mkdir(gaugeDir);
+    const env = {
+      [HOLD_ENV.stateDir]: join(root, 'state'),
+      [HOLD_ENV.gaugeDir]: gaugeDir,
+      [HOLD_ENV.appId]: '',
+      [HOLD_ENV.installationId]: '',
+      [HOLD_ENV.appKeyFile]: '/keys/app.pem',
+    };
+    const sink = createHoldSinkFromEnv(env, fakeClock(), (async () => {
+      throw new Error('no request may be made');
+    }) as unknown as typeof fetch);
+    await sink.hold(held());
+    expect(await sink.fileUnfiled()).toEqual({ filed: 0, failed: 1 });
+    expect(await readFile(join(gaugeDir, GAUGE_FILE_NAME), 'utf8')).toContain(
+      'ring_controller_hold_open{'
+    );
+  });
+
+  it.each([HOLD_ENV.appId, HOLD_ENV.installationId])(
+    'exactly one id set throws naming the other id: %s empty',
+    (name) => {
+      const env: Record<string, string | undefined> = { ...good, [name]: '' };
+      expect(() => createHoldSinkFromEnv(env)).toThrow(HoldSinkConfigError);
+      expect(() => createHoldSinkFromEnv(env)).toThrow(name);
+    }
+  );
 
   it.each([HOLD_ENV.appId, HOLD_ENV.installationId, HOLD_ENV.appKeyFile])(
     'names %s when only part of the App is configured',

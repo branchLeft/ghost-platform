@@ -26,7 +26,9 @@ export type HoldFilingFailure =
   | 'token-refused'
   | 'tracker-refused'
   | 'unreachable'
-  | 'timeout';
+  | 'timeout'
+  /** A create was sent and its answer was lost or unreadable: an item may exist. */
+  | 'create-unanswered';
 
 /** Names a failure by a code. The message carries no response body, header, token or path. */
 export class HoldFilingError extends Error {
@@ -208,10 +210,20 @@ export function createGitHubAppHoldFiler(
     return token;
   }
 
+  /** A lost create answer is `create-unanswered`; a refusal is definite: `tracker-refused`. */
+  async function createIssue(token: string, body: unknown): Promise<unknown> {
+    try {
+      return await post(`/repos/${repo}/issues`, token, body);
+    } catch (error) {
+      if (error instanceof HoldFilingError && error.code === 'tracker-refused') throw error;
+      throw new HoldFilingError('create-unanswered');
+    }
+  }
+
   function filed(issue: unknown): FiledHold {
     const i = issue as { number?: unknown; html_url?: unknown } | null;
     if (!i || !Number.isSafeInteger(i.number) || typeof i.html_url !== 'string') {
-      throw new HoldFilingError('tracker-refused');
+      throw new HoldFilingError('create-unanswered');
     }
     return { number: i.number as number, url: i.html_url };
   }
@@ -220,11 +232,15 @@ export function createGitHubAppHoldFiler(
     async file(record) {
       const token = await mintToken();
       const item = buildHoldItem(record);
-      const created = await post(`/repos/${repo}/issues`, token, {
-        title: item.title,
-        body: item.body,
-        labels,
-      });
+      // The label may not exist in the tracker and is not assumed to be made on the way. A refused
+      // create made nothing, so it is sent again once without labels; a lost answer is not retried.
+      let created: unknown;
+      try {
+        created = await createIssue(token, { title: item.title, body: item.body, labels });
+      } catch (error) {
+        if (!(error instanceof HoldFilingError && error.code === 'tracker-refused')) throw error;
+        created = await createIssue(token, { title: item.title, body: item.body });
+      }
       return filed(created);
     },
   };
