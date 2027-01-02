@@ -1,5 +1,6 @@
 import {
   createPromotionRequest,
+  getOpenPromotionRequest,
   type ConsentRecord,
   type PromotionTier,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
@@ -77,8 +78,53 @@ export async function requestPromotion(
     if (code === 'demo-not-promotable') return 'NOT_PROMOTABLE';
     throw new PromotionError('UNEXPECTED_ANSWER');
   }
+  throw failureOf(status);
+}
+
+/** The refusal behind a status that no call here expects. */
+function failureOf(status: number): PromotionError {
   if (status === 400 || status === 401 || status === 403) {
-    throw new PromotionError('PROVISIONING_REFUSED');
+    return new PromotionError('PROVISIONING_REFUSED');
   }
-  throw new PromotionError(status >= 500 ? 'PROVISIONING_UNREACHABLE' : 'UNEXPECTED_ANSWER');
+  return new PromotionError(status >= 500 ? 'PROVISIONING_UNREACHABLE' : 'UNEXPECTED_ANSWER');
+}
+
+/**
+ * Whether the API already holds this tenant's open Essentials request with a consent on it. Only
+ * the API can say: a hold is written before the request is sent, so one stays open when the
+ * request never arrived.
+ *
+ * @throws {PromotionError} PROVISIONING_REFUSED, PROVISIONING_UNREACHABLE or UNEXPECTED_ANSWER.
+ */
+export async function hasConsentedRequest(
+  settings: ProvisioningSettings,
+  tenantId: string
+): Promise<boolean> {
+  const credential = settings.credentialFor(tenantId);
+  if (credential === undefined) throw new PromotionError('PROVISIONING_REFUSED');
+  let result: Awaited<ReturnType<typeof getOpenPromotionRequest>>;
+  try {
+    result = await getOpenPromotionRequest({
+      baseUrl: settings.baseUrl,
+      auth: () => credential,
+      throwOnError: false,
+      signal: AbortSignal.timeout(PROVISIONING_TIMEOUT_MS),
+      path: { tenant: tenantId },
+    });
+  } catch (error) {
+    throw new PromotionError(
+      'PROVISIONING_UNREACHABLE',
+      error instanceof Error ? { cause: error } : undefined
+    );
+  }
+  const status = result.response?.status;
+  if (status === undefined) throw new PromotionError('PROVISIONING_UNREACHABLE');
+  if (status === 404) return false;
+  if (status !== 200) throw failureOf(status);
+  const open = result.data;
+  if (open === undefined || open.tenant_id !== tenantId) {
+    throw new PromotionError('UNEXPECTED_ANSWER');
+  }
+  // A request for the other tier is left to the send, which answers that another one is open.
+  return open.tier === 'essentials' && open.consent != null;
 }

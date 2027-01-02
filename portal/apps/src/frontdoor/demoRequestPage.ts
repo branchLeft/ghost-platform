@@ -3,6 +3,7 @@ import { escapeHtml } from '../shell/html.js';
 import { echoed } from './placeholderGuard.js';
 import { DEMO_LOGO_COPY } from './demoLogoCopy.js';
 import { LOOK_SCRIPT_PATH } from './lookScript.js';
+import { problemLine, TRIAL_NOT_BACKED_UP_NOTE } from './trialNote.js';
 
 /** The step that shows the sketch of the visitor's site beside its choices. */
 const HOW_IT_LOOKS_STEP = 3;
@@ -11,9 +12,9 @@ const HOW_IT_LOOKS_STEP = 3;
  * without script; the form's choices still work.
  */
 const LOOK_SKETCH =
-  '<figure class="shown" id="look-shown" hidden><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>your trial site</span></div>' +
+  '<figure class="shown" id="look-shown" hidden><div class="win"><div class="win-bar"><i></i><i></i><i></i></div>' +
   '<div class="site" id="look-site" aria-hidden="true"></div></div>' +
-  '<figcaption>How your front page could look, with your first stories in it.</figcaption></figure>';
+  '<figcaption>How your front page could look.</figcaption></figure>';
 
 /**
  * The demo request form at the front door: structure, parsing and the
@@ -451,7 +452,8 @@ const button = (go: string, label: string) =>
 export function renderDemoRequestForm(
   choices: DemoRequestChoices,
   page: DemoRequestStep = { step: 1, text: {}, refused: [] },
-  offersSignup = false
+  offersSignup = false,
+  problemEmail?: string | undefined
 ): string {
   const { step, text, refused } = page;
   const { heading, body } = STEPS[step - 1]!;
@@ -465,6 +467,8 @@ export function renderDemoRequestForm(
       ({ name }, index) => `<li${index + 1 === step ? ' aria-current="step"' : ''}>${name}</li>`
     ).join('') +
     `</ol><h1>${heading}</h1><p>${body}</p>` +
+    // Before the first input, so a person reads that the trial is not backed up before they start.
+    (step === 1 ? TRIAL_NOT_BACKED_UP_NOTE + problemLine(problemEmail) : '') +
     (step === 1 && offersSignup ? `<p><a href="/signup">Ask for Essentials</a></p>` : '') +
     (refused.length === 0
       ? ''
