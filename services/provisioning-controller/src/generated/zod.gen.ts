@@ -112,6 +112,7 @@ export const zErrorCode = z.enum([
     'documents-not-accepted',
     'documents-gate-not-configured',
     'consent-missing',
+    'consent-limit',
     'slug-unavailable',
     'demo-id-unavailable'
 ]);
@@ -245,7 +246,7 @@ export const zPromotionRequest = z.object({
     earlier_approvals: z.array(zApproval),
     earlier_failures: z.array(zPromotionFailure),
     failure: zPromotionFailure.nullable(),
-    repeat_consents: z.array(zConsentRecord),
+    repeat_consents: z.array(zConsentRecord).max(50),
     request_id: zUuid,
     requested_at: z.iso.datetime(),
     state: zPromotionRequestState,
@@ -333,6 +334,15 @@ export const zApproveDeparturePath = z.object({
  * The departure, with its approval. The same approval on every call for the same tenant.
  */
 export const zApproveDepartureResponse = zDeparture;
+
+export const zGetOpenPromotionRequestPath = z.object({
+    tenant: zUuid
+});
+
+/**
+ * The tenant's open request.
+ */
+export const zGetOpenPromotionRequestResponse = zPromotionRequest;
 
 export const zCreatePromotionRequestBody = zCreatePromotionRequest;
 

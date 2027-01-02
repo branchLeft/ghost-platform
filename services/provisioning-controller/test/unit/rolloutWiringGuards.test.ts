@@ -218,7 +218,11 @@ describe('resolveRolloutSites: a register entry with no image digest', () => {
       tenantId: 'ta',
       slug: 'site-a',
     } as unknown as RegisterEntry;
-    const register: ListableRegister = { read: async () => undefined, list: async () => [entry] };
+    const register: ListableRegister = {
+      read: async () => undefined,
+      list: async () => [entry],
+      paidSlugs: async () => [],
+    };
     const [site] = await resolveRolloutSites(register, ['site-a']);
     expect(site).toEqual({ slug: 'site-a', tenantId: 'ta', status: 'ready' });
     expect(site).not.toHaveProperty('firstDigest');

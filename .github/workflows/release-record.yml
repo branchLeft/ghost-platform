@@ -132,6 +132,13 @@ jobs:
       # no known build workflow cannot be verified and is refused, as is any pair
       # whose attestation does not verify. The names and workflows are the
       # identities in scripts/verify-image-attestation.md.
+      # Logged in before the first registry read of the job, so every read below is with the run's token.
+      - name: Log in to the registry to read the manifests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
       - name: Verify every image was built on main by its own workflow
         shell: bash
         env:
@@ -172,12 +179,6 @@ jobs:
       # and no network. The manifest is checked against its digest, and the bundle is then verified
       # offline against the pinned trusted root with the host's owner, repo, signer and ref rules.
       # Nothing is kept unless every image passes. The job's own token reads the registry and GitHub.
-      - name: Log in to the registry to read the manifests
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-
       - name: Fetch and verify offline each image's attestation objects
         shell: bash
         env:
@@ -241,6 +242,13 @@ jobs:
       # no known build workflow cannot be verified and is refused, as is any pair
       # whose attestation does not verify. The names and workflows are the
       # identities in scripts/verify-image-attestation.md.
+      # Logged in before the first registry read of the job, so every read below is with the run's token.
+      - name: Log in to the registry to read the manifests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
       - name: Verify every image was built on main by its own workflow
         shell: bash
         env:
@@ -258,12 +266,6 @@ jobs:
             esac
             sh scripts/verify-image-attestation.sh "ghcr.io/branchleft/$name@$digest" branchLeft/ghost-platform "branchLeft/ghost-platform/.github/workflows/$workflow"
           done
-
-      - name: Log in to the registry to read the manifests
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
       - name: Fetch and verify offline each image's attestation objects
         shell: bash

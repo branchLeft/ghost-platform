@@ -36,6 +36,7 @@ const registerRow = (over: Record<string, unknown> = {}): Record<string, unknown
   media_mode: 'gateway',
   hostnames: ['a.example.invalid'],
   tenant_name: 'demo-tenant',
+  demo_id: null,
   publication_name: null,
   tagline: null,
   ...over,
@@ -187,6 +188,24 @@ describe('DbRegisterReader', () => {
     const entry = await register.read(TENANT);
     expect(entry).toMatchObject({ mail: false, backups: false, mediaMode: 's3' });
     expect(entry).not.toHaveProperty('imageDigest');
+  });
+
+  it('lists the slugs of the paid tenants only, as a read of the tier and the name', async () => {
+    const { pool, register } = registerOver([{ tenant_name: 'paid-site' }]);
+    expect(await register.paidSlugs()).toEqual(['paid-site']);
+    const statement = pool.log.find((s) => s.includes('tier')) ?? '';
+    expect(statement).toMatch(/tenant_name/);
+    expect(statement).toMatch(/tier IS NOT NULL/);
+    expect(statement).not.toMatch(/\*/);
+  });
+
+  it('does not list a paid tenant whose departure is approved', async () => {
+    const { pool, register } = registerOver([]);
+    await register.paidSlugs();
+    const statement = pool.log.find((s) => s.includes('tier')) ?? '';
+    expect(statement).toMatch(
+      /NOT EXISTS \(SELECT 1 FROM portal\.approval a\s+WHERE a\.tenant_id = r\.tenant_id AND 'departure' = ANY \(a\.scopes\)\)/
+    );
   });
 
   it('takes the slug from the tenant name, leaves it out for a demo slot, and lets the controller’s check name a malformed one', async () => {

@@ -40,13 +40,19 @@ import {
   countDemosIn,
   eventsOf,
   hostnameOf,
+  latestEvent,
   listDemos,
   listHostnames,
   listRequests,
   requestOf,
 } from '../demoReads.js';
 import type { DemoRequestView } from '../demoRequest.js';
-import type { DemoEventView, DemoSummary, HostnameView } from '../demoLifecycle.js';
+import {
+  TrialNotRunningError,
+  type DemoEventView,
+  type DemoSummary,
+  type HostnameView,
+} from '../demoLifecycle.js';
 import {
   documentVersion,
   healthReading,
@@ -59,9 +65,12 @@ import {
   tenantHistory,
   tenantRegister,
   approval,
+  demoOpenTerm,
   demoStopRequest,
   demoUpgradeHold,
   moveApproval,
+  trialErasureDay,
+  signupAddress,
 } from '../schema.js';
 import { RUNNING_STATES } from '../demoStates.js';
 import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
@@ -96,6 +105,7 @@ import {
   TenantTrialError,
   assertApprovable,
   failedChecks,
+  isPaidSignUp,
   signInOf,
   signInRefusalOf,
   type CheckedTenant,
@@ -105,6 +115,7 @@ import {
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
+import { recordSafetyReportIn, type SafetyReportInput } from './safetyReport.js';
 import { lockDemoHold, openHoldId, UpgradeHoldRefusedError } from '../upgradeHold.js';
 import {
   EntryRefusedError,
@@ -177,10 +188,53 @@ export {
   type SupportRequestView,
 } from '../supportAccess.js';
 import { parseTenantId } from '../tenantId.js';
-import { parseTenantKind } from '../tenantKind.js';
+import { parseTenantKind, type TenantKind } from '../tenantKind.js';
 import { normaliseTenantName, TenantNameTakenError } from '../tenantName.js';
+import { ACTIVE_DEMO_CONSTRAINT, AccountHasActiveDemoError } from '../demoAccount.js';
 import { FOREIGN_KEY_VIOLATION, readDatabaseError, UNIQUE_VIOLATION } from '../databaseError.js';
 import { TenantNotRegisteredError, type TenantRegistration } from '../tenant/session.js';
+
+/**
+ * The account a registration joins. A demo joins its organisation's existing account, so the
+ * register's one-active-demo rule sees the demos already on it; a second claim for the same
+ * organisation is then refused by that rule, not by the account's unique constraint. Any other
+ * kind, or a first claim, makes an account of its own, as before.
+ */
+async function accountForRegistration(
+  tx: Tx,
+  zitadelOrgId: string,
+  kind: TenantKind
+): Promise<string> {
+  if (kind === 'DEMO') {
+    // The owner role cannot read the account table (row security shows it none), but it reads
+    // the register: every row of an organisation names that organisation's account.
+    const [known] = await tx
+      .select({ accountId: tenantRegister.accountId })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.zitadelOrgId, zitadelOrgId))
+      .limit(1);
+    if (known !== undefined) return known.accountId;
+  }
+  const [created] = await tx
+    .insert(account)
+    .values({ identityOrgId: zitadelOrgId })
+    .onConflictDoNothing({ target: account.identityOrgId })
+    .returning({ accountId: account.accountId });
+  if (created !== undefined) return created.accountId;
+  // A concurrent first claim for this organisation inserted the account first and has now
+  // committed (the conflicting insert waits for it). A DEMO claim reuses that account, so the
+  // register's own one-active-demo rule decides the second claim with the named refusal.
+  // Any other kind keeps the unique violation, as before.
+  if (kind === 'DEMO') {
+    const [winner] = await tx
+      .select({ accountId: tenantRegister.accountId })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.zitadelOrgId, zitadelOrgId))
+      .limit(1);
+    if (winner !== undefined) return winner.accountId;
+  }
+  throw new Error('the account insert returned no row');
+}
 
 export { InvalidTenantNameError, TenantNameTakenError } from '../tenantName.js';
 export {
@@ -246,6 +300,8 @@ export {
   type BillingView,
   type PaymentState,
 } from '../billing.js';
+export { SAFETY_REPORT_OUTCOMES } from '../schema.js';
+export { InvalidSafetyReportError, type SafetyReportInput } from './safetyReport.js';
 export { TenantNotRegisteredError } from '../tenant/session.js';
 export { UpgradeHoldRefusedError } from '../upgradeHold.js';
 export {
@@ -280,6 +336,11 @@ export {
 export interface NewTenantRegistration extends TenantRegistration {
   /** Absent for a demo slot, which has no customer name. */
   tenantName?: string;
+  /**
+   * The demo this register row is for (a DEMO row). The one-active-demo rule reads its state, so
+   * a claim names the demo it claims; absent otherwise.
+   */
+  demoId?: string;
 }
 
 /** A register row's identity: who the tenant is, as `registerTenant` wrote it. */
@@ -316,6 +377,8 @@ export interface OpenHold {
 export type ApprovalBlocker =
   /** The tenant came from no trial, or is a demo slot: there is nothing to promote. */
   | 'no-trial'
+  /** The sign-up's trial has not ended but was not linked to it at sign-up: nothing to promote yet. */
+  | 'trial-not-ended'
   /** The request names a trial that is not the one the tenant came from. */
   | 'other-trial'
   /** The trial's upgrade hold is not open: the move cannot be approved. */
@@ -382,6 +445,11 @@ export class OwnerDb {
     return this.run((tx) => recordMoveApprovalIn(tx, input));
   }
 
+  /** The owner records a sealed item as dealt with for a site: one new row, never an update. */
+  recordSafetyReport(input: SafetyReportInput): Promise<void> {
+    return this.run((tx) => recordSafetyReportIn(tx, input));
+  }
+
   /** An approval ends. Refuses one that is not live. */
   endMoveApproval(approvalId: string): Promise<void> {
     return this.run((tx) => endMoveApprovalIn(tx, approvalId));
@@ -418,17 +486,14 @@ export class OwnerDb {
       // leaves no account behind to block a retry under the same organisation.
       await this.run(async (tx) => {
         await bind(tx, 'portal.changed_by', 'registration');
-        const [created] = await tx
-          .insert(account)
-          .values({ identityOrgId: registration.zitadelOrgId })
-          .returning({ accountId: account.accountId });
-        if (created === undefined) throw new Error('the account insert returned no row');
+        const accountId = await accountForRegistration(tx, registration.zitadelOrgId, kind);
         await tx.insert(tenantRegister).values({
           tenantId,
           zitadelOrgId: registration.zitadelOrgId,
           kind,
           tenantName,
-          accountId: created.accountId,
+          accountId,
+          demoId: registration.demoId ?? null,
         });
       });
     } catch (error) {
@@ -438,6 +503,9 @@ export class OwnerDb {
         refused.constraint === 'tenant_register_tenant_name_unique'
       ) {
         throw new TenantNameTakenError();
+      }
+      if (refused?.constraint === ACTIVE_DEMO_CONSTRAINT) {
+        throw new AccountHasActiveDemoError();
       }
       throw error;
     }
@@ -764,11 +832,12 @@ export class OwnerDb {
    * recorded and placed nowhere. The rules and their reasons are in this
    * package's README ("The approval places").
    *
-   * An approval is the promotion of the trial the customer came from. A tenant
-   * with no trial and a demo slot are refused (`TenantTrialError`), and so is a
-   * `move` naming any other trial. The `move` (the consented move the approval
-   * starts) is written in this same transaction, so an approval and its move are
-   * both on record or neither is. An approval recorded before this rule is
+   * An approval is the promotion of the trial the customer came from. A demo
+   * slot is refused (`TenantTrialError`), and so is a tenant with no trial unless
+   * a paid sign-up made it (`isPaidSignUp`), and a `move` naming any trial other
+   * than the tenant's own (or any trial, for a sign-up with none). The `move` (the
+   * consented move the approval starts) is written in this same transaction, so an
+   * approval and its move are both on record or neither is. An approval recorded before this rule is
    * replayed as it was, with no move where the tenant has no trial.
    */
   async approveAndPlace(
@@ -827,9 +896,15 @@ export class OwnerDb {
         if (inserted || row.host === null) {
           assertApprovable(await checkedOf(tx, row), await paymentOf(tx, row.tenantId));
         }
-        if (move !== undefined && row.demoId !== null) {
-          if (move.demoId !== row.demoId) throw new TenantTrialError('other-trial');
-          await recordMoveApprovalIn(tx, move);
+        if (move !== undefined) {
+          if (row.demoId === null) {
+            // A paid sign-up with no trial has no trial for a move to name, so a move is refused.
+            // A replay of an approval recorded before this rule keeps its record as it was.
+            if (inserted) throw new TenantTrialError('other-trial');
+          } else {
+            if (move.demoId !== row.demoId) throw new TenantTrialError('other-trial');
+            await recordMoveApprovalIn(tx, move);
+          }
         }
         if (row.host !== null || settings === undefined) return placedView(recorded, row);
 
@@ -911,6 +986,21 @@ export class OwnerDb {
   }
 
   /**
+   * The verified address a tenant signed up with, or undefined when none is held. It is what an
+   * approval of a sign-up with no trial names as the new site's owner. It writes nothing.
+   */
+  async signupAddressOf(tenantId: string): Promise<string | undefined> {
+    const id = parseTenantId(tenantId);
+    return this.run(async (tx) => {
+      const [row] = await tx
+        .select({ address: signupAddress.address })
+        .from(signupAddress)
+        .where(eq(signupAddress.tenantId, id));
+      return row?.address;
+    });
+  }
+
+  /**
    * The names the customer chose for each of these tenants, keyed by tenant id: the site name
    * and the publication name, each null when not yet given. A tenant the register does not hold
    * is absent from the map. It writes nothing.
@@ -988,6 +1078,10 @@ export class OwnerDb {
       // With no estate settings nothing is allocated, so there is no capacity to read.
       let place: ApprovalReadiness['place'] = settings === undefined ? 'not-allocated' : 'placed';
       if (demoId !== undefined && row.demoId !== null && demoId !== row.demoId) {
+        blockers.unshift('other-trial');
+      }
+      // A paid sign-up with no trial has none, so any trial a request names is not its own.
+      if (demoId !== undefined && row.demoId === null && isPaidSignUp(checked)) {
         blockers.unshift('other-trial');
       }
       if (settings !== undefined && row.host === null) {
@@ -1547,6 +1641,43 @@ export class OwnerDb {
     });
   }
 
+  /**
+   * Erases the record of each trial that ended 30 days ago and whose person did not become a
+   * customer (`portal.erase_ended_trials`, migration 0046). The term is set once, inside the
+   * function, and this method passes nothing, so it cannot be shortened from here. `erased` is
+   * how many records this run erased; `heldBack` how many were old enough and kept, because the
+   * trial's site may still be there or another record names the trial.
+   */
+  async eraseEndedTrials(): Promise<{ readonly erased: number; readonly heldBack: number }> {
+    return this.run(async (tx) => {
+      const result = await tx.execute(
+        sql`SELECT erased, held_back FROM portal.erase_ended_trials()`
+      );
+      const row = result.rows[0] as { erased: number; held_back: number } | undefined;
+      if (row === undefined) throw new Error('portal.erase_ended_trials returned no row');
+      return { erased: Number(row.erased), heldBack: Number(row.held_back) };
+    });
+  }
+
+  /**
+   * How many trial records were erased in all, how many the latest run held back, and when
+   * that run was; null when none has run. Counts alone: nothing says whose they were.
+   */
+  async trialErasures(): Promise<{
+    readonly erased: number;
+    readonly heldBack: number;
+    readonly ranAt: Date | null;
+  }> {
+    return this.run(async (tx) => {
+      const days = await tx.select().from(trialErasureDay).orderBy(desc(trialErasureDay.day));
+      return {
+        erased: days.reduce((sum, day) => sum + day.erased, 0),
+        heldBack: days[0]?.heldBack ?? 0,
+        ranAt: days[0]?.ranAt ?? null,
+      };
+    });
+  }
+
   /** Every demo with its current state, term and hostname: the console's read. It writes nothing. */
   listDemos(): Promise<DemoSummary[]> {
     return this.run(listDemos);
@@ -1572,6 +1703,33 @@ export class OwnerDb {
       await lockDemoHold(tx, demoId);
       if ((await openHoldId(tx, demoId)) !== undefined) throw new UpgradeHoldRefusedError('held');
       await tx.insert(demoStopRequest).values({ demoId }).onConflictDoNothing();
+    });
+  }
+
+  /**
+   * Gives one running trial no end date: the reaper then leaves it until the owner stops it.
+   * One row per demo, so asking twice changes nothing. The check and the write run under the
+   * demo's hold lock, which the reaper takes before it expires a trial, so the two cannot cross.
+   *
+   * @throws TrialNotRunningError when the demo is not LIVE or EXTENDED
+   */
+  async giveNoEndDate(demoId: string): Promise<void> {
+    if (!UUID_PATTERN.test(demoId)) throw new TypeError('giveNoEndDate: the demo id is not a UUID');
+    await this.run(async (tx) => {
+      await lockDemoHold(tx, demoId);
+      const latest = await latestEvent(tx, demoId);
+      if (latest === undefined || !RUNNING_STATES.includes(latest.toState)) {
+        throw new TrialNotRunningError(demoId);
+      }
+      await tx.insert(demoOpenTerm).values({ demoId }).onConflictDoNothing();
+    });
+  }
+
+  /** The demos the owner has given no end date: a read, it writes nothing. */
+  noEndDateDemoIds(): Promise<Set<string>> {
+    return this.run(async (tx) => {
+      const rows = await tx.select({ demoId: demoOpenTerm.demoId }).from(demoOpenTerm);
+      return new Set(rows.map((row) => row.demoId));
     });
   }
 
@@ -1699,12 +1857,27 @@ async function checkedOf(tx: Tx, row: typeof tenantRegister.$inferSelect): Promi
     .select({ signupKey: account.signupKey })
     .from(account)
     .where(eq(account.accountId, row.accountId));
+  // A trial the sign-up's key names that has not ended, and was not linked at sign-up. Ended means
+  // failed, killed, purged or promoted; a trial with no state yet is open.
+  const unlinked = await tx.execute(sql`
+    SELECT 1
+    FROM portal.demo_request r
+    JOIN portal.account a
+      ON a.signup_key = encode(sha256(convert_to(r.verified_subject, 'UTF8')), 'hex')
+    WHERE a.account_id = ${row.accountId}
+      AND COALESCE(
+        (SELECT e.to_state FROM portal.demo_state_event e
+          WHERE e.demo_id = r.demo_id ORDER BY e.sequence DESC LIMIT 1),
+        'VERIFIED'
+      ) <> ALL (ARRAY['FAILED', 'KILLED', 'PURGED', 'PROMOTED']::text[])
+    LIMIT 1`);
   return {
     tenantName: row.tenantName,
     zitadelOrgId: row.zitadelOrgId,
     slot: row.slot,
     signupKey: held?.signupKey ?? null,
     demoId: row.demoId,
+    unlinkedTrialOpen: row.demoId === null && unlinked.rows.length > 0,
   };
 }
 

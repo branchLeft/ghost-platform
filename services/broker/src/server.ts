@@ -92,6 +92,9 @@ export function buildDeps(
     auth: {
       verifyKey: config.verifyKey,
       ...(config.imageVerifyKey === undefined ? {} : { imageVerifyKey: config.imageVerifyKey }),
+      ...(config.promotionVerifyKey === undefined
+        ? {}
+        : { promotionVerifyKey: config.promotionVerifyKey }),
       replayWindowSeconds: config.replayWindowSeconds,
       nonces: createInMemoryNonceStore(nonceLifetimeMs(config.replayWindowSeconds)),
       processStartSeconds: config.processStartSeconds,

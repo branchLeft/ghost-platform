@@ -91,11 +91,19 @@ export type SendingIdentitySpec =
  * Whether mail is enabled, and the two ceilings LLD-6 §05 names. Neither is
  * enforced here: the mail spool counts sent mail; `render()` only carries the numbers.
  */
+export type MailTrust = 'trusted' | 'untrusted';
+
 export interface MailSpec {
   readonly enabled: boolean;
   readonly ceiling: number;
   readonly estateCeiling: number;
   readonly identity: SendingIdentitySpec;
+  /**
+   * Demos only: whether this trial's transactional mail may go to addresses
+   * other than the owner's. Absent means the owner's address only. See
+   * mail.md#trial-mail-trust.
+   */
+  readonly trust?: MailTrust;
   /**
    * Which sending target the mail collector uses for this host's drained
    * mail. Absent means `mx1`, so a descriptor written before this field
@@ -229,7 +237,7 @@ export interface SafetySpec {
 }
 
 /** The values `safety.verdictSource` may take. See SafetySpec. */
-export type VerdictSourceKind = 'none' | 'production';
+export type VerdictSourceKind = 'none' | 'production' | 'trusted-pictures';
 
 /** The values `safety.inbound` names. See SafetySpec. */
 export interface VerdictInboundSpec {

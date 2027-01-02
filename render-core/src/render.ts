@@ -23,6 +23,7 @@ import {
 } from './edge.js';
 import {
   bulkCredentialKeyOf,
+  gatewayCaVolumeName,
   tenantEnvironment,
   SECRET_ENV_KEYS,
   type WidgetSource,
@@ -285,6 +286,8 @@ export function render(
     limits,
     caps: descriptor.caps,
     dataMount,
+    gatewayCaVolume:
+      descriptor.media.kind === 'gateway' ? gatewayCaVolumeName(descriptor.slug) : null,
     mailNetwork: descriptor.mail.enabled ? mailSpoolNetworkName(descriptor.uid) : null,
     verdictVolume:
       descriptor.safety.verdictSource === 'production' ? verdictVolumeName(descriptor.slug) : null,

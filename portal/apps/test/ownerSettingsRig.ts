@@ -162,6 +162,7 @@ export async function startSettingsRig(
         listErasureRequests: () => Promise.resolve([]),
         erasuresWaiting: () => Promise.resolve({ count: 0, oldest: null }),
         waitingCount: () => Promise.resolve(0),
+        trialErasures: () => Promise.resolve({ erased: 0, heldBack: 0, ranAt: null }),
         listOverdue: () => Promise.resolve([]),
         listBilling: () => Promise.resolve([]),
         ...db,

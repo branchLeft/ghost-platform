@@ -14,7 +14,7 @@ import type { ContainerEnvelope } from '../../src/containerExport/program.js';
 
 const IMAGE = process.env.IMAGE;
 const PROGRAM = process.env.PROGRAM;
-const REPO_TEST_SUPPORT = new URL('../../../../test-support/', import.meta.url).pathname;
+const REPO_TEST_SUPPORT = new URL('../../../../test/test-support/', import.meta.url).pathname;
 const HARNESS = `${REPO_TEST_SUPPORT}ghost-container.mjs`;
 const ADMIN_HARNESS = `${REPO_TEST_SUPPORT}ghost-admin.mjs`;
 const PASSWORD = `Xk9-container-export-${randomBytes(4).toString('hex')}`;

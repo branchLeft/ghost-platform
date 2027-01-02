@@ -323,6 +323,97 @@
       "when": 1798301200000,
       "tag": "0045_hold_refuses_stop",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1798302000000,
+      "tag": "0046_trial_record_erasure",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798303000000,
+      "tag": "0047_safety_report",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798305000000,
+      "tag": "0049_customer_demo_read",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798306000000,
+      "tag": "0050_identity_org_on_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798307000000,
+      "tag": "0051_demo_open_term",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798308000000,
+      "tag": "0052_safety_report_owner_read",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798309000000,
+      "tag": "0053_demo_one_active_per_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798312000000,
+      "tag": "0054_open_term_front_door_read",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798315000000,
+      "tag": "0055_signup_address",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798318000000,
+      "tag": "0056_demo_reminder",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798398400000,
+      "tag": "0057_own_request_queue",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798401400000,
+      "tag": "0058_signup_byline",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798404400000,
+      "tag": "0059_demo_ended_mail",
+      "breakpoints": true
     }
   ]
 }

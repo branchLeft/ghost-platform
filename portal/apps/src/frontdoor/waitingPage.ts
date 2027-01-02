@@ -1,3 +1,6 @@
+import { escapeHtml } from '../shell/html.js';
+import { DEMO_EXPLAINER_WORDING } from './demoRequestPage.js';
+
 /**
  * The page a visitor sees while every trial place is taken. It gives their own
  * place in line and one tile per place offered, each with how much of its term
@@ -10,11 +13,10 @@
 
 export type PlaceInput =
   | { readonly kind: 'held'; readonly termStart: Date; readonly termEnd: Date }
-  | { readonly kind: 'opaque' }
-  | { readonly kind: 'free' };
+  | { readonly kind: 'opaque' };
 
 export interface PlaceTile {
-  readonly kind: 'taken' | 'free';
+  readonly kind: 'taken';
   /** Whole-number share of the term passed, as a fraction 0 to 1; null when no time is shown. */
   readonly sharePassed: number | null;
   /** The UTC day the term is due to end, YYYY-MM-DD; null when no time is shown. */
@@ -62,22 +64,20 @@ export function tilesFor(places: readonly PlaceInput[], now: Date): PlaceTile[] 
     .map((entry) => entry.tile);
   const rest = places.flatMap((place): PlaceTile[] => {
     if (place.kind === 'held') return [];
-    if (place.kind === 'free') return [{ kind: 'free', sharePassed: null, dueDay: null }];
     return [{ kind: 'taken', sharePassed: null, dueDay: null }];
   });
   return [...held, ...rest];
 }
 
 function renderTile(tile: PlaceTile): string {
-  if (tile.kind === 'free') return '<li data-place="free">PLACE_FREE_LABEL</li>';
   if (tile.sharePassed === null || tile.dueDay === null) {
-    return '<li data-place="taken">PLACE_TAKEN_LABEL</li>';
+    return '<li data-place="taken">In use</li>';
   }
   const percent = Math.round(tile.sharePassed * 100);
   return (
-    `<li data-place="taken">PLACE_TAKEN_LABEL ` +
+    `<li data-place="taken">In use ` +
     `<progress value="${tile.sharePassed}" max="1">${percent}</progress> ` +
-    `PLACE_DUE_LABEL <time datetime="${tile.dueDay}">${tile.dueDay}</time></li>`
+    `Expected date <time datetime="${tile.dueDay}">${tile.dueDay}</time></li>`
   );
 }
 
@@ -88,8 +88,14 @@ export function renderWaitingPage(input: WaitingPageInput): string {
   }
   const tiles = tilesFor(input.places, input.now).map(renderTile).join('');
   return (
-    '<h1>WAITING_HEADING</h1><p>WAITING_BODY</p>' +
-    `<p>WAITING_POSITION_LABEL ${input.position}</p>` +
-    `<ul>${tiles}</ul>`
+    '<h1>Every trial place is taken.</h1>' +
+    '<p>We have your answers. We will make your site as soon as a place is free, and email you the link.</p>' +
+    // The same trial limit the form and the sign-up pop-up state, said on the way in.
+    `<p>${escapeHtml(DEMO_EXPLAINER_WORDING)}</p>` +
+    `<p>Your position in the queue ${input.position}</p>` +
+    '<h2>The trial places</h2>' +
+    '<p>These are the places in use. A trial can end sooner, or be extended once by 7 days, so your wait can change. This page keeps up with it.</p>' +
+    `<ul>${tiles}</ul>` +
+    '<p>As soon as a place is cleared, it goes to the next person in the queue.</p>'
   );
 }

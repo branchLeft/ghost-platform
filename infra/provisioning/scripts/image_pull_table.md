@@ -112,7 +112,7 @@ is a pull. The test fails for an image with none.
   weekly run, not on its own change. The directories outside the filter are
   `.claude`, `.github/actions`, `adapters`, `analytics-store`, `control`,
   `csp`, `deadmans-switch`, `demo-host`, `gate-set`, `isolation-attack`,
-  `portal`, `promote`, `rollback-proof`, `services`, `test-support`, `themes`,
+  `portal`, `promote`, `rollback-proof`, `services`, `test`, `themes`,
   `vendor` and `widgets`. Inside `app` and `render-core`, and inside `infra`
   outside `infra/provisioning`, only some files are covered. `.github/workflows`
   is covered.

@@ -13,15 +13,19 @@ import {
   type Fixture,
 } from '../../data/test/helpers.js';
 import { tenantRegister } from '../../data/src/schema.js';
+import { ALPHA_REFUSAL_SENTENCE } from '../src/shell/alphaOwner.js';
+import { createTenantPortal } from '../src/tenant/app.js';
 import { Browser, serve, type Running } from './browser.js';
 import {
   CREDENTIAL_A,
   CREDENTIAL_B,
   deadBaseUrl,
   portalOn,
+  portalOptions,
   postForm,
   settingsFor,
   signedIn,
+  signedInWith,
   startMock,
   type RunningMock,
 } from './promotionRig.js';
@@ -99,7 +103,7 @@ describe('Ask for Essentials: the page', () => {
       'We look at every request ourselves, then email you an invoice to pay by bank transfer.'
     );
     expect(page.body.match(/<(input|textarea|select)\b[^>]*>/g)).toEqual([
-      '<input type="checkbox" name="consent" value="yes">',
+      '<input type="checkbox" name="consent" value="yes" required>',
       '<input type="radio" name="period" value="monthly" required>',
       '<input type="radio" name="period" value="yearly" required>',
       '<input type="radio" name="mail" value="ours" required>',
@@ -168,7 +172,7 @@ describe('Ask for Essentials: the request', () => {
     const browser = await signedIn(app.origin, org);
     const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<a href="/logout">Log out</a>');
     expect(requests()).toHaveLength(0);
     expect(errorLines.join('\n')).toContain('PromotionError');
   });
@@ -236,7 +240,7 @@ describe('Ask for Essentials: the consent', () => {
     const browser = await signedIn(app.origin, ORG_B);
     const reply = await postForm(browser, app.origin, '/essentials/request');
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<a href="/logout">Log out</a>');
     expect(requests()).toHaveLength(0);
     expect(errorLines.join('\n')).toContain('PromotionError');
   });
@@ -302,7 +306,7 @@ describe('Ask for Essentials: when it cannot be done', () => {
     const browser = await signedIn(app.origin, ORG_B);
     const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
-    expect(reply.body).toBe('REFUSED');
+    expect(reply.body).toContain('<a href="/logout">Log out</a>');
     expect(errorLines).toEqual([
       JSON.stringify({ event: 'portal.error', step: 'action', error: 'PromotionError' }),
     ]);
@@ -326,6 +330,34 @@ describe('Ask for Essentials: when it cannot be done', () => {
     expect(requests()).toHaveLength(0);
     expect(errorLines.join('\n')).not.toContain('SECRET_DRIVER_TEXT');
     expect(errorLines.join('\n')).toContain('PromotionError');
+  });
+});
+
+describe('Ask for Essentials: the owner by verified address', () => {
+  it.each([
+    ['verified', true, 'action="/essentials/request"'],
+    ['unverified', false, ALPHA_REFUSAL_SENTENCE],
+  ])('answers a sign-in whose address is %s', async (_state, emailVerified, expected) => {
+    const byAddress = await serve((origin) => {
+      const { alphaOwnerSubject: _unused, ...options } = portalOptions(
+        origin,
+        db,
+        { provisioning: settingsFor(api.baseUrl) },
+        []
+      );
+      return createTenantPortal({ ...options, alphaOwnerAddress: 'owner@example.invalid' });
+    });
+    try {
+      const browser = await signedInWith(byAddress.origin, {
+        org: ORG_B,
+        role: 'tenant-admin',
+        email: 'Owner+signin@example.invalid',
+        emailVerified,
+      });
+      expect((await browser.request('/essentials')).body).toContain(expected);
+    } finally {
+      await byAddress.close();
+    }
   });
 });
 

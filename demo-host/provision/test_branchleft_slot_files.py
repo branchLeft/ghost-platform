@@ -19,23 +19,47 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 import branchleft_slot as bs
 import demo_sidecar
 
+# The environment keys render-core added after 0.11.0, Gravatar apart.
+_LATER_KEYS = (
+    "hostSettings__settingsOverrides__codeinjection_head:",
+    "hostSettings__settingsOverrides__codeinjection_foot:",
+    "hostSettings__settingsOverrides__portal_signup_terms_html:",
+    "hostSettings__settingsOverrides__portal_signup_checkbox_required:",
+    "BRANCHLEFT_DEMO_SLUG:",
+    "sendWelcomeEmail:",
+)
+
+
+def _as_0_11(text: str) -> str:
+    """A golden as render-core 0.11.0 wrote it: the later keys' lines removed,
+    every other byte unchanged. A slot can still hold such a file."""
+    return "".join(
+        line for line in text.splitlines(keepends=True) if not line.strip().startswith(_LATER_KEYS)
+    )
+
+
 GOLDEN_DIR = Path(__file__).resolve().parent / "slot-files.golden" / "demo-0"
-GOLDEN_COMPOSE = (GOLDEN_DIR / "compose.yml").read_text()
+CURRENT_COMPOSE = (GOLDEN_DIR / "compose.yml").read_text()
+GOLDEN_COMPOSE = _as_0_11(CURRENT_COMPOSE)
 GOLDEN_IMAGE = (GOLDEN_DIR / "image.env").read_text()
 # What render-core writes for a trial slot whose estate has no member or staff
 # cap (`hostLimitsEnvironment` omits both keys): slot-files.uncapped/demo-1, the
 # demo-1 golden with those two lines removed. Pinned by the broker's golden test.
-UNCAPPED_COMPOSE = (
+CURRENT_UNCAPPED_COMPOSE = (
     Path(__file__).resolve().parent / "slot-files.uncapped" / "demo-1" / "compose.yml"
 ).read_text()
+UNCAPPED_COMPOSE = _as_0_11(CURRENT_UNCAPPED_COMPOSE)
 # What the owner's first lease renders (renderSlot0Descriptor: mail off, slot-0
 # folder). Pinned by the same golden test as the demo golden.
-SLOT_ZERO_COMPOSE = (
+CURRENT_SLOT_ZERO_COMPOSE = (
     Path(__file__).resolve().parent / "slot-files.golden" / "slot-0" / "compose.yml"
 ).read_text()
+SLOT_ZERO_COMPOSE = _as_0_11(CURRENT_SLOT_ZERO_COMPOSE)
 DIGEST = "sha256:" + "a" * 64
 URL = "https://k7mvalebrightq2w3e4r5.trypublicpress.co.uk"
 
@@ -83,6 +107,168 @@ class AcceptsTheRenderedShapeTests(unittest.TestCase):
         text = bs.check_slot_compose(SLOT_ZERO_COMPOSE, "0")
         self.assertIn("name: slot-0\n", text)
         self.assertNotIn("mail__transport", text)
+
+
+def _render_core_0_13(text: str, slug: str) -> str:
+    """The same document with exactly the five environment keys render-core
+    0.13.0 adds to every demo service, with the values it writes: the two
+    code-injection overrides empty, `BRANCHLEFT_DEMO_SLUG` the demo's own slug,
+    and Gravatar and the welcome email off. Nothing else changes."""
+    doc = bs._parse_slot_compose(text)
+    for service in doc["services"].values():
+        service["environment"].update(
+            {
+                "hostSettings__settingsOverrides__codeinjection_head": "",
+                "hostSettings__settingsOverrides__codeinjection_foot": "",
+                "BRANCHLEFT_DEMO_SLUG": slug,
+                "privacy__useGravatar": False,
+                "sendWelcomeEmail": False,
+            }
+        )
+    return yaml.safe_dump(doc, default_flow_style=False, sort_keys=True)
+
+
+class RenderCore013ShapeTests(unittest.TestCase):
+    def test_accepts_the_render_core_0_13_compose_for_demo_0(self) -> None:
+        text = bs.check_slot_compose(_render_core_0_13(GOLDEN_COMPOSE, "demo-0"), "0")
+        self.assertIn("name: demo-0\n", text)
+
+    def test_accepts_the_render_core_0_13_compose_for_slot_zero(self) -> None:
+        text = bs.check_slot_compose(_render_core_0_13(SLOT_ZERO_COMPOSE, "slot-0"), "0")
+        self.assertIn("name: slot-0\n", text)
+
+    def test_accepts_the_render_core_0_13_uncapped_compose_for_demo_1(self) -> None:
+        text = bs.check_slot_compose(_render_core_0_13(UNCAPPED_COMPOSE, "demo-1"), "1")
+        self.assertIn("name: demo-1\n", text)
+
+    def test_still_accepts_the_pre_0_13_golden_compose_for_demo_0(self) -> None:
+        text = bs.check_slot_compose(GOLDEN_COMPOSE, "0")
+        self.assertIn("name: demo-0\n", text)
+
+    def test_accepts_the_compose_without_the_gravatar_key(self) -> None:
+        text = GOLDEN_COMPOSE.replace("      privacy__useGravatar: false\n", "")
+        self.assertIn("name: demo-0\n", bs.check_slot_compose(text, "0"))
+
+    def test_refuses_the_gravatar_only_shape_with_gravatar_on(self) -> None:
+        text = GOLDEN_COMPOSE.replace("privacy__useGravatar: false", "privacy__useGravatar: true", 1)
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
+
+    def test_refuses_the_render_core_0_13_shape_with_a_wrong_slug(self) -> None:
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(_render_core_0_13(GOLDEN_COMPOSE, "demo-1"), "0")
+
+    def test_refuses_the_render_core_0_13_shape_with_gravatar_on(self) -> None:
+        text = _render_core_0_13(GOLDEN_COMPOSE, "demo-0").replace(
+            "privacy__useGravatar: false", "privacy__useGravatar: true", 1
+        )
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
+
+    def test_refuses_the_render_core_0_13_shape_with_a_code_injection_head(self) -> None:
+        text = _render_core_0_13(GOLDEN_COMPOSE, "demo-0").replace(
+            "codeinjection_head: ''", "codeinjection_head: x", 1
+        )
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
+
+    def test_refuses_a_partial_set_of_the_five_new_keys(self) -> None:
+        text = _render_core_0_13(GOLDEN_COMPOSE, "demo-0").replace(
+            "sendWelcomeEmail: false\n", "", 1
+        )
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
+
+    def test_refuses_a_sixth_key_beside_the_five_new_keys(self) -> None:
+        text = _render_core_0_13(GOLDEN_COMPOSE, "demo-0").replace(
+            "privacy__useGravatar: false\n", "privacy__useGravatar: false\n      privacy__extra: false\n", 1
+        )
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, "0")
+
+
+class RenderCore015ShapeTests(unittest.TestCase):
+    """The golden files are what the broker's pinned render-core writes today."""
+
+    def assertRefused(self, text: str, slot: str = "0") -> None:
+        with self.assertRaises(bs.RefusedSlotFile):
+            bs.check_slot_compose(text, slot)
+
+    def test_accepts_the_current_compose_for_demo_0(self) -> None:
+        self.assertIn("portal_signup_terms_html", bs.check_slot_compose(CURRENT_COMPOSE, "0"))
+
+    def test_accepts_the_current_compose_for_slot_zero(self) -> None:
+        self.assertIn("name: slot-0\n", bs.check_slot_compose(CURRENT_SLOT_ZERO_COMPOSE, "0"))
+
+    def test_accepts_the_current_uncapped_compose_for_demo_1(self) -> None:
+        self.assertIn("name: demo-1\n", bs.check_slot_compose(CURRENT_UNCAPPED_COMPOSE, "1"))
+
+    def test_refuses_another_sign_up_line(self) -> None:
+        self.assertRefused(_replace_once(CURRENT_COMPOSE, "Only you can log in", "Anyone can log in"))
+
+    def test_refuses_a_required_sign_up_checkbox(self) -> None:
+        self.assertRefused(
+            _replace_once(
+                CURRENT_COMPOSE,
+                "portal_signup_checkbox_required: false",
+                "portal_signup_checkbox_required: true",
+            )
+        )
+
+    def test_refuses_one_sign_up_key_without_the_other(self) -> None:
+        doc = bs._parse_slot_compose(CURRENT_COMPOSE)
+        for service in doc["services"].values():
+            del service["environment"]["hostSettings__settingsOverrides__portal_signup_terms_html"]
+        self.assertRefused(yaml.safe_dump(doc))
+
+    def test_refuses_the_sign_up_keys_without_the_0_13_keys(self) -> None:
+        doc = bs._parse_slot_compose(CURRENT_COMPOSE)
+        for service in doc["services"].values():
+            del service["environment"]["sendWelcomeEmail"]
+        self.assertRefused(yaml.safe_dump(doc))
+
+    def test_accepts_the_trusted_pictures_key_on_the_0_15_shape(self) -> None:
+        text = bs.check_slot_compose(_with_trusted_pictures(CURRENT_COMPOSE), "0")
+        self.assertIn("storage__images__verdictSource: trusted-pictures", text)
+
+    def test_accepts_the_trusted_pictures_key_on_the_slot_zero_shape(self) -> None:
+        text = bs.check_slot_compose(_with_trusted_pictures(CURRENT_SLOT_ZERO_COMPOSE), "0")
+        self.assertIn("storage__images__verdictSource: trusted-pictures", text)
+
+    def test_accepts_the_trusted_pictures_key_on_the_uncapped_shape(self) -> None:
+        text = bs.check_slot_compose(_with_trusted_pictures(CURRENT_UNCAPPED_COMPOSE), "1")
+        self.assertIn("storage__images__verdictSource: trusted-pictures", text)
+
+    def test_refuses_another_value_of_the_images_verdict_key(self) -> None:
+        self.assertRefused(
+            _replace_once(
+                _with_trusted_pictures(CURRENT_COMPOSE),
+                "storage__images__verdictSource: trusted-pictures",
+                "storage__images__verdictSource: production",
+            )
+        )
+
+    def test_refuses_the_verdict_key_on_media_or_files(self) -> None:
+        doc = bs._parse_slot_compose(_with_trusted_pictures(CURRENT_COMPOSE))
+        for service in doc["services"].values():
+            service["environment"]["storage__media__verdictSource"] = "trusted-pictures"
+        self.assertRefused(yaml.safe_dump(doc))
+
+    def test_refuses_the_trusted_pictures_key_without_the_sign_up_keys(self) -> None:
+        doc = bs._parse_slot_compose(_render_core_0_13(GOLDEN_COMPOSE, "demo-0"))
+        for service in doc["services"].values():
+            service["environment"]["storage__images__verdictSource"] = "trusted-pictures"
+        self.assertRefused(yaml.safe_dump(doc))
+
+
+def _with_trusted_pictures(text: str) -> str:
+    """The same document with only `storage__images__verdictSource` added to
+    each service: the one key render-core 0.16.0 writes for a trusted-pictures
+    demo, beside the 0.15.0 set."""
+    doc = bs._parse_slot_compose(text)
+    for service in doc["services"].values():
+        service["environment"]["storage__images__verdictSource"] = "trusted-pictures"
+    return yaml.safe_dump(doc, default_flow_style=False, sort_keys=True)
 
 
 class RefusedComposeTests(unittest.TestCase):

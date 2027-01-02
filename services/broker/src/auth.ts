@@ -8,6 +8,12 @@ export interface AuthDeps {
    * route verifies with `verifyKey` alone, so this key cannot make or reset anything.
    */
   readonly imageVerifyKey?: Buffer;
+  /**
+   * A third public key (the provisioning controller's), accepted only on the promotion routes
+   * (`PROMOTION_ROUTE_IDS`). It is a fallback there, never a replacement: the main key still opens
+   * those routes, and this key opens no other route.
+   */
+  readonly promotionVerifyKey?: Buffer;
   readonly replayWindowSeconds: number;
   readonly nonces: NonceStore;
   /** See `config.ts`: captured once at process start, never from a request. */
@@ -120,6 +126,35 @@ export function checkRequest(
     return { ok: false, code: 'replay' };
   }
   return { ok: true };
+}
+
+/** The routes the controller's promotion key may also open. Every other route takes the main key alone. */
+export const PROMOTION_ROUTE_IDS: readonly string[] = ['demoDrainSlot', 'demoUndrainSlot'];
+
+/**
+ * `verifyRequest` for one route. On a promotion route, a request the main key does not verify is
+ * tried once with the promotion key; on any other route only the main key is used.
+ */
+export function verifyRouteRequest(
+  deps: AuthDeps,
+  routeId: string,
+  method: string,
+  path: string,
+  headers: { readonly timestamp?: string; readonly nonce?: string; readonly signature?: string },
+  rawBody: Buffer
+): AuthResult {
+  const main = verifyRequest(deps, method, path, headers, rawBody);
+  if (main.ok || deps.promotionVerifyKey === undefined || !PROMOTION_ROUTE_IDS.includes(routeId)) {
+    return main;
+  }
+  const promotion = verifyRequest(
+    { ...deps, verifyKey: deps.promotionVerifyKey },
+    method,
+    path,
+    headers,
+    rawBody
+  );
+  return promotion.ok ? promotion : main;
 }
 
 /** `checkRequest`, with the broker's own words for the refusal. */

@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { TenantTrialError } from '../src/approvalChecks.js';
+import { TenantNotPaidError, TenantTrialError } from '../src/approvalChecks.js';
 import { InvalidApprovalError } from '../src/approvals.js';
 import type * as ApprovalChecks from '../src/approvalChecks.js';
 import type { EstateSettings } from '../src/estatePlacement.js';
 import { OwnerDb } from '../src/owner/index.js';
 import type { MoveApprovalInput } from '../src/owner/moveApproval.js';
-import { moveApproval, tenantErasureRequest } from '../src/schema.js';
+import { account, moveApproval, tenantErasureRequest, tenantRegister } from '../src/schema.js';
+import { ProspectDb } from '../src/prospect/index.js';
 import { TenantDb, bindTenant } from '../src/tenant/index.js';
 import {
   createFixture,
@@ -206,11 +207,85 @@ describe('a tenant with no trial of its own', () => {
   });
 });
 
+describe('a paid sign-up that made no trial', () => {
+  /** A sign-up made by the product's own writer with no trial to link: its register row names none. */
+  async function signUpWithoutTrial(name: string): Promise<string> {
+    await new ProspectDb(fx.prospect).signUp(`subject-${randomUUID()}`, name);
+    const [row] = await fx.adminDb
+      .select({ tenantId: tenantRegister.tenantId, demoId: tenantRegister.demoId })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.tenantName, name));
+    if (row === undefined || row.demoId !== null) {
+      throw new Error('the sign-up was not made without a trial');
+    }
+    return row.tenantId;
+  }
+
+  const approvalOf = (tenantId: string) => ({
+    approvalId: randomUUID(),
+    tenantId,
+    approvedAt: '2026-12-30T10:00:00.000Z',
+    scopes: ['setup', 'web-address', 'first-deploy'],
+  });
+
+  it('is approved and placed once it has paid, and the readiness lists no blocker', async () => {
+    const tenantId = await signUpWithoutTrial('no-trial-paid');
+    await owner.markPaid(tenantId, 'INV-20');
+    expect(await owner.approvalReadinessOf(tenantId, ESTATE)).toMatchObject({
+      blockers: [],
+      signIn: 'ready',
+    });
+    const result = await owner.approveAndPlace(approvalOf(tenantId), ESTATE);
+    expect(result.placement?.host).toBe('move-host');
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+    expect(await movesOf(tenantId)).toEqual([]);
+  });
+
+  it('is refused for payment while unpaid, and records and places nothing', async () => {
+    const tenantId = await signUpWithoutTrial('no-trial-unpaid');
+    await expect(owner.approveAndPlace(approvalOf(tenantId), ESTATE)).rejects.toBeInstanceOf(
+      TenantNotPaidError
+    );
+    await nothingRecorded(tenantId);
+  });
+
+  it('is refused when its account holds no sign-up key, even when paid', async () => {
+    const tenantId = await signUpWithoutTrial('no-trial-no-key');
+    const [row] = await fx.adminDb
+      .select({ accountId: tenantRegister.accountId })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.tenantId, tenantId));
+    await fx.adminDb
+      .update(account)
+      .set({ signupKey: null })
+      .where(eq(account.accountId, row?.accountId ?? ''));
+    await owner.markPaid(tenantId, 'INV-21');
+    const refused = await rejection(owner.approveAndPlace(approvalOf(tenantId), ESTATE));
+    expect(refused).toBeInstanceOf(TenantTrialError);
+    expect((refused as TenantTrialError).reason).toBe('no-trial');
+    await nothingRecorded(tenantId);
+  });
+
+  it('is refused a move that names a trial, and the readiness names the trial as not its own', async () => {
+    const tenantId = await signUpWithoutTrial('no-trial-move');
+    await owner.markPaid(tenantId, 'INV-22');
+    const named = randomUUID();
+    expect(await owner.approvalReadinessOf(tenantId, ESTATE, named)).toMatchObject({
+      blockers: ['other-trial'],
+    });
+    const { approval, move } = approvalWithMove(tenantId, named);
+    const refused = await rejection(owner.approveAndPlace(approval, ESTATE, move));
+    expect(refused).toBeInstanceOf(TenantTrialError);
+    expect((refused as TenantTrialError).reason).toBe('other-trial');
+    await nothingRecorded(tenantId);
+  });
+});
+
 describe('sabotage: the trial rule', () => {
   it('RED: without it a paid, named tenant with no trial passes every check; GREEN: it is refused', async () => {
     const broken = await importSabotaged<typeof ApprovalChecks>(
       'approvalChecks.ts',
-      "  if (tenant.demoId === null) failed.push('no-trial');\n",
+      "  if (tenant.demoId === null) {\n    if (tenant.unlinkedTrialOpen === true) failed.push('trial-not-ended');\n    else if (!isPaidSignUp(tenant)) failed.push('no-trial');\n  }\n",
       ''
     );
     const real = await import('../src/approvalChecks.js');
@@ -223,6 +298,25 @@ describe('sabotage: the trial rule', () => {
     };
     expect(broken.failedChecks(tenant, 'paid')).toEqual([]);
     expect(real.failedChecks(tenant, 'paid')).toEqual(['no-trial']);
+  });
+
+  it('RED: without the unlinked-trial clause a paid sign-up with an open, unlinked trial passes; GREEN: it is refused', async () => {
+    const broken = await importSabotaged<typeof ApprovalChecks>(
+      'approvalChecks.ts',
+      "    if (tenant.unlinkedTrialOpen === true) failed.push('trial-not-ended');\n    else ",
+      '    '
+    );
+    const real = await import('../src/approvalChecks.js');
+    const tenant = {
+      tenantName: 'site',
+      zitadelOrgId: 'pending:' + 'ab'.repeat(32),
+      slot: null,
+      signupKey: 'ab'.repeat(32),
+      demoId: null,
+      unlinkedTrialOpen: true,
+    };
+    expect(broken.failedChecks(tenant, 'paid')).toEqual([]);
+    expect(real.failedChecks(tenant, 'paid')).toEqual(['trial-not-ended']);
   });
 });
 

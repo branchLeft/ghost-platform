@@ -14,6 +14,8 @@ import {
 } from '@branchleft/ghost-platform-render-core';
 import { join } from 'node:path';
 import { parseArgon2idHash, type Argon2idHash } from './argon2id.js';
+import { parseInvitationPublicKey } from './invitation.js';
+import type { KeyObject } from 'node:crypto';
 
 /** One gated demo host, as the edge renders it from a descriptor's hostname and gate. */
 export interface GatedHost {
@@ -27,6 +29,12 @@ export interface GatedHost {
    * `render-core/src/lease.ts`'s recycle contract.
    */
   readonly hashId: HashId;
+  /**
+   * This host's own arrival key (its demo's break-glass public key), absent
+   * when the entry carries none or it cannot be read. Absent: the arrival
+   * route answers as if off for this host; the passphrase still works.
+   */
+  readonly arrivalKey?: KeyObject;
 }
 
 /** The slot's current lease, as read from its lease record. */
@@ -82,9 +90,19 @@ type EntryVerdict =
  * Judges one entry on its own. The reasons are fixed labels: they never
  * carry the entry's values, so a skip line cannot leak a name or a hash.
  */
+/** The entry's arrival key, or undefined when it is absent or unreadable. One bad key never refuses the entry. */
+function arrivalKeyOf(value: unknown): KeyObject | undefined {
+  if (typeof value !== 'string') return undefined;
+  try {
+    return parseInvitationPublicKey(value);
+  } catch {
+    return undefined;
+  }
+}
+
 function readEntry(entry: unknown): EntryVerdict {
   if (typeof entry !== 'object' || entry === null) return { ok: false, reason: 'not an object' };
-  const { host, slot, gate, ...rest } = entry as Record<string, unknown>;
+  const { host, slot, gate, arrivalPublicKey, ...rest } = entry as Record<string, unknown>;
   if (Object.keys(rest).length > 0) return { ok: false, reason: 'unknown key' };
   if (typeof host !== 'string' || !HOST_PATTERN.test(host)) {
     return { ok: false, reason: 'bad host' };
@@ -96,7 +114,16 @@ function readEntry(entry: unknown): EntryVerdict {
     return { ok: false, reason: 'bad slot' };
   }
   try {
-    return { ok: true, gated: { host, slot: slotName, ...parseGate(gate, 'gate') } };
+    const arrivalKey = arrivalKeyOf(arrivalPublicKey);
+    return {
+      ok: true,
+      gated: {
+        host,
+        slot: slotName,
+        ...parseGate(gate, 'gate'),
+        ...(arrivalKey === undefined ? {} : { arrivalKey }),
+      },
+    };
   } catch {
     return { ok: false, reason: 'bad gate' };
   }

@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  arrivalNoticePage,
-  arrivalPage,
-  passphrasePage,
-  type ArrivalNotice,
-} from '../../src/page.js';
+import { arrivalNoticePage, passphrasePage, type ArrivalNotice } from '../../src/page.js';
 import { FONT_PATH, GATE_STYLESHEET } from '../../src/style.js';
 
 // The approved wording, written out here as literal strings so a test that
@@ -20,14 +15,12 @@ const GATE = {
 
 const ARRIVAL_TEXT: Record<ArrivalNotice, string> = {
   DEMO_ARRIVAL_LINK_INVALID:
-    'That link did not work. Part of it may be missing: open it again from our email.',
+    'That link did not work. Go to your trial page and open your site again.',
   DEMO_ARRIVAL_LINK_EXPIRED:
     'That link has expired. A link to your site lasts a short time and works once.',
   DEMO_ARRIVAL_LINK_USED: 'That link has already been used. A link works once.',
-  DEMO_ARRIVAL_NOT_READY:
-    'Your site is not ready yet. Wait a minute, then open the link again: it has not been used up.',
   DEMO_ARRIVAL_TOO_MANY_ATTEMPTS:
-    'Too many tries. Wait a while, then open the link from our email again.',
+    'Too many tries. Wait a while, then open your site from your trial page.',
 };
 
 const STYLE_ELEMENT = `<style>${GATE_STYLESHEET}</style>`;
@@ -72,16 +65,22 @@ describe('the arrival pages', () => {
     }
   );
 
-  it('keeps the ALL_CAPS placeholders the owner writes: title, heading, ready line, button', () => {
-    const page = arrivalPage('tok');
+  it.each(Object.keys(ARRIVAL_TEXT) as ArrivalNotice[])(
+    'shows the approved lock screen heading and line above %s',
+    (notice) => {
+      const page = arrivalNoticePage(notice);
+      expect(page).toContain('<h1>A PublicPress trial site</h1>');
+      expect(page).toContain('<p>We could not open your site.</p>');
+      expect(page).not.toContain('DEMO_ARRIVAL_HEADING');
+    }
+  );
+
+  it('keeps the ALL_CAPS placeholders the owner writes: title', () => {
+    const page = arrivalNoticePage('DEMO_ARRIVAL_LINK_USED');
     expect(page).toContain('<title>DEMO_ARRIVAL_TITLE</title>');
-    expect(page).toContain('<h1>DEMO_ARRIVAL_HEADING</h1>');
-    expect(page).toContain('<p>DEMO_ARRIVAL_READY</p>');
-    expect(page).toContain('>DEMO_ARRIVAL_SUBMIT</button>');
   });
 
   it('carries the style element on every arrival page', () => {
-    expect(arrivalPage('tok')).toContain(STYLE_ELEMENT);
     expect(arrivalNoticePage('DEMO_ARRIVAL_LINK_USED')).toContain(STYLE_ELEMENT);
   });
 });

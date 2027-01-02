@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { admit } from '../../src/admit.js';
 import { admitState } from '../../src/state-profile.js';
 import { createSigningSecretSource } from '../../src/credentials/secretSource.js';
-import { ADMIN_PERMISSIONS, createAdminInterface, newKeyId } from '../../src/credentials/admin.js';
+import {
+  ADMIN_PERMISSIONS,
+  MAX_UPLOAD_CEILING_MIB,
+  createAdminInterface,
+  newKeyId,
+} from '../../src/credentials/admin.js';
 import type { AdminLogEntry, AdminLogger } from '../../src/credentials/admin.js';
 import {
   ADMIN_HEADERS,
@@ -173,9 +178,9 @@ describe('the admin interface', () => {
             uploadCeilingMib,
           })
         );
-      expect(send(5 * 1024 + 1).status).toBe(400);
+      expect(send(MAX_UPLOAD_CEILING_MIB + 1).status).toBe(400);
       expect(store.listByFolder(BODY.folder)).toEqual([]);
-      expect(send(5 * 1024).status).toBe(201);
+      expect(send(MAX_UPLOAD_CEILING_MIB).status).toBe(201);
     });
 
     it('refuses a present ceiling that is not a positive whole number of MiB, storing nothing', () => {

@@ -279,13 +279,13 @@ describe('sabotage: Approve is off when a rule stands in the way', () => {
       ''
     );
     expect(await queue(copy.createRequestsScreen)).toContain(
-      '<button type="submit">APPROVE</button>'
+      '<button type="submit">Approve</button>'
     );
     await rig?.close();
     rig = undefined;
     const green = await queue(createRequestsScreen);
-    expect(green).toContain('<button type="submit" disabled>APPROVE</button>');
-    expect(green).not.toContain('<button type="submit">APPROVE</button>');
+    expect(green).toContain('<button type="submit" disabled>Approve</button>');
+    expect(green).not.toContain('<button type="submit">Approve</button>');
   });
 });
 
@@ -452,8 +452,8 @@ describe('sabotage: each waiting row shows its own customer names', () => {
   it('RED: the names are taken from the row beside it; GREEN: each row shows its own', async () => {
     const copy = await broken(
       'requests-names-swapped',
-      'namesHtml(names.get(request.tenant_id))',
-      "namesHtml(names.get(pending[pending.length - 1 - index]?.tenant_id ?? ''))"
+      'namesHtml(request.tenant_id, names.get(request.tenant_id))',
+      "namesHtml(request.tenant_id, names.get(pending[pending.length - 1 - index]?.tenant_id ?? ''))"
     );
     const red = await queue(copy.createRequestsScreen);
     expect(rowFor(red, 1)).not.toContain('SWAP_SITE_ONE');

@@ -27,6 +27,9 @@ GATE_IMAGE_NAME = "branchleft/demo-gate"
 IMAGE_ENV_PATH = "/etc/branchleft/demo-gate.image.env"
 IMAGE_VARIABLE = "DEMO_GATE_IMAGE"
 IMAGE_PATTERN = re.compile(rf"\A{re.escape(GATE_IMAGE_NAME)}@sha256:[0-9a-f]{{64}}\Z")
+# Optional. Passed to the gate only when set and non-empty; the gate itself
+# validates the value and refuses to start on a bad one.
+TRIAL_PAGE_VARIABLE = "GATE_TRIAL_PAGE_URL"
 
 DOCKER = "/usr/bin/docker"
 CONTAINER_NAME = "branchleft-demo-gate"
@@ -57,6 +60,11 @@ SLOTS_DIR = "/var/lib/branchleft/broker-slots"
 SLOTS_FILE = f"{SLOTS_DIR}/slots.json"
 LEASE_DIR = "/var/lib/branchleft-broker/lease"
 TRAFFIC_COUNTER_DIR = "/var/lib/branchleft/demo-gate/traffic"
+# Signing in from the portal: on only where the environment names the portal address.
+# The folder holds the record of spent links.
+INVITE_STATE_DIR = "/var/lib/branchleft/demo-gate/invites"
+SIGN_IN_VARIABLE = "GATE_PORTAL_SIGN_IN_URL"
+SIGN_IN_PATTERN = re.compile(r"\Ahttps://[a-z0-9.-]+(?:/[A-Za-z0-9._~/-]*)?\Z")
 
 PIDS_LIMIT = "128"
 # Three argon2id derivations in flight (the gate's own cap), each up to what
@@ -120,6 +128,20 @@ def verify_traffic_counter_dir(lstat: Lstat = os.lstat) -> None:
         )
 
 
+def sign_in_url(environ: Mapping[str, str], lstat: Lstat = os.lstat) -> str | None:
+    """The portal address that signs a sign-in link, or None with the variable unset. Set, it
+    must be a plain https address and the folder of spent links must be the gate's alone."""
+    value = environ.get(SIGN_IN_VARIABLE)
+    if not value:
+        return None
+    if not SIGN_IN_PATTERN.match(value):
+        raise GateError(f"{SIGN_IN_VARIABLE} must be a plain https address")
+    info = _lstat(INVITE_STATE_DIR, lstat)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != GATE_UID or info.st_mode & 0o077:
+        raise GateError(f"{INVITE_STATE_DIR} must be a directory owned by uid {GATE_UID}, mode 0700")
+    return value
+
+
 def broker_gid(lookup: Callable[[str], grp.struct_group] = grp.getgrnam) -> int:
     try:
         return lookup(BROKER_GROUP).gr_gid
@@ -127,12 +149,27 @@ def broker_gid(lookup: Callable[[str], grp.struct_group] = grp.getgrnam) -> int:
         raise GateError(f"group {BROKER_GROUP!r} does not exist on this host") from exc
 
 
-def run_arguments(*, image: str, group: int, docker: str = DOCKER) -> list[str]:
+def run_arguments(
+    *,
+    image: str,
+    group: int,
+    sign_in: str | None = None,
+    docker: str = DOCKER,
+    trial_page_url: str | None = None,
+) -> list[str]:
     """The whole `docker run`, as an argument list that never meets a shell.
     Foreground and `--rm`: systemd supervises the client, and the container
     goes with it. Mounted: the slots directory and the lease directory
     read-only, the counter directory read-write, the key file read-only;
-    nothing else of the host."""
+    nothing else of the host. With `sign_in`, the folder of spent links is
+    mounted read-write and both sign-in settings are passed. The trial page
+    address is passed only when given and non-empty."""
+    signing_in = [] if sign_in is None else [
+        "--mount", f"type=bind,src={INVITE_STATE_DIR},dst={INVITE_STATE_DIR}",
+        "-e", f"GATE_INVITE_STATE_DIR={INVITE_STATE_DIR}",
+        "-e", f"{SIGN_IN_VARIABLE}={sign_in}",
+    ]  # fmt: skip
+    trial_page = ["-e", f"{TRIAL_PAGE_VARIABLE}={trial_page_url}"] if trial_page_url else []
     return [
         docker, "run", "--rm",
         "--name", CONTAINER_NAME,
@@ -156,6 +193,8 @@ def run_arguments(*, image: str, group: int, docker: str = DOCKER) -> list[str]:
         "-e", f"GATE_SLOTS_FILE={SLOTS_FILE}",
         "-e", f"GATE_LEASE_DIR={LEASE_DIR}",
         "-e", f"GATE_TRAFFIC_COUNTER_DIR={TRAFFIC_COUNTER_DIR}",
+        *signing_in,
+        *trial_page,
         image,
     ]  # fmt: skip
 
@@ -170,7 +209,13 @@ def checked_arguments(
     image = validate_image(environ.get(IMAGE_VARIABLE))
     verify_signing_key(lstat)
     verify_traffic_counter_dir(lstat)
-    return run_arguments(image=image, group=broker_gid(lookup))
+    sign_in = sign_in_url(environ, lstat)
+    return run_arguments(
+        image=image,
+        group=broker_gid(lookup),
+        sign_in=sign_in,
+        trial_page_url=environ.get(TRIAL_PAGE_VARIABLE) or None,
+    )
 
 
 def main(

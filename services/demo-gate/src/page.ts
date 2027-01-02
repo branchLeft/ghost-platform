@@ -1,6 +1,7 @@
 import { GATE_STYLESHEET } from './style.js';
 
 export const LOGIN_PATH = '/__gate/login';
+export const START_PATH = '/__gate/start';
 export const ENTER_PATH = '/__gate/enter';
 
 /** The one style element every page carries; its text is the policy's hashed source. */
@@ -79,44 +80,35 @@ ${notice}
 /** The arrival notices, keyed by identifier, each mapped to its approved line. */
 export const ARRIVAL_NOTICE_TEXT = {
   DEMO_ARRIVAL_LINK_INVALID:
-    'That link did not work. Part of it may be missing: open it again from our email.',
+    'That link did not work. Go to your trial page and open your site again.',
   DEMO_ARRIVAL_LINK_EXPIRED:
     'That link has expired. A link to your site lasts a short time and works once.',
   DEMO_ARRIVAL_LINK_USED: 'That link has already been used. A link works once.',
-  DEMO_ARRIVAL_NOT_READY:
-    'Your site is not ready yet. Wait a minute, then open the link again: it has not been used up.',
   DEMO_ARRIVAL_TOO_MANY_ATTEMPTS:
-    'Too many tries. Wait a while, then open the link from our email again.',
+    'Too many tries. Wait a while, then open your site from your trial page.',
 } as const;
 
 export type ArrivalNotice = keyof typeof ARRIVAL_NOTICE_TEXT;
 
-function arrivalShell(body: string): string {
+/** The approved top of a trial site's lock screen, above every notice. */
+const LOCK_WORDS = {
+  heading: 'A PublicPress trial site',
+  line: 'We could not open your site.',
+} as const;
+
+function arrivalShell(heading: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title>${STYLE_ELEMENT}</head>
 <body>
 <main>
-<h1>DEMO_ARRIVAL_HEADING</h1>
+<h1>${heading}</h1>
 ${body}
 </main>
 </body>
 </html>
 `;
-}
-
-/**
- * The page a valid, unused link opens. It only shows a form: a link is
- * followed by mail scanners and previewers that fetch it without a person, and
- * following it must not use it up. The token is spent by the form's POST.
- */
-export function arrivalPage(token: string): string {
-  return arrivalShell(`<p>DEMO_ARRIVAL_READY</p>
-<form method="post" action="${ENTER_PATH}">
-<input type="hidden" name="t" value="${escapeHtml(token)}">
-<button type="submit">DEMO_ARRIVAL_SUBMIT</button>
-</form>`);
 }
 
 /** The words on the link to the portal's "Your trial" page; the owner writes them. */
@@ -138,5 +130,9 @@ export function arrivalNoticePage(notice: ArrivalNotice, trialPageUrl?: string):
     trialPageUrl !== undefined && TRIAL_NOTICES.has(notice)
       ? `\n<p><a href="${escapeHtml(trialPageUrl)}">${TRIAL_LINK_WORDS}</a></p>`
       : '';
-  return arrivalShell(`<p role="alert">${escapeHtml(ARRIVAL_NOTICE_TEXT[notice])}</p>${link}`);
+  return arrivalShell(
+    LOCK_WORDS.heading,
+    `<p>${LOCK_WORDS.line}</p>
+<p role="alert">${escapeHtml(ARRIVAL_NOTICE_TEXT[notice])}</p>${link}`
+  );
 }

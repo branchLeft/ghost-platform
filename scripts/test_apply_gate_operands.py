@@ -11,13 +11,21 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 CI = ROOT / ".github" / "workflows" / "repo-tooling-ci.yml"
 ACTION = "branchLeft/github-workflows/.github/actions/check-apply-gate@"
-REQUIRED = ("github.event_name == 'push'", "github.ref == 'refs/heads/main'")
-GATED = (".github/workflows/infra-hosts-ci.yml", ".github/workflows/infra-demo-host-ci.yml")
+MAIN = "github.ref == 'refs/heads/main'"
+# The hosts stack can also be dispatched, for a rollback; the demo host applies on a push only.
+REQUIRED: Dict[str, Tuple[str, str]] = {
+    ".github/workflows/infra-hosts-ci.yml": (
+        "contains(fromJSON('[\"push\",\"workflow_dispatch\"]'), github.event_name)",
+        MAIN,
+    ),
+    ".github/workflows/infra-demo-host-ci.yml": ("github.event_name == 'push'", MAIN),
+}
+GATED = tuple(REQUIRED)
 
 
 def indent_of(line: str) -> int:
@@ -83,7 +91,7 @@ class ApplyGateOperands(unittest.TestCase):
         for workflow in GATED:
             with self.subTest(workflow=workflow):
                 operands = operands_of(self.calls.get(workflow, []))
-                for required in REQUIRED:
+                for required in REQUIRED[workflow]:
                     self.assertIn(
                         required,
                         operands,

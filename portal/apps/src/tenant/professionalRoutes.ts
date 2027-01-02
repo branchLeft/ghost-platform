@@ -1,11 +1,13 @@
 import type { TenantScope } from 'ghost-platform-portal-data/tenant';
 import { PromotionError } from './promotionError.js';
 import {
+  PROFESSIONAL_FAILED_PATH,
   PROFESSIONAL_LIMITED_PATH,
   PROFESSIONAL_PATH,
   PROFESSIONAL_SEND_PATH,
   PROFESSIONAL_SENT_PATH,
   renderNotForThisTenant,
+  renderProfessionalFailed,
   renderProfessionalForm,
   renderProfessionalLimited,
   renderProfessionalSent,
@@ -59,7 +61,7 @@ export interface EnquirySubmitterOptions {
 export class EnquirySubmitter {
   readonly #options: EnquirySubmitterOptions;
 
-  /** @throws {SupportTicketError} INVALID_HEADER_VALUE when the recipient or sender is unusable. */
+  /** @throws SupportTicketError INVALID_HEADER_VALUE when the recipient or sender is unusable. */
   constructor(options: EnquirySubmitterOptions) {
     assertHeaderValue(options.recipient);
     assertHeaderValue(options.sender);
@@ -71,8 +73,9 @@ export class EnquirySubmitter {
    * the tenant is over its limit.
    *
    * @throws {PromotionError} NOT_A_DEMO or READ_FAILED.
-   * @throws {SupportTicketError} INVALID_CONTACT, EMPTY_MESSAGE, MESSAGE_TOO_LONG,
-   *   INVALID_MESSAGE, INVALID_HEADER_VALUE or SEND_FAILED.
+   * @throws SupportTicketError INVALID_CONTACT, EMPTY_MESSAGE, MESSAGE_TOO_LONG,
+   *   INVALID_MESSAGE or INVALID_HEADER_VALUE, before anything is recorded or sent;
+   *   SEND_FAILED when the mail did not go and nothing holds the enquiry.
    */
   async submit(scope: TenantScope, form: URLSearchParams): Promise<string> {
     const contact = validateContact(form.get('contact') ?? '');
@@ -81,16 +84,17 @@ export class EnquirySubmitter {
       throw new PromotionError('NOT_A_DEMO');
     }
     if (!this.#options.limiter.tryTake(scope.tenantId)) return PROFESSIONAL_LIMITED_PATH;
-    await this.#deliver({
+    const mail: SupportMessage = {
       to: this.#options.recipient,
       from: this.#options.sender,
       replyTo: contact,
       subject: `${ENQUIRY_SUBJECT_PREFIX} ${scope.tenantId}`,
       body: `TENANT_ID: ${scope.tenantId}\nSCREEN: ${ENQUIRY_SCREEN}\n\n${MESSAGE_DELIMITER}\n${message}`,
-    });
-    // The email is sent, so the enquiry is made. A count that fails to record
-    // must not send the tenant back to submit again, which would send a second
-    // email: the failure is logged by name and the tenant sees the sent page.
+    };
+    assertMailHeaders(mail);
+    // Recorded before the email is tried, so a mail that fails loses no enquiry
+    // and the owner's list holds it. A count that fails to record never fails the
+    // request: the failure is logged by name and the tenant still goes on.
     try {
       await this.#options.enquiries.recordProfessionalEnquiry(scope);
     } catch (error) {
@@ -101,26 +105,35 @@ export class EnquirySubmitter {
         })
       );
     }
-    // The mail is the delivery and has gone; the ticket is the owner's list and never fails the request.
-    await (this.#options.recorder ?? NO_RECORDER).record(scope.tenantId, 'professional-enquiry', {
-      contact,
-      message,
-    });
-    return PROFESSIONAL_SENT_PATH;
-  }
-
-  async #deliver(message: SupportMessage): Promise<void> {
-    for (const header of [message.to, message.from, message.replyTo, message.subject]) {
-      assertHeaderValue(header);
-    }
+    const held = await (this.#options.recorder ?? NO_RECORDER).record(
+      scope.tenantId,
+      'professional-enquiry',
+      { contact, message }
+    );
     try {
-      await this.#options.mailer.send(message);
+      await this.#options.mailer.send(mail);
     } catch (error) {
+      this.#options.onError?.(
+        JSON.stringify({
+          event: 'professional_enquiry_not_sent',
+          error: error instanceof Error ? error.name : typeof error,
+        })
+      );
+      // The saved page is shown only when the ticket is held. Otherwise nothing
+      // keeps the enquiry, so the failure is refused as a send failure is on main.
+      if (held) return PROFESSIONAL_FAILED_PATH;
       throw new SupportTicketError(
         'SEND_FAILED',
         error instanceof Error ? { cause: error } : undefined
       );
     }
+    return PROFESSIONAL_SENT_PATH;
+  }
+}
+
+function assertMailHeaders(message: SupportMessage): void {
+  for (const header of [message.to, message.from, message.replyTo, message.subject]) {
+    assertHeaderValue(header);
   }
 }
 
@@ -156,6 +169,7 @@ export function createProfessionalRoutes(
         ? renderProfessionalForm()
         : renderNotForThisTenant(),
     [PROFESSIONAL_SENT_PATH]: async () => renderProfessionalSent(),
+    [PROFESSIONAL_FAILED_PATH]: async () => renderProfessionalFailed(),
     [PROFESSIONAL_LIMITED_PATH]: async () => renderProfessionalLimited(),
   };
   const actions: Record<string, PromotionAction> = {

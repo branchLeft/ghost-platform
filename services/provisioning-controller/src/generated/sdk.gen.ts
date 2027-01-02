@@ -4,7 +4,7 @@
 
 import { client } from './client.gen.js';
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client/index.js';
-import type { ApproveDepartureData, ApproveDepartureErrors, ApproveDepartureResponses, ApprovePromotionRequestData, ApprovePromotionRequestErrors, ApprovePromotionRequestResponses, CreatePromotionRequestData, CreatePromotionRequestErrors, CreatePromotionRequestResponses, CreateTicketData, CreateTicketErrors, CreateTicketResponses, GetDemoData, GetDemoErrors, GetDemoResponses, GetTenantData, GetTenantErrors, GetTenantResponses, ListDeparturesData, ListDeparturesErrors, ListDeparturesResponses, ListPromotionRequestsData, ListPromotionRequestsErrors, ListPromotionRequestsResponses, ListTicketsData, ListTicketsErrors, ListTicketsResponses, MoveTicketData, MoveTicketErrors, MoveTicketResponses } from './types.gen.js';
+import type { ApproveDepartureData, ApproveDepartureErrors, ApproveDepartureResponses, ApprovePromotionRequestData, ApprovePromotionRequestErrors, ApprovePromotionRequestResponses, CreatePromotionRequestData, CreatePromotionRequestErrors, CreatePromotionRequestResponses, CreateTicketData, CreateTicketErrors, CreateTicketResponses, GetDemoData, GetDemoErrors, GetDemoResponses, GetOpenPromotionRequestData, GetOpenPromotionRequestErrors, GetOpenPromotionRequestResponses, GetTenantData, GetTenantErrors, GetTenantResponses, ListDeparturesData, ListDeparturesErrors, ListDeparturesResponses, ListPromotionRequestsData, ListPromotionRequestsErrors, ListPromotionRequestsResponses, ListTicketsData, ListTicketsErrors, ListTicketsResponses, MoveTicketData, MoveTicketErrors, MoveTicketResponses } from './types.gen.js';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -93,10 +93,21 @@ export const approveDeparture = <ThrowOnError extends boolean = false>(options: 
 });
 
 /**
+ * Read the tenant's open request
+ *
+ * The one open request of `{tenant}`, in state `pending`, as recorded by `createPromotionRequest`. Only that tenant's own request is ever returned: the tenant credential is checked against `{tenant}`, and no other tenant's request is read. Answers 404 `request-not-found` when the tenant has no open request.
+ */
+export const getOpenPromotionRequest = <ThrowOnError extends boolean = false>(options: Options<GetOpenPromotionRequestData, ThrowOnError>): RequestResult<GetOpenPromotionRequestResponses, GetOpenPromotionRequestErrors, ThrowOnError> => (options.client ?? client).get<GetOpenPromotionRequestResponses, GetOpenPromotionRequestErrors, ThrowOnError>({
+    security: [{ name: 'X-Tenant-Credential', type: 'apiKey' }],
+    url: '/tenants/{tenant}/promotion-requests',
+    ...options
+});
+
+/**
  * Ask for the Essentials tier, or open the Professional enquiry
  *
  * Records one promotion request against the tenant's demo. `tier` is `essentials` (a request the owner can approve) or `professional-enquiry` (opens the dialogue about the Professional tier; it is recorded and listed for the owner but cannot be approved here). The tenant may have one open request at a time. Asking again for the tier already requested is a replay: it creates nothing and returns the existing request, with the same status as the first ask (201). Asking for the other tier while one is open is refused (409 `request-already-open`). The demo must be in a state it can be promoted from, `LIVE`, `EXTENDED` or `EXPIRING`; otherwise 409 `demo-not-promotable`. A request that is newly recorded also records one ticket of the same kind in state `new`, in the same change (see `moveTicket`); a replay records none.
- * `consent`, when given, is the portal's record of the customer's consent to the exact words named by its `wording_version`. It is stored with the request and returned with it. Asking again while the request is pending, with consent, records it: the first consent stays in `consent`, and a later one is kept in `repeat_consents`. An `essentials` request approved without one is refused (409 `consent-missing`).
+ * `consent`, when given, is the portal's record of the customer's consent to the exact words named by its `wording_version`. It is stored with the request and returned with it. Asking again while the request is pending, with consent, records it: the first consent stays in `consent`, and a later one is kept in `repeat_consents`. An `essentials` request approved without one is refused (409 `consent-missing`). A request keeps at most 50 repeat consents; a repeat past that is refused (409 `consent-limit`) and kept nowhere.
  */
 export const createPromotionRequest = <ThrowOnError extends boolean = false>(options: Options<CreatePromotionRequestData, ThrowOnError>): RequestResult<CreatePromotionRequestResponses, CreatePromotionRequestErrors, ThrowOnError> => (options.client ?? client).post<CreatePromotionRequestResponses, CreatePromotionRequestErrors, ThrowOnError>({
     security: [{ name: 'X-Tenant-Credential', type: 'apiKey' }],

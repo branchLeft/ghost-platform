@@ -244,3 +244,30 @@ analytics-store/test_store_live.py
 
 # The static check's sabotage tests: they hold the store's SQL as test fixtures, and read the rendered text back, never run it.
 analytics-store/test_store_check.py
+
+# The erasure of ended trials and its coded mark: the test drives the database directly, as
+# each portal role, to prove the function, the mark's refusal and the owner's counts. It runs
+# only against throwaway databases, never the portal at run time.
+portal/data/test/trialErasure.test.ts
+
+# Test of the safety report table: as an administrator it reads the rows and the columns
+# the database holds, and attempts the update and delete the append-only triggers must
+# refuse. The raw statements are the thing being proven, never the ORM.
+portal/data/test/safetyReport.test.ts
+
+# Operator-run erasure of one site's rows from the analytics store: a command-line job with
+# the admin login, dry-run unless --execute is given, with no caller in application code.
+analytics-store/erase_site.py
+
+# Its test: no ClickHouse; it reads the statements the job plans back, never runs them.
+analytics-store/test_erase_site.py
+
+# Test of one active demo per account (workspace#4346): as an administrator it seeds demo requests and
+# demo state events with raw statements, and runs the database rule's script, to prove the trigger on
+# the register refuses a second active demo; the statements are the thing being proven, never the ORM.
+portal/data/test/oneActiveDemo.test.ts
+portal/data/test/sql/one_active_demo_per_account.sql
+# Test of the sign-up address: as an administrator it seeds and reads the register and the address
+# with raw statements, and as the front door's login it attempts the reads and writes the grants
+# must refuse, then lets the lapsed sign-up's erasure run. Every statement is the thing being proven.
+portal/data/test/signupAddress.test.ts

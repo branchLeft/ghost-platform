@@ -93,6 +93,7 @@ jobs:
         run: |
           python3 infra/scripts/test_choose_apply_environment.py
           python3 infra/scripts/test_apply_environment_routing.py
+          python3 infra/scripts/test_deploy_order_step.py
 
       - name: Test
         run: pnpm run test:unit
@@ -295,6 +296,13 @@ jobs:
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.plan.outputs.has_changes != 'false'
 
+    # actions: read lets deploy-order read this workflow's runs. The job-level
+    # block replaces the workflow's, so it repeats the scopes the job had.
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+
     # Its own environment, not `production`: the hosts stack's apply job
     # (infra-hosts-ci.yml) is held by `production`, and a deployment protection
     # rule is per environment, so sharing one would put the hosts stack behind
@@ -320,6 +328,13 @@ jobs:
       AWS_REGION: hel1
 
     steps:
+      # First, so a run of an older commit that waited for approval or a
+      # runner stops before anything changes.
+      - name: Refuse to deploy over a newer commit
+        uses: branchLeft/github-workflows/.github/actions/deploy-order@69b39a6faf679eb22ad4204415994a258373ab96 # v2.7.0
+        with:
+          job-name: 'Apply (demo host, pulumi up)'
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

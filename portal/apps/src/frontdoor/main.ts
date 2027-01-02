@@ -7,16 +7,19 @@ import {
   CURATED_PLATFORMS,
   CURATED_THEMES,
 } from 'ghost-platform-portal-data/prospect';
+import { ALPHA_OWNER_ADDRESS_VARIABLE, alphaOwnerAddressWarning } from '../shell/alphaOwner.js';
 import { createPortalPool } from '../shell/pool.js';
 import { createFrontDoor, type FrontDoorSession } from './app.js';
 import { loadFrontDoorConfig } from './config.js';
 import { createRequestLimits } from './requestLimit.js';
 import { createFrontDoorSignIn } from './signIn.js';
 import { createFrontDoorRoute } from './wiring.js';
-import type { LogoVerdictSource } from './logoCheck.js';
+import { UNCHECKED_LOGO_VERDICTS, type LogoVerdictSource } from './logoCheck.js';
 
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
 const config = loadFrontDoorConfig(process.env);
+const ownerWarning = alphaOwnerAddressWarning(process.env[ALPHA_OWNER_ADDRESS_VARIABLE]);
+if (ownerWarning !== undefined) writeLine(ownerWarning);
 const pool = createPortalPool({ connectionString: config.databaseUrl, onError: writeLine });
 const prospect = new ProspectDb(pool);
 const signIn = createFrontDoorSignIn(config, { onError: writeLine });
@@ -40,10 +43,19 @@ const noVerdicts: LogoVerdictSource = { getVerdict: () => Promise.resolve(undefi
 
 const frontDoor = createFrontDoor({
   publicOrigin: config.publicOrigin,
+  demoZone: config.demoZone,
   session,
   demo: prospect,
   acceptsAccount: config.acceptsAccount,
   allowPlaceholderCopy: config.allowPlaceholderCopy,
+  problemEmail: config.problemEmail,
+  trialSignIn: config.trialSignIn,
+  ...(config.alphaOwnerSubject === undefined
+    ? {}
+    : { alphaOwnerSubject: config.alphaOwnerSubject }),
+  ...(config.alphaOwnerAddress === undefined
+    ? {}
+    : { alphaOwnerAddress: config.alphaOwnerAddress }),
   choices: {
     themes: CURATED_THEMES,
     fonts: CURATED_FONTS,
@@ -52,7 +64,8 @@ const frontDoor = createFrontDoor({
     logos: false,
   },
   limits: createRequestLimits({ trustedProxies: config.trustedProxies }),
-  logo: { verdicts: noVerdicts },
+  // Off: logos are let through unchecked. On: they are checked, and with no safety client here they are refused.
+  logo: { verdicts: config.pictureCheck ? noVerdicts : UNCHECKED_LOGO_VERDICTS },
   onError: writeLine,
 });
 
@@ -62,6 +75,7 @@ const route = createFrontDoorRoute(config, {
   frontDoor,
   callbackPath: CALLBACK_PATH,
   onError: writeLine,
+  staleSession: signIn.staleSession,
 });
 
 createServer((request, response) => void route(request, response)).listen(config.port);

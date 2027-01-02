@@ -3,6 +3,46 @@
 All notable changes to the broker release bundle (`broker-vX.Y.Z`, built from
 `services/broker`) are recorded here.
 
+## 0.3.0
+
+### Minor Changes
+
+- 546edde: A demo's description may carry `siteTitle`, and its site opens with that title instead of the placeholder. A worker must not send it until this broker is running: an older one refuses the field.
+
+### Patch Changes
+
+- 42ad21b: The lifecycle pass grants a recorded trial extension request once, for a running demo.
+- 6effe7e: A running demo can be given its break-glass key with its data and passphrase unchanged, and `BROKER_BREAK_GLASS_IMAGES` names the site images that carry the sign-in adapter.
+
+## 0.2.7
+
+### Patch Changes
+
+- 9f1d38c: The lifecycle pass grants a recorded trial extension request once, for a running demo.
+- ba80380: Trusted pictures: a trial whose owner is on the approved list is provisioned with the `trusted-pictures` verdict source (images only). Every other trial, and an unset or empty list, is provisioned as before.
+
+## 0.2.6
+
+### Patch Changes
+
+- 6610d52: The slots file records each demo's arrival public key, so the demo gate checks every arrival link with that demo's own key.
+- e1ef47c: A demo's description carries a break-glass key when the lifecycle worker is given one; with none it says `disabled`, as before.
+- de083b2: Demo-edge image push module, mirroring the sidecar push.
+- f21fec2: The broker builds with render-core 0.16.0. Demo slot files gain the settings render-core added since 0.11.0.
+- e65b825: The lifecycle pass begins and admits each saved trial request, so a request no longer waits unstarted.
+
+## 0.2.5
+
+### Patch Changes
+
+- 24cbfa8: The broker has a control-plane demo stop: it freezes and records custody of a demo slot before any reset, and nothing calls it yet.
+- d99a460: Exports the demo stop worker (`ghost-platform-broker/demo-stop`) so the portal's stop pass can run it.
+- 943cecf: The lifecycle heartbeat gains a free-slot gauge: how many candidate demo slots no demo holds when the pass ends.
+- 336e6e7: The lifecycle heartbeat's unhealthy-slot count counts only slots the broker shows as broken (phase error, or running and not healthy, or no usable answer). A free slot is not counted.
+- 4f09804: The broker takes the provisioning controller's key as a second, route-specific key (`BROKER_PROMOTION_VERIFY_KEY_FILE`), accepted on the promotion routes `POST /demo-drain` and `POST /demo-undrain` only. The main key is unchanged; unset, nothing changes.
+- d99a460: The expiry reaper takes the stop lock as well as the build lock, so a purge never frees a slot a stop is about to reset; a sweep that finds either lock held is skipped.
+- 8b27df5: A visitor's accent colour and description are written on a first build only, and the site choices are offered from the first build.
+
 ## 0.2.4
 
 ### Patch Changes

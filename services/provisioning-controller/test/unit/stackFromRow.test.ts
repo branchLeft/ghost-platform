@@ -232,6 +232,49 @@ describe('stackFromRow', () => {
     expect(env['bulkEmail__mailgun__apiKey']).toEqual({ secret: 'GHOST_BULK_EMAIL_API_KEY' });
   });
 
+  it('holds the mail of a site made for a move: stub transport, every other mail setting as normal', () => {
+    const result = stackFromRow({ ...demoRow, mail: true, promotionId: 'promotion-1' }, demoFacts);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const env = result.entry.environment;
+    const released = stackFromRow({ ...demoRow, mail: true }, demoFacts);
+    if (!released.ok) throw new Error('the released row must build');
+    expect(env['mail__transport']).toBe('stub');
+    expect(env['mail__options__host']).toBe('mail-spool');
+    expect(env['bulkEmail__mailgun__baseUrl']).toBe('http://mail-spool:8080');
+    // Only the transport differs from the released stack: the restack that releases it changes nothing else.
+    const { mail__transport: _held, ...heldRest } = env;
+    const { mail__transport: _sent, ...releasedRest } = released.entry.environment;
+    expect(heldRest).toEqual(releasedRest);
+  });
+
+  // Gap (workspace#5366, found 31 Dec 2026): a move's bulk mail, i.e. newsletters to its imported
+  // subscribers, is not held. Its bulkEmail settings still point at the live spool, so the stub
+  // transport does not stop them. `it.fails` pins the gap: it passes while the bulk route is live,
+  // and turns red when a fix holds it. Flip to `it` once the owner decides hold vs send-from-new-site.
+  it.fails(
+    "holds a move's bulk mail (newsletters to subscribers) until release: not the live spool",
+    () => {
+      const result = stackFromRow(
+        { ...demoRow, mail: true, promotionId: 'promotion-1' },
+        demoFacts
+      );
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.entry.environment['bulkEmail__mailgun__baseUrl']).not.toBe(
+        'http://mail-spool:8080'
+      );
+    }
+  );
+
+  it('releases the hold when the row is no longer a move: SMTP through the spool again', () => {
+    const result = stackFromRow({ ...demoRow, mail: true }, demoFacts);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.entry.environment['mail__transport']).toBe('SMTP');
+    expect(result.entry.environment['mail__options__host']).toBe('mail-spool');
+  });
+
   it('builds a mail-off site with no transport or bulk keys, as before', () => {
     const result = stackFromRow(demoRow, demoFacts);
     expect(result.ok).toBe(true);
@@ -262,6 +305,20 @@ describe('stackFromRow', () => {
       expect(env[`${p}secretAccessKey`]).toEqual({ secret: 'GHOST_STORAGE_GATEWAY_SECRET' });
     }
     expect(JSON.stringify(env)).not.toContain('GHOST_S3_');
+  });
+
+  it('a gateway site sends a 20 MiB upload as one request: its split threshold is above that size', () => {
+    const result = stackFromRow({ ...demoRow, ...GATEWAY_ROW }, gatewayFacts);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const MIB = 1024 * 1024;
+    for (const kind of ['images', 'media', 'files']) {
+      const threshold = Number(
+        result.entry.environment[`storage__${kind}__wrappedConfig__multipartUploadThresholdBytes`]
+      );
+      // S3Storage splits an upload at size >= threshold, so 20 MiB < threshold means one PutObject.
+      expect(20 * MIB).toBeLessThan(threshold);
+    }
   });
 
   it('gives two customers on one bucket their own prefix, sender and sign-in name', () => {

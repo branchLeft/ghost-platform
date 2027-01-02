@@ -793,5 +793,50 @@ class NonRegularConfig(SandboxCase):
         self.assertEqual(problems, [f"the database CA {self.box.ca} must be a world-readable regular file"])
 
 
+PQ_RECIPIENT = "age1pq1" + "q" * 1952
+
+
+class AgeCanEncryptToEveryRecipient(SandboxCase):
+    """The nightly dump runs the installed `age`, so install proves that age can
+    encrypt to every recipient the file accepts. A post-quantum recipient that an
+    older age cannot use is refused here, never discovered at the first dump."""
+
+    def _problems(self, recipients: str, *, refuse: tuple[str, ...] = (), which=_which_all) -> list[str]:
+        self.box.write_config(recipients=recipients)
+
+        def run(argv, **kwargs):
+            refused = argv[:2] == ["age", "-r"] and argv[2] in refuse
+            return subprocess.CompletedProcess(argv, 1 if refused else 0, b"", b"")
+
+        return ibw.age_encrypt_problems(self.box.paths.recipients_file, run, which)
+
+    def test_a_post_quantum_recipient_the_installed_age_refuses_is_named_and_refused(self) -> None:
+        problems = self._problems(f"blog {PQ_RECIPIENT}\n", refuse=(PQ_RECIPIENT,))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("tenant blog", problems[0])
+        self.assertIn("age 1.3.0 or later", problems[0])
+        self.assertNotIn(PQ_RECIPIENT, problems[0])
+
+    def test_readiness_reports_a_recipient_the_installed_age_cannot_encrypt_to(self) -> None:
+        # Goes red if age_encrypt_problems is disconnected from readiness_problems.
+        self.box.write_config(recipients=f"blog {PQ_RECIPIENT}\n")
+
+        def run(argv, **kwargs):
+            if argv[:2] == ["age", "-r"]:
+                return subprocess.CompletedProcess(argv, 1, b"", b"")
+            return FakeRun()(argv, **kwargs)
+
+        problems = ibw.readiness_problems(self.box.paths, run, group_gid=None, owner_uid=self.uid, which=_which_all)
+        self.assertTrue(any("the installed age cannot encrypt to tenant blog" in p for p in problems), problems)
+
+    def test_recipients_the_installed_age_encrypts_to_are_accepted(self) -> None:
+        self.assertEqual(self._problems(f"blog {_key('blog')}\nshop {PQ_RECIPIENT}\n"), [])
+
+    def test_without_an_age_binary_the_tool_check_reports_it_instead(self) -> None:
+        self.assertEqual(
+            self._problems(f"blog {PQ_RECIPIENT}\n", refuse=(PQ_RECIPIENT,), which=lambda tool: None), []
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

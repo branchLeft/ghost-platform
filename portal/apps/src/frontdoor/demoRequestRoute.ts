@@ -4,6 +4,7 @@ import {
   InvalidDemoRequestError,
   type DemoRequestInput,
 } from 'ghost-platform-portal-data/prospect';
+import { shownSentences, type GatedSentence } from './factGates.js';
 import { checkLogo, LogoRefusedError, type LogoCheckOptions } from './logoCheck.js';
 import { SIGN_IN_REQUIRED } from './accountPage.js';
 import {
@@ -17,7 +18,8 @@ import {
 } from './demoRequestPage.js';
 
 /**
- * The front door's demo request route: `GET` shows the form's first step, and
+ * The front door's demo request route: `GET` shows the form's first step, or sends a
+ * person who already has a request or a trial to their trial page, and
  * `POST` shows the step asked for or, from the last one, records the request
  * for the signed-in address. The record is written only after the
  * logo, when one is posted, has been checked by the safety service; a refused
@@ -31,6 +33,8 @@ import {
  */
 export interface DemoRequestPorts {
   submit(input: DemoRequestInput): Promise<{ demoId: string }>;
+  /** Whether the address already holds a request, so that `submit` would refuse another. */
+  hasOpenRequest(verifiedAddress: string): Promise<boolean>;
 }
 
 export interface DemoRequestRequest {
@@ -47,6 +51,8 @@ export interface DemoRequestResponse {
   readonly status: number;
   /** Already-escaped markup. */
   readonly body: string;
+  /** With a 302: where the person is sent. */
+  readonly location?: string;
 }
 
 export interface DemoRequestDeps {
@@ -55,11 +61,29 @@ export interface DemoRequestDeps {
   readonly logo: LogoCheckOptions;
 }
 
+/**
+ * The sentences after a request is sent, each held back until the fact it states
+ * is true (see factGates.ts). Their words are the approved ones, unchanged.
+ */
+export const RECEIVED_SENTENCES: readonly GatedSentence[] = [
+  {
+    facts: ['waitingPlace', 'clearedPlace'],
+    text: 'Your trial site will be ready within minutes, or as soon as a place is free if they are all taken.',
+  },
+  { facts: ['arrivalMail'], text: 'We will email you the link.' },
+];
+
 /** The page after a request is sent. Exported so the gate can count its unfilled words. */
 export const REQUEST_RECEIVED =
-  "<h1>Thank you. We're on it.</h1><p>Your trial site will be ready within minutes, or as soon as a place is free if they are all taken. We will email you the link.</p>";
+  "<h1>Thank you. We're on it.</h1>" +
+  (shownSentences(RECEIVED_SENTENCES).length === 0
+    ? ''
+    : `<p>${shownSentences(RECEIVED_SENTENCES).join(' ')}</p>`);
+// The heading links to GET /trial, the signed-in prospect's own trial page. No new words: the link
+// wraps the approved heading. /trial stays a 404 until its ALL_CAPS placeholder words are approved
+// (the placeholder gate in app.ts withholds it), so this link opens once the owner's words land.
 const REQUEST_EXISTS =
-  '<h1>You already have a trial.</h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';
+  '<h1><a href="/trial">You already have a trial.</a></h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';
 const ERASURE_OWED =
   '<h1>You asked us to erase your data.</h1>' +
   '<p>We have not finished yet. Until we have, you cannot start a trial with this log-in.</p>';
@@ -73,6 +97,10 @@ export async function handleDemoRequest(
     return { status: 401, body: SIGN_IN_REQUIRED };
   }
   if (request.method === 'GET') {
+    // The form would only be refused at its last step, so it is not shown.
+    if (await deps.ports.hasOpenRequest(verifiedAddress)) {
+      return { status: 302, body: '', location: '/trial' };
+    }
     return { status: 200, body: renderDemoRequestForm(deps.choices) };
   }
   if (request.method !== 'POST') return { status: 405, body: '' };
@@ -124,5 +152,7 @@ export async function handleDemoRequest(
     if (error instanceof DemoRequestErasureOwedError) return { status: 409, body: ERASURE_OWED };
     throw error;
   }
+  // A new request is never waiting yet: the provisioner admits it later. Its place in line is shown
+  // on the trial page (GET /trial), which a waiting visitor reaches from here or from REQUEST_EXISTS.
   return { status: 200, body: REQUEST_RECEIVED };
 }

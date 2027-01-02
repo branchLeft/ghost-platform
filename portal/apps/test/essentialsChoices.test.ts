@@ -45,6 +45,13 @@ describe('the Essentials choices', () => {
     }
   });
 
+  it('the consent box is required, so an unticked form is caught on the page, not at the server', () => {
+    const html = renderEssentialsForm(currentConsentWording());
+    const box = html.match(/<input[^>]*name="consent"[^>]*>/);
+    expect(box).not.toBeNull();
+    expect(box?.[0]).toMatch(/\srequired[\s>]/);
+  });
+
   it('the visible words beside the choices are the approved words, not the enum values', () => {
     const html = renderEssentialsForm(currentConsentWording());
     for (const label of [

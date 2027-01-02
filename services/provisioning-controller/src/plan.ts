@@ -42,6 +42,7 @@ export const PROMOTION_ONLY_STEP_IDS = [
   'export-demo',
   'import-promotion',
   'confirm-import-status',
+  'release-mail',
   'record-promoted',
 ] as const;
 
@@ -129,6 +130,8 @@ export interface PlannedStep {
 export interface TenantPlan {
   readonly approvalId: string;
   readonly tenantId: string;
+  /** The tenant's slug as the register holds it, carried onto every run-state record. Absent when none. */
+  readonly tenantSlug?: string;
   readonly steps: readonly PlannedStep[];
 }
 export type OnboardingPlan = TenantPlan;
@@ -361,6 +364,17 @@ const SPECS: readonly StepSpec[] = [
     promotionOnly: true,
   },
   {
+    // A move's mail is held by the stub transport its first stack carries. This restack turns it to
+    // SMTP once the import passed and the first dump is taken, and before the site is published, so
+    // no visitor meets a site that silently discards a sign-in email (workspace#5366).
+    id: 'release-mail',
+    entryPoint: 'app-host',
+    scope: 'first-deploy',
+    dependsOn: ['confirm-import-status', 'enrol-backups'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    promotionOnly: true,
+  },
+  {
     // The edge is what makes the site reachable, and a Ghost with no owner is
     // claimed by whoever reaches its setup route first. So this waits for the
     // owner account itself, not only for the deploy: nothing may publish a
@@ -370,7 +384,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'web-address',
     dependsOn: ['create-app-host-slot', 'create-owner-account'],
     // A promotion publishes only after its import passed and its first dump (`enrol-backups`) is taken.
-    promotionDependsOn: ['confirm-import-status', 'enrol-backups'],
+    promotionDependsOn: ['confirm-import-status', 'enrol-backups', 'release-mail'],
     inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot, ...promotionOf(e) }),
     notApplicable: noHostnames,
     formerly: PORT_ONLY,

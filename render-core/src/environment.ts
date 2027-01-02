@@ -134,6 +134,16 @@ export const VERDICT_SOCKET_PATH = `${VERDICT_MOUNT_PATH}/verdict.sock`;
  * environment.md#gateway-media-environment. */
 export const GATEWAY_CA_PATH = '/var/lib/ghost/gateway-ca/authority.pem';
 
+/** Where a `gateway` tenant's Ghost container mounts its CA volume, read-only.
+ * `GATEWAY_CA_PATH` is a file inside this directory. */
+export const GATEWAY_CA_MOUNT_PATH = '/var/lib/ghost/gateway-ca';
+
+/** The per-tenant named volume holding the storage gateway's CA file, which the
+ * controller writes on the app host. Only a `gateway` tenant mounts it. */
+export function gatewayCaVolumeName(slug: Slug): string {
+  return `ghost-${slug}-gateway-ca`;
+}
+
 /**
  * The verdict source keys for all three storage features: the production
  * source and its socket when the descriptor names `production`, and nothing
@@ -142,6 +152,11 @@ export const GATEWAY_CA_PATH = '/var/lib/ghost/gateway-ca/authority.pem';
  */
 function verdictEnvironment(safety: SafetySpec): Record<string, string | number | boolean> {
   const env: Record<string, string | number | boolean> = {};
+  if (safety.verdictSource === 'trusted-pictures') {
+    // Pictures only, and only the images feature: media and files keep
+    // refusing every upload.
+    env['storage__images__verdictSource'] = 'trusted-pictures';
+  }
   if (safety.verdictSource === 'production') {
     for (const feature of STORAGE_FEATURES) {
       env[`storage__${feature}__verdictSource`] = 'production';
@@ -614,6 +629,65 @@ function hostStripeEnvironment(kind: TenantKind): Record<string, boolean> {
 }
 
 /**
+ * The sign-in limitation line a trial site's sign-up pop-up shows: Ghost's own Portal setting
+ * `portal_signup_terms_html`, which Portal renders above the sign-up button on the sign-up page
+ * only (the sign-in and magic-link views do not read it). It is the approved trial form line, copied
+ * exactly from portal/apps/src/frontdoor/demoRequestPage.ts (DEMO_EXPLAINER_WORDING); the test
+ * pins the two together. See environment.md#trial-sign-up-terms.
+ */
+export const DEMO_SIGN_UP_TERMS_HTML =
+  'Only you can log in to your trial site. It sends email to your address and no other, so nobody else can sign up or log in. The site sits behind a passphrase, and anyone you give that to can still read it.';
+
+/**
+ * A demo's sign-up pop-up shows the trial line, and never requires its checkbox: the line is a
+ * notice, not a condition of signing up. Pinned through Ghost's host override, so it is read-only
+ * in Admin. A paying tenant renders neither key and keeps its own terms. Demos only.
+ */
+function demoSignUpTermsEnvironment(kind: TenantKind): Record<string, string | boolean> {
+  if (kind !== 'demo') {
+    return {};
+  }
+  return {
+    hostSettings__settingsOverrides__portal_signup_terms_html: DEMO_SIGN_UP_TERMS_HTML,
+    hostSettings__settingsOverrides__portal_signup_checkbox_required: false,
+  };
+}
+
+/** What an untrusted trial's site says about its mail. The words are the owner's. */
+export const DEMO_UNTRUSTED_MAIL_NOTICE =
+  'This trial site only emails its owner, so you will not get a sign-up email. This is on purpose, not a fault.';
+
+/** The owner's sign-up pop-up words for a trusted trial, in place of the whole trial line. */
+export const DEMO_TRUSTED_SIGN_UP_TERMS_HTML =
+  "This is a trial site. It sends sign-up and sign-in emails; newsletters go only to the site's owner.";
+
+/**
+ * A trusted trial sends mail to other addresses, so open sign-up is pinned off:
+ * only an invited member can join. An untrusted trial says why its mail is not
+ * sent. Both are host overrides, read-only in Admin. See
+ * environment.md#trial-mail-trust.
+ */
+function demoMailTrustEnvironment(
+  descriptor: Pick<TenantDescriptor, 'kind' | 'mail'>
+): Record<string, string> {
+  if (descriptor.kind !== 'demo') {
+    return {};
+  }
+  if (descriptor.mail.trust === 'trusted') {
+    return {
+      hostSettings__settingsOverrides__members_signup_access: 'invite',
+      hostSettings__settingsOverrides__portal_signup_terms_html: DEMO_TRUSTED_SIGN_UP_TERMS_HTML,
+    };
+  }
+  if (descriptor.mail.trust === 'untrusted') {
+    return {
+      hostSettings__settingsOverrides__portal_signup_terms_html: DEMO_UNTRUSTED_MAIL_NOTICE,
+    };
+  }
+  return {};
+}
+
+/**
  * A demo's own slug, for the export that runs inside its container. The demo's UUID is not in the
  * environment: the broker's slot record is the only source of a demo's identity and live colour,
  * and the host's reader checks the UUID against the approval. Demos only.
@@ -721,6 +795,8 @@ export function tenantEnvironment(
     // not part of `hostLimitsEnvironment`.
     ...federationEnvironment(descriptor),
     ...hostStripeEnvironment(descriptor.kind),
+    ...demoSignUpTermsEnvironment(descriptor.kind),
+    ...demoMailTrustEnvironment(descriptor),
     ...demoIdentityEnvironment(descriptor),
 
     theme__uploadLimits__compressedBytes: limits.themeCompressedBytes,

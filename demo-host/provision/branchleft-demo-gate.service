@@ -16,6 +16,8 @@ StartLimitBurst=6
 [Service]
 Type=simple
 EnvironmentFile=/etc/branchleft/demo-gate.image.env
+# The portal sign-in address, optional: its own file, so the slot wrapper's one-line pin stays one line.
+EnvironmentFile=-/etc/branchleft/demo-gate.sign-in.env
 ExecStartPre=-/usr/bin/docker rm -f branchleft-demo-gate
 ExecStart=/usr/bin/python3 -I /usr/local/lib/branchleft/demo_gate.py run
 ExecStopPost=-/usr/bin/docker rm -f branchleft-demo-gate

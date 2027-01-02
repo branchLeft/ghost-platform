@@ -6,7 +6,7 @@ import { managementClient, ZitadelApiError } from '../src/management.js';
 import type { FetchLike } from '../src/management.js';
 import { ConfigError } from '../src/errors.js';
 import { reconcile } from '../src/reconcile.js';
-import { FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
+import { ASSETS, FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
 import { removeSabotageCopies, withCuts } from './sabotage.js';
 
 afterAll(removeSabotageCopies);
@@ -35,41 +35,60 @@ const snapshot = (fake: FakeZitadel): string =>
 describe('a check-only run says what a run would do, and does it never', () => {
   it('finds every object as wanted after a run, and exits 0', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, desired());
+    await reconcile(fake, desired(), {}, ASSETS);
     const before = snapshot(fake);
-    const report = await committed.checkReconcile(fake, desired(), {});
+    const report = await committed.checkReconcile(fake, desired(), {}, ASSETS);
     expect(report.code).toBe(0);
     expect(report.text).toContain('as-wanted organisation tenant-alpha');
     expect(objects(report.text).join('\n')).not.toMatch(/would-create|differs/);
     expect(snapshot(fake)).toBe(before);
   });
 
-  it('says every object would be created but the two sign-up settings differ on an empty instance, writes nothing, and exits 3', async () => {
+  it('says every object would be created except the four that differ, in this order, on an empty instance, writes nothing, and exits 3', async () => {
     const fake = new FakeZitadel();
-    const report = await committed.checkReconcile(fake, desired(), {});
+    const report = await committed.checkReconcile(fake, desired(), {}, ASSETS);
     expect(report.code).toBe(3);
-    for (const line of [
-      'would-create organisation branchleft-owner',
-      'would-create organisation tenant-alpha',
-      'would-create project',
-      'would-create application',
-      'would-create grant tenant-alpha',
-      'would-create text invite_user',
-      'differs policy default-login',
-      'differs restriction public-org-registration',
-    ]) {
-      expect(report.text).toContain(line);
-    }
-    expect(objects(report.text).join('\n')).not.toContain('as-wanted');
+    // The four that differ already exist on an empty instance (the login policy,
+    // the password complexity, the restriction and the label policy), so a write
+    // there is an update. The sign-up settings come first, the branding last, as
+    // the run orders them.
+    expect(report.text).toBe(
+      [
+        'differs policy default-login',
+        'differs policy password-complexity',
+        'differs restriction public-org-registration',
+        'would-create organisation branchleft-owner',
+        'would-create project portal',
+        'would-create role owner',
+        'would-create role tenant-admin',
+        'would-create role prospect',
+        'would-create application owner-console',
+        'would-create application tenant-portal',
+        'would-create application prospect-front-door',
+        'would-create organisation tenant-alpha',
+        'would-create organisation tenant-beta-two',
+        'would-create grant tenant-alpha',
+        'would-create grant tenant-beta-two',
+        'would-create organisation branchleft-prospects',
+        'would-create grant branchleft-prospects',
+        'would-create text invite_user',
+        'would-create text passwordreset',
+        'would-create text verifyemail',
+        'would-create text password_change',
+        'would-create text login',
+        'differs branding login',
+        'summary 0 as-wanted, 19 would-create, 4 differs',
+      ].join('\n') + '\n'
+    );
     expect(fake.writes).toBe(0);
     expect(snapshot(fake)).toBe(snapshot(new FakeZitadel()));
   });
 
   it('names only the missing tenant when one is missing, and finds the rest as wanted', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, desired([TWO_TENANTS[0]!]));
+    await reconcile(fake, desired([TWO_TENANTS[0]!]), {}, ASSETS);
     const before = snapshot(fake);
-    const report = await committed.checkReconcile(fake, desired(), {});
+    const report = await committed.checkReconcile(fake, desired(), {}, ASSETS);
     expect(report.code).toBe(3);
     const lines = report.text.split('\n').filter((l) => l.startsWith('would-create'));
     expect(lines.length).toBe(2);
@@ -80,11 +99,11 @@ describe('a check-only run says what a run would do, and does it never', () => {
 
   it('says an object that differs from what is wanted differs, and exits 3', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, desired());
+    await reconcile(fake, desired(), {}, ASSETS);
     const grantedOrg = fake.orgs.get('tenant-alpha')!;
     fake.grants.set(grantedOrg, { ...fake.grants.get(grantedOrg)!, roleKeys: ['prospect'] });
     const before = snapshot(fake);
-    const report = await committed.checkReconcile(fake, desired(), {});
+    const report = await committed.checkReconcile(fake, desired(), {}, ASSETS);
     expect(report.code).toBe(3);
     expect(report.text).toContain('differs grant tenant-alpha');
     expect(snapshot(fake)).toBe(before);
@@ -92,11 +111,11 @@ describe('a check-only run says what a run would do, and does it never', () => {
 
   it('prints a kind and a name for each object and nothing else: no identifier, address, token or detail', async () => {
     const fake = new FakeZitadel();
-    await reconcile(fake, desired());
+    await reconcile(fake, desired(), {}, ASSETS);
     const grantedOrg = fake.orgs.get('tenant-alpha')!;
     fake.grants.set(grantedOrg, { ...fake.grants.get(grantedOrg)!, roleKeys: ['prospect'] });
     const ids = [...fake.orgs.values(), ...fake.projects.values(), grantedOrg];
-    const report = await committed.checkReconcile(fake, desired(), {});
+    const report = await committed.checkReconcile(fake, desired(), {}, ASSETS);
     for (const id of ids) expect(report.text).not.toContain(id);
     expect(report.text).not.toContain('(');
     for (const line of report.text.trimEnd().split('\n')) {
@@ -110,7 +129,7 @@ describe('a check-only run says what a run would do, and does it never', () => {
     fake.findOrg = async () => {
       throw new ZitadelApiError(503, '/admin/v1/orgs/_search?secret=abc');
     };
-    const report = await committed.checkReconcile(fake, desired(), {});
+    const report = await committed.checkReconcile(fake, desired(), {}, ASSETS);
     expect(report.code).toBe(4);
     expect(report.text).toBe('');
     expect(report.problem).toContain('503');
@@ -123,7 +142,7 @@ describe('a check-only run says what a run would do, and does it never', () => {
     fake.findOrg = async () => {
       throw new Error('token T0KEN-1 rejected');
     };
-    const report = await committed.checkReconcile(fake, desired(), {});
+    const report = await committed.checkReconcile(fake, desired(), {}, ASSETS);
     expect(report.code).toBe(4);
     expect(report.problem).not.toContain('T0KEN');
   });
@@ -172,7 +191,7 @@ describe('the check client passes reads through and stops everything else', () =
         };
       },
     });
-    await committed.checkReconcile(spying, desired(), {});
+    await committed.checkReconcile(spying, desired(), {}, ASSETS);
     expect(asked.filter((a) => a.includes('dry:'))).toEqual([]);
   });
 });
@@ -191,8 +210,14 @@ describe('every method the check passes through only reads', () => {
       const method = (client as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[
         name
       ];
+      // An asset read needs a URL under the assets prefix; every other read takes
+      // the generic arguments.
+      const args: unknown[] =
+        name === 'readLabelAsset'
+          ? ['https://z.test/assets/v1/1/policy/label/logo-2']
+          : ['a', 'b', 'c', { name: 'n', redirectUris: [], roleKeys: [] }];
       try {
-        await method?.('a', 'b', 'c', { name: 'n', redirectUris: [], roleKeys: [] });
+        await method?.(...args);
       } catch {
         // A shape complaint is fine: what was sent is what is judged.
       }
@@ -250,7 +275,7 @@ describe('sabotage: a check-only run writes nothing', () => {
   it('with writes let through, the instance is changed by a check', async () => {
     const module = await cutModule('if (READS.has(name)) {', 'if (true) {');
     const fake = new FakeZitadel();
-    await module.checkReconcile(fake, desired(), {});
+    await module.checkReconcile(fake, desired(), {}, ASSETS);
     expect(fake.writes).toBeGreaterThan(0);
     expect(fake.orgs.size).toBeGreaterThan(0);
   });
@@ -258,10 +283,10 @@ describe('sabotage: a check-only run writes nothing', () => {
   it('with every method let through as a read, the same harm', async () => {
     const module = await cutModule(
       'const READS: ReadonlySet<string> = new Set([',
-      'const READS: ReadonlySet<string> = new Set(["createOrg","createProject","createRole","createApplication","createGrant","setInviteText","createSmtp","activateSmtp","deleteSmtp",'
+      'const READS: ReadonlySet<string> = new Set(["createOrg","createProject","createRole","createApplication","createGrant","setMessageText","createSmtp","activateSmtp","deleteSmtp",'
     );
     const fake = new FakeZitadel();
-    await module.checkReconcile(fake, desired(), {});
+    await module.checkReconcile(fake, desired(), {}, ASSETS);
     expect(fake.writes).toBeGreaterThan(0);
   });
 
@@ -274,7 +299,7 @@ describe('sabotage: a check-only run writes nothing', () => {
       asked.push(args.join(','));
       return original(...args);
     };
-    await module.checkReconcile(real, desired(), {});
+    await module.checkReconcile(real, desired(), {}, ASSETS);
     expect(asked.some((a) => a.includes('dry:'))).toBe(true);
   });
 });

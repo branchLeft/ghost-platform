@@ -15,6 +15,7 @@ import {
   professionalEnquiry,
   supportAccessRequest,
   tenantErasureRequest,
+  trialErasureDay,
 } from '../../data/src/schema.js';
 import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
 import { createOwnerConsole } from '../src/console/app.js';
@@ -77,6 +78,7 @@ beforeAll(async () => {
         listErasureRequests: () => db.listErasureRequests(),
         erasuresWaiting: () => db.erasuresWaiting(),
         waitingCount: () => db.waitingCount(),
+        trialErasures: () => db.trialErasures(),
         countProfessionalEnquiries: () => db.countProfessionalEnquiries(),
         markSupportRequestDealtWith: (tenantId: string) => db.markSupportRequestDealtWith(tenantId),
       } as OwnerDb,
@@ -109,7 +111,8 @@ describe('the owner console', () => {
     expect(page.status).toBe(200);
     expect(page.body).toContain(TENANT_A);
     expect(page.body).toContain(TENANT_B);
-    expect(page.body).toContain('OWNER_CONSOLE');
+    expect(page.body).toContain('<h1>Home.</h1>');
+    expect(page.body).toContain('ADMIN CONSOLE');
   });
 
   it("shows the owner every tenant's health and version, with the reverted tenant's mismatch dated", async () => {
@@ -178,24 +181,45 @@ describe('the owner console', () => {
     }
   });
 
+  it('shows how many trial records were erased and held back, and when, once the rule has run', async () => {
+    const browser = new Browser(app.origin);
+    await browser.finish(issuer.issue(ownerToken()));
+    expect((await browser.request('/')).body).toContain('TRIAL_ERASURE_NOT_RUN_YET');
+    try {
+      await fixture.adminDb.insert(trialErasureDay).values([
+        { day: '2026-10-01', erased: 2, heldBack: 5, ranAt: new Date('2026-10-01T23:50:00Z') },
+        { day: '2026-10-02', erased: 1, heldBack: 3, ranAt: new Date('2026-10-02T09:15:00Z') },
+      ]);
+      const { body } = await browser.request('/');
+      expect(body).toContain('TRIAL_RECORDS_ERASED 3<');
+      expect(body).toContain('TRIAL_RECORDS_HELD_BACK 3<');
+      expect(body).toContain('TRIAL_ERASURE_LAST_RUN 2026-10-02T09:15:00.000Z');
+      expect(body).not.toContain('TRIAL_ERASURE_NOT_RUN_YET');
+    } finally {
+      await fixture.adminDb.delete(trialErasureDay);
+    }
+  });
+
   it('shows how many demo requests are on the waiting list, and the count rises by one', async () => {
     const browser = new Browser(app.origin);
     await browser.finish(issuer.issue(ownerToken()));
-    expect((await browser.request('/')).body).toContain('DEMOS_WAITING 0');
+    expect((await browser.request('/')).body).toContain('Trials waiting for a place: 0');
     const provisioner = new ProvisionerDb(fixture.provisioner);
     try {
       for (const expected of [1, 2]) {
         const demoId = randomUUID();
         await provisioner.beginDemo(demoId);
         await provisioner.transition(demoId, 'WAITING');
-        expect((await browser.request('/')).body).toContain(`DEMOS_WAITING ${expected}`);
+        expect((await browser.request('/')).body).toContain(
+          `Trials waiting for a place: ${expected}`
+        );
       }
       // A demo that is served leaves the count.
       const [first] = await provisioner.run((tx) =>
         tx.select({ demoId: demoStateEvent.demoId }).from(demoStateEvent)
       );
       await provisioner.transition(first!.demoId, 'CLAIMED');
-      expect((await browser.request('/')).body).toContain('DEMOS_WAITING 1');
+      expect((await browser.request('/')).body).toContain('Trials waiting for a place: 1');
     } finally {
       await fixture.adminDb.delete(demoStateEvent);
     }
@@ -204,12 +228,12 @@ describe('the owner console', () => {
   it('shows how many Professional enquiries have been sent, and the count rises by one', async () => {
     const browser = new Browser(app.origin);
     await browser.finish(issuer.issue(ownerToken()));
-    expect((await browser.request('/')).body).toContain('PROFESSIONAL_ENQUIRIES 0');
+    expect((await browser.request('/')).body).toContain('Professional enquiries: 0');
     try {
       await fixture.adminDb.insert(professionalEnquiry).values({ tenantId: TENANT_A });
-      expect((await browser.request('/')).body).toContain('PROFESSIONAL_ENQUIRIES 1');
+      expect((await browser.request('/')).body).toContain('Professional enquiries: 1');
       await fixture.adminDb.insert(professionalEnquiry).values({ tenantId: TENANT_A });
-      expect((await browser.request('/')).body).toContain('PROFESSIONAL_ENQUIRIES 2');
+      expect((await browser.request('/')).body).toContain('Professional enquiries: 2');
     } finally {
       await fixture.adminDb.delete(professionalEnquiry);
     }
@@ -367,6 +391,6 @@ describe('the owner console', () => {
     const reply = await browser.request('/');
     failing = false;
     expect(reply.status).toBe(500);
-    expect(reply.body).toBe('FAILED');
+    expect(reply.body).toContain('<a href="/logout">Log out</a>');
   });
 });

@@ -52,10 +52,11 @@ until the next release. See `naming.md`.
 
 Each fails loudly rather than silently when it has not been done:
 
-1. **The database.** `provision_tenant_db.py <slug>` on `db1`, as root. It
-   prints the tenant's DB password once; that value is the component's
-   `secrets.databasePassword` input and belongs in the tenant stack's own encrypted
-   config, never in a plain config value.
+1. **The database.** Created by the provisioning controller on `db-t1`; no person
+   runs a command for it. The password the controller generates is the
+   password is delivered only to the host's secrets file, by the same path as the
+   other secrets in step 3. It is never held in the tenant stack's config, which
+   holds no secret value since component 8.0.0.
 2. **The volumes.** `provision_tenant_volume.py --uid <uid> <slug>` on the app
    host, as root. `--list-claims` reports which UIDs that host has already
    handed out. The rendered stack declares both volumes `external`, so a tenant
@@ -174,7 +175,7 @@ its versioning and its policy are made by an operator before a tenant stack
 exists — Hetzner creates S3 credentials in its Cloud Console and not through any
 API, so no automated path can do it. `render-media-bucket-policy.py` in this
 repository renders the policy and the exact commands, and
-`RUNBOOK-tenant-onboarding.md` §6 verifies them against the live bucket:
+the operational runbook, kept privately, verifies them against the live bucket:
 
 1. **Public-read but NOT listable.** Served by a bucket **policy** granting
    `s3:GetObject` on `<bucket>/*`, plus an explicit `Deny` of everything on the

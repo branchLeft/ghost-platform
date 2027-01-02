@@ -310,7 +310,7 @@ fails there with "no such file or directory: aws --endpoint-url ...".
    STORED policy against this document, and reports INCONCLUSIVE rather than
    PASS when a control does not succeed. Credentials come from its own
    environment variables, not from the exported operator key above -- run it
-   exactly as RUNBOOK-bucket-fencing.md states.
+   exactly as the bucket-fencing runbook, kept privately, states.
 """
 
 def render_commands(

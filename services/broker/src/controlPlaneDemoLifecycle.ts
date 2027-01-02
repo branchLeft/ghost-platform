@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type { DemoBroker } from './controlPlaneDemoBroker.js';
+import { giveRunningDemosTheKey, type KeyStepDeps } from './controlPlaneDemoKey.js';
 import {
   DemoNotClaimedError,
   DemoRecordMissingError,
@@ -37,12 +38,35 @@ export interface LifecycleWorkerStore extends LifecycleStore {
    * place that cleared since the last pass is filled before the pass provisions.
    */
   promoteWaiting(places: number): Promise<readonly string[]>;
+  /**
+   * The open requests with no state yet, or at VERIFIED, oldest submission
+   * first; `begun` when the demo is already at VERIFIED.
+   */
+  unadmittedRequests(): Promise<readonly { readonly demoId: string; readonly begun: boolean }[]>;
+  /** Begins a request's demo at VERIFIED. */
+  beginDemo(demoId: string): Promise<unknown>;
+  /**
+   * Moves a VERIFIED demo to CLAIMED or WAITING. HELD_BACK writes nothing and
+   * the request is offered again on a later pass.
+   */
+  admit(demoId: string): Promise<{ readonly state: 'CLAIMED' | 'WAITING' | 'HELD_BACK' }>;
+  /**
+   * The demos whose prospect asked for an extension that is not granted yet,
+   * oldest request first. Read only: each is granted in its own step.
+   */
+  extensionRequestsToGrant(): Promise<readonly string[]>;
+  /** Grants a demo's recorded extension request: seven days on its term, once. Refuses as the rules do. */
+  grantExtension(demoId: string): Promise<unknown>;
   /** The demos whose latest state is CLAIMED, oldest claim first. */
   claimedDemoIds(): Promise<readonly string[]>;
   /** The slot of each binding a demo still holds, in any order: not a PURGED demo's, nor a FAILED demo's once its hostname is retired. */
   boundSlots(): Promise<readonly number[]>;
   /** Moves each demo stuck in PROVISIONING for longer than `staleAfterSeconds` to FAILED; returns their ids. */
   sweepStaleProvisioning(staleAfterSeconds: number): Promise<readonly string[]>;
+  /** The FAILED demos whose hostname is not retired, with that hostname: each still holds a place. Read only. */
+  failedHoldings(): Promise<readonly { readonly demoId: string; readonly label: string }[]>;
+  /** The slot a demo's binding names; undefined when none was recorded. Read only. */
+  boundSlot(demoId: string): Promise<number | undefined>;
   /**
    * Runs `work` while no other pass does. Resolves undefined, without running
    * `work`, when another pass holds the guard.
@@ -75,6 +99,11 @@ export interface LifecycleDeps {
   readonly provision: ProvisionDeps;
   /** The slots the worker may use, in the order it prefers them. */
   readonly slots: readonly number[];
+  /**
+   * What the key step adds to `provision`'s own dependencies: see
+   * controlPlaneDemoKey.md. Absent: no running demo is ever given the key.
+   */
+  readonly keys?: Pick<KeyStepDeps, 'store' | 'broker'>;
   /** Overrides `DEFAULT_STALE_PROVISIONING_SECONDS`. */
   readonly staleProvisioningSeconds?: number;
   readonly nowMs: () => number;
@@ -92,7 +121,7 @@ export interface CompletedPass {
   readonly failed: number;
   /** Demos that were no longer CLAIMED, or had no request or term: left alone. */
   readonly left: number;
-  /** Demos whose provisioning threw something else: logged by name, the pass went on. */
+  /** Demos whose admission or provisioning threw something else: logged by name, the pass went on. */
   readonly errored: number;
   /** True when a CLAIMED demo was left for the next pass because every candidate slot was held. */
   readonly noFreeSlot: boolean;
@@ -149,6 +178,47 @@ export async function countUnhealthySlots(
   return unhealthy;
 }
 
+/** Whether the broker answers that the slot is free; any other answer, or none, is not. */
+async function readsFree(broker: Pick<DemoBroker, 'status'>, slot: number): Promise<boolean> {
+  return (await broker.status(String(slot) as SlotName))?.phase === 'free';
+}
+
+/**
+ * Releases the place (retires the hostname) of each FAILED demo whose site is
+ * seen to be gone: its own slot reads free, or, with no slot recorded, every
+ * slot no demo holds does. Nothing is reset here: nothing recorded says whether
+ * the passphrase was mailed, so a running site may be a person's. Returns how
+ * many places were released.
+ */
+async function releaseFailedHoldings(deps: LifecycleDeps): Promise<number> {
+  const { store, log } = deps;
+  const { broker } = deps.provision;
+  let released = 0;
+  for (const { demoId, label } of await store.failedHoldings()) {
+    try {
+      const bound = await store.boundSlot(demoId);
+      const held = bound === undefined ? new Set(await store.boundSlots()) : undefined;
+      const slots = held === undefined ? [bound!] : deps.slots.filter((slot) => !held.has(slot));
+      let free = true;
+      for (const slot of slots) free &&= await readsFree(broker, slot);
+      if (!free) {
+        log('lifecycle: failed demo slot not seen free, not reset, place held for a person');
+        continue;
+      }
+      try {
+        await store.retireHostname(label);
+      } catch (error) {
+        // Already retired by an earlier pass whose retirement landed: the end state is the same.
+        if (nameOf(error) !== 'HostnameRetiredError') throw error;
+      }
+      released += 1;
+    } catch (error) {
+      log(`lifecycle: failed demo not released (${nameOf(error)})`);
+    }
+  }
+  return released;
+}
+
 /**
  * One pass. A throw from the guard, the sweep or a store read fails the pass
  * (it rejects, and no heartbeat is written); a throw from one demo's
@@ -161,14 +231,43 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
   const report = await store.exclusive(async (): Promise<CompletedPass> => {
     const swept = (await store.sweepStaleProvisioning(staleSeconds)).length;
     if (swept > 0) log(`lifecycle: swept ${swept} stale provisioning`);
+    // Before the promotion, so a place released here is filled from the waiting list in this pass.
+    const released = await releaseFailedHoldings(deps);
+    if (released > 0) log(`lifecycle: released ${released} failed places`);
     const promoted = (await store.promoteWaiting(deps.slots.length)).length;
     if (promoted > 0) log(`lifecycle: promoted ${promoted} waiting to CLAIMED`);
+
+    let errored = 0;
+    let admitted = 0;
+    // Nothing else starts a saved request. After the promotion, so those waiting are served first.
+    for (const { demoId, begun } of await store.unadmittedRequests()) {
+      try {
+        if (!begun) await store.beginDemo(demoId);
+        if ((await store.admit(demoId)).state !== 'HELD_BACK') admitted += 1;
+      } catch (error) {
+        log(`lifecycle: request not admitted (${nameOf(error)})`);
+        errored += 1;
+      }
+    }
+    if (admitted > 0) log(`lifecycle: admitted ${admitted} requests`);
+
+    // A refused grant (the demo ended, or already holds its extension since the read) is logged and left
+    // for the next pass to read again; it is not a pass error.
+    let extended = 0;
+    for (const demoId of await store.extensionRequestsToGrant()) {
+      try {
+        await store.grantExtension(demoId);
+        extended += 1;
+      } catch (error) {
+        log(`lifecycle: extension not granted (${nameOf(error)})`);
+      }
+    }
+    if (extended > 0) log(`lifecycle: granted ${extended} extensions`);
 
     const claimed = await store.claimedDemoIds();
     let live = 0;
     let failed = 0;
     let left = 0;
-    let errored = 0;
     let noFreeSlot = false;
 
     for (const demoId of claimed) {
@@ -192,6 +291,14 @@ export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport>
           errored += 1;
         }
       }
+    }
+    if (deps.keys !== undefined) {
+      await giveRunningDemosTheKey({
+        ...deps.keys,
+        estate: deps.provision.estate,
+        trustedPictures: deps.provision.trustedPictures,
+        log,
+      });
     }
     const freeSlots = freeSlotCount(deps.slots, await store.boundSlots());
     const unhealthySlots = await countUnhealthySlots(deps.provision.broker, deps.slots);

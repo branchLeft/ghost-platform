@@ -65,25 +65,25 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
   it('shows an unpaid customer: Approve off with the reason, and the one click that pays and approves', async () => {
     const r = await start(UNPAID);
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    for (const word of ['PAYMENT_UNPAID', 'SIGN_IN_READY', 'PLACE_FREE']) {
+    for (const word of ['Not paid', 'Ready', 'One free']) {
       expect(page).toContain(word);
     }
-    expect(page).toContain(button('APPROVE', true));
-    expect(page).not.toContain(button('APPROVE', false));
-    expect(page).toContain('APPROVE_BLOCKED_NOT_PAID');
+    expect(page).toContain(button('Approve', true));
+    expect(page).not.toContain(button('Approve', false));
+    expect(page).toContain('Not paid.');
     expect(page).toContain('action="/requests/pay-and-approve"');
-    expect(page).toContain('MARK_PAID_AND_APPROVE');
+    expect(page).toContain('Mark paid and approve');
     expect(page).toContain('name="reference"');
   });
 
   it('offers Approve when nothing stands in the way, and no pay form', async () => {
     const r = await start(READY);
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    expect(page).toContain(button('APPROVE', false));
-    expect(page).toContain('PAYMENT_PAID');
-    expect(page).toContain('SIGN_IN_READY');
-    expect(page).not.toContain('MARK_PAID_AND_APPROVE');
-    expect(page).not.toContain('APPROVE_BLOCKED');
+    expect(page).toContain(button('Approve', false));
+    expect(page).toContain('Paid');
+    expect(page).toContain('Ready');
+    expect(page).not.toContain('Mark paid and approve');
+    expect(page).not.toContain('<li>');
   });
 
   it('shows a sign-in that cannot work as the reason, with no pay form to click past it', async () => {
@@ -93,10 +93,10 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
       blockers: ['sign-in-not-ready'],
     });
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    expect(page).toContain('SIGN_IN_REFUSED');
+    expect(page).toContain('Cannot log in');
     expect(page).toContain('APPROVE_BLOCKED_SIGN_IN');
-    expect(page).toContain(button('APPROVE', true));
-    expect(page).not.toContain('MARK_PAID_AND_APPROVE');
+    expect(page).toContain(button('Approve', true));
+    expect(page).not.toContain('Mark paid and approve');
   });
 
   it('lists every reason when several stand in the way, and offers no pay form', async () => {
@@ -108,38 +108,38 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
     });
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
     for (const word of [
-      'APPROVE_BLOCKED_NOT_PAID',
+      'Not paid.',
       'APPROVE_BLOCKED_SIGN_IN',
-      'APPROVE_BLOCKED_NO_FREE_PLACE',
-      'PLACE_FULL',
+      'No server place is free.',
+      'None free',
     ]) {
       expect(page).toContain(word);
     }
-    expect(page).not.toContain('MARK_PAID_AND_APPROVE');
+    expect(page).not.toContain('Mark paid and approve');
   });
 
   it('says a full estate is full, and a returning customer is refused', async () => {
     const full = await start({ ...READY, place: 'full', blockers: ['no-free-place'] });
     expect((await (await full.ownerBrowser()).request('/requests')).body).toContain(
-      'APPROVE_BLOCKED_NO_FREE_PLACE'
+      'No server place is free.'
     );
     await rig?.close();
     const returned = await start({ ...READY, place: 'placed', blockers: ['returned'] });
     expect((await (await returned.ownerBrowser()).request('/requests')).body).toContain(
-      'APPROVE_BLOCKED_RETURNED'
+      'This customer has left.'
     );
   });
 
   it('names an internal no-sign-in tenant and a broken sign-up each with its own reason, Approve off', async () => {
     for (const [blocker, word] of [
-      ['no-sign-in', 'APPROVE_BLOCKED_NO_SIGN_IN'],
-      ['sign-up-broken', 'APPROVE_BLOCKED_SIGN_UP_BROKEN'],
+      ['no-sign-in', 'An internal site nobody can log in to.'],
+      ['sign-up-broken', 'Their sign-up did not finish, so they cannot log in.'],
     ] as const) {
       const r = await start({ ...READY, signIn: 'refused', blockers: [blocker] });
       const page = (await (await r.ownerBrowser()).request('/requests')).body;
       expect(page).toContain(word);
       expect(page).not.toContain('APPROVE_BLOCKED_SIGN_IN');
-      expect(page).toContain(button('APPROVE', true));
+      expect(page).toContain(button('Approve', true));
       await rig?.close();
     }
   });
@@ -147,8 +147,8 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
   it('says so when the tenant is not in the register, and leaves Approve off', async () => {
     const r = await start(null);
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    expect(page).toContain('APPROVE_BLOCKED_NOT_REGISTERED');
-    expect(page).toContain(button('APPROVE', true));
+    expect(page).toContain('Not in the tenant register.');
+    expect(page).toContain(button('Approve', true));
   });
 
   it('shows the rules with no estate settings too, and says nothing is allocated', async () => {
@@ -158,18 +158,18 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
     });
     rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
     const page = (await (await rig.ownerBrowser()).request('/requests')).body;
-    expect(page).toContain(button('APPROVE', true));
-    expect(page).toContain('PAYMENT_UNPAID');
-    expect(page).toContain('PLACE_NOT_ALLOCATED');
-    expect(page).toContain('APPROVE_BLOCKED_NOT_PAID');
+    expect(page).toContain(button('Approve', true));
+    expect(page).toContain('Not paid');
+    expect(page).toContain('Not assigned here');
+    expect(page).toContain('Not paid.');
   });
 
   it('says a tenant with no name is the reason', async () => {
     const r = await start({ ...READY, blockers: ['name-missing'] });
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    expect(page).toContain('APPROVE_BLOCKED_NO_NAME');
-    expect(page).toContain(button('APPROVE', true));
-    expect(page).not.toContain('MARK_PAID_AND_APPROVE');
+    expect(page).toContain('No name recorded.');
+    expect(page).toContain(button('Approve', true));
+    expect(page).not.toContain('Mark paid and approve');
   });
 });
 
@@ -184,6 +184,16 @@ describe('the rules run before the provisioning API is asked', () => {
     ['returned', { ...READY, blockers: ['returned'] }],
     ['no-open-hold', { ...READY, blockers: ['no-open-hold'] }],
   ] as const)('%s: nothing is sent and nothing is recorded', async (blocker, readiness) => {
+    const reason = {
+      'no-trial': 'There is no trial to move.',
+      'other-trial': "The request is for someone else's trial.",
+      'not-paid': 'Not paid.',
+      'name-missing': 'No name recorded.',
+      'sign-in-not-ready': 'APPROVE_BLOCKED_SIGN_IN',
+      'no-free-place': 'No server place is free.',
+      returned: 'This customer has left.',
+      'no-open-hold': 'The upgrade request is no longer open.',
+    }[blocker];
     const r = await start(readiness);
     const browser = await r.ownerBrowser();
     const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
@@ -192,7 +202,7 @@ describe('the rules run before the provisioning API is asked', () => {
     expect(r.approveCalls).toEqual([]);
     expect(r.mock.store.listRequests('approved')).toEqual([]);
     expect(r.recorded).toEqual([]);
-    expect((await browser.request(reply.location ?? '')).body).toContain('APPROVE_BLOCKED_');
+    expect((await browser.request(reply.location ?? '')).body).toContain(reason);
   });
 
   it('a tenant that is not registered is stopped the same way', async () => {
@@ -309,21 +319,25 @@ describe('the API has the approval and the database holds it back', () => {
     lands(
       new NoPlacementCapacityError(),
       '/requests/waiting/no-free-place',
-      'APPROVAL_WAITING_NO_FREE_PLACE'
+      'Approved. It goes ahead by itself once a server place is free.'
     ));
   it('says the customer has not paid and that the approval is tried again', () =>
-    lands(new TenantNotPaidError(), '/requests/waiting/not-paid', 'APPROVAL_WAITING_NOT_PAID'));
+    lands(
+      new TenantNotPaidError(),
+      '/requests/waiting/not-paid',
+      'Approved. It goes ahead by itself once they have paid.'
+    ));
   it('says the tenant has no name and that the approval is tried again', () =>
     lands(
       new TenantNameMissingError(),
       '/requests/waiting/name-missing',
-      'APPROVAL_WAITING_NO_NAME'
+      'Approved. It goes ahead by itself once a name is recorded.'
     ));
   it('says the sign-in is not in order and that the approval is tried again', () =>
     lands(
       new TenantSignInNotReadyError(),
       '/requests/waiting/sign-in-not-ready',
-      'APPROVAL_WAITING_SIGN_IN'
+      'Approved. It goes ahead by itself once they can log in.'
     ));
   it('says a returning customer is refused, and that it is not tried again', () =>
     lands(new TenantReturnRefusedError(), '/requests/return-refused', 'APPROVAL_RETURN_REFUSED'));
@@ -402,8 +416,8 @@ describe('the reconcile and an approval that is waiting', () => {
     const r = await twoLost();
     // The console's own recorder fails every write with a plain error: that is "not recorded".
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    expect(page).toContain('APPROVALS_NOT_RECORDED 2');
-    expect(page).not.toContain('APPROVALS_WAITING');
+    expect(page).toContain('Approvals not yet recorded, being tried again: 2');
+    expect(page).not.toContain('Approved, waiting for');
   });
 });
 
@@ -411,7 +425,7 @@ describe('the invoice reference is recorded when the invoice is sent', () => {
   it('says none is recorded for an unpaid customer, and writes the reference the owner gives', async () => {
     const r = await start(UNPAID);
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    expect(page).toContain('INVOICE_NOT_RECORDED');
+    expect(page).toContain('No invoice recorded.');
     expect(page).toContain('action="/requests/invoice-sent"');
     const browser = await r.ownerBrowser();
     const reply = await r.post(browser, '/requests/invoice-sent', {
@@ -452,5 +466,10 @@ describe('two waiting requests show their own names and cannot swap', () => {
     expect(one).not.toContain('SWAP_SITE_TWO');
     expect(two).toContain('SWAP_SITE_TWO');
     expect(two).not.toContain('SWAP_SITE_ONE');
+    // The tenant id sits beside the names, so each row names its own customer.
+    expect(one).toContain(TENANT_ONE);
+    expect(one).not.toContain(TENANT_TWO);
+    expect(two).toContain(TENANT_TWO);
+    expect(two).not.toContain(TENANT_ONE);
   });
 });

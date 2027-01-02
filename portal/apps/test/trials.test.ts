@@ -21,7 +21,8 @@ const OWNER = { subject: 'u', orgId: OWNER_ORG };
 function screenWith(
   trials: readonly RunningTrial[],
   stops: string[],
-  approved: readonly string[] = []
+  approved: readonly string[] = [],
+  kept: string[] = []
 ) {
   return createTrialsScreen(
     OWNER_ORG,
@@ -30,6 +31,11 @@ function screenWith(
     (demoId) => {
       stops.push(demoId);
       return Promise.resolve();
+    },
+    () => Promise.resolve(new Set(kept)),
+    (demoId) => {
+      kept.push(demoId);
+      return Promise.resolve();
     }
   );
 }
@@ -37,8 +43,8 @@ function screenWith(
 describe('the running-trials list', () => {
   it('says so when no trial is running, and offers no stop', async () => {
     const page = await screenWith([], []).pages['/trials']?.(true, OWNER, new URLSearchParams());
-    expect(page).toContain('TRIALS_NONE_RUNNING');
-    expect(page).not.toContain('TRIAL_STOP<');
+    expect(page).toContain('<p>No trials are running.</p>');
+    expect(page).not.toContain('Stop trial</button>');
   });
 
   it('escapes a hostname and an id, and gives each trial its own stop form', async () => {
@@ -75,7 +81,7 @@ describe('the first press of Stop: records nothing, and asks for confirmation', 
       new URLSearchParams({ demo_id: DEMO })
     );
     expect(page).toContain(DEMO);
-    expect(page).toContain('TRIAL_STOP_WARNING');
+    expect(page).toContain('This cannot be undone.');
     expect(page).toContain('action="/trials/stop"');
     expect(page).toContain('name="confirm" value="yes"');
     expect(stops).toEqual([]);
@@ -148,7 +154,7 @@ describe('the stop action', () => {
       OWNER,
       new URLSearchParams()
     );
-    expect(page).toContain('TRIAL_NOT_STOPPABLE');
+    expect(page).toContain('Upgrading, cannot be stopped');
     expect(page).not.toContain('action="/trials/stop/ask"');
   });
 
@@ -169,5 +175,73 @@ describe('the stop action', () => {
       new URLSearchParams({ demo_id: "x' OR 1=1", confirm: 'yes' })
     );
     expect(stops).toEqual([]);
+  });
+});
+
+describe('giving a trial no end date', () => {
+  const confirmed = new URLSearchParams({ demo_id: DEMO, confirm: 'yes' });
+
+  it('offers it beside Stop, asks first, and records it only once confirmed', async () => {
+    const kept: string[] = [];
+    const screen = screenWith([HOSTILE], [], [], kept);
+    const list = await screen.pages['/trials']?.(true, OWNER, new URLSearchParams());
+    expect(list).toContain('action="/trials/keep/ask"');
+    const path = await screen.actions['/trials/keep/ask']?.(
+      true,
+      OWNER,
+      new URLSearchParams({ demo_id: DEMO })
+    );
+    expect(path).toBe(`/trials/keep/confirm?demo_id=${DEMO}`);
+    const page = await screen.pages['/trials/keep/confirm']?.(
+      true,
+      OWNER,
+      new URLSearchParams({ demo_id: DEMO })
+    );
+    expect(page).toContain('action="/trials/keep"');
+    expect(kept).toEqual([]);
+    expect(await screen.actions['/trials/keep']?.(true, OWNER, confirmed)).toBe('/trials');
+    expect(kept).toEqual([DEMO]);
+  });
+
+  it('then shows no end date and no second offer, and still offers Stop', async () => {
+    const page = await screenWith([HOSTILE], [], [], [DEMO]).pages['/trials']?.(
+      true,
+      OWNER,
+      new URLSearchParams()
+    );
+    expect(page).toContain('No end date');
+    expect(page).not.toContain('2026-01-08');
+    expect(page).not.toContain('action="/trials/keep/ask"');
+    expect(page).toContain('action="/trials/stop/ask"');
+  });
+
+  it('refuses a session outside the owner organisation on every step, and records nothing', async () => {
+    const kept: string[] = [];
+    const screen = screenWith([HOSTILE], [], [], kept);
+    const tenant = { subject: 'u', orgId: 'org-tenant' };
+    for (const path of ['/trials/keep/ask', '/trials/keep']) {
+      await expect(screen.actions[path]?.(true, tenant, confirmed)).rejects.toBeInstanceOf(
+        NotOwnerError
+      );
+    }
+    await expect(
+      screen.pages['/trials/keep/confirm']?.(true, tenant, confirmed)
+    ).rejects.toBeInstanceOf(NotOwnerError);
+    expect(kept).toEqual([]);
+  });
+
+  it('records nothing without the confirmation, or for a trial that cannot be stopped', async () => {
+    const kept: string[] = [];
+    await expect(
+      screenWith([HOSTILE], [], [], kept).actions['/trials/keep']?.(
+        true,
+        OWNER,
+        new URLSearchParams({ demo_id: DEMO })
+      )
+    ).rejects.toBeInstanceOf(NotConfirmedError);
+    await expect(
+      screenWith([HOSTILE], [], [DEMO], kept).actions['/trials/keep']?.(true, OWNER, confirmed)
+    ).rejects.toBeInstanceOf(NotStoppableError);
+    expect(kept).toEqual([]);
   });
 });

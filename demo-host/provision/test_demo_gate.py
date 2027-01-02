@@ -184,6 +184,15 @@ class RunArgumentsTests(unittest.TestCase):
             },
         )
 
+    def test_the_trial_page_address_is_passed_through_when_given(self):
+        trial = "https://portal.example/trial"
+        args = dg.run_arguments(image=IMAGE, group=997, trial_page_url=trial)
+        self.assertIn(f"GATE_TRIAL_PAGE_URL={trial}", args)
+        self.assertEqual(args[-1], IMAGE)
+
+    def test_the_trial_page_address_is_absent_when_not_given(self):
+        self.assertFalse(any(a.startswith("GATE_TRIAL_PAGE_URL=") for a in self.ARGS))
+
     def test_the_container_name_is_the_one_the_unit_removes(self):
         self.assertEqual(self._option("--name"), [dg.CONTAINER_NAME])
         self.assertIn(f"ExecStartPre=-/usr/bin/docker rm -f {dg.CONTAINER_NAME}\n", UNIT)
@@ -212,6 +221,21 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(calls, [(dg.DOCKER, dg.run_arguments(image=IMAGE, group=997))])
 
+    def test_the_trial_page_address_comes_from_the_launchers_environment(self):
+        trial = "https://portal.example/trial"
+        _, calls = self._main({dg.IMAGE_VARIABLE: IMAGE, "GATE_TRIAL_PAGE_URL": trial})
+        self.assertIn(f"GATE_TRIAL_PAGE_URL={trial}", calls[0][1])
+
+    def test_an_empty_or_unset_trial_page_address_is_not_passed(self):
+        cases = (
+            {dg.IMAGE_VARIABLE: IMAGE},
+            {dg.IMAGE_VARIABLE: IMAGE, "GATE_TRIAL_PAGE_URL": ""},
+        )
+        for environ in cases:
+            with self.subTest(environ=sorted(environ)):
+                _, calls = self._main(environ)
+                self.assertFalse(any(a.startswith("GATE_TRIAL_PAGE_URL=") for a in calls[0][1]))
+
     def test_a_refusal_exits_1_and_execs_nothing(self):
         for name, environ, host, lookup in (
             ("no pin", {}, None, None),
@@ -237,7 +261,10 @@ class UnitFileTests(unittest.TestCase):
         )
 
     def test_the_pin_file_is_the_one_environment_file(self):
-        self.assertEqual(self._lines("EnvironmentFile"), [dg.IMAGE_ENV_PATH])
+        self.assertEqual(
+            self._lines("EnvironmentFile"),
+            [dg.IMAGE_ENV_PATH, "-/etc/branchleft/demo-gate.sign-in.env"],
+        )
 
     def test_it_runs_the_installed_launcher_isolated(self):
         self.assertEqual(
@@ -314,6 +341,31 @@ class DriftGuardTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn(f"\nGroup={dg.BROKER_GROUP}\n", unit)
+
+
+class PortalSignInTests(unittest.TestCase):
+    URL = "https://portal.example.test/trial/open"
+
+    def _lstat(self, mode: int = 0o700):
+        return lambda _path: _stat(stat.S_IFDIR | mode, dg.GATE_UID)
+
+    def test_unset_passes_no_sign_in_setting(self) -> None:
+        self.assertIsNone(dg.sign_in_url({}, self._lstat()))
+        arguments = dg.run_arguments(image=IMAGE, group=1)
+        self.assertFalse([a for a in arguments if "INVITE" in a or "SIGN_IN" in a])
+
+    def test_set_mounts_the_folder_and_passes_both_settings(self) -> None:
+        url = dg.sign_in_url({dg.SIGN_IN_VARIABLE: self.URL}, self._lstat())
+        arguments = dg.run_arguments(image=IMAGE, group=1, sign_in=url)
+        self.assertIn(f"{dg.SIGN_IN_VARIABLE}={self.URL}", arguments)
+        self.assertIn(f"GATE_INVITE_STATE_DIR={dg.INVITE_STATE_DIR}", arguments)
+        self.assertIn(f"type=bind,src={dg.INVITE_STATE_DIR},dst={dg.INVITE_STATE_DIR}", arguments)
+        self.assertEqual(arguments[-1], IMAGE)
+
+    def test_a_bad_address_or_an_open_folder_starts_nothing(self) -> None:
+        for url, mode in (("http://portal.example.test", 0o700), (self.URL + "?a=1", 0o700), (self.URL, 0o755)):
+            with self.subTest(url=url, mode=mode), self.assertRaises(dg.GateError):
+                dg.sign_in_url({dg.SIGN_IN_VARIABLE: url}, self._lstat(mode))
 
 
 if __name__ == "__main__":

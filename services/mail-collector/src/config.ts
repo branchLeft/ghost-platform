@@ -119,6 +119,13 @@ export interface CollectorConfig {
    */
   bulkDeferralStatePath?: string;
 
+  /**
+   * File the time of the last successful drain is written to, for the host
+   * look to read. Defaults to a file beside `dedupeStatePath`; with neither
+   * set, nothing is written.
+   */
+  lastDrainStatePath?: string;
+
   smtp: {
     host: string;
     port: number;
@@ -287,6 +294,7 @@ const DEFAULT_DEDUPE_TTL_MS = 60 * 60 * 1000;
 const DEFAULT_OUTCOMES_POLL_MS = 30_000;
 const DEFAULT_SHIM_SCHEME = 'http';
 const DEFAULT_BULK_DEFERRAL_STATE_FILE = 'bulk-deferral.json';
+const DEFAULT_LAST_DRAIN_STATE_FILE = 'last-drain.json';
 const DEFAULT_HEARTBEAT_FAILURE_THRESHOLD = 5;
 // Enough to try sign-up and a test send, no more.
 const DEFAULT_DEMO_SLOT_CEILING = 20;
@@ -418,6 +426,15 @@ function ip2Env(env: CollectorEnv, mx1Lanes: Mx1LaneReturnPaths | undefined): Ip
     );
   }
   return paths;
+}
+
+function lastDrainStatePathEnv(env: CollectorEnv): string | undefined {
+  if (env.COLLECTOR_LAST_DRAIN_STATE_PATH) {
+    return env.COLLECTOR_LAST_DRAIN_STATE_PATH;
+  }
+  return env.COLLECTOR_DEDUPE_STATE_PATH
+    ? join(dirname(env.COLLECTOR_DEDUPE_STATE_PATH), DEFAULT_LAST_DRAIN_STATE_FILE)
+    : undefined;
 }
 
 function bulkDeferralStatePathEnv(env: CollectorEnv): string | undefined {
@@ -699,6 +716,7 @@ export function loadConfig(env: CollectorEnv = process.env): CollectorConfig {
     dedupeTtlMs: positiveIntEnv(env, 'COLLECTOR_DEDUPE_TTL_MS', DEFAULT_DEDUPE_TTL_MS),
     dedupeStatePath: env.COLLECTOR_DEDUPE_STATE_PATH || undefined,
     bulkDeferralStatePath: bulkDeferralStatePathEnv(env),
+    lastDrainStatePath: lastDrainStatePathEnv(env),
     smtp: {
       host: requireEnv(env, 'COLLECTOR_SMTP_HOST'),
       port: positiveIntEnv(env, 'COLLECTOR_SMTP_PORT', 587),

@@ -72,6 +72,13 @@ function renderCustomDomainSlot(customDomainPath: string | undefined): string {
   return `<p data-slot="custom-domain"><a href="${escapeHtml(customDomainPath)}">SITE_CUSTOM_DOMAIN_LINK</a></p>`;
 }
 
+/** The Ghost admin of a live site, on its first hostname; nothing until the site is live. */
+function renderAdminLink(tenant: Tenant): string {
+  const [first] = tenant.hostnames;
+  if (tenant.state !== 'live' || first === undefined) return '';
+  return `<p data-slot="admin"><a href="${escapeHtml(`https://${first}/ghost/`)}">Go to your site admin</a></p>`;
+}
+
 function renderHostnames(hostnames: readonly string[]): string {
   if (hostnames.length === 0) return '<p>SITE_NO_HOSTNAMES_YET</p>';
   return `<ul>${hostnames.map((name) => `<li><code>${escapeHtml(name)}</code></li>`).join('')}</ul>`;
@@ -108,6 +115,7 @@ export function renderSite(
         `<dt>SITE_INVOICE_LABEL</dt><dd>${invoice}</dd>` +
         `<dt>SITE_HOSTNAMES_LABEL</dt><dd>${renderHostnames(tenant.hostnames)}</dd>` +
         '</dl>' +
+        renderAdminLink(tenant) +
         thirdPartyOffBlock +
         renderCustomDomainSlot(customDomainPath)
       );

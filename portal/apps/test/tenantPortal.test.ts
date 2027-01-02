@@ -310,9 +310,9 @@ describe('the tenant portal session', () => {
     expect((await browser.request('/')).status).toBe(200);
     expect(
       (await browser.request('/logout', { method: 'POST', headers: { origin: app.origin } })).status
-    ).toBe(302);
+    ).toBe(200);
     expect((await browser.request('/')).status).toBe(302);
-    expect((await browser.request('/logout', { method: 'POST' })).status).toBe(302);
+    expect((await browser.request('/logout', { method: 'POST' })).status).toBe(200);
   });
 
   it('is never read from a header or a query: a made-up session id gets nothing', async () => {
@@ -329,10 +329,19 @@ describe('the tenant portal surface', () => {
   it('answers health, the stylesheet, unknown paths and wrong methods', async () => {
     const browser = new Browser(app.origin);
     expect((await browser.request('/healthz')).body).toBe('ok');
-    expect((await browser.request('/shell.css')).headers.get('content-type')).toBe('text/css');
+    expect((await browser.request('/shell.css')).headers.get('content-type')).toBe(
+      'text/css; charset=utf-8'
+    );
+    for (const font of ['/fonts/jost.woff2', '/fonts/courier-prime.woff2']) {
+      const reply = await browser.request(font);
+      expect(reply.status).toBe(200);
+      expect(reply.headers.get('content-type')).toBe('font/woff2');
+    }
+    expect((await browser.request('/fonts/nope.woff2')).status).toBe(404);
     expect((await browser.request('/nope')).status).toBe(404);
     expect((await browser.request('/__proto__')).status).toBe(404);
-    expect((await browser.request('/logout')).status).toBe(405);
+    expect((await browser.request('/logout')).status).toBe(302);
+    expect((await browser.request('/logout', { method: 'PUT' })).status).toBe(405);
     expect((await browser.request('/', { method: 'POST' })).status).toBe(405);
   });
 
@@ -429,7 +438,7 @@ describe('the tenant moderation page, through the route', () => {
         await signIn(browser, tenantToken(ORG_A));
         const page = await browser.request('/moderation');
         expect(page.status).toBe(500);
-        expect(page.body).toBe('FAILED');
+        expect(page.body).toContain('<a href="/logout">Log out</a>');
         expect(page.body).not.toContain('<input');
         expect(page.body).not.toContain('<select');
         expect(page.body).not.toContain('DEMO_NO_MODERATION_SETTINGS');
@@ -532,7 +541,7 @@ describe('the explainer and the FAQ, through the route', () => {
         for (const path of ['/explainer', '/faq']) {
           const page = await browser.request(path);
           expect(page.status).toBe(500);
-          expect(page.body).toBe('FAILED');
+          expect(page.body).toContain('<a href="/logout">Log out</a>');
           expect(page.body).not.toContain('EXPLAINER_TITLE');
           expect(page.body).not.toContain('FAQ_TITLE');
           expect(page.body).not.toContain('DEMO_NO_EXPLAINER');

@@ -89,6 +89,15 @@ async function ask(
 }
 
 /**
+ * The verdict source used only while the image check is off
+ * (`STORAGE_GATEWAY_PICTURE_CHECK=false`): every logo is answered no known match,
+ * so it is let through unchecked. Never used while the check is on.
+ */
+export const UNCHECKED_LOGO_VERDICTS: LogoVerdictSource = {
+  getVerdict: (hash) => Promise.resolve({ classification: CLEAN, evidence: hash }),
+};
+
+/**
  * Hashes a submitted logo and puts the hash to the safety service. Returns the
  * hash when, and only when, the service answered no known match.
  *

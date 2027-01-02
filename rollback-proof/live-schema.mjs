@@ -1,7 +1,7 @@
 // Reads the migrated database's column catalogue out of a throwaway MySQL
 // container. The one place in this directory that holds SQL, because the
 // information schema has no other way in; it is declared database tooling.
-import { docker } from '../test-support/image-harness.mjs';
+import { docker } from '../test/test-support/image-harness.mjs';
 
 export const DATABASE = 'ghost';
 

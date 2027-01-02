@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Idempotent create of one tenant's database, dedicated user and grants.
 
-Run by hand on db1 (as root, once per tenant): MYSQL_PWD=...
-provision_tenant_db.py --admin-user root <tenant>. Connects over the Unix
+Not a hand step: the provisioning controller runs it on db-t1 through its
+forced command, and no person runs it on db1. It connects over the Unix
 socket, never TCP, since root only ever exists as 'root'@'localhost'; safe
 to re-run, since CREATE USER IF NOT EXISTS leaves an existing password
 untouched.

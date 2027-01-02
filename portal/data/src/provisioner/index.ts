@@ -51,8 +51,12 @@ import {
 import {
   claimedDemoIdsOldestFirst,
   waitingDemoIdsOldestFirst,
+  unadmittedRequestsOldestFirst,
+  demoIdsAwaitingExtensionOldestFirst,
+  type UnadmittedRequest,
   countDemosIn,
   countFailedHoldingSlot,
+  failedHoldingRows,
   dueSlotHolder,
   endRequestExists,
   endRequestedDemoIds,
@@ -60,6 +64,7 @@ import {
   expiredTermRows,
   stopRequestExists,
   stopRequestedDemoIds,
+  heldDemoBindings,
   heldSlotBindings,
   hostnameOf,
   latestEvent,
@@ -69,6 +74,18 @@ import {
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
 import { lockDemoHold, openHoldId, UpgradeHoldRefusedError } from '../upgradeHold.js';
+import {
+  claimReminder,
+  releaseReminder,
+  reminderCandidates,
+  type ReminderCandidate,
+} from '../trialReminder.js';
+import {
+  claimEndedMail,
+  endedCandidates,
+  releaseEndedMail,
+  type EndedCandidate,
+} from '../trialEnded.js';
 import { isReservedTestAddress } from '../reservedTestAddress.js';
 import {
   demoExtensionRequest,
@@ -249,6 +266,9 @@ export class ProvisionerDb {
   async expireIfDue(demoId: string): Promise<boolean> {
     try {
       return await this.run(async (tx) => {
+        // Before the read, not only in `append`: the owner's "no end date" takes this lock too,
+        // so the read below sees one that was written first.
+        await lockDemoHold(tx, demoId);
         const latest = await dueSlotHolder(tx, demoId);
         if (latest === undefined) return false;
         if (latest.toState === 'EXPIRING') return true;
@@ -438,6 +458,36 @@ export class ProvisionerDb {
     return this.run((tx) => stopRequestedDemoIds(tx));
   }
 
+  /** The trial reminder sweep's read: the LIVE and EXTENDED demos with their end and customer address. */
+  reminderCandidates(): Promise<ReminderCandidate[]> {
+    return this.run((tx) => reminderCandidates(tx));
+  }
+
+  /** The reminder sweep's claim: true when this call recorded the reminder for this end date. */
+  claimReminder(demoId: string, endsAt: Date): Promise<boolean> {
+    return this.run((tx) => claimReminder(tx, demoId, endsAt));
+  }
+
+  /** The reminder sweep's release after a failed send. */
+  releaseReminder(demoId: string, endsAt: Date): Promise<void> {
+    return this.run((tx) => releaseReminder(tx, demoId, endsAt));
+  }
+
+  /** The ended-trial sweep's read: the LIVE, EXTENDED and EXPIRING demos with their term end and customer address. */
+  endedCandidates(): Promise<EndedCandidate[]> {
+    return this.run((tx) => endedCandidates(tx));
+  }
+
+  /** The ended-trial sweep's claim: true when this call recorded the ended mail for this end date. */
+  claimEndedMail(demoId: string, endsAt: Date): Promise<boolean> {
+    return this.run((tx) => claimEndedMail(tx, demoId, endsAt));
+  }
+
+  /** The ended-trial sweep's release after a failed send. */
+  releaseEndedMail(demoId: string, endsAt: Date): Promise<void> {
+    return this.run((tx) => releaseEndedMail(tx, demoId, endsAt));
+  }
+
   /**
    * The stop worker's atomic recheck, in one transaction with the demo's row
    * locked. True only while the demo is on the stop table, its latest state is
@@ -582,6 +632,22 @@ export class ProvisionerDb {
     });
   }
 
+  /**
+   * A demo's slot binding with the time it was made: the slot it holds and
+   * `boundAt`, which the lifecycle worker's clock check compares a match with.
+   * Undefined when none was recorded. Read only.
+   */
+  boundBinding(demoId: string): Promise<{ slot: number; boundAt: Date } | undefined> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({ slot: demoSlotBinding.slot, boundAt: demoSlotBinding.boundAt })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.demoId, demoId));
+      const row = rows[0];
+      return row === undefined ? undefined : { slot: row.slot, boundAt: row.boundAt };
+    });
+  }
+
   /** Every demo whose binding names this slot. Read only. */
   demosBoundToSlot(slot: number): Promise<string[]> {
     return this.run(async (tx) => {
@@ -604,11 +670,40 @@ export class ProvisionerDb {
   }
 
   /**
+   * The FAILED demos whose hostname is not retired: each still holds its slot
+   * until a reset of that slot answers free. Read only.
+   */
+  failedHoldings(): Promise<{ readonly demoId: string; readonly label: string }[]> {
+    return this.run((tx) => failedHoldingRows(tx));
+  }
+
+  /** The demos that hold a slot, each with its slot, ascending by slot. Read only. */
+  boundDemos(): Promise<{ demoId: string; slot: number }[]> {
+    return this.run((tx) => heldDemoBindings(tx));
+  }
+
+  /**
    * The demos whose latest state is CLAIMED, oldest claim first. Read only: the
    * lifecycle worker provisions each one in its own step.
    */
   claimedDemoIds(): Promise<string[]> {
     return this.run((tx) => claimedDemoIdsOldestFirst(tx));
+  }
+
+  /**
+   * The open requests still to be admitted, oldest first. Read only: the
+   * lifecycle worker begins and admits each one in its own step.
+   */
+  unadmittedRequests(): Promise<UnadmittedRequest[]> {
+    return this.run((tx) => unadmittedRequestsOldestFirst(tx));
+  }
+
+  /**
+   * The demos whose extension the prospect asked for and the worker has not
+   * granted yet, oldest request first. Read only: see `grantExtension`.
+   */
+  extensionRequestsToGrant(): Promise<string[]> {
+    return this.run((tx) => demoIdsAwaitingExtensionOldestFirst(tx));
   }
 
   /**

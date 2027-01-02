@@ -3,10 +3,11 @@ import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'n
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type {
-  EmailAddress,
-  SlotName,
-  TenantDescriptor,
+import {
+  validateSiteTitle,
+  type EmailAddress,
+  type SlotName,
+  type TenantDescriptor,
 } from '@branchleft/ghost-platform-render-core';
 import { makeTempDir } from '../../src/atomicFile.js';
 import { adminApiConfigFromEnv } from '../../src/config.js';
@@ -117,6 +118,13 @@ describe('the Ghost admin client', () => {
       expect(ghost.settings.get('twitter')).toBeNull();
       expect(ghost.settings.get('facebook')).toBeNull();
       expect(ghost.sessionsOpen()).toBe(0);
+    });
+
+    it("opens with the owner's publication name when the description carries one", async () => {
+      const siteTitle = validateSiteTitle('The Example Gazette');
+      await client().configure(baseUrl(), demoDescriptor({ siteTitle }), SLOT);
+
+      expect(ghost.setupBody).toMatchObject({ blogTitle: 'The Example Gazette' });
     });
 
     it("a fresh site's Ghost default tagline and social links are blanked, not left showing", async () => {

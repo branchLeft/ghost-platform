@@ -1,11 +1,16 @@
 import type {
   AttachClient,
   ExistingApplication,
+  ExistingLabelPolicy,
   ExistingGrant,
   ExistingSmtp,
   ExistingUser,
   ExistingUserGrant,
+  InviteText,
   LoginPolicyFields,
+  LabelPolicyValues,
+  MailType,
+  PasswordComplexity,
   PersonContact,
   Restrictions,
   ZitadelClient,
@@ -14,12 +19,30 @@ import type { DesiredApplication } from './desired.js';
 
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string | FormData;
+    signal: AbortSignal;
+  }
 ) => Promise<{
   ok: boolean;
   status: number;
   json(): Promise<unknown>;
+  /** Present on a real response; the asset read needs the bytes. */
+  arrayBuffer?(): Promise<ArrayBuffer>;
 }>;
+
+/** A branding asset larger than this is not one the reconciler ever uploaded. */
+export const MAX_ASSET_BYTES = 1 << 20;
+/** Zitadel serves branding assets under this path; an asset URL is checked
+ * against it before anything is fetched. */
+const ASSET_PATH_PREFIX = '/assets/v1/';
+const LABEL_PATH = '/admin/v1/policies/label';
+const LABEL_UPLOAD_PATH = {
+  logo: '/assets/v1/instance/policy/label/logo',
+  font: '/assets/v1/instance/policy/label/font',
+} as const;
 
 const DEFAULT_TIMEOUT_MS = 30000;
 /** Users asked for at a time when listing an organisation's users. */
@@ -67,6 +90,19 @@ export class ZitadelApiError extends Error {
  * or another way to sign in already. */
 const ALREADY_INITIALISED = 'COMMAND-EF34g';
 
+/** Zitadel's id for refusing a label-policy write that changes nothing on the
+ * draft. The write is not a failure: the draft already holds the values. Zitadel
+ * translates the i18n key before the answer leaves, so the key never reaches the
+ * body; the id is the text that does. */
+const LABEL_NOT_CHANGED_ID = 'INSTANCE-28fHe';
+
+export class LabelPolicyUnchangedError extends ZitadelApiError {
+  constructor(status: number, path: string) {
+    super(status, path);
+    this.name = 'LabelPolicyUnchangedError';
+  }
+}
+
 export class LoginAlreadyInitialisedError extends ZitadelApiError {
   constructor(status: number, path: string) {
     super(status, path);
@@ -109,8 +145,26 @@ function asStringArray(value: unknown): string[] {
     : [];
 }
 
-const INVITE_TEXT_PATH = '/admin/v1/text/message/invite_user/en';
+const LOGIN_TEXT_PATH = '/admin/v1/text/login/en';
+const messageTextPath = (type: MailType): string => `/admin/v1/text/message/${type}/en`;
+
+/** The seven mail fields of a message text, from the body the service returns. */
+function readMessageText(path: string, body: Record<string, unknown>): InviteText {
+  const text = asRecord(body['customText']);
+  if (!text) throw new ZitadelShapeError(path, 'customText');
+  const field = (key: string): string => (typeof text[key] === 'string' ? text[key] : '');
+  return {
+    title: field('title'),
+    preHeader: field('preHeader'),
+    subject: field('subject'),
+    greeting: field('greeting'),
+    text: field('text'),
+    buttonText: field('buttonText'),
+    footerText: field('footerText'),
+  };
+}
 const LOGIN_POLICY_PATH = '/admin/v1/policies/login';
+const PASSWORD_COMPLEXITY_PATH = '/admin/v1/policies/password/complexity';
 const RESTRICTIONS_PATH = '/admin/v1/restrictions';
 
 type LoginPolicyKind = 'boolean' | 'text' | 'duration' | 'passwordless';
@@ -212,6 +266,43 @@ async function untilAnswered<T>(
 export function managementClient(options: ManagementOptions): ZitadelClient & AttachClient {
   const base = options.baseUrl.endsWith('/') ? options.baseUrl.slice(0, -1) : options.baseUrl;
   const timeoutMs = timeoutOf(options.timeoutMs);
+
+  /** A multipart upload: the one call whose body is not JSON. The token,
+   * time limit and error classes are those of `call`; the file's name and
+   * bytes are never in an error. */
+  async function upload(path: string, file: Uint8Array, contentType: string): Promise<void> {
+    const headers: Record<string, string> = {
+      accept: 'application/json',
+      authorization: `Bearer ${options.token()}`,
+    };
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(file)], { type: contentType }), 'asset');
+    const signal = AbortSignal.timeout(timeoutMs);
+    const response = await untilAnswered(signal, path, timeoutMs, () =>
+      options.fetch(`${base}${path}`, { method: 'POST', headers, body: form, signal })
+    );
+    if (!response.ok) throw new ZitadelApiError(response.status, path);
+    const drain = response.arrayBuffer;
+    if (drain) await untilAnswered(signal, path, timeoutMs, () => drain.call(response));
+  }
+
+  /** An anonymous read of a served asset: Zitadel serves them without a
+   * credential, so none is sent. Bounded in size and in time. */
+  async function download(path: string): Promise<Uint8Array> {
+    const headers: Record<string, string> = { accept: '*/*' };
+    const signal = AbortSignal.timeout(timeoutMs);
+    const response = await untilAnswered(signal, path, timeoutMs, () =>
+      options.fetch(`${base}${path}`, { method: 'GET', headers, signal })
+    );
+    if (!response.ok) throw new ZitadelApiError(response.status, path);
+    const read = response.arrayBuffer;
+    if (!read) throw new ZitadelShapeError(path, 'a readable body');
+    const buffer = await untilAnswered(signal, path, timeoutMs, () => read.call(response));
+    if (buffer.byteLength > MAX_ASSET_BYTES) {
+      throw new ZitadelShapeError(path, 'an asset within the size limit');
+    }
+    return new Uint8Array(buffer);
+  }
 
   async function call(
     path: string,
@@ -344,6 +435,28 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         clientId: requireString(body, 'clientId', path),
       };
     },
+    async updateApplication(ownerOrgId, projectId, applicationId, application: DesiredApplication) {
+      const path = `/management/v1/projects/${encodeURIComponent(projectId)}/apps/${encodeURIComponent(applicationId)}/oidc_config`;
+      await call(
+        path,
+        {
+          redirectUris: application.redirectUris,
+          postLogoutRedirectUris: application.postLogoutRedirectUris,
+          responseTypes: ['OIDC_RESPONSE_TYPE_CODE'],
+          grantTypes: ['OIDC_GRANT_TYPE_AUTHORIZATION_CODE'],
+          appType: 'OIDC_APP_TYPE_WEB',
+          authMethodType: 'OIDC_AUTH_METHOD_TYPE_NONE',
+          version: 'OIDC_VERSION_1_0',
+          devMode: application.devMode,
+          accessTokenType: 'OIDC_TOKEN_TYPE_JWT',
+          accessTokenRoleAssertion: true,
+          idTokenRoleAssertion: true,
+          idTokenUserinfoAssertion: true,
+        },
+        ownerOrgId,
+        'PUT'
+      );
+    },
     async findGrant(ownerOrgId, projectId, grantedOrgId): Promise<ExistingGrant | null> {
       const path = `/management/v1/projects/${encodeURIComponent(projectId)}/grants/_search`;
       const matches = results(await call(path, {}, ownerOrgId), path).filter(
@@ -362,23 +475,83 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
       const body = await call(path, { grantedOrgId, roleKeys }, ownerOrgId);
       return { id: requireString(body, 'grantId', path) };
     },
-    async getInviteText() {
-      const path = INVITE_TEXT_PATH;
-      const text = asRecord((await call(path, undefined, undefined, 'GET'))['customText']);
-      if (!text) throw new ZitadelShapeError(path, 'customText');
-      const field = (key: string): string => (typeof text[key] === 'string' ? text[key] : '');
+    async getMessageText(type) {
+      const path = messageTextPath(type);
+      return readMessageText(path, await call(path, undefined, undefined, 'GET'));
+    },
+    async setMessageText(type, text) {
+      await call(messageTextPath(type), text, undefined, 'PUT');
+    },
+    async getLoginText() {
+      const path = LOGIN_TEXT_PATH;
+      const custom = asRecord((await call(path, undefined, undefined, 'GET'))['customText']);
+      if (!custom) throw new ZitadelShapeError(path, 'customText');
+      const texts: Record<string, Record<string, string>> = {};
+      for (const [screen, value] of Object.entries(custom)) {
+        if (screen === 'details' || screen === 'isDefault') continue;
+        const fields = asRecord(value);
+        if (!fields) continue;
+        const strings: Record<string, string> = {};
+        for (const [field, word] of Object.entries(fields)) {
+          if (typeof word === 'string') strings[field] = word;
+        }
+        texts[screen] = strings;
+      }
+      return texts;
+    },
+    async setLoginText(texts) {
+      await call(LOGIN_TEXT_PATH, { language: 'en', ...texts }, undefined, 'PUT');
+    },
+    async getActiveLabelPolicy(): Promise<ExistingLabelPolicy> {
+      const policy = asRecord((await call(LABEL_PATH, undefined, undefined, 'GET'))['policy']);
+      if (!policy) throw new ZitadelShapeError(LABEL_PATH, 'a label policy');
+      const text = (key: string): string => {
+        const value = policy[key];
+        return typeof value === 'string' ? value : '';
+      };
       return {
-        title: field('title'),
-        preHeader: field('preHeader'),
-        subject: field('subject'),
-        greeting: field('greeting'),
-        text: field('text'),
-        buttonText: field('buttonText'),
-        footerText: field('footerText'),
+        primaryColor: text('primaryColor'),
+        warnColor: text('warnColor'),
+        backgroundColor: text('backgroundColor'),
+        fontColor: text('fontColor'),
+        primaryColorDark: text('primaryColorDark'),
+        backgroundColorDark: text('backgroundColorDark'),
+        warnColorDark: text('warnColorDark'),
+        fontColorDark: text('fontColorDark'),
+        hideLoginNameSuffix: policy['hideLoginNameSuffix'] === true,
+        disableWatermark: policy['disableWatermark'] === true,
+        themeMode: text('themeMode'),
+        logoUrl: text('logoUrl'),
+        fontUrl: text('fontUrl'),
       };
     },
-    async setInviteText(text) {
-      await call(INVITE_TEXT_PATH, text, undefined, 'PUT');
+    async updateLabelPolicy(values: LabelPolicyValues) {
+      await call(LABEL_PATH, values, undefined, 'PUT', (answer, status) =>
+        status === 400 && JSON.stringify(answer).includes(LABEL_NOT_CHANGED_ID)
+          ? new LabelPolicyUnchangedError(status, LABEL_PATH)
+          : undefined
+      );
+    },
+    async uploadLabelAsset(kind, file, contentType) {
+      await upload(LABEL_UPLOAD_PATH[kind], file, contentType);
+    },
+    async readLabelAsset(url) {
+      if (url === '') return null;
+      // Only the path is used: the bytes come from the configured sign-in
+      // origin, never from whatever host the URL names.
+      let path: string;
+      try {
+        path = new URL(url, base).pathname;
+      } catch {
+        throw new ZitadelShapeError('the asset URL', 'a URL');
+      }
+      if (!path.startsWith(ASSET_PATH_PREFIX)) {
+        throw new ZitadelShapeError('the asset URL', 'a path under the assets prefix');
+      }
+      return download(path);
+    },
+    async activateLabelPolicy() {
+      await call(`${LABEL_PATH}/_activate`, {});
     },
     async listSmtp() {
       const path = '/admin/v1/smtp/_search';
@@ -436,6 +609,8 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         isHuman: human !== null,
         state: typeof entry['state'] === 'string' ? entry['state'] : '',
         email: typeof email?.['email'] === 'string' ? email['email'] : null,
+        // Zitadel names the verified flag isEmailVerified, as getPerson reads it.
+        emailVerified: email?.['isEmailVerified'] === true,
         givenName: typeof profile?.['firstName'] === 'string' ? profile['firstName'] : '',
         familyName: typeof profile?.['lastName'] === 'string' ? profile['lastName'] : '',
       };
@@ -578,9 +753,46 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
     async createUserGrant(orgId, userId, projectId, projectGrantId, roleKeys) {
       await call(
         `/management/v1/users/${encodeURIComponent(userId)}/grants`,
-        { projectId, projectGrantId, roleKeys },
+        // An empty projectGrantId means the project is in the user's own organisation.
+        projectGrantId === '' ? { projectId, roleKeys } : { projectId, projectGrantId, roleKeys },
         orgId
       );
+    },
+    async updateUserGrant(orgId, userId, grantId, roleKeys) {
+      await call(
+        `/management/v1/users/${encodeURIComponent(userId)}/grants/${encodeURIComponent(grantId)}`,
+        { roleKeys },
+        orgId,
+        'PUT'
+      );
+    },
+    async getPasswordComplexity(): Promise<PasswordComplexity> {
+      const path = PASSWORD_COMPLEXITY_PATH;
+      const policy = asRecord((await call(path, undefined, undefined, 'GET'))['policy']);
+      if (!policy) throw new ZitadelShapeError(path, 'a policy');
+      // The proto3 JSON writes a uint64 as a string; an absent value is the default, zero.
+      const length = policy['minLength'];
+      const minLength =
+        typeof length === 'number' ? length : typeof length === 'string' ? Number(length) : 0;
+      if (!Number.isInteger(minLength) || minLength < 0) {
+        throw new ZitadelShapeError(path, 'a whole minLength');
+      }
+      const flag = (key: string): boolean => {
+        const value = policy[key];
+        if (value === undefined) return false;
+        if (typeof value !== 'boolean') throw new ZitadelShapeError(path, key);
+        return value;
+      };
+      return {
+        minLength,
+        hasUppercase: flag('hasUppercase'),
+        hasLowercase: flag('hasLowercase'),
+        hasNumber: flag('hasNumber'),
+        hasSymbol: flag('hasSymbol'),
+      };
+    },
+    async setPasswordComplexity(policy) {
+      await call(PASSWORD_COMPLEXITY_PATH, { ...policy }, undefined, 'PUT');
     },
     async getLoginPolicy() {
       const path = LOGIN_POLICY_PATH;

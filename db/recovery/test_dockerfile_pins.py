@@ -29,6 +29,8 @@ ZLIB_FIXED = "1:1.3.dfsg+really1.3.1-1+deb13u1"
 LIBC_FIXED = "2.41-12+deb13u6"
 # The passwd and login.defs version that clears CVE-2026-150246 (trixie-security).
 LOGIN_FIXED = "1:4.17.5-0+deb13u1"
+# The OpenSSL version that clears the base's nine High OpenSSL findings (trixie-security).
+OPENSSL_FIXED = "3.5.10-1~deb13u1"
 
 FROM_RE = re.compile(r"^FROM\s+(\S+)", re.MULTILINE)
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}\b")
@@ -69,6 +71,10 @@ class DockerfilePinTests(unittest.TestCase):
     def test_glibc_is_pinned_to_the_fixed_version(self) -> None:
         for package in ("libc6", "libc-bin"):
             self.assertIn(f"{package}={LIBC_FIXED}", self.text)
+
+    def test_openssl_is_pinned_to_the_fixed_version(self) -> None:
+        for package in ("libssl3t64", "openssl-provider-legacy"):
+            self.assertIn(f"{package}={OPENSSL_FIXED}", self.text)
 
     def test_python_is_purged_in_the_run_that_uses_it(self) -> None:
         run = re.search(r"RUN python3 /opt/branchleft/install_host_prereqs\.py(?:[^\n]*\\\n)*[^\n]*", self.text)

@@ -29,8 +29,8 @@ on:
     paths:
       - services/demo-edge/**
       - scripts/demo-edge-pins.mjs
-      - test-support/publish-job-checks.mjs
-      - workflow-demo-edge-image.test.js
+      - test/test-support/publish-job-checks.mjs
+      - test/repo/workflow-demo-edge-image.test.js
       - .github/workflows/demo-edge-image.yml
   workflow_dispatch:
   pull_request:
@@ -38,8 +38,8 @@ on:
     paths:
       - services/demo-edge/**
       - scripts/demo-edge-pins.mjs
-      - test-support/publish-job-checks.mjs
-      - workflow-demo-edge-image.test.js
+      - test/test-support/publish-job-checks.mjs
+      - test/repo/workflow-demo-edge-image.test.js
       - .github/workflows/demo-edge-image.yml
 
 # Read-only at the top. Only the push job asks for a write scope, for itself.
@@ -114,7 +114,7 @@ jobs:
           fi
 
       - name: Workflow shape and pins checker tests
-        run: node --test workflow-demo-edge-image.test.js
+        run: node --test test/repo/workflow-demo-edge-image.test.js
 
       # Only reached when everything above passed. The image ID is read after
       # the proof, from the tag the proof ran, and travels with the saved
@@ -237,7 +237,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
+    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@66d81d6897e0e31755c6fe436a95cdba6198f7e2 # v2.6.0
     with:
       image: ${{ needs.push.outputs.image }}
 
@@ -271,7 +271,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Attest and verify the pushed image
-        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@a470586af6f978a45fa43e7c518820ccd520f86b # v2.5.0
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@66d81d6897e0e31755c6fe436a95cdba6198f7e2 # v2.6.0
         with:
           image: ${{ env.IMAGE }}
           digest: ${{ needs.push.outputs.digest }}

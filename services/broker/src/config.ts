@@ -24,6 +24,8 @@ export interface BrokerConfig {
   readonly verifyKey: Buffer;
   /** Optional second key, accepted only on POST /image (see AuthDeps.imageVerifyKey). */
   readonly imageVerifyKey?: Buffer;
+  /** Optional route-specific key, accepted only on the promotion routes (see AuthDeps.promotionVerifyKey). */
+  readonly promotionVerifyKey?: Buffer;
   /** How old a request's timestamp may be before it is refused as stale. */
   readonly replayWindowSeconds: number;
   /** The forced-command wrapper LLD-2 §02 enumerates in sudoers -- overridable so a sandbox can substitute a non-privileged stand-in. */
@@ -122,8 +124,16 @@ function positiveInteger(env: BrokerEnv, name: string, fallback: number, max: nu
  * channel to receive `BrokerConfig.zones` directly) can call the exact
  * same parsing this module uses, rather than keeping its own copy that
  * could drift from it.
+ *
+ * `BROKER_BREAK_GLASS_IMAGES` (comma-separated digest references, optional)
+ * names the site images that carry the sign-in adapter. Unset: none, and every
+ * descriptor that enables break-glass is refused.
  */
 export function zonesFromEnv(env: BrokerEnv): ZoneConfig {
+  const breakGlassImages = (env.BROKER_BREAK_GLASS_IMAGES ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   return {
     demoZone: requireEnv(env, 'BROKER_DEMO_ZONE'),
     platformZone: requireEnv(env, 'BROKER_PLATFORM_ZONE'),
@@ -132,6 +142,7 @@ export function zonesFromEnv(env: BrokerEnv): ZoneConfig {
       .map((s) => s.trim())
       .filter(Boolean),
     demoMailDomain: requireEnv(env, 'BROKER_DEMO_MAIL_DOMAIN'),
+    ...(breakGlassImages.length > 0 && { imagesWithBreakGlassAdapter: breakGlassImages }),
   };
 }
 
@@ -205,6 +216,12 @@ export function loadConfig(
   if (imageVerifyKey !== undefined && imageVerifyKey.length !== 32) {
     throw new Error('BROKER_IMAGE_VERIFY_KEY_FILE must hold exactly 32 raw bytes');
   }
+  const promotionVerifyKey = env.BROKER_PROMOTION_VERIFY_KEY_FILE
+    ? readKey(env.BROKER_PROMOTION_VERIFY_KEY_FILE)
+    : undefined;
+  if (promotionVerifyKey !== undefined && promotionVerifyKey.length !== 32) {
+    throw new Error('BROKER_PROMOTION_VERIFY_KEY_FILE must hold exactly 32 raw bytes');
+  }
   const wrapper = wrapperConfigFromEnv(env);
   return {
     port: positiveInteger(env, 'PORT', 8090, 65535),
@@ -223,6 +240,7 @@ export function loadConfig(
     ),
     verifyKey,
     ...(imageVerifyKey === undefined ? {} : { imageVerifyKey }),
+    ...(promotionVerifyKey === undefined ? {} : { promotionVerifyKey }),
     replayWindowSeconds: positiveInteger(env, 'BROKER_REPLAY_WINDOW_SECONDS', 60, 3600),
     wrapperCommand: wrapper.command,
     wrapperPrefix: wrapper.prefix,

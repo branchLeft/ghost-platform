@@ -57,7 +57,7 @@ there.
 supported policy Actions, Principal formats or Conditions. Every action named
 here is believed enforced because a construct of the same shape was observed
 working, not because the vendor documents it. That is why
-RUNBOOK-tenant-onboarding.md verifies the decisions against the live bucket
+the operational runbook, kept privately, verifies the decisions against the live bucket
 before the credential is handed over, rather than treating a successful
 `put-bucket-policy` as proof — a round trip compares what was stored, and
 this engine stores what it will not enforce.

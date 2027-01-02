@@ -2,6 +2,7 @@
 
 const { FakeVerdictClient, UnconfiguredVerdictClient } = require('./verdict-client');
 const { ProductionVerdictClient } = require('./production-verdict-client');
+const { getProcessMetrics } = require('./metrics');
 
 // The only value of `verdictSource` that selects the in-process fake. Any
 // other value, including unset, empty, a different case, a stray space or a
@@ -11,6 +12,13 @@ const IN_PROCESS_FAKE = 'in-process-fake';
 // The only value that selects the production client, matched as exactly as
 // the fake's value and for the same reason.
 const PRODUCTION = 'production';
+
+// The only value that opens pictures without a picture check: a trial site
+// whose owner is on the sealed approved list. It is never
+// the default, never set by a typo, and it stores pictures only; every other
+// kind of upload is still refused or checked as before. See
+// verdict-source.md#trusted-pictures.
+const TRUSTED_PICTURES = 'trusted-pictures';
 
 // Stable, greppable token: the boot line and every refused upload carry it,
 // and an alert rule matches on it. See verdict-source.md#alerting.
@@ -68,6 +76,7 @@ function buildProductionSource(config, transport, logger) {
       connectTimeoutMs: parseTimeoutMs(config.verdictConnectTimeoutMs),
       totalTimeoutMs: parseTimeoutMs(config.verdictTotalTimeoutMs),
       logger,
+      onTimeout: () => getProcessMetrics().recordVerdictError('timeout'),
     });
     return { kind: PRODUCTION, verdictClient, refuseUploadsReason: null };
   } catch (err) {
@@ -83,12 +92,23 @@ function buildProductionSource(config, transport, logger) {
 //   verdictSource === 'production'       the production client over the
 //                                        injected `transport`; with none, or
 //                                        with a bad budget, no source.
+//   verdictSource === 'trusted-pictures' no verdict is asked; pictures are
+//                                        stored unchecked. Only for an
+//                                        approved-list trial, see above.
 //   anything else                        no source: the decorator refuses
 //                                        new uploads and keeps old holds held.
 function resolveVerdictSource(config = {}, deps = {}) {
   if (config.verdictSource === PRODUCTION) {
     const { transport, logger } = deps ?? {};
     return buildProductionSource(config, transport, logger ?? config.holdLogger ?? console);
+  }
+  if (config.verdictSource === TRUSTED_PICTURES) {
+    return {
+      kind: TRUSTED_PICTURES,
+      verdictClient: new UnconfiguredVerdictClient(),
+      refuseUploadsReason: null,
+      trustedPictures: true,
+    };
   }
   if (config.verdictSource === IN_PROCESS_FAKE) {
     return {
@@ -108,6 +128,7 @@ module.exports = {
   IN_PROCESS_FAKE,
   PRODUCTION,
   SCANNER_UNCONFIGURED,
+  TRUSTED_PICTURES,
   parseJsonConfig,
   resolveVerdictSource,
 };

@@ -139,6 +139,17 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
+      # Logged in before any registry read below, so every read is with the run's
+      # token. A pull request has no image and reads nothing from the registry, so
+      # it does not log in: its own install, build and test code never sees the token.
+      - name: Log in to GHCR
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       # IMAGE is empty only for a pull request, which has no image. Any other
       # run names its digest: the input, else the digest at the finished image
       # run's commit tag, else the newest image a successful push run
@@ -163,7 +174,9 @@ jobs:
               *) reference="$INPUT_IMAGE" ;;
             esac
           elif [ -n "$RUN_SHA" ]; then
-            token="$(curl -fsS "https://ghcr.io/token?scope=repository:$path:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+            # Basic auth with the run's token, fed on stdin so it is not in argv;
+            # an anonymous token cannot read the image once it is private.
+            token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GH_TOKEN" | curl -fsS -K - "https://ghcr.io/token?scope=repository:$path:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
             digest="$(curl -fsS -o /dev/null -D - \
               -H "Authorization: Bearer $token" \
               -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
@@ -226,14 +239,6 @@ jobs:
       - name: Verify the attestation of the image digest
         if: ${{ env.IMAGE != '' }}
         run: sh scripts/verify-image-attestation.sh "$IMAGE" "$ATTESTED_REPO" "$ATTESTED_SIGNER" --bundle-from-oci
-
-      - name: Log in to GHCR
-        if: ${{ env.IMAGE != '' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pull the verified digest
         if: ${{ env.IMAGE != '' }}

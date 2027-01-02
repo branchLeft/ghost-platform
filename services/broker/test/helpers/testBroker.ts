@@ -128,6 +128,20 @@ export interface TestBroker {
     body?: unknown,
     signal?: AbortSignal
   ): Promise<Response>;
+  /** `signedFetch`, signed by the given pair instead of the broker's main key. */
+  signedFetchAs(
+    signer: TestKeyPair,
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal
+  ): Promise<Response>;
+  /** The three signed headers for `POST /image`, signed by the given pair. */
+  signImagePushHeadersAs(
+    signer: TestKeyPair,
+    digest: string,
+    size: string
+  ): { 'X-Broker-Timestamp': string; 'X-Broker-Nonce': string; 'X-Broker-Signature': string };
   /** The three signed headers a real control plane would send for `POST /image` with this exact (digest, size) pair. */
   signImagePushHeaders(
     digest: string,
@@ -268,6 +282,8 @@ function createControllableEmailBatchChecker(): ControllableEmailBatchChecker {
 export interface TestBrokerOptions {
   /** A second, image-only public key (32 raw bytes). Accepted on POST /image and nowhere else. */
   readonly imageKey?: Buffer;
+  /** The promotion route-specific public key (32 raw bytes), from a pair the test holds. Accepted on the promotion routes only. */
+  readonly promotionKey?: TestKeyPair['publicKeyRaw'];
   /** Lets a test interpose on the real dependencies, e.g. to observe on-disk state at each await. */
   readonly wrapDeps?: (deps: BrokerDeps) => BrokerDeps;
 }
@@ -315,6 +331,7 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
     auth: {
       verifyKey: keyPair.publicKeyRaw,
       ...(options.imageKey === undefined ? {} : { imageVerifyKey: options.imageKey }),
+      ...(options.promotionKey === undefined ? {} : { promotionVerifyKey: options.promotionKey }),
       replayWindowSeconds: 60,
       nonces: createInMemoryNonceStore(60_000),
       processStartSeconds,
@@ -363,6 +380,23 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
     },
   };
 
+  const signedFetchAs = async (
+    signer: TestKeyPair,
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal
+  ): Promise<Response> => {
+    const rawBody = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
+    const headers = signHeaders(signer, method, path, rawBody, Math.floor(nowMs / 1000));
+    return fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: body === undefined ? undefined : rawBody,
+      signal,
+    });
+  };
+
   const handler = createBrokerHandler(options.wrapDeps ? options.wrapDeps(deps) : deps);
   const server: Server = createServer((req, res) => void handler(req, res));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -393,14 +427,12 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
       nowMs = value;
     },
     async signedFetch(method, path, body, signal) {
-      const rawBody = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
-      const headers = signHeaders(keyPair, method, path, rawBody, Math.floor(nowMs / 1000));
-      return fetch(`${baseUrl}${path}`, {
-        method,
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: body === undefined ? undefined : rawBody,
-        signal,
-      });
+      return signedFetchAs(keyPair, method, path, body, signal);
+    },
+    signedFetchAs,
+    signImagePushHeadersAs(signer, digest, size) {
+      const manifest = imagePushManifest(digest, size);
+      return signHeaders(signer, 'POST', '/image', manifest, Math.floor(nowMs / 1000));
     },
     signImagePushHeaders(digest, size) {
       const manifest = imagePushManifest(digest, size);

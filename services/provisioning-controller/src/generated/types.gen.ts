@@ -145,7 +145,7 @@ export type ErrorBody = {
 /**
  * A machine-readable reason. A caller branches on this and never on wording; the service sends no prose.
  */
-export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured' | 'consent-missing' | 'slug-unavailable' | 'demo-id-unavailable';
+export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured' | 'consent-missing' | 'consent-limit' | 'slug-unavailable' | 'demo-id-unavailable';
 
 export type MoveTicket = {
     state: TicketState;
@@ -178,7 +178,7 @@ export type PromotionRequest = {
      */
     approval: Approval | null;
     /**
-     * The consent recorded with the request; null when none was recorded. An `essentials` request with null consent cannot be approved. The first consent recorded is kept here and is never replaced.
+     * The consent recorded with the request; null when none was recorded. An `essentials` request with null consent cannot be approved, unless its `demo_id` is the nil UUID: a sign-up with no trial, which has no move to consent to. The first consent recorded is kept here and is never replaced.
      */
     consent: ConsentRecord | null;
     demo_id: Uuid;
@@ -195,7 +195,7 @@ export type PromotionRequest = {
      */
     failure: PromotionFailure | null;
     /**
-     * Consents the customer gave on asking again while this request was still pending, oldest first. Each is kept on record; none replaces `consent`.
+     * Consents the customer gave on asking again while this request was still pending, oldest first. Each is kept on record; none replaces `consent`. At most 50; a later one is refused (`consent-limit`).
      */
     repeat_consents: Array<ConsentRecord>;
     request_id: Uuid;
@@ -529,6 +529,48 @@ export type ApproveDepartureResponses = {
 
 export type ApproveDepartureResponse = ApproveDepartureResponses[keyof ApproveDepartureResponses];
 
+export type GetOpenPromotionRequestData = {
+    body?: never;
+    path: {
+        /**
+         * The platform tenant id, taken from the scope bound at sign-in, never from a request field.
+         */
+        tenant: Uuid;
+    };
+    query?: never;
+    url: '/tenants/{tenant}/promotion-requests';
+};
+
+export type GetOpenPromotionRequestErrors = {
+    /**
+     * The request does not match this spec (a path, query or body the spec forbids). Answered by the generated server before any handler runs.
+     */
+    400: ProblemBody;
+    /**
+     * No credential, or one nobody issued (`unauthenticated`).
+     */
+    401: ErrorBody;
+    /**
+     * A real credential of the wrong kind for this call, or a tenant credential on another tenant's path (`forbidden`).
+     */
+    403: ErrorBody;
+    /**
+     * The tenant has no open request (`request-not-found`).
+     */
+    404: ErrorBody;
+};
+
+export type GetOpenPromotionRequestError = GetOpenPromotionRequestErrors[keyof GetOpenPromotionRequestErrors];
+
+export type GetOpenPromotionRequestResponses = {
+    /**
+     * The tenant's open request.
+     */
+    200: PromotionRequest;
+};
+
+export type GetOpenPromotionRequestResponse = GetOpenPromotionRequestResponses[keyof GetOpenPromotionRequestResponses];
+
 export type CreatePromotionRequestData = {
     body: CreatePromotionRequest;
     path: {
@@ -559,7 +601,7 @@ export type CreatePromotionRequestErrors = {
      */
     404: ErrorBody;
     /**
-     * `demo-not-promotable`: the demo is not in a state it can be promoted from. `request-already-open`: the tenant has an open request for the other tier.
+     * `demo-not-promotable`: the demo is not in a state it can be promoted from. `request-already-open`: the tenant has an open request for the other tier. `consent-limit`: the request already holds 50 repeat consents, so the consent given now is refused and not kept.
      */
     409: ErrorBody;
 };

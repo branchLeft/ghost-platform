@@ -53,6 +53,8 @@ FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f0
 # digest's zlib finding needs, and libc6 and libc-bin to the glibc release
 # that clears the glibc findings which have a fix. passwd and login.defs are
 # pinned to the trixie-security release that clears CVE-2026-150246.
+# libssl3t64 and openssl-provider-legacy are pinned to the OpenSSL 3.5.10 that
+# clears the nine High findings the base's 3.5.7 carries (checked 2026-12-31).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     gnupg \
@@ -62,6 +64,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libc-bin=2.41-12+deb13u6 \
     passwd=1:4.17.5-0+deb13u1 \
     login.defs=1:4.17.5-0+deb13u1 \
+    libssl3t64=3.5.10-1~deb13u1 \
+    openssl-provider-legacy=3.5.10-1~deb13u1 \
     && rm -rf /var/lib/apt/lists/*
 
 # The exact script db1 itself runs (db/RUNBOOK-db.md §1) to converge onto

@@ -162,7 +162,7 @@ export class DbApprovalLedger implements ApprovalLedger {
  * snapshot. Only columns the controller role holds are named.
  */
 const REGISTER_QUERY = `
-SELECT r.tenant_id, r.tenant_name, r.kind, r.host, r.slot, r.state_folder,
+SELECT r.tenant_id, r.tenant_name, r.kind, r.demo_id, r.host, r.slot, r.state_folder,
        r.media_folder, r.media_bucket, r.image_digest, r.mail_enabled, r.backups_enabled,
        r.media_mode, r.publication_name, r.tagline,
        ARRAY(SELECT d.fqdn FROM portal.connected_domain d
@@ -220,8 +220,10 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     publication_name: publicationName,
     tagline,
     kind,
+    demo_id: demoId,
   } = row;
   if (!isText(tenantId)) throw unexpected('a tenant id');
+  if (demoId !== null && typeof demoId !== 'string') throw unexpected('the trial id');
   if (typeof mail !== 'boolean' || typeof backups !== 'boolean') throw unexpected('a switch');
   if (!isMediaMode(mode)) throw unexpected('the media mode');
   if (!Array.isArray(hostnames) || !hostnames.every((h) => typeof h === 'string')) {
@@ -249,6 +251,8 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     ...(name !== null && { slug: name }),
     ...(publicationName !== null && { publicationName }),
     ...(tagline !== null && { tagline }),
+    // A real customer the register links to a trial. Not a plan input: see `RegisterEntry.fromTrial`.
+    ...(kind === 'REAL' && demoId !== null && { fromTrial: true as const }),
   };
 }
 
@@ -261,6 +265,26 @@ export class DbRegisterReader implements TenantRegisterReader {
     if (rows.length > 1) throw unexpected('a tenant that appears twice');
     const [row] = rows;
     return row === undefined ? undefined : asEntry(row);
+  }
+
+  /**
+   * The slugs of the paid tenants (a tier is set) with no approved departure, in register order. Read
+   * by the site rollout only. An erasure request is not excluded here: the controller role cannot
+   * read that table.
+   */
+  async paidSlugs(): Promise<string[]> {
+    const rows = await this.reader.read((query) =>
+      query(
+        `SELECT r.tenant_name FROM portal.tenant_register r
+          WHERE r.tier IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM portal.approval a
+                             WHERE a.tenant_id = r.tenant_id AND 'departure' = ANY (a.scopes))
+          ORDER BY r.tenant_id`
+      )
+    );
+    return rows
+      .map((row) => row['tenant_name'])
+      .filter((name): name is string => typeof name === 'string');
   }
 
   /** Every tenant the register holds, each read through `read`. Used to find a site by its slug. */

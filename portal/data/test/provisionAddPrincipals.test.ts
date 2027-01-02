@@ -429,8 +429,8 @@ describe('--add-principals on a real server', () => {
       PROV_DB,
       "SELECT count(*)::int AS n FROM pg_policies WHERE policyname = 'controller_read'"
     );
-    // The approvals of a move (migration 0032) carry one too.
-    expect(policies!.rows[0].n).toBe(4);
+    // The approvals of a move (migration 0032) carry one too, and the label's read (migration 0049).
+    expect(policies!.rows[0].n).toBe(5);
     // A second run finds nothing to do.
     const second = await addPrincipals();
     expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
@@ -686,6 +686,7 @@ describe('--add-principals on a real server', () => {
           'applied migration 0042_document_acceptance_identity',
           'applied migration 0040_demo_upgrade_hold',
           'applied migration 0041_signups_waiting',
+          'applied migration 0046_trial_record_erasure',
           'post-check passed: the server matches the manifest',
           'portal principals complete',
         ])

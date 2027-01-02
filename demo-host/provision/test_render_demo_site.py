@@ -146,8 +146,8 @@ class GateTests(unittest.TestCase):
 
     def test_exactly_the_login_arrival_and_font_paths_are_the_gates_own(self):
         matchers = [line.strip() for line in block().splitlines() if line.strip().startswith("@gateOwn ")]
-        self.assertEqual(matchers, ["@gateOwn path /__gate/login /__gate/enter /__gate/jost.woff2"])
-        self.assertEqual(rds.GATE_OWN_PATHS, ("/__gate/login", "/__gate/enter", "/__gate/jost.woff2"))
+        self.assertEqual(matchers, ["@gateOwn path /__gate/login /__gate/start /__gate/enter /__gate/jost.woff2"])
+        self.assertEqual(rds.GATE_OWN_PATHS, ("/__gate/login", "/__gate/start", "/__gate/enter", "/__gate/jost.woff2"))
 
     def test_gate_verify_uri(self):
         self.assertIn("uri /__gate/verify", block())
@@ -220,7 +220,7 @@ class WildcardSiteTests(unittest.TestCase):
 
     def test_the_dns_directive_goes_inside_the_wildcard_tls_block(self):
         text = caddyfile(tls=None, dns_directive=DNS_DIRECTIVE)
-        self.assertIn(f"*.{BASE} {{\n\ttls {{\n\t\t{DNS_DIRECTIVE}\n\t}}\n\t@slot0 host", text)
+        self.assertIn(f"*.{BASE} {{\n\ttls {{\n\t\t{DNS_DIRECTIVE}\n\t\tpropagation_delay 2m\n\t}}\n\t@slot0 host", text)
 
 
 class MembersUploadTests(unittest.TestCase):
@@ -665,12 +665,27 @@ class UploadGuardTests(unittest.TestCase):
             handles = [line.strip() for line in slot_section(self.text, slot) if line.strip().startswith("handle")]
             self.assertEqual(handles, ["handle @federationPaths {", "handle @landing {", "handle @gateOwn {", "handle {"])
 
-    def test_the_print_flag_prints_the_guard_alone(self):
+    def test_the_print_flag_prints_the_refusals_alone(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = rds.main(["--print-upload-guard"])
         self.assertEqual(code, 0)
-        self.assertEqual(out.getvalue(), "\n".join(rds.render_upload_guard()) + "\n")
+        self.assertEqual(
+            out.getvalue(),
+            "\n".join([*rds.render_theme_install_refusal(), *rds.render_upload_guard()]) + "\n",
+        )
+
+    def test_the_print_flag_carries_the_theme_refusal_the_local_rig_imports(self):
+        # The local rig mounts only this printed block (isolation-attack
+        # src/rig/localRig.ts). Without the theme refusal here, a hostile theme
+        # uploads and activates on the rig, and its script file runs on the origin.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rds.main(["--print-upload-guard"])
+        printed = out.getvalue()
+        self.assertIn("\t\t\t@themeInstall {\n\t\t\t\tmethod POST\n", printed)
+        self.assertIn(f"path {' '.join(rds.THEME_INSTALL_PATH_GLOBS)}", printed)
+        self.assertIn("respond @themeInstall 403", printed)
 
 
 class HeaderTests(unittest.TestCase):
@@ -933,7 +948,7 @@ class TlsSourceTests(unittest.TestCase):
     def test_a_dns_directive_with_one_placeholder_is_accepted(self):
         for directive in self.ACCEPTED_DNS_DIRECTIVES:
             with self.subTest(directive=directive):
-                self.assertIn(f"\ttls {{\n\t\t{directive}\n\t}}\n", caddyfile(tls=None, dns_directive=directive))
+                self.assertIn(f"\ttls {{\n\t\t{directive}\n\t\tpropagation_delay 2m\n\t}}\n", caddyfile(tls=None, dns_directive=directive))
 
     def test_a_refused_dns_directive_is_never_echoed(self):
         # A literal token is the secret this pattern exists to keep out of the file.
@@ -1021,7 +1036,7 @@ class FederationRefusalTests(unittest.TestCase):
             lines = [line.strip() for line in slot_section(self.text, slot)]
             with self.subTest(slot=slot):
                 self.assertLess(lines.index("handle @federationPaths {"),
-                                lines.index("@gateOwn path /__gate/login /__gate/enter /__gate/jost.woff2"))
+                                lines.index("@gateOwn path /__gate/login /__gate/start /__gate/enter /__gate/jost.woff2"))
 
     def test_no_federation_route_is_served_outside_the_refusal(self):
         for slot in ("0", "1"):
@@ -1252,7 +1267,9 @@ def _body_limits(node: Any) -> list[int]:
         return [limit for item in node for limit in _body_limits(item)]
     if not isinstance(node, dict):
         return []
-    own = [node.get("max_size", 0)] if node.get("handler") == "request_body" else []
+    # The handler that only puts a matched body back (`set`) carries no limit of its own.
+    limits = node.get("handler") == "request_body" and "set" not in node
+    own = [node.get("max_size", 0)] if limits else []
     return own + [limit for value in node.values() for limit in _body_limits(value)]
 
 
@@ -1305,7 +1322,14 @@ class AdminRefusalCaddyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.host = rds._slot_host(EDGE, BASE)
-        config = copy.deepcopy(caddy_adapt(caddyfile()))
+        cls._serving = contextlib.ExitStack()
+        cls._serve(caddyfile())
+
+    @classmethod
+    def _serve(cls, text: str) -> None:
+        """Runs `text` on a real Caddy until the class is torn down, its gate and
+        its slot answered by stubs. The class's requests go to the latest one."""
+        config = copy.deepcopy(caddy_adapt(text))
         cls.body_limits = _body_limits(config)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -1321,7 +1345,6 @@ class AdminRefusalCaddyTests(unittest.TestCase):
         # Without an answer here Caddy takes the slot for down and answers 503.
         for index, address in enumerate(sorted(_health_addresses(config))):
             servers[f"health{index}"] = _stub_server(address, "HEALTHY")
-        cls._serving = contextlib.ExitStack()
         cls._serving.enter_context(caddy_serving(config, cls.port))
         cls._wait_until_forwarding()
 
@@ -1379,6 +1402,110 @@ class AdminRefusalCaddyTests(unittest.TestCase):
                 status, body = self._send(method, path)
                 self.assertEqual(status, 403)
                 self.assertNotIn(self.REACHED, body)
+
+    # A body as it goes over the wire, and why a browser still reads a picture in it.
+    PICTURE_BODIES = (
+        (r'{"posts":[{"codeinjection_head":"<img src=\"data:image/png;base64,AAAA\">"}]}', "plain"),
+        (r'{"posts":[{"lexical":"{\"html\":\"<img src=\\\"data:image/png;base64,AAAA\\\">\"}"}]}', "html card"),
+        (r'{"settings":[{"key":"logo","value":"data:image/png;base64,AAAA"}]}', "picture field"),
+        (r'{"users":[{"profile_image":"DATA:IMAGE/PNG;BASE64,AAAA"}]}', "upper case"),
+        (r'{"a":"<img src=\"data:image\/png;base64,AAAA\">"}', "escaped slash"),
+        (r'{"a":"<img src=\"data:;base64,AAAA\">"}', "no media type"),
+        (r'{"a":"<img src=\"data:,AAAA\">"}', "nothing before the comma"),
+        (r'{"a":"<img src=\"data: text/plain ;base64,AAAA\">"}', "spaces and another type"),
+        (r'{"a":"<img src=\"da\nta:image/png;base64,AAAA\">"}', "line break in the scheme"),
+        (r'{"a":"<img src=\"da&Tab;ta:image/png;base64,AAAA\">"}', "named tab in the scheme"),
+        (r'{"a":"<img src=\"&#100;ata:image/png;base64,AAAA\">"}', "decimal reference"),
+        (r'{"a":"<img src=\"&#x64;ata&colon;image/png;base64,AAAA\">"}', "hex and named references"),
+        (r'{"a":"<p style=\"background:url(\\64 ata:image/png;base64,AAAA)\">"}', "css escape"),
+        (r'{"a":"<img src=\"\u0064ata:image/png;base64,AAAA\">"}', "json escape"),
+        (r'{"lexical":"{\"src\":\"\\u0064ata:image/png;base64,AAAA\"}"}', "json escape inside lexical"),
+    )
+    ORDINARY_BODIES = (
+        r'{"posts":[{"title":"Open data: what the council holds"}]}',
+        r'{"posts":[{"title":"The data:"}]}',
+        r'{"posts":[{"lexical":"{\"text\":\"See the data:\",\"html\":\"<b>data:&nbsp;4, 5; 6</b>\"}"}]}',
+        r'{"posts":[{"lexical":"{\"html\":\"<script>draw({data:rows,type:1})</script>\"}"}]}',
+        r'{"posts":[{"lexical":"{\"src\":\"<base64String>\",\"text\":\"\\\\u0041 typed\"}"}]}',
+        '{"posts":[{"title":"Caf\\u00e9 \u2019 \u2014"}]}',
+        r'{"posts":[{"feature_image":"https://example.test/content/images/a.png"}]}',
+    )
+    JSON_TYPE = ("Content-Type", "application/json; charset=UTF-8")
+
+    @classmethod
+    def _write(cls, body: bytes, *headers: tuple[str, str], method: str = "POST",
+               path: str = "/ghost/api/admin/posts/") -> int:
+        connection = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=30)
+        try:
+            connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            for name, value in (("Host", cls.host), ("Content-Length", str(len(body))), *headers):
+                connection.putheader(name, value)
+            connection.endheaders(body)
+            return connection.getresponse().status
+        finally:
+            connection.close()
+
+    def test_a_write_that_carries_a_data_picture_never_reaches_ghost(self):
+        for text, reason in self.PICTURE_BODIES:
+            for method in ("POST", "PUT"):
+                with self.subTest(spelling=reason, method=method):
+                    self.assertEqual(self._write(text.encode(), self.JSON_TYPE, method=method), 422)
+
+    def test_the_picture_is_found_on_any_path_and_with_no_content_type(self):
+        body = self.PICTURE_BODIES[0][0].encode()
+        for path in ("/ghost/api/admin/settings/", "/ghost/api/v4/admin/tags/", "/members/api/member/"):
+            with self.subTest(path=path):
+                self.assertEqual(self._write(body, path=path), 422)
+
+    def test_the_picture_is_found_at_the_end_of_a_large_body(self):
+        body = b'{"a":"' + b"x" * (1536 * 1024) + b'data:image/png;base64,AAAA"}'
+        self.assertEqual(self._write(body, self.JSON_TYPE), 422)
+
+    def test_written_text_over_its_limit_is_refused_and_an_upload_of_that_size_is_not(self):
+        body = b'{"a":"' + b"x" * (3 * 1024 * 1024) + b'"}'
+        self.assertEqual(self._write(body, self.JSON_TYPE), 413)
+        self.assertEqual(self._write(body, ("Content-Type", "multipart/form-data; boundary=x")), 200)
+
+    def test_an_ordinary_write_reaches_ghost(self):
+        for text in self.ORDINARY_BODIES:
+            with self.subTest(body=text):
+                self.assertEqual(self._write(text.encode(), self.JSON_TYPE), 200)
+
+    def test_a_body_this_edge_cannot_read_is_refused(self):
+        body = self.ORDINARY_BODIES[0].encode()
+        json_type = ("Content-Type", "application/json")
+        self.assertEqual(self._write(body, json_type, ("Content-Encoding", "gzip")), 415)
+        for value in ("application/json; charset=utf-16le", "application/json; charset=utf-16; charset=utf-8"):
+            with self.subTest(content_type=value):
+                self.assertEqual(self._write(body, ("Content-Type", value)), 415)
+
+    def test_an_upload_form_passes_and_a_second_type_does_not_borrow_that(self):
+        body = self.PICTURE_BODIES[0][0].encode()
+        form = ("Content-Type", "multipart/form-data; boundary=x")
+        self.assertEqual(self._write(body, form, path="/ghost/api/admin/images/upload/"), 200)
+        self.assertEqual(self._write(body, self.JSON_TYPE, form), 415)
+        self.assertEqual(self._write(body, ("Content-Type", "application/json"), form), 422)
+        self.assertEqual(self._write(body, form, ("Content-Type", "application/json")), 422)
+
+    def _enforced(self, path: str) -> list[str]:
+        """The policies a browser enforces on `path`, in the order they arrive."""
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", headers={"Host": self.host})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.headers.get_all("Content-Security-Policy") or []
+
+    def test_a_public_page_forbids_data_pictures_and_the_admin_does_not(self):
+        self.assertEqual(self._enforced("/a-post/"), ["img-src 'self' https:"])
+        self.assertEqual(self._enforced("/ghost/"), [])
+
+    def test_the_picture_policy_stands_beside_an_enforcing_rendered_policy(self):
+        report_only_port = self.port
+        try:
+            self._serve(caddyfile([("0", edge_for(self.host, contentSecurityPolicyMode="enforcing"))]))
+            rendered = EDGE["contentSecurityPolicy"]
+            self.assertCountEqual(self._enforced("/a-post/"), [rendered, rds.PUBLIC_PICTURE_POLICY])
+            self.assertEqual(self._enforced("/ghost/"), [rendered])
+        finally:
+            type(self).port = report_only_port
 
     def test_kept_open_and_ordinary_admin_work_reaches_ghost(self):
         for method, path in self.PASSED_ON:

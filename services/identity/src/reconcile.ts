@@ -1,6 +1,18 @@
-import type { ExistingSmtp, ZitadelClient } from './client.js';
-import { assertInvariants, ROLE_PROSPECT } from './desired.js';
+import type {
+  ExistingLabelPolicy,
+  ExistingSmtp,
+  InviteText,
+  LabelPolicyValues,
+  LoginTexts,
+  MailType,
+  PasswordComplexity,
+  ZitadelClient,
+} from './client.js';
+import { LOGIN_TEXTS, MAIL_TEXTS } from './loginWording.js';
+import { assertInvariants, PASSWORD_FLOOR, ROLE_OWNER, ROLE_PROSPECT } from './desired.js';
+import type { BrandingAssets, DesiredBranding } from './desired.js';
 import { ConfigError } from './errors.js';
+import { LabelPolicyUnchangedError } from './management.js';
 import { ensureOrg } from './organisation.js';
 import { isManaged, smtpDescription } from './smtp.js';
 import type { ApplicationKey, DesiredSignUp, DesiredState } from './desired.js';
@@ -18,7 +30,8 @@ export interface Action {
     | 'user'
     | 'text'
     | 'policy'
-    | 'restriction';
+    | 'restriction'
+    | 'branding';
   readonly name: string;
   readonly status: ActionStatus;
   readonly detail?: string;
@@ -54,12 +67,22 @@ export interface ReconcileSecrets {
   readonly smtpPassword?: string;
 }
 
+/** Values an operator configures for one run. None is a secret. */
+export interface ReconcileInputs {
+  /** The user name of an existing person in the owner organisation who is to
+   * hold the owner role. Empty or absent: nothing is granted. */
+  readonly ownerLogin?: string;
+}
+
 /** Creates what is missing and leaves what exists alone. A second run against
- * an unchanged list performs no write. */
+ * an unchanged list performs no write. `assets` carries the bytes of the
+ * branding files; it is required exactly when the state declares branding. */
 export async function reconcile(
   client: ZitadelClient,
   desired: DesiredState,
-  secrets: ReconcileSecrets = {}
+  secrets: ReconcileSecrets = {},
+  assets?: BrandingAssets,
+  inputs: ReconcileInputs = {}
 ): Promise<ReconcileResult> {
   assertInvariants(desired);
   if (desired.smtp && secrets.smtpPassword === undefined) {
@@ -67,6 +90,12 @@ export async function reconcile(
   }
   if (!desired.smtp && secrets.smtpPassword !== undefined) {
     throw new ConfigError(['a password was supplied but smtp is not configured']);
+  }
+  if (desired.branding && assets === undefined) {
+    throw new ConfigError(['branding is configured but no branding assets were supplied']);
+  }
+  if (!desired.branding && assets !== undefined) {
+    throw new ConfigError(['branding assets were supplied but no branding is configured']);
   }
   const actions: Action[] = [];
   const record = (action: Action): void => {
@@ -76,6 +105,7 @@ export async function reconcile(
   // The sign-up settings come first: once the sign-in forms are off, no
   // organisation or user below can be made through them.
   record(await ensureLoginPolicy(client, desired.signUp));
+  record(await ensurePasswordComplexity(client));
   record(await ensureRestrictions(client, desired.signUp));
 
   const ownerOrg = await ensureOrg(client, desired.ownerOrgName, record);
@@ -105,19 +135,32 @@ export async function reconcile(
     const existing = await client.findApplication(ownerOrgId, projectId, application.name);
     if (existing) {
       clientIds[application.key] = existing.clientId;
-      const matches =
-        sameSet(existing.redirectUris, application.redirectUris) &&
-        sameSet(existing.postLogoutRedirectUris, application.postLogoutRedirectUris);
-      record(
-        matches
-          ? { kind: 'application', name: application.name, status: 'unchanged' }
-          : {
-              kind: 'application',
-              name: application.name,
-              status: 'drift',
-              detail: 'redirect URIs differ from the configured hostnames',
-            }
+      const redirectMatches = sameSet(existing.redirectUris, application.redirectUris);
+      const postLogoutMatches = sameSet(
+        existing.postLogoutRedirectUris,
+        application.postLogoutRedirectUris
       );
+      // Only additions are written: every post-logout URI the application
+      // already has is one the desired state names, so nothing is removed.
+      const onlyMissingPostLogout =
+        redirectMatches &&
+        !postLogoutMatches &&
+        existing.postLogoutRedirectUris.every((uri) =>
+          application.postLogoutRedirectUris.includes(uri)
+        );
+      if (redirectMatches && postLogoutMatches) {
+        record({ kind: 'application', name: application.name, status: 'unchanged' });
+      } else if (onlyMissingPostLogout) {
+        await client.updateApplication(ownerOrgId, projectId, existing.id, application);
+        record({ kind: 'application', name: application.name, status: 'updated' });
+      } else {
+        record({
+          kind: 'application',
+          name: application.name,
+          status: 'drift',
+          detail: 'redirect URIs differ from the configured hostnames',
+        });
+      }
     } else {
       const created = await client.createApplication(ownerOrgId, projectId, application);
       clientIds[application.key] = created.clientId;
@@ -169,11 +212,20 @@ export async function reconcile(
     });
   }
 
+  if (inputs.ownerLogin) {
+    record(await ensureOwnerGrant(client, ownerOrgId, projectId, inputs.ownerLogin));
+  }
+
   if (desired.smtp && secrets.smtpPassword !== undefined) {
     record(await ensureSmtp(client, desired.smtp, secrets.smtpPassword));
   }
 
-  record(await ensureInviteFooter(client));
+  for (const type of MAIL_TYPES) record(await ensureMailText(client, type));
+  record(await ensureLoginText(client));
+
+  if (desired.branding && assets) {
+    record(await ensureBranding(client, desired.branding, assets));
+  }
 
   const console_ = clientIds.console;
   const portal = clientIds.portal;
@@ -204,6 +256,39 @@ function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
   );
 }
 
+/** Raises the instance's password complexity to PASSWORD_FLOOR. Each field takes
+ * the stronger of the floor and the live value, so a stronger policy set by hand
+ * is never weakened and is not counted as drift. */
+export function strongerComplexity(
+  live: PasswordComplexity,
+  floor: PasswordComplexity
+): PasswordComplexity {
+  return {
+    minLength: Math.max(live.minLength, floor.minLength),
+    hasUppercase: live.hasUppercase || floor.hasUppercase,
+    hasLowercase: live.hasLowercase || floor.hasLowercase,
+    hasNumber: live.hasNumber || floor.hasNumber,
+    hasSymbol: live.hasSymbol || floor.hasSymbol,
+  };
+}
+
+async function ensurePasswordComplexity(client: ZitadelClient): Promise<Action> {
+  const name = 'password-complexity';
+  const current = await client.getPasswordComplexity();
+  const wanted = strongerComplexity(current, PASSWORD_FLOOR);
+  if (
+    wanted.minLength === current.minLength &&
+    wanted.hasUppercase === current.hasUppercase &&
+    wanted.hasLowercase === current.hasLowercase &&
+    wanted.hasNumber === current.hasNumber &&
+    wanted.hasSymbol === current.hasSymbol
+  ) {
+    return { kind: 'policy', name, status: 'unchanged' };
+  }
+  await client.setPasswordComplexity(wanted);
+  return { kind: 'policy', name, status: 'updated' };
+}
+
 /** Closes self-registration on the default login policy. The write replaces the
  * whole policy, so the caller's copy of the policy, as read, goes back with only
  * allowRegister changed. Organisations with a policy of their own are not
@@ -230,20 +315,122 @@ async function ensureRestrictions(client: ZitadelClient, signUp: DesiredSignUp):
   return { kind: 'restriction', name, status: 'updated' };
 }
 
-/** A blank footer for the invitation mail. Zitadel's default text has none, and
- * its mail template then logs a "missing translation" warning on every
- * invitation, with the code and the address in the log line. Supplying the
- * footer (one space: nothing shows) removes the warning; a footer someone has
- * written is left as it is. */
-async function ensureInviteFooter(client: ZitadelClient): Promise<Action> {
-  const name = 'invite_user';
-  const current = await client.getInviteText();
-  if (current.footerText !== '') return { kind: 'text', name, status: 'unchanged' };
-  await client.setInviteText({ ...current, footerText: ' ' });
+/** The mail types whose english text the reconciler sets. */
+const MAIL_TYPES: readonly MailType[] = [
+  'invite_user',
+  'passwordreset',
+  'verifyemail',
+  'password_change',
+];
+
+/** A mail's english text, set to the approved words. A field the approved words
+ * leave out keeps the text the service holds. Nothing is written when every
+ * approved field already holds its word. */
+async function ensureMailText(client: ZitadelClient, type: MailType): Promise<Action> {
+  const current: InviteText = await client.getMessageText(type);
+  const approved = MAIL_TEXTS[type];
+  const fields = Object.keys(approved) as (keyof InviteText)[];
+  if (fields.every((field) => current[field] === approved[field])) {
+    return { kind: 'text', name: type, status: 'unchanged' };
+  }
+  await client.setMessageText(type, { ...current, ...approved });
+  return { kind: 'text', name: type, status: 'created' };
+}
+
+/** The log-in pages' english text, set to the approved words, screen by screen.
+ * The service replaces its whole set on a write, so every other screen is sent
+ * back as the service holds it. Nothing is written when every approved field
+ * already holds its word. */
+async function ensureLoginText(client: ZitadelClient): Promise<Action> {
+  const name = 'login';
+  const current = await client.getLoginText();
+  const same = Object.entries(LOGIN_TEXTS).every(([screen, fields]) =>
+    Object.entries(fields).every(([field, word]) => current[screen]?.[field] === word)
+  );
+  if (same) return { kind: 'text', name, status: 'unchanged' };
+  const wanted: Record<string, Record<string, string>> = { ...current };
+  for (const [screen, fields] of Object.entries(LOGIN_TEXTS)) {
+    wanted[screen] = { ...current[screen], ...fields };
+  }
+  const texts: LoginTexts = wanted;
+  await client.setLoginText(texts);
   return { kind: 'text', name, status: 'created' };
 }
 
 type SmtpConfigLike = NonNullable<DesiredState['smtp']>;
+
+/** The log-in branding. Zitadel holds a draft and an active copy: the change is
+ * made on the draft and then activated, so the decision is taken on the ACTIVE
+ * policy and its served assets. Nothing is written when the active policy
+ * already holds the declared values and the same asset bytes.
+ *
+ * Assets are compared by content, not by URL: a logo's URL carries a new id
+ * on every upload, so an unchanged logo can still have a new URL. The bytes
+ * behind the active URL are read back and compared with the file.
+ *
+ * A change uploads both assets, because activation publishes the draft's
+ * assets: an asset not re-uploaded could be an older one. The login-name
+ * suffix and the warning and dark colours are not declared here; they are
+ * copied from the active policy, so the write leaves them as they are.
+ *
+ * The instance always holds a label policy (Zitadel's own values until this
+ * writes), so a write is an update of it, never a creation: the change reports
+ * `updated`, as the sign-up settings do on a blank instance. A failed step throws;
+ * it is never reported as a success. */
+async function ensureBranding(
+  client: ZitadelClient,
+  branding: DesiredBranding,
+  assets: BrandingAssets
+): Promise<Action> {
+  const name = 'login';
+  const active = await client.getActiveLabelPolicy();
+  const valuesMatch =
+    active.primaryColor === branding.primaryColor &&
+    active.backgroundColor === branding.backgroundColor &&
+    active.fontColor === branding.fontColor &&
+    active.themeMode === branding.themeMode &&
+    active.disableWatermark === branding.disableWatermark;
+  const logoMatches = valuesMatch && (await assetMatches(client, active.logoUrl, assets.logo));
+  const allMatch = logoMatches && (await assetMatches(client, active.fontUrl, assets.font));
+  if (allMatch) return { kind: 'branding', name, status: 'unchanged' };
+  const values: LabelPolicyValues = {
+    primaryColor: branding.primaryColor,
+    warnColor: active.warnColor,
+    backgroundColor: branding.backgroundColor,
+    fontColor: branding.fontColor,
+    primaryColorDark: active.primaryColorDark,
+    backgroundColorDark: active.backgroundColorDark,
+    warnColorDark: active.warnColorDark,
+    fontColorDark: active.fontColorDark,
+    hideLoginNameSuffix: active.hideLoginNameSuffix,
+    disableWatermark: branding.disableWatermark,
+    themeMode: branding.themeMode,
+  };
+  // Zitadel refuses a write that changes nothing on the draft. That is the
+  // asset-only repair, or a retry after a failed upload or activation: the draft
+  // already holds these values, so the write is skipped and the assets follow.
+  try {
+    await client.updateLabelPolicy(values);
+  } catch (error) {
+    if (!(error instanceof LabelPolicyUnchangedError)) throw error;
+  }
+  await client.uploadLabelAsset('logo', assets.logo, 'image/svg+xml');
+  await client.uploadLabelAsset('font', assets.font, 'font/woff2');
+  await client.activateLabelPolicy();
+  return { kind: 'branding', name, status: 'updated' };
+}
+
+/** True when the active asset is served and its bytes equal the file's. No
+ * URL means no asset, which is never a match. */
+async function assetMatches(
+  client: ZitadelClient,
+  url: ExistingLabelPolicy['logoUrl'],
+  file: Uint8Array
+): Promise<boolean> {
+  const served = await client.readLabelAsset(url);
+  if (served === null) return false;
+  return served.length === file.length && served.every((byte, index) => byte === file[index]);
+}
 
 /** Zitadel does not apply a changed password to an existing provider, so a
  * change of anything, the password included, is a replacement: a new provider
@@ -295,4 +482,38 @@ async function ensureSmtp(
     name,
     status: managed.length === 0 ? 'created' : 'updated',
   };
+}
+
+/** Grants the owner role to one existing, verified, active person of the owner
+ * organisation. Never creates a user, and never removes a role: when the person
+ * already holds other roles on the project, the owner role is added to them. */
+async function ensureOwnerGrant(
+  client: ZitadelClient,
+  ownerOrgId: string,
+  projectId: string,
+  login: string
+): Promise<Action> {
+  const name = 'owner login';
+  const user = await client.findUser(ownerOrgId, login);
+  if (!user || !user.isHuman || user.state !== 'USER_STATE_ACTIVE' || !user.emailVerified) {
+    return {
+      kind: 'grant',
+      name,
+      status: 'drift',
+      detail: 'no verified, active person of that login in the owner organisation; nothing granted',
+    };
+  }
+  const existing = await client.findUserGrant(ownerOrgId, user.id, projectId);
+  if (!existing) {
+    await client.createUserGrant(ownerOrgId, user.id, projectId, '', [ROLE_OWNER]);
+    return { kind: 'grant', name, status: 'created' };
+  }
+  if (existing.roleKeys.includes(ROLE_OWNER)) {
+    return { kind: 'grant', name, status: 'unchanged' };
+  }
+  await client.updateUserGrant(ownerOrgId, user.id, existing.id, [
+    ...existing.roleKeys,
+    ROLE_OWNER,
+  ]);
+  return { kind: 'grant', name, status: 'updated' };
 }

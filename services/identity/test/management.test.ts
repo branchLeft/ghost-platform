@@ -24,7 +24,7 @@ function harness(answer: (call: Call) => { status?: number; body: unknown }) {
       url,
       method: init.method,
       headers: init.headers,
-      body: JSON.parse(init.body ?? 'null') as unknown,
+      body: JSON.parse(typeof init.body === 'string' ? init.body : 'null') as unknown,
     };
     calls.push(call);
     const { status = 200, body } = answer(call);
@@ -134,6 +134,17 @@ describe('managementClient', () => {
     expect(
       await harness(() => ({ body: { result: [] } })).client.findApplication('o', 'p', 'n')
     ).toBeNull();
+  });
+
+  it("updates an existing application's OIDC configuration with a PUT on its oidc_config", async () => {
+    const { client, calls } = harness(() => ({ body: {} }));
+    await client.updateApplication('o', 'p', 'a1', app);
+    expect(calls[0]?.method).toBe('PUT');
+    expect(calls[0]?.url).toMatch(/\/management\/v1\/projects\/p\/apps\/a1\/oidc_config$/);
+    expect(calls[0]?.body).toMatchObject({
+      postLogoutRedirectUris: app.postLogoutRedirectUris,
+      redirectUris: app.redirectUris,
+    });
   });
 
   it('creates a public PKCE client with code flow only and no implicit grant', async () => {

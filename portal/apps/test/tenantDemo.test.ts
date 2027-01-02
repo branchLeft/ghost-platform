@@ -116,11 +116,12 @@ describe('See my demo', () => {
   it("shows the signed-in tenant's demo address, state and expiry from the API", async () => {
     const page = await (await signedIn(app, ORG_A)).request('/demo');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('SEE_MY_DEMO_HEADING');
+    expect(page.body).toContain('<h1>Your trial.</h1>');
     expect(page.body).toContain(`<code>${addressOf(TENANT_A)}</code>`);
     expect(addressOf(TENANT_A)).not.toBe(addressOf(TENANT_B));
     expect(page.body).toContain('DEMO_STATE_LIVE');
-    expect(page.body).toContain(`<time datetime="${EXPIRES_A}">${EXPIRES_A}</time>`);
+    expect(page.body).toContain(`<time datetime="${EXPIRES_A}">15 January 2026</time>`);
+    expect(page.body).not.toContain(`>${EXPIRES_A}<`);
   });
 
   it('shows the other tenant its own demo, and nothing of the first', async () => {
@@ -164,8 +165,8 @@ describe('See my demo', () => {
       (await signedIn(own, ORG_A)).request('/demo')
     );
     expect(page.status).toBe(200);
-    expect(page.body).toContain('NO_ADDRESS_YET');
-    expect(page.body).toContain('NO_EXPIRY_YET');
+    expect(page.body).toContain('None yet');
+    expect(page.body).toContain('No end date');
     expect(page.body).toContain('DEMO_STATE_WAITING');
   });
 
@@ -259,7 +260,7 @@ describe('See my demo when the API cannot answer', () => {
       (await signedIn(own, ORG_A)).request('/demo')
     );
     expect(page.status).toBe(500);
-    expect(page.body).toBe('FAILED');
+    expect(page.body).toContain('<a href="/logout">Log out</a>');
     expect(lines).toEqual([
       JSON.stringify({ event: 'portal.error', step: 'landing', error: 'DemoReadError' }),
     ]);
@@ -273,7 +274,7 @@ describe('See my demo when the API cannot answer', () => {
       (await signedIn(own, ORG_A)).request('/demo')
     );
     expect(page.status).toBe(500);
-    expect(page.body).toBe('FAILED');
+    expect(page.body).toContain('<a href="/logout">Log out</a>');
     expect(lines).toEqual([
       JSON.stringify({ event: 'portal.error', step: 'landing', error: 'DemoReadError' }),
     ]);
@@ -307,7 +308,7 @@ describe('See my demo when the API cannot answer', () => {
         (await signedIn(own, ORG_A)).request('/demo')
       );
       expect(page.status).toBe(500);
-      expect(page.body).toBe('FAILED');
+      expect(page.body).toContain('<a href="/logout">Log out</a>');
       expect(lines).toHaveLength(1);
     }
   });
@@ -319,7 +320,7 @@ describe('See my demo without a provisioning API', () => {
       const browser = await signedIn(own, ORG_A);
       const page = await browser.request('/demo');
       expect(page.status).toBe(404);
-      expect(page.body).toBe('NOT_FOUND');
+      expect(page.body).toContain('<a href="/logout">Log out</a>');
       const landing = await browser.request('/');
       expect(landing.body).not.toContain('>Your trial</a>');
       expect(landing.body).not.toContain('/demo');

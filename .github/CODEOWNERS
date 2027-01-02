@@ -1,107 +1,121 @@
-# Code owners. The owner is a required reviewer ONLY for what is truly the owner's:
-#   1. GitHub workflows and actions, as listed below (unchanged by this trim;
-#      other .github files such as dependabot.yml have no owner).
-#   2. CODEOWNERS itself and ruleset payloads.
-#   3. Trust roots: files that decide what is trusted or deployed with no later
-#      check (the digest-only merge gate, the owner's approval register, licence
-#      files).
-#   4. Scan and standards exemptions.
-#   5. Agent instructions (CLAUDE.md, AUTHORISATIONS.md, .claude/).
-#   6. Human-facing prose the owner writes (README, product copy).
-# EVERYTHING ELSE lands on an agent review plus green CI: lint, format and test
-# configuration, coverage floors, gate and build scripts, app code, dependencies,
-# engineering docs and runbooks. Owner ruling of 2 Dec 2026: a gate stays only
-# when the harm is real, cannot be undone and nothing else prevents it.
+# Code owners. The owner is a required reviewer ONLY for the six kinds below
+# (owner ruling of 27 Dec 2026):
+#   K1. CODEOWNERS itself, and the files that decide who may merge.
+#   K2. Ruleset and branch-protection definitions.
+#   K3. Secrets and access: sealed values, owner-supplied variables, signer and trust
+#       roots, keys, and files that grant or widen what a person, program or agent can reach.
+#   K4. GitHub workflows that are not ordinary, and every composite action and CI script
+#       under .github/ (the rule is below); ordinary CI is not the owner's.
+#   K5. Standards enforcement: checks, guards, hooks and gates whose job is to refuse a
+#       change, and their configuration.
+#   K6. Prose a reader or customer sees, and the owner's own words: README, LICENSE,
+#       approved copy, CLAUDE.md guidance files.
+# EVERYTHING ELSE lands on an agent review plus green CI: tests, look and probe scripts,
+# host configuration, backup and restore, release bookkeeping, and anything held only
+# because it is "irreversible", "live" or "hand-delivered" (the owner ruled those
+# acceptable before go-live).
 #
 # GitHub applies the LAST matching line. There is deliberately no catch-all line: a
-# path that no line names has no owner. The seven template lines of
+# path that no line names has no owner. A line that names no owner releases the paths
+# it names from an owned line above it. The seven template lines of
 # branchLeft/standards (SYNC-1) are the final lines of the file.
 # infra/provisioning/scripts/test_codeowners_ownership.py checks this file.
 
-# --- 1. Workflows and actions: every line below is unchanged from before this trim ---
-# Every workflow (interim): repo-level secrets are readable by any workflow until they
-# move into environments, so none is released yet. The
-# lines that name a workflow stay, so that removing this one line then releases only
-# the workflows that attach no environment. The directory's engineering documents are
-# released with the other documents below.
-/.github/workflows/                              @branchLeft/branchleft-admin
+# --- K4. Composite actions, CI scripts and workflows that are not ordinary ---
+# Every file under .github/actions/ and .github/scripts/ is owned, by folder: they run
+# inside jobs that hold secrets.
+# A workflow has one line here unless it is ordinary. It is ordinary only if ALL hold:
+#   - it parses as YAML;
+#   - it names no secret but the default token, and no job has a `secrets` key;
+#   - no job names an environment;
+#   - it has a top-level permissions block, and no block grants more than read;
+#   - it does not trigger on pull_request_target or workflow_run;
+#   - every reusable workflow it calls is an ordinary local one, or a pinned one the
+#     gate lists, and no local workflow that is not ordinary calls it;
+#   - it does not run the standards gates.
+# The standards gate "workflow owner scope" fails when a file that needs a line has none.
+# standards.yml and docs-lint.yml are held by the SYNC-1 tail below.
+/.github/actions/                                                @branchLeft/branchleft-admin
+/.github/workflows/activitypub-image.yml                         @branchLeft/branchleft-admin
+/.github/workflows/broker-release-pr.yml                         @branchLeft/branchleft-admin
+/.github/workflows/broker-release.yml                            @branchLeft/branchleft-admin
+/.github/workflows/codeql.yml                                    @branchLeft/branchleft-admin
+/.github/workflows/demo-edge-image.yml                           @branchLeft/branchleft-admin
+/.github/workflows/demo-gate-image.yml                           @branchLeft/branchleft-admin
+/.github/workflows/digest-line-scope.yml                         @branchLeft/branchleft-admin
+/.github/workflows/drain-sidecar-image.yml                       @branchLeft/branchleft-admin
+/.github/workflows/generate-lockfile.yml                         @branchLeft/branchleft-admin
+/.github/workflows/image-mirror.yml                              @branchLeft/branchleft-admin
+/.github/workflows/infra-demo-host-ci.yml                        @branchLeft/branchleft-admin
+/.github/workflows/infra-hosts-ci.yml                            @branchLeft/branchleft-admin
+/.github/workflows/live-journey.yml                              @branchLeft/branchleft-admin
+/.github/workflows/mail-collector-image.yml                      @branchLeft/branchleft-admin
+/.github/workflows/mailgun-shim-image.yml                        @branchLeft/branchleft-admin
+/.github/workflows/major-watcher-run.yml                         @branchLeft/branchleft-admin
+/.github/workflows/mollie-test-charge.yml                        @branchLeft/branchleft-admin
+/.github/workflows/mysqld-exporter-image.yml                     @branchLeft/branchleft-admin
+/.github/workflows/odask-image.yml                               @branchLeft/branchleft-admin
+/.github/workflows/percona-image.yml                             @branchLeft/branchleft-admin
+/.github/workflows/portal-apps-image.yml                         @branchLeft/branchleft-admin
+/.github/workflows/portal-apps-journey.yml                       @branchLeft/branchleft-admin
+/.github/workflows/promote-candidate-trigger.yml                 @branchLeft/branchleft-admin
+/.github/workflows/promote-candidate.yml                         @branchLeft/branchleft-admin
+/.github/workflows/provisioning-controller-bundle.yml            @branchLeft/branchleft-admin
+/.github/workflows/provisioning-controller-release.yml           @branchLeft/branchleft-admin
+/.github/workflows/publish-render-core.yml                       @branchLeft/branchleft-admin
+/.github/workflows/publish-ring-controller.yml                   @branchLeft/branchleft-admin
+/.github/workflows/publish-tenant-package.yml                    @branchLeft/branchleft-admin
+/.github/workflows/pulumi-drift-check.yml                        @branchLeft/branchleft-admin
+/.github/workflows/recovery-image.yml                            @branchLeft/branchleft-admin
+/.github/workflows/registry-push.yml                             @branchLeft/branchleft-admin
+/.github/workflows/release-record.yml                            @branchLeft/branchleft-admin
+/.github/workflows/release-watcher-run.yml                       @branchLeft/branchleft-admin
+/.github/workflows/release.yml                                   @branchLeft/branchleft-admin
+/.github/workflows/render-core-release.yml                       @branchLeft/branchleft-admin
+/.github/workflows/ring-controller-bundle.yml                    @branchLeft/branchleft-admin
+/.github/workflows/ring-controller-release.yml                   @branchLeft/branchleft-admin
+/.github/workflows/speckify.yml                                  @branchLeft/branchleft-admin
+/.github/workflows/storage-gateway-image.yml                     @branchLeft/branchleft-admin
 
-# Workflows that enforce a required check (docker build, Tenant type check, Format
-# and lint, Digest-only line scope) and the local actions they call. standards.yml
-# and docs-lint.yml come from the shared lines at the end.
-/.github/workflows/build.yml                    @branchLeft/branchleft-admin
-/.github/workflows/infra-tenant-ci.yml           @branchLeft/branchleft-admin
-/.github/workflows/repo-tooling-ci.yml           @branchLeft/branchleft-admin
-/.github/workflows/digest-line-scope.yml         @branchLeft/branchleft-admin
-/.github/actions/                                @branchLeft/branchleft-admin
-
-# Workflows that gate a deploy: the environment-gated applies, provisioning and
-# test charge, the promotion signer, and every workflow that signs the image,
-# package or release a host verifies before it pulls it (a scan or attest step
-# there is the gate). These stay owned when the directory line above is removed.
-/.github/workflows/infra-hosts-ci.yml            @branchLeft/branchleft-admin
-/.github/workflows/infra-demo-host-ci.yml        @branchLeft/branchleft-admin
-/.github/workflows/mollie-test-charge.yml        @branchLeft/branchleft-admin
-/.github/workflows/promote-candidate.yml         @branchLeft/branchleft-admin
-/.github/workflows/registry-push.yml             @branchLeft/branchleft-admin
-/.github/workflows/broker-release.yml            @branchLeft/branchleft-admin
-/.github/workflows/speckify.yml                  @branchLeft/branchleft-admin
-/.github/workflows/publish-*.yml                 @branchLeft/branchleft-admin
-/.github/workflows/*-image.yml                   @branchLeft/branchleft-admin
-/.github/workflows/ring-controller-bundle.yml    @branchLeft/branchleft-admin
-/.github/workflows/provisioning-controller-bundle.yml @branchLeft/branchleft-admin
-
-# Workflows that hold a secret other than GITHUB_TOKEN or grant a write permission
-# (code scanning, the lockfile commit, the image mirror, the two watchers), and the
-# list the credentialed mirror reads. The test reads every workflow and
-# fails when a file that matches this rule is not owned.
-/.github/workflows/codeql.yml                    @branchLeft/branchleft-admin
-/.github/workflows/generate-lockfile.yml         @branchLeft/branchleft-admin
-/.github/workflows/image-mirror.yml              @branchLeft/branchleft-admin
-/.github/workflows/major-watcher-run.yml         @branchLeft/branchleft-admin
-/.github/workflows/release-watcher-run.yml       @branchLeft/branchleft-admin
-/.github/workflows/pulumi-drift-check.yml        @branchLeft/branchleft-admin
+# K3: the credentialed image mirror and the list of packages it reads.
 /.github/image-mirror/                           @branchLeft/branchleft-admin
 
-# Released again inside the owned directory: engineering documents. No owner.
-/.github/workflows/*.md
-
-# --- 2. CODEOWNERS and ruleset payloads ---
+# --- K1. CODEOWNERS and the files that decide who may merge ---
 **/CODEOWNERS                                    @branchLeft/branchleft-admin
+
+# --- K2. Ruleset payloads ---
 **/*ruleset*.json                                @branchLeft/branchleft-admin
 
-# --- 3. Trust roots ---
-# The script behind the required check Digest-only line scope: it decides which
+# --- K3 and K5. Trust roots and gates ---
+# K5: the script behind the required check Digest-only line scope: it decides which
 # image-digest bumps merge without review.
 /scripts/digest-line-scope.js                    @branchLeft/branchleft-admin
-# The script behind the nightly Pulumi drift check: it runs in jobs that hold the plan
-# environments' credentials and decides each stack's red or green. Its companion document
-# is released like the others.
+# K3: the nightly Pulumi drift check runs this script in jobs that hold the plan
+# environments' credentials, and it decides each stack's red or green.
 /scripts/pulumi_drift_verdict.py                 @branchLeft/branchleft-admin
-# The script that commits the release bump with the release App key: it decides what
-# the release branch receives.
-/scripts/release_commit.py                       @branchLeft/branchleft-admin
-# The owner's approval register for paid CI runners: its gate trusts what it says.
+# K3: the owner's approval register for paid CI runners: its gate trusts what it says.
 /registers/private-tenant-plan.*                 @branchLeft/branchleft-admin
-# Released again: the register's engineering document.
+# Released: the register's engineering document.
 /registers/private-tenant-plan.md
+
+# --- K6. Licence text the public reads ---
 /LICENSE                                         @branchLeft/branchleft-admin
 /render-core/LICENSE                             @branchLeft/branchleft-admin
 /services/ring-controller/LICENSE                @branchLeft/branchleft-admin
 /infra/tenant/LICENSE                            @branchLeft/branchleft-admin
 
-# --- 4. Scan and standards exemptions ---
+# --- K5. Scan and standards exemptions ---
 **/.standardsignore                              @branchLeft/branchleft-admin
 **/.standards.mode                               @branchLeft/branchleft-admin
 **/.standards-db-tooling                         @branchLeft/branchleft-admin
 /.image-scan-exemptions.json                     @branchLeft/branchleft-admin
 
-# --- 5. Agent instructions ---
+# --- K5 and K6. Agent instructions ---
 /.claude/                                        @branchLeft/branchleft-admin
 **/CLAUDE.md                                     @branchLeft/branchleft-admin
 **/AUTHORISATIONS.md                             @branchLeft/branchleft-admin
 
-# --- 6. Human-facing prose ---
+# --- K6. Human-facing prose ---
 /README.md                                       @branchLeft/branchleft-admin
 /portal/apps/src/tenant/explainerPages.ts        @branchLeft/branchleft-admin
 # Reader-facing pages: the front-door and tenant pages that render copy, and
@@ -118,11 +132,13 @@
 /portal/apps/src/tenant/thirdPartyOff.ts         @branchLeft/branchleft-admin
 /portal/apps/src/tenant/trialGuide.ts          @branchLeft/branchleft-admin
 /services/demo-gate/src/page.ts                  @branchLeft/branchleft-admin
-# Reader-facing copy: the footer credit template the themes ship, the
-# control-plane demo owner copy, and the email templates (.hbs, .mjml).
-# Whole themes/ is not owned: its manifest, verifier and patches are released.
+# Reader-facing copy: the footer credit template the themes ship, and the
+# email templates (.hbs, .mjml). Whole themes/ is not owned: its manifest,
+# verifier and patches are released.
+# K3: the demo owner copy sends the owner the viewing passphrase, so the .ts is
+# held by exact path. Its engineering document (controlPlaneDemoOwnerCopy.md) is released.
+/services/broker/src/controlPlaneDemoOwnerCopy.ts @branchLeft/branchleft-admin
 /themes/footer-credit/*.hbs                      @branchLeft/branchleft-admin
-/services/broker/src/*Copy*                      @branchLeft/branchleft-admin
 **/*.mjml                                        @branchLeft/branchleft-admin
 **/*.hbs                                         @branchLeft/branchleft-admin
 

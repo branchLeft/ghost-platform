@@ -25,6 +25,7 @@ const read = (path: string): string => {
 const BASE = {
   FRONTDOOR_OUTPUTS_FILE: '/outputs.json',
   FRONTDOOR_PUBLIC_ORIGIN: 'https://signup.example.test',
+  FRONTDOOR_DEMO_ZONE: 'demo.example.test',
   FRONTDOOR_ISSUER_URL: 'https://id.example.test',
   FRONTDOOR_DATABASE_URL_FILE: '/db-url',
   FRONTDOOR_TRUSTED_PROXIES: '10.0.0.0/8',
@@ -55,9 +56,12 @@ describe('FRONTDOOR_AUDIENCE', () => {
 
   it('is part of the loaded configuration, defaulting to listed', () => {
     expect(loadFrontDoorConfig(BASE, read).audience).toBe('listed');
-    expect(loadFrontDoorConfig({ ...BASE, FRONTDOOR_AUDIENCE: 'public' }, read).audience).toBe(
-      'public'
-    );
+    expect(
+      loadFrontDoorConfig(
+        { ...BASE, FRONTDOOR_AUDIENCE: 'public', STORAGE_GATEWAY_PICTURE_CHECK: 'true' },
+        read
+      ).audience
+    ).toBe('public');
   });
 });
 

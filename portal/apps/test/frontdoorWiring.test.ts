@@ -28,6 +28,7 @@ const read = (path: string): string => {
 const ENV: Record<string, string> = {
   FRONTDOOR_OUTPUTS_FILE: '/outputs.json',
   FRONTDOOR_PUBLIC_ORIGIN: 'https://signup.example.test',
+  FRONTDOOR_DEMO_ZONE: 'demo.example.test',
   FRONTDOOR_ISSUER_URL: 'https://id.example.test',
   FRONTDOOR_DATABASE_URL_FILE: '/db-url',
   FRONTDOOR_TRUSTED_PROXIES: '10.0.0.0/8',
@@ -106,7 +107,11 @@ describe('the environment reaches the front door route', () => {
   });
 
   it('listed audience with FRONTDOOR_ACCOUNTS=everyone admits nobody, not even a signed-in address', async () => {
-    const everyone = { ...ENV, FRONTDOOR_ACCOUNTS: 'everyone' };
+    const everyone = {
+      ...ENV,
+      FRONTDOOR_ACCOUNTS: 'everyone',
+      STORAGE_GATEWAY_PICTURE_CHECK: 'true',
+    };
     expect(await answer(everyone, '/account', 'other@example.test')).toEqual({
       status: 404,
       body: 'NOT_FOUND',
@@ -118,7 +123,12 @@ describe('the environment reaches the front door route', () => {
   });
 
   it('FRONTDOOR_AUDIENCE=public: a signed-out caller reaches the front door', async () => {
-    expect(await answer({ ...ENV, FRONTDOOR_AUDIENCE: 'public' }, '/account', undefined)).toEqual({
+    const publicAudience = {
+      ...ENV,
+      FRONTDOOR_AUDIENCE: 'public',
+      STORAGE_GATEWAY_PICTURE_CHECK: 'true',
+    };
+    expect(await answer(publicAudience, '/account', undefined)).toEqual({
       status: 200,
       body: 'FORM',
     });

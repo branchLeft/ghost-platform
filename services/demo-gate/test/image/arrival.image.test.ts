@@ -1,11 +1,10 @@
 /**
- * The arrival, against a real Ghost from the built image: the emailed link
+ * The arrival, against a real Ghost from the built image: the portal's link
  * becomes a gate session, and the demo's owner is signed in to Ghost admin
  * through the SSO adapter with no password shown and no mail sent.
  *
  * What is real: Ghost, its SSO adapter, its session middleware and database,
- * its mail transport (to an SMTP sink), the gate's own request handler, ledger
- * and proof reader, and the access-log scanner. What stands in for Caddy is
+ * its mail transport (to an SMTP sink), the gate's own request handler and ledger, and the access-log scanner. What stands in for Caddy is
  * `startEdge`, which does what the rendered Caddyfile does (see support.ts).
  *
  *   IMAGE=ghost-platform:ci pnpm run test:image
@@ -19,14 +18,12 @@ import type { createFileLedger } from '../../src/usedTokens.js';
 import {
   HOST,
   keys,
-  LEASE_1,
   PASSPHRASE,
-  SLOT,
   startArrivalHarness,
   type ArrivalHarness,
 } from '../helpers/arrivalHarness.js';
 import { importSabotaged } from '../helpers/sourceSabotage.js';
-import { mintInvitation } from '../helpers/invitations.js';
+import { mintInvitation, TIE_SECRET } from '../helpers/invitations.js';
 import { Browser, Ghost, SmtpSink, sleep, startEdge } from './support.js';
 
 const OWNER = 'owner@example.test';
@@ -49,31 +46,13 @@ let logPath: string;
 const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 const mint = (over: { exp?: number; iat?: number; host?: string; jti?: string } = {}): string =>
   mintInvitation(keys.privateKey, { host: HOST, sub: OWNER, aud: TENANT, ...over });
-const gateSeconds = (h: ArrivalHarness): number => Math.floor(h.now.ms / 1000);
-const tokenOf = (reply: { text: string }): string =>
-  /name="t" value="([^"]+)"/.exec(reply.text)?.[1] ?? '';
-
-/**
- * What the thing that proves a demo's mail path does, in the same terms: ask
- * this Ghost to send a message through its real transport, and write the
- * proof only if the message arrived. A broken path writes nothing.
- */
-async function proveMailPath(h: ArrivalHarness): Promise<boolean> {
-  const before = sink.messages.length;
-  const sent = await ghost
-    .direct('POST', '/ghost/api/admin/authentication/password_reset/', {
-      password_reset: [{ email: OWNER }],
-    })
-    .catch(() => undefined);
-  if (sent === undefined || sent.status >= 300) return false;
-  for (let waited = 0; waited < 10_000; waited += 250) {
-    if (sink.messages.slice(before).some((m) => m.to.includes(OWNER))) {
-      h.proveMail(SLOT, LEASE_1, gateSeconds(h));
-      return true;
-    }
-    await sleep(250);
-  }
-  return false;
+const enter = (browser: Browser, token: string) =>
+  browser.request('GET', `/__gate/enter?t=${encodeURIComponent(token)}`);
+/** A browser that has been to the start route: it holds the secret the link is tied to. */
+function tied(port: number): Browser {
+  const browser = new Browser(port, HOST);
+  browser.hold('__Host-bl_demo_tie', TIE_SECRET);
+  return browser;
 }
 
 /**
@@ -199,40 +178,31 @@ describe('the demo owner arrives from the emailed link', () => {
     });
   });
 
-  it('does not say ready before the mail path is proved, and the link is not spent by asking', async () => {
+  it('refuses a browser that did not ask for the link, and leaves it unspent', async () => {
     const token = mint();
-    const visitor = new Browser(realEdge.port, HOST);
-    const page = await visitor.request('GET', `/__gate/enter?t=${encodeURIComponent(token)}`);
-    expect(page.status).toBe(503);
-    expect(page.text).toContain(
-      'Your site is not ready yet. Wait a minute, then open the link again: it has not been used up.'
-    );
-    expect(page.text).not.toContain('DEMO_ARRIVAL_READY');
-    const refused = await visitor.request('POST', '/__gate/enter', { t: token });
-    expect(refused.status).toBe(503);
-    expect(visitor.cookieNames).toEqual([]);
+    const stranger = new Browser(realEdge.port, HOST);
+    expect((await enter(stranger, token)).status).toBe(401);
+    expect(stranger.cookieNames).toEqual([]);
+    expect((await enter(tied(realEdge.port), token)).status).toBe(303);
   });
 
-  it('signs the owner in to Ghost admin: link, gate session, admin session, no mail, no password', async () => {
-    expect(await proveMailPath(real)).toBe(true);
+  it('signs the owner in to Ghost admin: start, link, gate session, admin session, no mail, no password', async () => {
+    // Setting Ghost up mails the owner in its own time: count only after that has arrived.
+    await sleep(2_000);
     const mailsBefore = sink.messages.length;
-    const token = mint();
     const owner = new Browser(realEdge.port, HOST);
 
-    // Following the link shows a form and spends nothing.
-    const page = await owner.request('GET', `/__gate/enter?t=${encodeURIComponent(token)}`);
-    expect(page.status).toBe(200);
-    expect(page.text).toContain('DEMO_ARRIVAL_READY');
-    expect(tokenOf(page)).toBe(token);
-    expect(
-      (await owner.request('GET', `/__gate/enter?t=${encodeURIComponent(token)}`)).status
-    ).toBe(200);
-    expect(owner.cookieNames).toEqual([]);
+    // The start route gives this browser its secret and sends it to the portal.
+    const begun = await owner.request('GET', '/__gate/start');
+    expect(begun.status).toBe(303);
+    expect(owner.cookieNames).toEqual(['__Host-bl_demo_tie']);
+    const tie = new URL(begun.headers.location ?? '').searchParams.get('tie') ?? '';
 
-    // The form's POST exchanges it for a gate session and sends the browser on to admin.
-    const exchange = await owner.request('POST', '/__gate/enter', { t: token });
+    // The link the portal signs for that secret is exchanged for a gate session.
+    const token = mintInvitation(keys.privateKey, { host: HOST, sub: OWNER, aud: TENANT, tie });
+    const exchange = await enter(owner, token);
     expect(exchange.status).toBe(303);
-    expect(owner.cookieNames).toEqual(['__Host-bl_demo_gate']);
+    expect(owner.cookieNames).toContain('__Host-bl_demo_gate');
     const location = exchange.headers.location ?? '';
     expect(location.startsWith('/ghost/?bl_break_glass=')).toBe(true);
 
@@ -250,28 +220,37 @@ describe('the demo owner arrives from the emailed link', () => {
     expect(await ghost.adapterLines()).toContain(
       'break-glass: token accepted for the configured identity'
     );
+
+    // They publish. They see the post on their site; a visitor with no passphrase does not.
+    const title = 'The first story';
+    const posted = await owner.request('POST', '/ghost/api/admin/posts/', undefined, {
+      posts: [{ title, slug: 'first-story', status: 'published' }],
+    });
+    expect(posted.status, posted.text).toBe(201);
+    const story = await owner.request('GET', '/first-story/');
+    expect(story.status).toBe(200);
+    expect(story.text).toContain(title);
+    const visitor = new Browser(realEdge.port, HOST);
+    expect((await visitor.request('GET', '/first-story/')).text).not.toContain(title);
   });
 
   it('refuses a replayed link at the gate, and a replay straight at Ghost’s adapter', async () => {
     const token = mint();
-    const first = new Browser(realEdge.port, HOST);
-    expect((await first.request('POST', '/__gate/enter', { t: token })).status).toBe(303);
+    const first = tied(realEdge.port);
+    expect((await enter(first, token)).status).toBe(303);
     await first.request('GET', `/ghost/?bl_break_glass=${encodeURIComponent(token)}`);
     expect((await meAs(first)).email).toBe(OWNER);
 
     // Another browser replays the exchange: refused at the gate, no session of any kind.
-    const replay = new Browser(realEdge.port, HOST);
-    const refused = await replay.request('POST', '/__gate/enter', { t: token });
+    const replay = tied(realEdge.port);
+    const refused = await enter(replay, token);
     expect(refused.status).toBe(410);
     expect(refused.text).toContain('That link has already been used. A link works once.');
-    expect(replay.cookieNames).toEqual([]);
-    expect(
-      (await replay.request('GET', `/__gate/enter?t=${encodeURIComponent(token)}`)).status
-    ).toBe(410);
+    expect(replay.cookieNames).toEqual(['__Host-bl_demo_tie']);
 
     // A holder of a gate session who presents the used token to Ghost itself: the adapter refuses it too.
-    const holder = new Browser(realEdge.port, HOST);
-    expect((await holder.request('POST', '/__gate/enter', { t: mint() })).status).toBe(303);
+    const holder = tied(realEdge.port);
+    expect((await enter(holder, mint())).status).toBe(303);
     await holder.request('GET', `/ghost/?bl_break_glass=${encodeURIComponent(token)}`);
     expect(holder.cookieNames).not.toContain('ghost-admin-api-session');
     expect((await meAs(holder)).status).toBe(403);
@@ -279,46 +258,38 @@ describe('the demo owner arrives from the emailed link', () => {
   });
 
   it('sabotage: a gate whose ledger forgets lets the replay through the gate, and only Ghost’s adapter still stops it', async () => {
-    await proveMailPath(sabotaged);
     const token = mint();
-    const first = new Browser(sabotagedEdge.port, HOST);
-    expect((await first.request('POST', '/__gate/enter', { t: token })).status).toBe(303);
+    const first = tied(sabotagedEdge.port);
+    expect((await enter(first, token)).status).toBe(303);
     await first.request('GET', `/ghost/?bl_break_glass=${encodeURIComponent(token)}`);
     expect((await meAs(first)).email).toBe(OWNER);
 
     // RED at the gate: the used link is accepted a second time.
-    const replay = new Browser(sabotagedEdge.port, HOST);
-    const second = await replay.request('POST', '/__gate/enter', { t: token });
+    const replay = tied(sabotagedEdge.port);
+    const second = await enter(replay, token);
     expect(second.status).toBe(303);
     // The second control holds: no admin session for the replay.
     await replay.request('GET', second.headers.location ?? '/');
     expect((await meAs(replay)).status).toBe(403);
 
     // GREEN: the real gate refuses the same replay at the gate.
-    const again = new Browser(realEdge.port, HOST);
     const real1 = mint();
-    expect((await again.request('POST', '/__gate/enter', { t: real1 })).status).toBe(303);
-    expect(
-      (await new Browser(realEdge.port, HOST).request('POST', '/__gate/enter', { t: real1 })).status
-    ).toBe(410);
+    expect((await enter(tied(realEdge.port), real1)).status).toBe(303);
+    expect((await enter(tied(realEdge.port), real1)).status).toBe(410);
   });
 
   it('refuses a link that has expired, with no session and no sign of Ghost', async () => {
     const token = mint({ exp: nowSeconds() + 120 });
-    const visitor = new Browser(realEdge.port, HOST);
-    expect(
-      (await visitor.request('GET', `/__gate/enter?t=${encodeURIComponent(token)}`)).status
-    ).toBe(200);
+    const visitor = tied(realEdge.port);
     const mailsBefore = sink.messages.length;
     real.now.ms += 130_000;
     try {
-      real.proveMail(SLOT, LEASE_1, gateSeconds(real));
-      const late = await visitor.request('POST', '/__gate/enter', { t: token });
+      const late = await enter(visitor, token);
       expect(late.status).toBe(401);
       expect(late.text).toContain(
         'That link has expired. A link to your site lasts a short time and works once.'
       );
-      expect(visitor.cookieNames).toEqual([]);
+      expect(visitor.cookieNames).toEqual(['__Host-bl_demo_tie']);
       expect(sink.messages.length).toBe(mailsBefore);
     } finally {
       real.now.ms -= 130_000;
@@ -326,54 +297,10 @@ describe('the demo owner arrives from the emailed link', () => {
   });
 
   it('refuses a link minted for another demo', async () => {
-    const visitor = new Browser(realEdge.port, HOST);
-    const refused = await visitor.request('POST', '/__gate/enter', {
-      t: mint({ host: 'c3d4.demo.example' }),
-    });
+    const visitor = tied(realEdge.port);
+    const refused = await enter(visitor, mint({ host: 'c3d4.demo.example' }));
     expect(refused.status).toBe(401);
-    expect(visitor.cookieNames).toEqual([]);
-  });
-
-  it('breaks the mail path and the page stops saying ready; mending it brings ready back', async () => {
-    expect(await proveMailPath(real)).toBe(true);
-    const ready = await new Browser(realEdge.port, HOST).request(
-      'GET',
-      `/__gate/enter?t=${encodeURIComponent(mint())}`
-    );
-    expect(ready.status).toBe(200);
-
-    // The path breaks: Ghost's next send is refused, so no proof is renewed.
-    await sink.pause();
-    expect(await proveMailPath(real)).toBe(false);
-    // The proof ages out: past its limit the page no longer says ready.
-    real.now.ms += 700_000;
-    try {
-      const token = mintInvitation(
-        keys.privateKey,
-        { host: HOST, sub: OWNER, aud: TENANT },
-        gateSeconds(real)
-      );
-      const broken = await new Browser(realEdge.port, HOST).request(
-        'GET',
-        `/__gate/enter?t=${encodeURIComponent(token)}`
-      );
-      expect(broken.status).toBe(503);
-      expect(broken.text).toContain(
-        'Your site is not ready yet. Wait a minute, then open the link again: it has not been used up.'
-      );
-      expect(broken.text).not.toContain('DEMO_ARRIVAL_READY');
-
-      // Mended: the prover succeeds again, and the page is ready again.
-      await sink.resume();
-      expect(await proveMailPath(real)).toBe(true);
-      const mended = await new Browser(realEdge.port, HOST).request(
-        'GET',
-        `/__gate/enter?t=${encodeURIComponent(token)}`
-      );
-      expect(mended.status).toBe(200);
-    } finally {
-      real.now.ms -= 700_000;
-    }
+    expect(visitor.cookieNames).toEqual(['__Host-bl_demo_tie']);
   });
 
   it('scan of the edge access log: clean after all of that, red the moment a passphrase is in a URL', async () => {

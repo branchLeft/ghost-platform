@@ -5,9 +5,9 @@ import { MAX_CONTACT_LENGTH, MAX_MESSAGE_CHARACTERS } from './supportValidation.
  * The support form: the two things a tenant types and nothing else. The
  * tenant, the version, the health and the screen are never form fields.
  */
-export function renderSupportForm(sendPath: string): string {
+export function renderSupportForm(sendPath: string, heading = 'SUPPORT_TITLE'): string {
   return (
-    '<h1>SUPPORT_TITLE</h1>' +
+    `<h1>${heading}</h1>` +
     `<form method="post" action="${escapeHtml(sendPath)}">` +
     '<p><label>CONTACT_ADDRESS ' +
     `<input type="email" name="contact" required maxlength="${MAX_CONTACT_LENGTH}"></label></p>` +
@@ -23,6 +23,11 @@ export function renderTicketSent(): string {
 
 export function renderTicketLimited(): string {
   return '<h1>TICKET_LIMIT_REACHED</h1>';
+}
+
+/** Shown after an objection is sent. It promises nothing about what happens next: that is not decided. */
+export function renderObjectionSent(): string {
+  return '<h1>OBJECTION_SENT_HEADING</h1><p>OBJECTION_SENT_PLACEHOLDER</p>';
 }
 
 /** The small link each screen carries to the support form for that screen. */

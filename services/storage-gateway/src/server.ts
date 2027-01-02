@@ -2,7 +2,14 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { PassThrough, pipeline, type Readable } from 'node:stream';
 import { admit } from './admit.js';
-import { receiveBody, resolveBodyCeiling, type ReceivedBody } from './body.js';
+import {
+  SPOOL_BUDGET_BYTES,
+  SPOOL_TENANT_SHARE_BYTES,
+  SpoolBudget,
+  receiveBody,
+  resolveBodyCeiling,
+  type ReceivedBody,
+} from './body.js';
 import {
   credentialProfile,
   type AllowedOperation,
@@ -193,6 +200,9 @@ export function createGatewayHandler(
     maxPerTenant: deps.maxConcurrentUploadsPerTenant,
     ...(deps.uploadWaitMs === undefined ? {} : { maxWaitMs: deps.uploadWaitMs }),
   });
+  /** Spool bytes held by every upload in this process. An upload that does not fit waits;
+   *  a tenant at its share waits even while the budget has room. */
+  const spoolBudget = new SpoolBudget(SPOOL_BUDGET_BYTES, SPOOL_TENANT_SHARE_BYTES);
 
   /**
    * A spent signature stays spent unless the answer was "try again": the
@@ -346,10 +356,14 @@ export function createGatewayHandler(
         if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
         const received = await receiveBody(guardedBody(req), {
           ceilingBytes: capBytes,
+          spoolBudget,
+          spoolTenant: tenant.folder,
           spoolDir: deps.spoolDir,
-          ...(deps.pictureCheck === true
-            ? { kind: { name: route.key, contentType: contentTypeOf(request.headers) } }
-            : {}),
+          kind: {
+            name: route.key,
+            contentType: contentTypeOf(request.headers),
+            svgOnly: deps.pictureCheck !== true,
+          },
           ...(deps.spoolThresholdBytes === undefined
             ? {}
             : { thresholdBytes: deps.spoolThresholdBytes }),

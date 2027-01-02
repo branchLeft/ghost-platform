@@ -68,10 +68,13 @@ function socketTransportFor(config) {
 // operator sees.
 module.exports = class ScanningStorageAdapter extends Adapter {
   constructor(config = {}) {
-    const { kind, verdictClient, refuseUploadsReason } = resolveVerdictSource(config, {
-      transport: socketTransportFor(config),
-      logger: config.holdLogger || console,
-    });
+    const { kind, verdictClient, refuseUploadsReason, trustedPictures } = resolveVerdictSource(
+      config,
+      {
+        transport: socketTransportFor(config),
+        logger: config.holdLogger || console,
+      }
+    );
     // What the verdict source is asked about. The hash source takes a PDQ hash
     // and nothing else, so `production` asks about that. The in-process fake is
     // a test double with no hash source behind it: its seeds (`refuse`,
@@ -106,11 +109,16 @@ module.exports = class ScanningStorageAdapter extends Adapter {
       imageTransform: loadImageTransform(),
       computeDigest: digestBytes,
       refuseUploadsReason,
+      trustedPictures: trustedPictures === true,
       allowVideoAudio: resolveTierPolicy(config).allowVideoAudio,
       allowNonImage: resolveTierPolicy(config).allowNonImage,
       holdRetryMs: config.holdRetryMs ? Number(config.holdRetryMs) : undefined,
       holdMaxRetryMs: config.holdMaxRetryMs ? Number(config.holdMaxRetryMs) : undefined,
       holdMaxFailures: config.holdMaxFailures ? Number(config.holdMaxFailures) : undefined,
+      // Numbers, as the retry settings above are: an env-sourced string would
+      // otherwise fail the registry's number check and silently take the default.
+      holdMaxBytes: config.holdMaxBytes ? Number(config.holdMaxBytes) : undefined,
+      holdMaxFiles: config.holdMaxFiles ? Number(config.holdMaxFiles) : undefined,
     });
   }
 };

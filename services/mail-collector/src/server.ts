@@ -31,6 +31,7 @@ import {
   DEFAULT_SINGLE_WAIT_MAX_MS,
   DEFAULT_WAIT_MAX_MS,
 } from './sweegoWaits.js';
+import { createLastDrainRecorder } from './lastDrain.js';
 import { createThrottle } from './throttle.js';
 import { createIp2Lane } from './ip2Lane.js';
 import { createBulkCap } from './lanes.js';
@@ -304,6 +305,13 @@ const complaints =
     : undefined;
 
 const runtime = createCollectorRuntime({
+  ...(config.lastDrainStatePath
+    ? {
+        lastDrain: createLastDrainRecorder(config.lastDrainStatePath, (error) =>
+          log.warn('last_drain_write_error', { error: error.message })
+        ),
+      }
+    : {}),
   outcomes,
   sentJournal,
   complaints,

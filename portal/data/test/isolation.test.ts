@@ -214,7 +214,7 @@ describe('the owner path', () => {
         kind: 'DEMO',
       })
     );
-    expect(duplicate).toMatch(/duplicate key/);
+    expect(duplicate).toMatch(/this account already has an active demo/);
     await expect(
       owner.registerTenant({ tenantId: 'nope', zitadelOrgId: 'org-d', kind: 'DEMO' })
     ).rejects.toThrow('tenant id is not a UUID');

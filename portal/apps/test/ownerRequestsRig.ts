@@ -201,6 +201,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         listErasureRequests: () => Promise.resolve([]),
         erasuresWaiting: () => Promise.resolve({ count: 0, oldest: null }),
         waitingCount: () => Promise.resolve(0),
+        trialErasures: () => Promise.resolve({ erased: 0, heldBack: 0, ranAt: null }),
         registeredAmong:
           options.registeredAmong ??
           ((ids: readonly string[]) =>
@@ -256,10 +257,12 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
           ),
         movedDemoIds: () => Promise.resolve(new Set(options.approved ?? [])),
         heldDemoIds: () => Promise.resolve(new Set<string>()),
+        noEndDateDemoIds: () => Promise.resolve(new Set<string>()),
         requestDemoStop: (demoId: string) => {
           stops.push(demoId);
           return Promise.resolve();
         },
+        signupAddressOf: (tenantId: string) => Promise.resolve(signupAddressFor(tenantId)),
         demoRequest:
           options.demoRequest ??
           ((demoId: string) =>

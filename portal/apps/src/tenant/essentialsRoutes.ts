@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { currentConsentWording, CONSENT_WORDING_VERSION } from './consentWording.js';
 import { readEssentialsChoices } from './essentialsChoices.js';
 import { PromotionError } from './promotionError.js';
+import { ALPHA_REFUSAL_SENTENCE, mayUpgradeDuringAlpha } from '../shell/alphaOwner.js';
 import { UpgradeHoldRefusedError } from 'ghost-platform-portal-data/tenant';
 import {
   ESSENTIALS_OPEN_PATH,
@@ -41,10 +42,13 @@ export interface UpgradeHolds {
   releaseHold(scope: TenantScope, holdId: string, reason: 'controller-not-recorded'): Promise<void>;
 }
 
-export type PromotionPage = (scope: TenantScope) => Promise<string>;
+export type PromotionPage = (
+  scope: TenantScope,
+  identity: { readonly subject: string; readonly address?: string }
+) => Promise<string>;
 export type PromotionAction = (
   scope: TenantScope,
-  identity: { readonly subject: string },
+  identity: { readonly subject: string; readonly address?: string },
   form: URLSearchParams
 ) => Promise<string>;
 
@@ -123,26 +127,37 @@ async function hasTrial(reader: TrialReader, scope: TenantScope): Promise<boolea
  * nothing the request carries. The one who may ask is the customer who came
  * from a trial: signing up makes them a `REAL` tenant with that trial on their
  * register row. A tenant with no trial, a demo slot included, is refused before
- * the API is asked, because the owner's Approve would be. With no settings the
- * screens do not exist.
+ * the API is asked: a demo slot can never be approved, and a sign-up with no
+ * trial has asked already by signing up. With no settings the screens do not
+ * exist.
  */
 export function createEssentialsRoutes(
   settings: ProvisioningSettings | undefined,
   reader: TrialReader & UpgradeHolds,
-  thirdPartyOff?: ThirdPartyOff
+  thirdPartyOff?: ThirdPartyOff,
+  alphaOwnerSubject?: string,
+  alphaOwnerAddress?: string
 ): RouteSet {
   if (settings === undefined) return NO_ROUTES;
+  const owner = { subject: alphaOwnerSubject, address: alphaOwnerAddress };
   const pages: Record<string, PromotionPage> = {
-    [ESSENTIALS_PATH]: async (scope) =>
-      (await hasTrial(reader, scope))
-        ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
-        : renderNotForThisTenant(),
+    // A non-owner is shown the refusal in place of the form, before the trial is read.
+    [ESSENTIALS_PATH]: async (scope, identity) =>
+      !mayUpgradeDuringAlpha(owner, identity)
+        ? `<p>${ALPHA_REFUSAL_SENTENCE}</p>`
+        : (await hasTrial(reader, scope))
+          ? renderEssentialsForm(currentConsentWording(), thirdPartyOff?.onboardingLine())
+          : renderNotForThisTenant(),
     [ESSENTIALS_SENT_PATH]: async () => renderEssentialsSent(),
     [ESSENTIALS_OPEN_PATH]: async () => renderEssentialsOtherRequestOpen(),
     [ESSENTIALS_UNAVAILABLE_PATH]: async () => renderEssentialsUnavailable(),
   };
   const actions: Record<string, PromotionAction> = {
-    [ESSENTIALS_SEND_PATH]: async (scope, _identity, form) => {
+    [ESSENTIALS_SEND_PATH]: async (scope, identity, form) => {
+      // Server-side and first: a non-owner is refused before the form, the trial, or the API is read.
+      if (!mayUpgradeDuringAlpha(owner, identity)) {
+        throw new PromotionError('ALPHA_OWNER_ONLY');
+      }
       const tenant = scope.tenantId;
       // Only the box is read. The consent's id and time are made here, never taken from the browser.
       if (form.get('consent') !== 'yes') throw new PromotionError('CONSENT_NOT_GIVEN');

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEMO_EXPLAINER_WORDING } from '../src/frontdoor/demoRequestPage.js';
 import {
   placeShare,
   renderWaitingPage,
@@ -37,12 +38,6 @@ describe('tilesFor', () => {
     expect(tiles[2]).toEqual({ kind: 'taken', sharePassed: null, dueDay: null });
   });
 
-  it('gives a free place no time at all', () => {
-    expect(tilesFor([{ kind: 'free' }], NOW)).toEqual([
-      { kind: 'free', sharePassed: null, dueDay: null },
-    ]);
-  });
-
   it('rounds the share to a whole percentage', () => {
     const [tile] = tilesFor([held(START, END)], new Date('2026-12-02T08:00:00.000Z'));
     expect(tile?.sharePassed).toBe(0.19);
@@ -56,14 +51,35 @@ describe('renderWaitingPage', () => {
       places: [held(START, END), { kind: 'opaque' }, held(START, END)],
       now: NOW,
     });
-    expect(html).toContain('WAITING_POSITION_LABEL 2');
+    expect(html).toContain('Your position in the queue 2');
     expect(html.match(/<li data-place=/g)).toHaveLength(3);
     expect(html.match(/<time /g)).toHaveLength(2);
   });
 
+  it('says the approved words, verbatim, for the heading, the queue and the places', () => {
+    const html = renderWaitingPage({ position: 1, places: [held(START, END)], now: NOW });
+    for (const words of [
+      '<h1>Every trial place is taken.</h1>',
+      'We have your answers. We will make your site as soon as a place is free, and email you the link.',
+      'Your position in the queue 1',
+      '<h2>The trial places</h2>',
+      'These are the places in use. A trial can end sooner, or be extended once by 7 days, so your wait can change. This page keeps up with it.',
+      'Expected date <time datetime="2026-12-08">',
+      'As soon as a place is cleared, it goes to the next person in the queue.',
+    ]) {
+      expect(html).toContain(words);
+    }
+  });
+
+  it('says the approved trial limit once, on the way in', () => {
+    const html = renderWaitingPage({ position: 1, places: [held(START, END)], now: NOW });
+    expect(html.split(DEMO_EXPLAINER_WORDING)).toHaveLength(2);
+    expect(html).toContain(DEMO_EXPLAINER_WORDING);
+  });
+
   it('never shows a place with a time when it is frozen or being reset', () => {
     const html = renderWaitingPage({ position: 1, places: [{ kind: 'opaque' }], now: NOW });
-    expect(html).toContain('PLACE_TAKEN_LABEL');
+    expect(html).toContain('In use');
     expect(html).not.toContain('<time');
     expect(html).not.toContain('<progress');
   });

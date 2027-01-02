@@ -139,6 +139,19 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0040_demo_upgrade_hold',
       'applied migration 0041_signups_waiting',
       'applied migration 0045_hold_refuses_stop',
+      'applied migration 0046_trial_record_erasure',
+      'applied migration 0047_safety_report',
+      'applied migration 0049_customer_demo_read',
+      'applied migration 0050_identity_org_on_account',
+      'applied migration 0051_demo_open_term',
+      'applied migration 0052_safety_report_owner_read',
+      'applied migration 0053_demo_one_active_per_account',
+      'applied migration 0054_open_term_front_door_read',
+      'applied migration 0055_signup_address',
+      'applied migration 0056_demo_reminder',
+      'applied migration 0057_own_request_queue',
+      'applied migration 0058_signup_byline',
+      'applied migration 0059_demo_ended_mail',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
@@ -262,12 +275,12 @@ describe('the provisioning lifecycle', () => {
     // lifecycle worker and the owner console read what it wrote and write
     // nothing to it.
     expect(await privilege('portal_prospect', 'portal.demo_request', 'INSERT')).toBe(true);
-    // It reads three columns of the table, not the table.
+    // It reads four columns of the table, not the table: the address is the customer's own read (0049).
     expect(await privilege('portal_prospect', 'portal.demo_request', 'SELECT')).toBe(false);
-    for (const column of ['demo_id', 'publication_name', 'submitted_at']) {
+    for (const column of ['demo_id', 'publication_name', 'submitted_at', 'verified_address']) {
       expect(await columnPrivilege('portal_prospect', column)).toBe(true);
     }
-    for (const column of ['verified_subject', 'verified_address', 'consent_wording']) {
+    for (const column of ['verified_subject', 'consent_wording']) {
       expect(await columnPrivilege('portal_prospect', column)).toBe(false);
     }
     for (const what of ['UPDATE', 'DELETE']) {

@@ -77,8 +77,9 @@ summary 1 as-wanted, 1 would-create, 1 differs
 ```
 
 Exit status: 0 every object is as wanted; 3 something would be created or differs
-(on an instance nobody has set up, every object would be created except the two
-sign-up settings, which differ, so the first check exits 3); 4 the instance could
+(on an instance nobody has set up, every object would be created except the three
+that differ from what the instance starts with: the two sign-up settings and the
+log-in branding, so the first check exits 3); 4 the instance could
 not be read (stderr says the status or that there was no answer, never a path); 2
 the command line or configuration is
 unusable. It runs the reconciler itself against a client that reads the instance
@@ -211,6 +212,39 @@ edit there.
   no policy of its own, so with the default closed, self-registration into it is
   closed as well. Whether the front door needs that is not decided here.
 - The check reports each setting as `differs` until it is set, and writes nothing.
+
+## Log-in branding
+
+The reconciler also sets the sign-in service's instance branding: the light
+theme only, primary colour `#3255a4`, background `#fafaf7`, font colour
+`#000000`, the "Powered by" watermark off, and the logo and the Jost font from
+`assets/`. The login-name suffix and the warning and dark colours are not
+declared, so a run leaves them as the instance has them.
+
+- **Decided on the active policy.** Zitadel keeps a draft and an active copy. The
+  reconciler reads the active policy and the bytes behind its asset URLs; it
+  writes only when a value or an asset differs. A change updates the draft,
+  uploads both assets to it, and activates it. A failed step is an error.
+- **Assets are compared by content.** A logo's URL carries a new id on every
+  upload, so the URL cannot say whether the logo is right; the served bytes can.
+- **Assets are files beside `dist/`.** The command reads `assets/wordmark.svg`
+  and `assets/jost.woff2` and refuses to run, before any write, if either is
+  missing. The reconciler itself reads no files.
+- **The font is Jost, under the SIL Open Font License 1.1.** Its licence text is
+  pinned in `themes/manifest.json` (`serviceFonts`) and kept at
+  `themes/licences/jost/OFL.txt`; the copy shipped beside the font is
+  `assets/licences/jost/OFL.txt`. A test in `themes/` fails if either copy
+  differs from the pin, or if the shipped font differs from its hash.
+- **The wordmark is not under the code licence.** `assets/wordmark.svg` is
+  BRANCHLEFT LTD's own mark, taken from its own public website. The repository
+  licence (PolyForm Shield 1.0.0) covers the code and gives no right to the mark;
+  the repository carries no separate trademark notice. The LICENSE's own notice
+  applies: `Required Notice: Copyright BRANCHLEFT LTD`, all rights reserved.
+- **Anonymous reads of assets.** Zitadel serves them without a credential, so
+  the asset read sends none. The upload uses the same token as every other call.
+- **Permission.** The label policy calls and the uploads need `iam.policy.read`
+  and `iam.policy.write`, which the `IAM_OWNER` role holds with `iam.write`, the
+  permission the reconciler already needs for the mail provider.
 
 ## Outbound mail
 

@@ -65,14 +65,37 @@ zero from the first write, so the first increment of a counter is visible to
 | `scanning_storage_reporting_clock_stopped_timestamp_seconds` | gauge | | Unix time the last reporting clock was stopped by a recorded report. Absent until a report is recorded. |
 | `scanning_storage_tier_two_sealed_timestamp_seconds` | gauge | `item` | Unix time a tier-two item was sealed. An item is one match: the matched file and its withheld copies share one number. Read from the lasting records each time the metrics are written, so it survives a restart and both colours write the same lines. The item number names no file. |
 | `scanning_storage_tier_two_sealed_unreadable_records` | gauge | | Refusal records the adapter could not read when it last listed them; above zero means the sealed series may be incomplete. |
-| `scanning_storage_freeze_incomplete_total` | counter | | Copies a freeze could not take out of the served location (could not be read back, or the backend refused the removal). Any increase is a copy still served from where the adapter cannot reach; a bucket behind the storage gateway, which has no delete, shows up here. |
+| `scanning_storage_freeze_incomplete_total` | counter | | Tries that did not withhold a copy: it could not be read back, or the store refused its removal and the blank picture could not be written in its place. Counted by the freeze and by each retry pass (start-up, then every 60 seconds). A copy the store refused to remove but that answers with the blank picture is withheld and not counted. Any increase is a copy still served until a later try succeeds; a bucket behind the storage gateway, which has no delete, shows up here while the blank write works or does not. |
 | `scanning_storage_verdicts_total` | counter | `classification` = `csam`, `harmful-abusive-material`, `test`, `no-known-match`, `unavailable`, `other` | Every verdict outcome. A timeout or a thrown error counts as `unavailable`. A classification outside the vocabulary counts as `other`. |
-| `scanning_storage_verdict_errors_total` | counter | `kind` = `timeout`, `error` | Verdict requests that exceeded the budget or threw. A subset of the `unavailable` verdicts. |
+| `scanning_storage_verdict_errors_total` | counter | `kind` = `timeout`, `error` | Verdict requests that exceeded the budget or threw: the check's own timeout or error, and a timeout the production client's budgets decided (`production-verdict-client.md`). A subset of the `unavailable` verdicts. |
 | `scanning_storage_verdict_duration_seconds` | histogram | `le` | Time waiting for a verdict, a timeout included. |
 | `scanning_storage_held_uploads` | gauge | | Uploads accepted and held unserved, waiting for a verdict. |
 | `scanning_storage_held_oldest_age_seconds` | gauge | | Age of the oldest held upload, 0 when none. A hold resumed after a restart is dated from its quarantined bytes. |
 | `scanning_storage_held_stuck` | gauge | | Holds that stopped retrying and need an operator. |
 | `scanning_storage_metrics_written_timestamp_seconds` | gauge | | When the file was last rendered. A reader that finds this old knows every other value is stale. |
+
+## Log lines
+
+Every prefix below follows `ScanningStorageAdapter: `. Lines name what an
+operator needs to act: the stored `path` or the content `digest`.
+
+| Prefix | Meaning |
+| --- | --- |
+| `MATCH` | A match was made; `tier`, `action`, the wrapped adapter and `digest`. |
+| `FREEZE_FAILED` | A freeze threw; `digest`. What it had not reached is not withheld. |
+| `FREEZE_INCOMPLETE step=keep` | The copy at `path` could not be read or sealed; it stays served and is counted. |
+| `FREEZE_INCOMPLETE step=check` | The bytes at `path` are not the digest its ledger names; nothing is sealed, removed or marked; counted. |
+| `FREEZE_INCOMPLETE step=unsettled` | An upload's or a lift's write to `path` has not answered, so the takedown stays owed; counted. |
+| `FREEZE_INCOMPLETE step=unsettled-expired` | A write to `path` has been open for 10 minutes; the takedown goes on without its answer. Once per write; the line itself is not counted. |
+| `FREEZE_INCOMPLETE step=unfrozen` | The family of `path` was not frozen, was being lifted, or its ledger could not be read when the copy was to be removed; nothing is removed; counted. |
+| `FREEZE_INCOMPLETE step=reopened` | `path` was written while its copy was being taken down; the copy stays owed and the next pass takes it down; counted. |
+| `FREEZE_COVERED` | Removal of `path` was refused and the blank picture now covers it. Logged, not counted. |
+| `FREEZE_BLANK_FAILED` | The blank picture could not be written at `path` (the family is not frozen or is being lifted, or the store refused). Counted through its copy. |
+| `HELD_PATH_FROZEN` | A held upload passed its check but `path` is frozen; it stays held for that path. Once per path in a process. |
+| `WITHHOLD_PASS_FAILED` | A retry pass threw. The timer goes on and the next pass runs. |
+| `FREEZE_LIFT_INCOMPLETE` | A lift of `digest` did not finish: a copy could not be written back or read back, a match arrived, or a removal has not answered. The family stays frozen. |
+| `LIFT_STALE` | A family was left mid-lift. At start-up: `digest` to run the lift for again, counted as incomplete. With `digest` alone: a match ended a lift. |
+| `LIFT_STALE_CHECK_FAILED` | The start-up check itself threw. |
 
 ## What this does not claim
 
@@ -83,8 +106,8 @@ zero from the first write, so the first increment of a counter is visible to
   is how a reader tells.
 - The verdict channel's own health is observed only as the outcomes above.
   There is no separate "channel up" probe.
-- `scanning_storage_verdict_errors_total` counts only what the check itself
-  sees: its own timeout and a thrown error. A hold decided inside the
-  production client (its own budgets, a transport error, a malformed answer)
+- `scanning_storage_verdict_errors_total` counts the check's own timeout and
+  thrown error, and a timeout decided by the production client's budgets. A
+  transport error or a malformed answer decided inside the production client
   arrives as an `unavailable` verdict and is counted in
   `scanning_storage_verdicts_total` only (`production-verdict-client.md`).

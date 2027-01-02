@@ -410,7 +410,7 @@ read-only adapters the run uses, and every statement it sends is a read.
 ## Part 3: the provisioning API contract and its mock
 
 `openapi.yaml` is the contract the customer portal and the owner console are
-built against: read a demo, ask for the Essentials tier or open the Professional
+built against: read a demo, read the tenant's own open request, ask for the Essentials tier or open the Professional
 enquiry, list the requests waiting on the owner, approve one, read a
 tenant, and hold every contact request as a ticket the owner moves through its
 lifecycle. It is registered in `speckify.yaml` as `provisioning-api`. Nothing serves
@@ -578,6 +578,11 @@ the service is.
   connection file that is named and cannot be read. A gate that cannot read answers 500 and
   records nothing, so a fault never lets an unaccepted promotion through. The mock's default
   is `NO_DOCUMENTS_PENDING` (`mock/noDocumentsGate.ts`), which the smoke test loads.
+- **A sign-up with no trial asks by signing up.** For a real tenant the register holds with no
+  trial and no place, the service records one pending `essentials` request itself, naming the nil
+  UUID as its demo, with no consent and no ticket. It cannot tell whether the sign-up has paid, so
+  the owner console asks the portal database before it shows or approves the request. Its approval
+  is not signed for a demo host: there is no demo to import, and the site is built new.
 - **Approve starts the move and does not finish it.** The tenant is `essentials` in state
   `provisioning` and the demo is `PROMOTING` until the executor, which is not wired to this
   service, says otherwise. `invoice_ref` stays null until something raises the invoice.
@@ -675,6 +680,29 @@ or to the step that stopped it. The approval id is the only per-run input.
   itself (`src/confirmRegisterHost.ts`): it reads the tenant's row again and refuses, naming the
   field and never a value, when the row's slot, media bucket or media folder is not the one the
   plan was made for. The row also builds the tenant's stack and owner (see "Tenant entry inputs").
+- **The stop on an empty site** (`src/trialRegister.ts`): a real customer whose register row is
+  linked to a trial (`demo_id` set, `kind` `REAL`) is refused on the execute path before the first
+  plan step: no host is called and no step is written to the state file. The database register
+  does not read the promotion id yet (`src/dbReaders.ts` selects `demo_id`, not `promotion_id`),
+  so no customer linked to a trial can run unless listed by name in `emptySiteAllowedFor`. Moving a
+  trial's content is the next piece of work. The refusal is `TrialContentRefusal` (reason
+  `trial-content-would-be-lost`), printed as the one JSON error line on stderr with exit status 4.
+  The approval is not halted or consumed. The stop runs after the promotion's own guard, so that
+  guard's refusals keep their reasons. The placement report and the plan mode do not use it.
+- **`emptySiteAllowedFor`** (optional, default none): a list of customer names allowed to be
+  planned as an empty site though they came from a trial. A listed name IS published as an empty
+  site, with the trial's content left behind. Each name is a valid customer name (the same rule as
+  `isTenantSlug`), with no duplicates, no wildcard, and at most five names. Any other value refuses
+  the configuration. A name must stay in the list for as long as a run for that customer can still
+  start: its onboarding run, a resume of an interrupted one, or a fresh run of the same approval.
+  Once the customer's run has completed, or the customer is no longer run, the name can be removed.
+  Removing a name while its run is still possible makes the next run for it refuse.
+  Two facts govern when to set it:
+  - (a) An older controller refuses the unknown key `emptySiteAllowedFor`, and every run ends with
+    exit 3. Set the key only after this release is on the host, and remove it before going back to
+    an older one.
+  - (b) The stop sees only a row the database register links to a trial (`demo_id`). The file
+    register (`src/fileReaders.ts`) never marks one, so a file-register run does not stop there.
 - **SSH entry point** (`src/sshEntryConfig.ts`, `src/composeHostPorts.ts`): off unless the
   configuration has an `sshEntry` section, and it has no default host, key path or hop. It names
   `keyFile`, `knownHostsFile`, `jumpHops` (empty for a direct host), `target` and `inputs`, and optionally
@@ -746,9 +774,14 @@ times and owners, no gzip name or time), the workflow packs twice and compares, 
 
 ## The site rollout (off by default)
 
-With `rollout.enabled: true` and a list of site slugs, each run moves the listed sites, one at a
-time, to the newest accepted Ghost release, and sends a site back when it is unhealthy after its
-move. The rules the pass keeps (`src/siteRollout.ts`, `src/nextMove.ts`):
+With `rollout.enabled: true`, each run moves the sites, one at a time, to the newest accepted Ghost
+release, and sends a site back when it is unhealthy after its move. With no `sites` key the sites are
+every paid tenant the register holds (a tier is set), in register order. A `sites` list, when written,
+is the whole list in order. `holdSites` names sites never moved, from either source; a hold that is
+not a slug, or that matches no site the register holds, refuses the rollout, so nothing moves. A paid
+tenant with an approved departure is not selected. A paid tenant with no image digest is left out and
+counted in `skipped`; the others move. A tenant that has asked for erasure is still selected unless
+it is held or departing, because the controller cannot read the erasure requests. The rules the pass keeps (`src/siteRollout.ts`, `src/nextMove.ts`):
 
 - **A move needs the offline proof of both digests.** Before a move opens, the proof of the digest
   it goes to and the proof of the digest it comes from must both be stored and confirmed by the host.

@@ -240,7 +240,10 @@ describe('runCli: the approvals and the register come from the portal database w
   };
 
   /** What the portal database holds for one approved tenant, answered by statement. */
-  const portal = (count: Record<string, unknown>[] | Error = [{ n: 0 }]): FakePool =>
+  const portal = (
+    count: Record<string, unknown>[] | Error = [{ n: 0 }],
+    row: Record<string, unknown> = {}
+  ): FakePool =>
     new FakePool((text) => {
       if (text.includes('count(')) return count;
       if (text.includes('portal.approval')) {
@@ -257,6 +260,7 @@ describe('runCli: the approvals and the register come from the portal database w
         {
           tenant_id: TENANT,
           tenant_name: 'demo-tenant',
+          demo_id: null,
           publication_name: null,
           tagline: null,
           host: 'app1',
@@ -269,6 +273,7 @@ describe('runCli: the approvals and the register come from the portal database w
           backups_enabled: true,
           media_mode: 'gateway',
           hostnames: ['host-one.example.invalid'],
+          ...row,
         },
       ];
     });
@@ -393,5 +398,37 @@ describe('runCli: the approvals and the register come from the portal database w
       throw new Error('the database was opened');
     });
     expect(outcome.stderr.join('')).not.toContain('readable_approvals');
+  });
+
+  describe('a register row linked to a trial', () => {
+    const TRIAL_ROW = { kind: 'REAL', demo_id: 'demo-id-1' };
+    const LISTED_NAME = 'example-listed';
+    const stateText = (): Promise<string> =>
+      readFile(work.path('state.jsonl'), 'utf8').catch(() => '');
+
+    it('is refused with exit 4 and the reason on stderr, before any host call or state step', async () => {
+      const pool = portal([{ n: 0 }], TRIAL_ROW);
+      const outcome = await runWith(await databaseConfig(), APPROVAL_ID, opening(pool));
+      expect(outcome.code).toBe(EXIT.failed);
+      expect(outcome.stderr.join('')).toContain('trial-content-would-be-lost');
+      expect(await work.calledIds()).toEqual([]);
+      expect(await stateText()).toBe('');
+      expect(pool.closed).toBe(true);
+    });
+
+    it('goes ahead as the row with demo_id null does when its name is listed in emptySiteAllowedFor', async () => {
+      const config = await work.deployment({
+        source: 'database',
+        database: DATABASE,
+        approvalsFile: undefined,
+        registerFile: undefined,
+        emptySiteAllowedFor: [LISTED_NAME],
+      });
+      const pool = portal([{ n: 0 }], { ...TRIAL_ROW, tenant_name: LISTED_NAME });
+      const outcome = await runWith(config, APPROVAL_ID, opening(pool));
+      expect(outcome.stderr.join('')).not.toContain('trial-content-would-be-lost');
+      expect(outcome.code).toBe(EXIT.complete);
+      expect(await work.calledIds()).toHaveLength(STEP_IDS.length);
+    });
   });
 });

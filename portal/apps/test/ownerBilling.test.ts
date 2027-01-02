@@ -92,7 +92,6 @@ describe('who may reach the billing screen and change a tenant', () => {
     const browser = await r.ownerBrowser();
     const page = await browser.request('/billing');
     expect(page.status).toBe(200);
-    expect(page.body).toContain('NAV_BILLING');
     const reply = await r.post(browser, '/billing/state', STATE_FORM(REAL_A, 'paid'));
     expect(reply.status).toBe(303);
     expect(reply.location).toBe('/billing/saved');

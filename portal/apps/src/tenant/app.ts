@@ -2,18 +2,22 @@ import type { BlockList } from 'node:net';
 import { CALLBACK_PATH, withOptionalIdentity } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import {
+  NotCurrentVersionError,
   TenantDb,
   parseFederationForm,
   type ContentSource,
   type DocumentKind,
+  type EdgeTarget,
   type TenantScope,
 } from 'ghost-platform-portal-data/tenant';
 import { renderDocuments } from '../shell/documentsHtml.js';
+import { renderBilling } from '../shell/billingHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { CONFIRM_PATH, renderErasure, renderErasureConfirm } from '../shell/erasureHtml.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
 import { createShell, type Signed } from '../shell/app.js';
+import { portalRefusalPage } from '../shell/portalRefusalPage.js';
 import { createAdmission } from './admission.js';
 import { explainerLinks, guideBody, payingOnlyBody, renderFaqPage } from './explainerPages.js';
 import { createDemoRoutes } from './demoScreen.js';
@@ -21,10 +25,12 @@ import { federationBody } from './federationSettings.js';
 import { moderationBody, saveModeration } from './moderationSettings.js';
 import { ITEM_PATH, QUEUE_PATH, itemBody, queueBody } from './moderationQueue.js';
 import { createPromotionRoutes } from './promotionRoutes.js';
+import { PROFESSIONAL_PATH } from './promotionPages.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 import type { SupportSettings } from './supportMailer.js';
 import { createThirdPartyOff, type ThirdPartyOffCopy } from './thirdPartyOff.js';
 import { createSiteRoutes } from './site.js';
+import { DOMAIN_PATH, renderDomainPage } from './customDomainScreen.js';
 import { createSupportRoutes } from './supportRoutes.js';
 import { createTicketRecorder } from './ticketRecorder.js';
 
@@ -75,6 +81,17 @@ export interface TenantPortalOptions {
    * default, where /moderation is the coming-soon page and the others are not found.
    */
   readonly moderationOn?: boolean;
+  /** The one subject who may upgrade a trial to Essentials during the alpha; absent, nobody may. */
+  readonly alphaOwnerSubject?: string;
+  /** The owner's address: a sign-in whose verified address it is may upgrade too. */
+  readonly alphaOwnerAddress?: string;
+  /**
+   * Where the edge answers, shown on the custom-domain page as the second record to add.
+   * Absent, the page says the edge record is not set up and makes up no address.
+   */
+  readonly customDomainEdge?: EdgeTarget;
+  /** The build the portal runs from, shown in each signed-in page's footer. */
+  readonly version?: string;
 }
 
 /**
@@ -118,6 +135,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
   const site = createSiteRoutes(options.provisioning, {
     onError: options.onError,
     thirdPartyOff,
+    customDomainPath: DOMAIN_PATH,
   });
   const demo = createDemoRoutes(options.provisioning);
   const promotion = createPromotionRoutes(
@@ -128,7 +146,9 @@ export function createTenantPortal(options: TenantPortalOptions) {
     options.db,
     thirdPartyOff,
     options.onError,
-    recorder
+    recorder,
+    options.alphaOwnerSubject,
+    options.alphaOwnerAddress
   );
   const content = options.moderationContent;
   const moderationOn = options.moderationOn !== false;
@@ -151,14 +171,18 @@ export function createTenantPortal(options: TenantPortalOptions) {
             ),
         };
   const navTail = [...demo.nav, ...site.nav, ...support.nav, ...promotion.nav];
+  // The Professional enquiry is for a trial site only: its page says so to anyone else,
+  // so a paying tenant is not offered the menu item that leads there.
+  const payingNavTail = navTail.filter((item) => item.href !== PROFESSIONAL_PATH);
   const realNav: readonly NavItem[] = [
     { label: 'Home', href: '/' },
     { label: 'Documents', href: '/documents' },
     { label: 'Moderation', href: '/moderation' },
     { label: 'Fediverse', href: '/federation' },
+    { label: 'BILLING_NAV_LABEL', href: '/billing' },
     { label: 'Support access', href: '/site-access' },
     { label: 'Erase your site', href: '/erasure' },
-    ...navTail,
+    ...payingNavTail,
   ];
   const trialNav: readonly NavItem[] = [
     { label: 'Home', href: '/' },
@@ -175,6 +199,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'portal',
+    refusalPage: portalRefusalPage({ title: 'PublicPress', signOutLabel: 'Log out' }),
+    unboundCode: 'NO_SITE_FOR_LOGIN',
     verifier,
     secureCookies: options.secureCookies,
     title: 'PublicPress',
@@ -190,6 +216,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
       }
     },
     signOutLabel: 'Log out',
+    version: options.version,
     clock: options.clock,
     fetch: options.fetch,
     sessionSeconds: options.sessionSeconds,
@@ -202,6 +229,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     // Without this scope the sign-in service gives no address, and no customer is admitted.
     // The profile scope gives the name the acceptance records (the name of the person accepting).
     extraScopes: ['email', 'profile'],
+    selectAccount: true,
     landing: async (scope) => {
       const own = await options.db.ownRegistration(scope);
       const id = own ? escapeHtml(own.tenantId) : 'none yet';
@@ -256,7 +284,10 @@ export function createTenantPortal(options: TenantPortalOptions) {
         ]);
         return renderSupportAccess(access, request);
       },
+      '/billing': async (scope) => renderBilling(await options.db.ownBilling(scope)),
       '/erasure': async (scope) => renderErasure(await options.db.ownErasure(scope)),
+      [DOMAIN_PATH]: async (scope) =>
+        renderDomainPage(await options.db.customDomains(scope), options.customDomainEdge),
       // What the first press opens. Only the button on it records a request.
       [CONFIRM_PATH]: async (scope) => renderErasureConfirm(await options.db.ownErasure(scope)),
       '/documents': async (scope) => {
@@ -272,7 +303,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
             documents,
             new Set(pending.map((d) => `${d.kind}:${d.version}`)),
             accepted,
-            upcoming
+            upcoming,
+            support.objectPath
           ) + support.linkFrom('DOCUMENTS')
         );
       },
@@ -326,18 +358,24 @@ export function createTenantPortal(options: TenantPortalOptions) {
       '/documents/accept': async (scope, identity, form) => {
         const kind = form.get('kind') ?? '';
         const version = Number(form.get('version'));
-        await options.db.acceptDocument(
-          scope,
-          {
-            kind: kind as DocumentKind,
-            version,
-            acceptedBy: identity.subject,
-            // The name and address come from the verified sign-in, never from the form.
-            acceptedName: identity.name ?? null,
-            acceptedAddress: identity.address ?? null,
-          },
-          now()
-        );
+        try {
+          await options.db.acceptDocument(
+            scope,
+            {
+              kind: kind as DocumentKind,
+              version,
+              acceptedBy: identity.subject,
+              // The name and address come from the verified sign-in, never from the form.
+              acceptedName: identity.name ?? null,
+              acceptedAddress: identity.address ?? null,
+            },
+            now()
+          );
+        } catch (error) {
+          // The version in force has moved on since the page was shown: send the
+          // tenant back to read the current one. Any other failure still refuses.
+          if (!(error instanceof NotCurrentVersionError)) throw error;
+        }
         return '/documents';
       },
     },

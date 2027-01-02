@@ -14,5 +14,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["workflow-*.test.ts", "test-support/**/*.ts"]
+  "include": ["test/repo/workflow-*.test.ts", "test/test-support/**/*.ts"]
 }

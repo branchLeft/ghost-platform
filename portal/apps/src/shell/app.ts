@@ -4,14 +4,28 @@ import type { TokenVerifier } from 'ghost-platform-identity/dist/index.js';
 import { createClientLimit, type ClientLimitOptions } from './clientLimit.js';
 import { assertCookiePrefix, cookieName, parseCookies, setCookie } from './cookies.js';
 import { portalErrorLine, signInRefusedLine, type PortalErrorStep } from './errorLine.js';
-import { escapeHtml, renderPage, STYLESHEET, type NavItem } from './html.js';
+import { escapeHtml, renderPage, type NavItem, type PageBrand, type PageTheme } from './html.js';
+import { STATIC_FILES } from './staticFiles.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
-import { authorizeUrl, expiryOf, exchangeCode, newPkce, type OidcClient } from './oidc.js';
+import {
+  authorizeUrl,
+  endSessionUrl,
+  expiryOf,
+  exchangeCode,
+  newPkce,
+  type OidcClient,
+} from './oidc.js';
 import { PendingLoginSealer } from './pendingLogin.js';
 import { ExpiringStore, SpentLogins, type SessionRecord } from './sessions.js';
 
 const LOGIN_TTL_SECONDS = 600;
 const DEFAULT_SESSION_SECONDS = 3600;
+/**
+ * How long the session cookie outlives the server session it names. The server still refuses an
+ * expired session, but the browser keeps the cookie, so an expired visitor is recognised as stale
+ * and sent to sign in again rather than given a bare 404 for having no cookie.
+ */
+const SESSION_COOKIE_GRACE_SECONDS = 7 * 24 * 3600;
 const TOKEN_EXCHANGE_TIMEOUT_MS = 5000;
 
 const MAX_FORM_BYTES = 4096;
@@ -60,6 +74,12 @@ export interface ShellOptions<S> extends OidcClient {
    */
   readonly navFor?: (bound: S) => Promise<readonly NavItem[]>;
   readonly signOutLabel: string;
+  /** Given, every signed-in page is drawn in this theme. Absent, every page is light. */
+  readonly pageTheme?: PageTheme;
+  /** Given, the header shows this mark and these words instead of the title. */
+  readonly headerBrand?: PageBrand;
+  /** The build a signed-in page shows in its footer; absent, no footer is shown. */
+  readonly version?: string;
   /**
    * Runs once, at sign-in, with the organisation the verified token carries.
    * What it returns is kept in the session and handed to `landing`; null
@@ -114,6 +134,11 @@ export interface ShellOptions<S> extends OidcClient {
   /** The whole page for a refusal, by its code. Absent, the code itself is the answer. */
   readonly refusalPage?: (code: string) => string;
   /**
+   * The refusal code for a signed-in caller the bind no longer admits. Absent, the caller is sent to
+   * `/login` (a silent bounce); given, the session ends and the caller is refused with this code.
+   */
+  readonly unboundCode?: string;
+  /**
    * A per-client limit on `GET /login` and the callback, keyed on the client
    * address the trusted proxies vouch for and answered `429` with
    * `retry-after`. Absent, nothing is limited: behind the edge the socket peer
@@ -131,6 +156,11 @@ type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<v
 export interface Shell extends Handler {
   /** The signed-in identity of this request's session cookie; undefined when signed out. */
   readonly signedIn: (request: IncomingMessage) => Signed | undefined;
+  /**
+   * True when the request carries this application's session cookie and no live session answers it:
+   * the cookie is expired or unknown. False for a live session, and for a request with no cookie.
+   */
+  readonly staleSession: (request: IncomingMessage) => boolean;
 }
 
 /** The identity a session carries, the same for a page, an action and `signedIn`. */
@@ -143,7 +173,13 @@ function identityOf(session: SessionRecord<unknown>): Signed {
   };
 }
 
-function send(response: ServerResponse, status: number, type: string, body: string, extra = {}) {
+function send(
+  response: ServerResponse,
+  status: number,
+  type: string,
+  body: string | Buffer,
+  extra = {}
+) {
   response.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, ...extra });
   response.end(body);
 }
@@ -263,7 +299,13 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     response.writeHead(302, {
       ...SECURITY_HEADERS,
       location: '/',
-      'set-cookie': [clearLogin, setCookie(sessionName, id, { maxAge: expiresAt - now, secure })],
+      'set-cookie': [
+        clearLogin,
+        setCookie(sessionName, id, {
+          maxAge: expiresAt - now + SESSION_COOKIE_GRACE_SECONDS,
+          secure,
+        }),
+      ],
     });
     response.end();
   }
@@ -307,6 +349,10 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       }
       if (bound !== null) return { ...session, bound };
       sessions.delete(id);
+      if (options.unboundCode !== undefined) {
+        refuse(response, 403, options.unboundCode);
+        return null;
+      }
     }
     response.writeHead(302, { ...SECURITY_HEADERS, location: '/login' });
     response.end();
@@ -344,6 +390,9 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
         nav: options.navFor === undefined ? options.nav : await options.navFor(session.bound),
         signOutLabel: options.signOutLabel,
         body,
+        theme: options.pageTheme,
+        brand: options.headerBrand,
+        version: options.version,
       })
     );
   }
@@ -384,16 +433,30 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     response.end();
   }
 
-  function signOut(request: IncomingMessage, response: ServerResponse): void {
+  /**
+   * Ends our session and the sign-in service's own, so the next visit asks for a sign-in
+   * rather than returning the person at once. A POST answers 200 with a meta refresh: the
+   * pages' form-action 'self' policy blocks a redirect after a form post to another site.
+   */
+  function signOut(request: IncomingMessage, response: ServerResponse, method: string): void {
     const origin = request.headers.origin;
     if (origin !== undefined && origin !== options.publicOrigin)
       return refuse(response, 403, 'REFUSED');
+    if (method === 'GET' && request.headers['sec-fetch-site'] === 'cross-site')
+      return refuse(response, 403, 'REFUSED');
     sessions.delete(parseCookies(request.headers.cookie).get(sessionName));
-    response.writeHead(302, {
-      ...SECURITY_HEADERS,
-      location: '/login',
-      'set-cookie': setCookie(sessionName, '', { maxAge: 0, secure }),
-    });
+    const clear = setCookie(sessionName, '', { maxAge: 0, secure });
+    const next = endSessionUrl(options, `${options.publicOrigin}/login`);
+    if (method === 'POST') {
+      return send(
+        response,
+        200,
+        'text/html; charset=utf-8',
+        `<!doctype html><meta http-equiv="refresh" content="0;url=${escapeHtml(next)}">`,
+        { 'set-cookie': clear }
+      );
+    }
+    response.writeHead(302, { ...SECURITY_HEADERS, location: next, 'set-cookie': clear });
     response.end();
   }
 
@@ -407,30 +470,40 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       return refuse(response, 400, 'BAD_REQUEST');
     }
     const callbackPath = new URL(options.redirectUri).pathname;
-    const routes: Record<string, { method: string; run: () => void | Promise<void> }> = {
-      '/healthz': { method: 'GET', run: () => text(response, 200, 'ok') },
-      '/shell.css': { method: 'GET', run: () => send(response, 200, 'text/css', STYLESHEET) },
-      '/login': { method: 'GET', run: () => beginLogin(response) },
-      [callbackPath]: { method: 'GET', run: () => signIn(request, response) },
-      '/logout': { method: 'POST', run: () => signOut(request, response) },
-      '/': { method: 'GET', run: () => landing(request, response) },
+    type Route = { readonly methods: readonly string[]; readonly run: () => void | Promise<void> };
+    const routes: Record<string, Route> = {
+      '/healthz': { methods: ['GET'], run: () => text(response, 200, 'ok') },
+      // The shell's stylesheet and fonts, from the one static table both applications share.
+      ...Object.fromEntries(
+        STATIC_FILES.map(
+          ([path, asset]) =>
+            [
+              path,
+              { methods: ['GET'], run: () => send(response, 200, asset.type, asset.body) },
+            ] as const
+        )
+      ),
+      '/login': { methods: ['GET'], run: () => beginLogin(response) },
+      [callbackPath]: { methods: ['GET'], run: () => signIn(request, response) },
+      '/logout': { methods: ['GET', 'POST'], run: () => signOut(request, response, method) },
+      '/': { methods: ['GET'], run: () => landing(request, response) },
     };
     for (const [extra, render] of Object.entries(options.pages ?? {})) {
       if (!Object.hasOwn(routes, extra)) {
-        routes[extra] = { method: 'GET', run: () => landing(request, response, render) };
+        routes[extra] = { methods: ['GET'], run: () => landing(request, response, render) };
       }
     }
     for (const [extra, run] of Object.entries(options.actions ?? {})) {
       if (!Object.hasOwn(routes, extra)) {
         routes[extra] = {
-          method: 'POST',
+          methods: ['POST'],
           run: () => act(request, response, run, options.formLimits?.[extra] ?? MAX_FORM_BYTES),
         };
       }
     }
     const route = Object.hasOwn(routes, path) ? routes[path] : undefined;
     if (!route) return refuse(response, 404, 'NOT_FOUND');
-    if (route.method !== method) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
+    if (!route.methods.includes(method)) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
     // Counted before anything else is done for the request: no cookie is
     // opened, no token endpoint is called and no cookie is set for a client
     // that is over its limit.
@@ -457,6 +530,10 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       const session = sessions.get(parseCookies(request.headers.cookie).get(sessionName));
       if (!session) return undefined;
       return identityOf(session);
+    },
+    staleSession: (request: IncomingMessage): boolean => {
+      const id = parseCookies(request.headers.cookie).get(sessionName);
+      return id !== undefined && sessions.get(id) === null;
     },
   });
 }

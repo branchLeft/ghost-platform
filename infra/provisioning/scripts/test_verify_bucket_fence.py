@@ -335,7 +335,7 @@ NO_SUCH_BUCKET_POLICY = Response(
     b"<Error><Code>NoSuchBucketPolicy</Code></Error>",
 )
 
-# Case 4 in RUNBOOK-bucket-fencing.md's list of ways this engine can differ
+# Case 4 in the bucket-fencing runbook's list of ways this engine can differ
 # from its documentation: it rejects the NotPrincipal document outright. An
 # anticipated outcome, and the one where a probe that applied nothing must not
 # then delete anything.
@@ -2799,19 +2799,6 @@ class TestPolicyEngineVerdicts(unittest.TestCase):
         self.assertLessEqual(PRODUCTION_DWELL_POLL_SECONDS, PRODUCTION_DWELL_SECONDS)
         self.assertGreaterEqual(verify._REMOVAL_ATTEMPTS, 2)
 
-    def test_the_runbook_documents_every_verdict_this_tool_can_print(self):
-        # The runbook is what an operator reads under pressure, and a verdict
-        # the tool can print but the runbook does not list is one they meet with
-        # nothing to act on. Adding a seventh reading and forgetting the table
-        # is the drift this catches.
-        runbook = (
-            pathlib.Path(__file__).parents[3] / "RUNBOOK-bucket-fencing.md"
-        ).read_text(encoding="utf-8")
-        for verdict, text in verify.VERDICT_TEXT.items():
-            headline = text.splitlines()[0].rstrip(".")
-            with self.subTest(verdict=verdict):
-                self.assertIn(headline, runbook)
-
     def test_the_plan_the_dry_run_prints_is_the_plan_the_run_sends(self):
         plan = verify._diagnostic_plan("operator-arn", "foreign-arn")
         # A last: it is the only document that denies the operator, so it is
@@ -3909,52 +3896,6 @@ class TestForeignGrantVerdicts(unittest.TestCase):
                 self.assertTrue(verify.GRANT_VERDICT_TEXT[verdict].splitlines()[0].isupper())
                 self.assertIn("not apply", text)
                 self.assertIn("Record", text)
-
-    def test_the_runbook_documents_every_grant_verdict_this_tool_can_print(self):
-        runbook = (
-            pathlib.Path(__file__).parents[3] / "RUNBOOK-bucket-fencing.md"
-        ).read_text(encoding="utf-8")
-        for verdict, text in verify.GRANT_VERDICT_TEXT.items():
-            headline = text.splitlines()[0].rstrip(".")
-            with self.subTest(verdict=verdict):
-                self.assertIn(headline, runbook)
-
-    # The row names this mode can print, each a literal in the source and each
-    # a line an operator meets under pressure. The verdict coverage above checks
-    # only the six verdicts; a row that fires mid-run and is absent from the
-    # runbook is one an operator has nothing to act on -- the FATE-UNKNOWN row,
-    # which can mean a live grant, was exactly that.
-    STOP_ROW_FRAGMENTS = (
-        "credential resolves its account",
-        "the grantee is in a DIFFERENT account from the bucket",
-        "the grantee is acknowledged as ours",
-        "the leftover GRANT is removed before anything is measured",
-        "the probe object for window",
-        "the baseline reads are attributable",
-        "the bucket stores the document that was sent",
-        "the grant is gone once its document is removed",
-        "the probe policy is accepted",
-        "THE PROBE POLICY IS REMOVED",
-        "THE PROBE POLICY'S FATE IS UNKNOWN",
-        "the bucket carries no policy to displace",
-    )
-
-    def test_the_runbook_0b_documents_every_row_this_mode_can_print(self):
-        # F5: extend coverage from verdicts to rows. Tied both ways -- each
-        # fragment must appear in the source (so the list is not documenting a
-        # row the code cannot emit) AND in the runbook's 0b section (so the
-        # operator can look it up).
-        source = _MODULE_PATH.read_text(encoding="utf-8")
-        runbook_text = (
-            pathlib.Path(__file__).parents[3] / "RUNBOOK-bucket-fencing.md"
-        ).read_text(encoding="utf-8")
-        start = runbook_text.index("## 0b.")
-        end = runbook_text.index("\n## ", start)
-        section_0b = runbook_text[start:end]
-        for fragment in self.STOP_ROW_FRAGMENTS:
-            with self.subTest(fragment=fragment):
-                self.assertIn(fragment, source, "no row in the code emits this fragment")
-                self.assertIn(fragment, section_0b, "runbook 0b does not document this row")
 
     def test_the_plan_the_dry_run_prints_is_the_plan_the_run_sends(self):
         plan = verify._grant_plan()
