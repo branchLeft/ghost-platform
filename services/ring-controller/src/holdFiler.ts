@@ -5,27 +5,30 @@ import type { HoldRecord } from './holdRecordStore.js';
 /**
  * Files a hold as an incident issue in the tracker, with a GitHub App's key
  * read from a configured path at the moment of filing. Plain REST, no
- * dependency. Idempotent on the record's key: a marker line in the body is
- * searched for, open and closed alike, before anything is created. Every
- * failure, a key that is not there included, throws, so the caller never
- * records an item that does not exist.
+ * dependency. Write-only: it never lists or reads the tracker. Idempotence is
+ * the caller's, from the local hold record: a record that already carries a
+ * filed item is never passed here again. Every failure, a key that is not
+ * there included, throws, so the caller never records an item that does not
+ * exist.
  */
 
 export const TRACKER_REPO = 'branchLeft/workspace';
-/** The label that marks an issue as an incident, and the one the search reads. */
+/** The label that marks an issue as an incident. */
 export const INCIDENT_LABEL = 'incident';
 export const ITEM_LABELS: readonly string[] = [INCIDENT_LABEL, 'repo:ghost-platform'];
 
 export type FetchLike = typeof fetch;
 
 export type HoldFilingFailure =
+  | 'not-configured'
   | 'key-absent'
   | 'key-refused'
   | 'token-refused'
   | 'tracker-refused'
-  | 'search-truncated'
   | 'unreachable'
-  | 'timeout';
+  | 'timeout'
+  /** A create was sent and its answer was lost or unreadable: an item may exist. */
+  | 'create-unanswered';
 
 /** Names a failure by a code. The message carries no response body, header, token or path. */
 export class HoldFilingError extends Error {
@@ -38,8 +41,6 @@ export class HoldFilingError extends Error {
 export interface FiledHold {
   readonly number: number;
   readonly url: string;
-  /** False when an item for this hold already existed and nothing was created. */
-  readonly created: boolean;
 }
 
 export interface HoldFiler {
@@ -65,15 +66,11 @@ export interface HoldFilerDependencies {
   readonly loadKey?: typeof loadRsaPrivateKeyFile;
 }
 
-const LABEL_COLOUR = 'b60205';
-const LABEL_DESCRIPTION = 'An incident: closes only with a link to its incident-log entry.';
 const API_ROOT = 'https://api.github.com';
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TIMEOUT_MS = 2147483647;
-const PER_PAGE = 100;
-const MAX_PAGES = 10;
 
-/** The idempotence key as it sits in an item's body. */
+/** The idempotence key as it sits in an item's body, for a person reading the item. */
 export function holdMarker(key: string): string {
   return `<!-- ring-hold:${key} -->`;
 }
@@ -127,13 +124,6 @@ function base64url(input: Buffer | string): string {
   return Buffer.from(input).toString('base64url');
 }
 
-interface IssueRecord {
-  readonly number: number;
-  readonly html_url: string;
-  readonly body?: string | null;
-  readonly pull_request?: unknown;
-}
-
 function limitMs(config: HoldFilerConfig): number {
   const value = config.timeoutMs;
   if (value === undefined) return DEFAULT_TIMEOUT_MS;
@@ -141,6 +131,19 @@ function limitMs(config: HoldFilerConfig): number {
     throw new RangeError('timeoutMs must be a whole number of milliseconds from 1 to 2147483647');
   }
   return value;
+}
+
+/**
+ * The filer the host gets when no App is configured. It makes no request and
+ * files nothing: every hold is recorded and alerted, and stays unfiled until a
+ * configured filer runs on a later tick.
+ */
+export function createUnconfiguredHoldFiler(): HoldFiler {
+  return {
+    async file() {
+      throw new HoldFilingError('not-configured');
+    },
+  };
 }
 
 /** A filer that mints a short installation token for each item it files. */
@@ -158,58 +161,26 @@ export function createGitHubAppHoldFiler(
     throw new RangeError('appId, installationId and keyPath are required');
   }
 
-  async function call(
-    method: 'GET' | 'POST',
-    path: string,
-    bearer: string,
-    failure: HoldFilingFailure,
-    body?: unknown
-  ): Promise<unknown> {
+  async function post(path: string, bearer: string, body: unknown): Promise<unknown> {
     const signal = AbortSignal.timeout(timeout);
-    const headers: Record<string, string> = {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${bearer}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-    };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
     try {
       const res = await doFetch(`${API_ROOT}${path}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        method: 'POST',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${bearer}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
         signal,
       });
-      if (!res.ok) throw new HoldFilingError(failure);
+      if (!res.ok) {
+        throw new HoldFilingError(path.endsWith('/issues') ? 'tracker-refused' : 'token-refused');
+      }
       return await res.json();
     } catch (error) {
       if (error instanceof HoldFilingError) throw error;
-      throw new HoldFilingError(signal.aborted ? 'timeout' : 'unreachable');
-    }
-  }
-
-  /** One request whose answer is read by status alone. */
-  async function probe(
-    method: 'GET' | 'POST',
-    path: string,
-    bearer: string,
-    body?: unknown
-  ): Promise<number> {
-    const signal = AbortSignal.timeout(timeout);
-    const headers: Record<string, string> = {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${bearer}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-    };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    try {
-      const res = await doFetch(`${API_ROOT}${path}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal,
-      });
-      return res.status;
-    } catch {
       throw new HoldFilingError(signal.aborted ? 'timeout' : 'unreachable');
     }
   }
@@ -229,11 +200,9 @@ export function createGitHubAppHoldFiler(
       JSON.stringify({ iat: issuedAt - 60, exp: issuedAt + 540, iss: config.appId })
     )}`;
     const jwt = `${unsigned}.${base64url(createSign('RSA-SHA256').update(unsigned).sign(key))}`;
-    const answer = await call(
-      'POST',
+    const answer = await post(
       `/app/installations/${encodeURIComponent(config.installationId)}/access_tokens`,
       jwt,
-      'token-refused',
       { repositories: [repo.split('/')[1]], permissions: { issues: 'write' } }
     );
     const token = (answer as { token?: unknown } | null)?.token;
@@ -241,67 +210,38 @@ export function createGitHubAppHoldFiler(
     return token;
   }
 
-  async function findExisting(token: string, marker: string): Promise<IssueRecord | undefined> {
-    for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const result = await call(
-        'GET',
-        `/repos/${repo}/issues?labels=${encodeURIComponent(INCIDENT_LABEL)}&state=all&per_page=${PER_PAGE}&page=${page}`,
-        token,
-        'tracker-refused'
-      );
-      if (!Array.isArray(result)) throw new HoldFilingError('tracker-refused');
-      const issues = result as IssueRecord[];
-      const hit = issues.find((i) => !i.pull_request && (i.body ?? '').includes(marker));
-      if (hit) return hit;
-      if (issues.length < PER_PAGE) return undefined;
-    }
-    // The search ran out of pages without an end: it cannot say the item is absent, so nothing is filed.
-    throw new HoldFilingError('search-truncated');
-  }
-
-  /**
-   * Makes sure each label the item carries exists, so the item never depends
-   * on the tracker making one on the way. A label that is there is left as it
-   * is; one made by another run between the check and the make is as good.
-   * Any other answer refuses the filing, with nothing created.
-   */
-  async function ensureLabels(token: string): Promise<void> {
-    for (const name of labels) {
-      const path = `/repos/${repo}/labels/${encodeURIComponent(name)}`;
-      const found = await probe('GET', path, token);
-      if (found === 200) continue;
-      if (found !== 404) throw new HoldFilingError('tracker-refused');
-      const made = await probe('POST', `/repos/${repo}/labels`, token, {
-        name,
-        color: LABEL_COLOUR,
-        description: LABEL_DESCRIPTION,
-      });
-      // 422: another run made it first.
-      if (made !== 201 && made !== 422) throw new HoldFilingError('tracker-refused');
+  /** A lost create answer is `create-unanswered`; a refusal is definite: `tracker-refused`. */
+  async function createIssue(token: string, body: unknown): Promise<unknown> {
+    try {
+      return await post(`/repos/${repo}/issues`, token, body);
+    } catch (error) {
+      if (error instanceof HoldFilingError && error.code === 'tracker-refused') throw error;
+      throw new HoldFilingError('create-unanswered');
     }
   }
 
-  function filed(issue: unknown, created: boolean): FiledHold {
-    const i = issue as Partial<IssueRecord> | null;
+  function filed(issue: unknown): FiledHold {
+    const i = issue as { number?: unknown; html_url?: unknown } | null;
     if (!i || !Number.isSafeInteger(i.number) || typeof i.html_url !== 'string') {
-      throw new HoldFilingError('tracker-refused');
+      throw new HoldFilingError('create-unanswered');
     }
-    return { number: i.number as number, url: i.html_url, created };
+    return { number: i.number as number, url: i.html_url };
   }
 
   return {
     async file(record) {
       const token = await mintToken();
       const item = buildHoldItem(record);
-      const existing = await findExisting(token, holdMarker(record.key));
-      if (existing) return filed(existing, false);
-      await ensureLabels(token);
-      const created = await call('POST', `/repos/${repo}/issues`, token, 'tracker-refused', {
-        title: item.title,
-        body: item.body,
-        labels,
-      });
-      return filed(created, true);
+      // The label may not exist in the tracker and is not assumed to be made on the way. A refused
+      // create made nothing, so it is sent again once without labels; a lost answer is not retried.
+      let created: unknown;
+      try {
+        created = await createIssue(token, { title: item.title, body: item.body, labels });
+      } catch (error) {
+        if (!(error instanceof HoldFilingError && error.code === 'tracker-refused')) throw error;
+        created = await createIssue(token, { title: item.title, body: item.body });
+      }
+      return filed(created);
     },
   };
 }
