@@ -1,11 +1,11 @@
-# Installed at /etc/systemd/system/branchleft-broker.service (RUNBOOK-broker-deploy.md's
+# Installed at /etc/systemd/system/branchleft-broker.service (the operational runbook's
 # install step). Every hardening directive below, and why each either stays
 # or is deliberately absent, is explained in systemd/README.md -- found only
 # by a real boot (broker-systemd-boot-ci.yml), not by reading the docs.
 
 [Unit]
 Description=branchLeft demo-host broker
-Documentation=https://github.com/branchLeft/ghost-platform/blob/main/services/broker/RUNBOOK-broker-deploy.md
+Documentation=https://github.com/branchLeft/ghost-platform/blob/main/services/broker/systemd/README.md
 # /run/branchleft is created by branchleft-broker.tmpfiles.conf at boot; systemd-tmpfiles-setup
 # runs first. systemd reads After= only from [Unit].
 After=network.target systemd-tmpfiles-setup.service

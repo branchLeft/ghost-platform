@@ -22,7 +22,7 @@ import bounded_snapshot as bs
 import snapshot_probe as sp
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-_RUNBOOK = (_REPO_ROOT / "db" / "RUNBOOK-db.md").read_text(encoding="utf-8")
+_RUNBOOK = (_REPO_ROOT / "db" / "image-pins.md").read_text(encoding="utf-8")
 _PROMOTION_PROOF = (_REPO_ROOT / "db" / "provision" / "prove-promotion-gate.sh").read_text(encoding="utf-8")
 _PROOF_SCRIPT_PATH = _REPO_ROOT / "db" / "provision" / "prove-snapshot-locking.sh"
 _PROOF_SCRIPT = _PROOF_SCRIPT_PATH.read_text(encoding="utf-8")
@@ -313,7 +313,7 @@ class DigestAndBoundsTests(unittest.TestCase):
 
     def test_the_proof_script_reads_the_digest_and_never_copies_it(self) -> None:
         self.assertNotIn("sha256:", _PROOF_SCRIPT.replace("mysql:8\\.0@sha256:[0-9a-f]{64}", ""))
-        self.assertIn("db/RUNBOOK-db.md", _PROOF_SCRIPT)
+        self.assertIn("db/image-pins.md", _PROOF_SCRIPT)
 
     def test_the_proof_script_parses(self) -> None:
         result = subprocess.run(["bash", "-n", str(_PROOF_SCRIPT_PATH)], capture_output=True, text=True, check=False)

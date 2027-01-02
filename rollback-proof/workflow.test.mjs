@@ -201,10 +201,10 @@ describe('the job steps', () => {
     assert.doesNotMatch(code, /\b[0-9a-f]{64}\b/);
   });
 
-  it('reads exactly one mysql pin from the db runbook, and it exists', () => {
-    const pins = new Set(read('db', 'RUNBOOK-db.md').match(/mysql:8\.0@sha256:[0-9a-f]{64}/g));
+  it('reads exactly one mysql pin from db/image-pins.md, and it exists', () => {
+    const pins = new Set(read('db', 'image-pins.md').match(/mysql:8\.0@sha256:[0-9a-f]{64}/g));
     assert.equal(pins.size, 1);
-    assert.match(code, /grep -oE 'mysql:8\\\.0@sha256:\[0-9a-f\]\{64\}' db\/RUNBOOK-db\.md/);
+    assert.match(code, /grep -oE 'mysql:8\\\.0@sha256:\[0-9a-f\]\{64\}' db\/image-pins\.md/);
   });
 });
 

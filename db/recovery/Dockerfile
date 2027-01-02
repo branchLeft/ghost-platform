@@ -68,7 +68,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssl-provider-legacy=3.5.10-1~deb13u1 \
     && rm -rf /var/lib/apt/lists/*
 
-# The exact script db1 itself runs (db/RUNBOOK-db.md §1) to converge onto
+# The exact script db1 itself runs (the operational runbook, kept privately §1) to converge onto
 # `age` and a MySQL-8.0-matched client toolchain -- copied rather than
 # re-derived, so this image and the host it recovers for can never pin the
 # toolchain two different ways. Its own `verify()` step runs as part of this
@@ -93,7 +93,7 @@ COPY --from=age-build /out/age /out/age-keygen /usr/local/bin/
 #
 # Numeric and not root: nothing here needs root at run time. A command that
 # reads or writes a bind-mounted directory passes --user "$(id -u):$(id -g)",
-# as db/RUNBOOK-db.md does, so what it writes belongs to the operator.
+# as the operational runbook (kept privately) does, so what it writes belongs to the operator.
 USER 10001:10001
 
 # With no server to ask, the check is that every program the image exists to

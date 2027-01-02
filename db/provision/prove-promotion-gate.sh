@@ -12,7 +12,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$REPO_ROOT"
 
-# Must match db/RUNBOOK-db.md's pinned db1 image.
+# Must match db/image-pins.md's pinned db1 image.
 SOURCE_IMAGE="mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
 # Percona Server for MySQL 8.0.46-37, its linux/amd64 manifest: the hosts are amd64.
 # The digest comes from the image mirror list (percona_pin.py); no literal here.

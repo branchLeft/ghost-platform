@@ -2,7 +2,7 @@
 """Idempotent host-prerequisites installer for db1: `age` and a MySQL-8.0-
 matched client toolchain (`mysql`, `mysqldump`, `mysqlbinlog`).
 
-Run once by db/RUNBOOK-db.md, as root. Pins to bookworm's mysql-8.0
+Run once by the operational runbook (kept privately), as root. Pins to bookworm's mysql-8.0
 component (trixie has none) and to the exact 8.0 client line (a newer
 client breaks mysqldump --source-data against an 8.0 server). Fetches a
 pinned, hash-verified libaio1 .deb since trixie's own package cannot

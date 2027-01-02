@@ -8,7 +8,7 @@ Every tenant on `db1` writes into the same physical binlog stream --
 `ship_binlogs.py` ships it, and `dump_nightly.py` embeds the resume point a
 replay starts from, but neither narrows the stream to one tenant. Replaying
 it unfiltered onto a restore host, as the manual steps in
-`db/RUNBOOK-db.md`'s Drill A do, brings every tenant's post-dump writes
+the operational runbook's Drill A do, brings every tenant's post-dump writes
 back together -- an *instance*-level restore, not the per-tenant one a "we
 deleted forty posts yesterday" recovery needs without also reintroducing
 every other tenant's events since the dump.
@@ -30,7 +30,7 @@ row event's own rule -- and a DDL statement issued with no governing `USE`
 at all is dropped from every tenant's extract. Ordinary tenant database
 users cannot open a session against a database that is not their own, so
 this only matters for an admin session run directly against `db1` --
-`db/RUNBOOK-db.md` says so. ROW is MySQL 8.0's own server default, not
+the operational runbook (kept privately) says so. ROW is MySQL 8.0's own server default, not
 something `db/stack/compose.yml` sets -- this module relies on that default
 rather than pinning it, which is a separate decision this story does not
 make load-bearing.
@@ -87,7 +87,7 @@ not written with GTIDs, so the set could not be honoured, and is refused too.
 `--skip-gap-check` turns the check off for an operator who has verified the
 range some other way; it says so on stderr.
 
-`mysqlbinlog` is not in the official `mysql` image (`db/RUNBOOK-db.md`'s
+`mysqlbinlog` is not in the official `mysql` image (the operational runbook's
 toolchain note); `db/recovery/` builds the pinned recovery image that carries
 it. This module assumes `mysqlbinlog` is already on `PATH` wherever it runs
 and does not attempt to locate or install it.

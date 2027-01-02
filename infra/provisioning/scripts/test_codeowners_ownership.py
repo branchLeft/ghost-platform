@@ -251,7 +251,7 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     ("infra/provisioning/host-key-register.txt", False, "host-key register"),
     ("infra/provisioning/escrow/tenant-passphrase-escrow.pub.pem", False, "escrow key"),
     ("db/README.md", False, "engineering doc"),
-    ("db/RUNBOOK-db.md", False, "runbook"),
+    ("db/image-pins.md", False, "image pins the proofs read"),
 )
 
 

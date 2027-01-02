@@ -13,7 +13,7 @@ set -e
 
 GHOST_IMAGE="${1:?usage: test-export-bundler.sh <ghost-image-tag>}"
 NODE_BIN_DIR="${NODE_BIN_DIR:-$HOME/.nvm/versions/node/v26.5.0/bin}"
-# db/RUNBOOK-db.md's pin for db1's server.
+# db/image-pins.md's pin for db1's server.
 MYSQL_IMAGE="mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
 
 RUN_ID="$$"

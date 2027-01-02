@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const UNIT_PATH = join(HERE, '../../systemd/branchleft-broker.service');
 const DOCKERFILE_PATH = join(HERE, '../live/fixtures/systemd-boot/Dockerfile');
-const RUNBOOK_PATH = join(HERE, '../../RUNBOOK-broker-deploy.md');
 const VERIFY_KEY_PATH = '/etc/branchleft/broker-verify-key.bin';
 
 /**
@@ -27,12 +26,5 @@ describe('the verify key is read-only to the broker process', () => {
     expect(dockerfile).toContain(`chown root:broker ${VERIFY_KEY_PATH}`);
     expect(dockerfile).toContain(`chmod 0640 ${VERIFY_KEY_PATH}`);
     expect(dockerfile).not.toContain(`chown broker:broker ${VERIFY_KEY_PATH}`);
-  });
-
-  it('the runbook documents root:broker, mode 0640', () => {
-    const runbook = readFileSync(RUNBOOK_PATH, 'utf8');
-    expect(runbook).toContain('root:broker');
-    expect(runbook).toContain('0640');
-    expect(runbook).not.toContain('broker:broker`, mode 0600');
   });
 });

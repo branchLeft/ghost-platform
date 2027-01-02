@@ -15,7 +15,7 @@ import sys
 PASSWORD_VAR = "EXPORTER_MYSQL_PWD"
 
 # The account and the socket are fixed by db/stack/compose.yml and
-# db/RUNBOOK-db.md: `'exporter'@'localhost'`, reachable over the bind-mounted
+# the operational runbook (kept privately): `'exporter'@'localhost'`, reachable over the bind-mounted
 # socket and nothing else. Neither is a secret, so neither is a variable.
 EXPORTER_USER = "exporter"
 EXPORTER_SOCKET = "/var/run/mysqld/mysqld.sock"

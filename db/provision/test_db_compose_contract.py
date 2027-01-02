@@ -17,7 +17,7 @@ RENDERER = REPO_ROOT / "db" / "provision" / "render_exporter_my_cnf.py"
 
 # Where the renderer writes, and where the drop-in expects to find itself once
 # db/provision/ has been copied to the host. Both are stated in
-# db/RUNBOOK-db.md; restated here so a change to either has to change this
+# the operational runbook (kept privately); restated here so a change to either has to change this
 # file too.
 RENDERED_CNF_HOST_PATH = "/etc/branchleft/db-exporter.my.cnf"
 RENDERER_HOST_PATH = "/opt/branchleft/db/provision/render_exporter_my_cnf.py"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packs the broker bundle (`pnpm run bundle` output) into a deterministic
 # release tarball and its sha256 file. Why determinism matters: see
-# RUNBOOK-broker-deploy.md, section "Release artifact and how to verify it".
+# the operational runbook (kept privately), section "Release artifact and how to verify it".
 #
 # Usage: pack-release.sh <bundle_dir> <version> <out_dir>
 # Writes <out_dir>/broker-bundle-<version>.tar.gz and the same name + .sha256.
