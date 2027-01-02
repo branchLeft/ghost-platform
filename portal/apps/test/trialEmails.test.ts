@@ -28,6 +28,7 @@ const READY_TEXT = [
   'Yours until: Tuesday 29 December 2026',
   '',
   'Keep it on our Essentials plan, or it is deleted after that date.',
+  `Manage your trial \u2192 ${TRIAL_PAGE}`,
   '',
   'PublicPress, operated by BRANCHLEFT LTD',
 ].join('\n');
@@ -40,6 +41,7 @@ function ready(overrides: Partial<Parameters<typeof trialReadyEmail>[0]> = {}): 
     siteUrl: SITE,
     passphrase: PASSPHRASE,
     endsAt: WINTER_END,
+    trialPageUrl: TRIAL_PAGE,
     ...overrides,
   });
 }
@@ -84,9 +86,12 @@ describe('the trial emails carry the approved words', () => {
 });
 
 describe('the trial email links and pictures', () => {
-  it('the ready email links neither the trial page nor the portal', () => {
-    const links = hrefs(ready().html);
-    expect(links).not.toContain(TRIAL_PAGE);
+  it('the ready email links the trial page with the approved words, and never the portal', () => {
+    const { html, text } = ready();
+    const links = hrefs(html);
+    expect(links).toContain(TRIAL_PAGE);
+    expect(html).toContain('>Manage your trial \u2192</a>');
+    expect(text).not.toContain('->');
     expect(links).not.toContain(PORTAL);
     expect(ready().text).not.toContain(PORTAL);
   });
@@ -169,6 +174,9 @@ describe('the trial emails escape what they show and keep the passphrase where i
       expect(caught).toBeInstanceOf(TrialEmailError);
       expect((caught as Error).message).not.toContain(PASSPHRASE);
     }
+    expect(() => ready({ trialPageUrl: 'http://start.example.org/trial' })).toThrow(
+      TrialEmailError
+    );
     expect(() => reminder({ portalUrl: 'http://portal.example.org' })).toThrow(TrialEmailError);
   });
 });
@@ -198,6 +206,8 @@ describe('the trial emails go out through the owner mailer', () => {
     expect(raw).toContain('text/plain');
     expect(raw).toContain('text/html');
     expect(raw).toMatch(/content-id: <publicpress-wordmark>/i);
+    // The arrow travels as UTF-8 in both parts.
+    expect(raw.match(/Manage your trial =E2=86=92/g)).toHaveLength(2);
     expect(raw).toContain('image/png');
   });
 });
