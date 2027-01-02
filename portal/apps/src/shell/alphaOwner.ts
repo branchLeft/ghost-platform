@@ -19,17 +19,17 @@ export function parseAlphaOwnerSubject(value: string | undefined): string | unde
 }
 
 /**
- * An address in the form it is compared in: trimmed, lower case, without a `+tag` on the local
- * part. Anything but exactly one `@` between a non-empty local part and domain, all printable
- * ASCII with no space, is no address. ASCII only, so lower-casing cannot fold another character
- * into one of the owner's.
+ * An address in the form it is compared in: trimmed and lower case, with its local part kept
+ * whole, a `+tag` included: an address with a tag is a different address from its base. Anything
+ * but exactly one `@` between a non-empty local part and domain, all printable ASCII with no
+ * space, is no address. ASCII only, so lower-casing cannot fold another character into one of
+ * the owner's.
  */
 export function comparableAddress(value: string | undefined): string | undefined {
   const parts = (value?.trim() ?? '').split('@');
   if (parts.length !== 2 || !parts.every((part) => /^[!-~]+$/.test(part))) return undefined;
   const [local = '', domain = ''] = parts.map((part) => part.toLowerCase());
-  const mailbox = local.split('+', 1)[0] ?? '';
-  return mailbox === '' ? undefined : `${mailbox}@${domain}`;
+  return local === '' ? undefined : `${local}@${domain}`;
 }
 
 /** The line to log when the address setting is set but unreadable. It never holds the value. */

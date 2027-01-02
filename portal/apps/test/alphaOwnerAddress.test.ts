@@ -20,16 +20,13 @@ const TENANT = '11111111-1111-4111-8111-111111111111';
 const OWNER_ADDRESS = 'owner@example.invalid';
 const OWNER_SUBJECT = 'owner-subject';
 
-const matching = [
-  OWNER_ADDRESS,
-  'Owner@Example.INVALID',
-  '  owner@example.invalid\n',
-  'owner+trial@example.invalid',
-  'OWNER+a+b@example.invalid',
-];
+const matching = [OWNER_ADDRESS, 'Owner@Example.INVALID', '  owner@example.invalid\n'];
 const notMatching = [
   'other@example.invalid',
   'owner.x@example.invalid',
+  'owner+trial@example.invalid',
+  'OWNER+a+b@example.invalid',
+  'owner+@example.invalid',
   'owner@example.org.invalid',
   'owner@sub.example.invalid',
   'owner',
@@ -60,9 +57,23 @@ describe('the alpha owner by verified address', () => {
     expect(mayUpgradeDuringAlpha({ address: 'keeper@example.invalid' }, person)).toBe(false);
   });
 
-  it('ignores a tag and case on the configured side too', () => {
-    const owner = { address: ' Owner+Signin@Example.invalid ' };
+  it('ignores case and surrounding space on the configured side, but not a tag', () => {
+    const owner = { address: ' Owner@Example.invalid ' };
     expect(mayUpgradeDuringAlpha(owner, { subject: 'anyone', address: OWNER_ADDRESS })).toBe(true);
+    const tagged = { address: ' Owner+Signin@Example.invalid ' };
+    expect(mayUpgradeDuringAlpha(tagged, { subject: 'anyone', address: OWNER_ADDRESS })).toBe(
+      false
+    );
+  });
+
+  it('matches a configured person+tag address exactly, and not its base address', () => {
+    const owner = { address: 'person+tag@example.invalid' };
+    expect(
+      mayUpgradeDuringAlpha(owner, { subject: 'anyone', address: 'person+tag@example.invalid' })
+    ).toBe(true);
+    expect(
+      mayUpgradeDuringAlpha(owner, { subject: 'anyone', address: 'person@example.invalid' })
+    ).toBe(false);
   });
 
   it.each(['', '   ', 'owner', 'owner@', '@example.invalid', 'a@b@c'])(
@@ -117,7 +128,7 @@ describe.each([
 ])('%s configuration', (_name, load) => {
   it('reads PORTAL_ALPHA_OWNER_ADDRESS, and starts without it when it is malformed', () => {
     const env = { ...ENV, PORTAL_ALPHA_OWNER_ADDRESS: ' Owner+x@Example.invalid ' };
-    expect(load(env, read).alphaOwnerAddress).toBe(OWNER_ADDRESS);
+    expect(load(env, read).alphaOwnerAddress).toBe('owner+x@example.invalid');
     const bad = { ...ENV, PORTAL_ALPHA_OWNER_ADDRESS: 'owner' };
     expect(load(bad, read).alphaOwnerAddress).toBeUndefined();
     expect(load(ENV, read).alphaOwnerAddress).toBeUndefined();
@@ -144,9 +155,16 @@ describe.each(['GET', 'POST'])('%s /signup by the owner address', (method) => {
   };
 
   it('lets the owner address through', async () => {
-    const { reply, signUp } = await ask('owner+signup@example.invalid');
+    const { reply, signUp } = await ask('Owner@Example.invalid');
     expect(reply.status).toBe(200);
     expect(signUp).toHaveBeenCalledTimes(method === 'POST' ? 1 : 0);
+  });
+
+  it('refuses a tagged form of the owner address with the same words', async () => {
+    const { reply, signUp } = await ask('owner+signup@example.invalid');
+    expect(reply.status).toBe(403);
+    expect(reply.body).toBe(`<p>${ALPHA_REFUSAL_SENTENCE}</p>`);
+    expect(signUp).not.toHaveBeenCalled();
   });
 
   it('refuses any other address with the same words', async () => {
@@ -172,7 +190,7 @@ describe('the Essentials routes by the owner address', () => {
     };
     return createEssentialsRoutes(settings, reader, undefined, undefined, OWNER_ADDRESS);
   };
-  const owner = { subject: 'another-subject', address: 'owner+x@example.invalid' };
+  const owner = { subject: 'another-subject', address: 'Owner@example.invalid' };
   const other = { subject: 'another-subject', address: 'other@example.invalid' };
 
   it('shows the owner the form and anyone else the refusal words', async () => {

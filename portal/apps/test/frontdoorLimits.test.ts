@@ -65,12 +65,24 @@ describe('asking for an account', () => {
     expect(askFor(limits, 'reader@example.test', 1, 200, DAY_MS)).toEqual(['store']);
   });
 
-  it('counts one inbox once, however it is written', () => {
+  it('counts one address once, however its case is written', () => {
     const limits = build();
     askFor(limits, 'reader@example.test', ACCOUNTS_PER_ADDRESS);
-    expect(askFor(limits, 'Reader+news@Example.test', 1, 100)).toEqual(['skip']);
-    expect(countedInbox('r.e.a.d.e.r+x@googlemail.com')).toBe('reader@gmail.com');
+    expect(askFor(limits, 'READER@Example.test', 1, 100)).toEqual(['skip']);
     expect(countedInbox('first.last@example.test')).toBe('first.last@example.test');
+  });
+
+  it('counts a +tag address as its own inbox, apart from the base address', () => {
+    const limits = build();
+    askFor(limits, 'reader@example.test', ACCOUNTS_PER_ADDRESS);
+    expect(askFor(limits, 'reader+news@example.test', 1, 100)).toEqual(['store']);
+    expect(countedInbox('person+tag@example.test')).toBe('person+tag@example.test');
+    expect(countedInbox('person@example.test')).toBe('person@example.test');
+  });
+
+  it('still folds Gmail dots and googlemail.com into one inbox', () => {
+    expect(countedInbox('r.e.a.d.e.r+x@googlemail.com')).toBe('reader+x@gmail.com');
+    expect(countedInbox('Reader@GoogleMail.com')).toBe('reader@gmail.com');
   });
 
   it('turns one place away past its limit, and still serves another', () => {
@@ -169,13 +181,16 @@ describe('signing up', () => {
     expect(signUpFrom(limits, 'editor@another.example', [100])).toEqual([true]);
   });
 
-  it('counts a shared mail service by inbox, never as one domain', () => {
+  it('counts a shared mail service by inbox, never as one domain; a +tag is its own inbox', () => {
     const limits = build();
     for (const n of range(SIGNUPS_PER_DOMAIN)) {
       expect(signUpFrom(limits, `some.body+${String(n)}@gmail.com`, [n])).toEqual([true]);
     }
-    expect(signUpFrom(limits, 'somebody@gmail.com', [100])).toEqual([false]);
-    expect(signUpFrom(limits, 'another@gmail.com', [100])).toEqual([true]);
+    for (const n of range(SIGNUPS_PER_DOMAIN)) {
+      expect(signUpFrom(limits, 's.o.m.e.b.o.d.y@gmail.com', [200 + n])).toEqual([true]);
+    }
+    expect(signUpFrom(limits, 'somebody@gmail.com', [300])).toEqual([false]);
+    expect(signUpFrom(limits, 'another@gmail.com', [300])).toEqual([true]);
   });
 
   it('leaves places free although one place or one domain signs up all it may, every day', () => {

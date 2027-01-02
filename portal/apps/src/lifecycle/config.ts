@@ -1,6 +1,5 @@
 import { isAbsolute } from 'node:path';
 import { SLOT_COUNT } from 'ghost-platform-portal-data/provisioner';
-import { listedAccepts } from '../frontdoor/audience.js';
 import { parseAcceptance } from '../shell/acceptance.js';
 import { parsePort, readText, type FileReader } from '../shell/config.js';
 import { assertHeaderValue, validateContact } from '../tenant/supportValidation.js';
@@ -172,7 +171,7 @@ function arrivalAcceptsOf(
   accepts: ((address: string) => boolean) | undefined
 ): ((address: string) => boolean) | undefined {
   if (accepts === undefined) return undefined;
-  return (address) => listedAccepts(address.trim().toLowerCase(), accepts);
+  return (address) => accepts(address.trim().toLowerCase());
 }
 
 /** The mail domain of an address `addressOf` accepted, in lower case. */
@@ -327,13 +326,13 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     ownerEmail,
     smtp: { host, port, security: 'STARTTLS', user, password, sender },
     // The broker passes a lower-case address already; lower-casing here as well keeps
-    // the comparison case-blind whatever calls it. The same rule as the front door's entry:
-    // a listed address that signs in under its derived sign-up address is mailed at it.
+    // the comparison case-blind whatever calls it. An address is matched exactly as listed:
+    // no tag is added or removed, so a listed person+tag address is mailed like any other.
     arrivalAccepts: arrivalAcceptsOf(arrival.accepts),
     trialPageUrl: arrival.trialPageUrl,
     // The approved list and nothing else: `everyone` admits any address to trial mail,
-    // so it never reaches here. Unset, empty or unreadable gives nobody. The same derived
-    // sign-up rule as arrival mail, so a listed owner's trial keeps its pictures under that address.
+    // so it never reaches here. Unset, empty or unreadable gives nobody. The same exact match
+    // as arrival mail: a listed address gets its pictures under that address and no other.
     trustedPicturesAccepts:
       env[names.arrivalAccounts] !== 'listed' ? undefined : arrivalAcceptsOf(arrival.accepts),
   };

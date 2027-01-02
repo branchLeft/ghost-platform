@@ -54,11 +54,14 @@ export function countedDomain(address: string): string | undefined {
   return labels.slice(country ? -3 : -2).join('.');
 }
 
-/** One inbox, however it is written: a `+` part is dropped, and for Gmail the dots. */
+/**
+ * One inbox, however its case is written: for Gmail and googlemail.com the dots in the name are
+ * folded too. A `+tag` is part of the address, so `person+tag@` is its own inbox.
+ */
 export function countedInbox(address: string): string {
   const at = address.lastIndexOf('@');
   const domain = address.slice(at + 1).toLowerCase();
-  const name = address.slice(0, at).toLowerCase().split('+')[0] ?? '';
+  const name = address.slice(0, at).toLowerCase();
   const gmail = domain === 'gmail.com' || domain === 'googlemail.com';
   return gmail ? `${name.replaceAll('.', '')}@gmail.com` : `${name}@${domain}`;
 }
@@ -150,7 +153,7 @@ export function createRequestLimits(options: {
     },
     signup(request, address, nowMs) {
       const counts = signupSources(request);
-      // One inbox at a shared mail service can have any number of `+` addresses.
+      // A shared mail service has no one domain to count, so the address is counted as written.
       counts.push([signupDomains, hidden(countedDomain(address) ?? countedInbox(address))]);
       return count(counts, nowMs);
     },

@@ -351,7 +351,7 @@ describe('Ask for Essentials: the owner by verified address', () => {
       const browser = await signedInWith(byAddress.origin, {
         org: ORG_B,
         role: 'tenant-admin',
-        email: 'Owner+signin@example.invalid',
+        email: 'OWNER@example.invalid',
         emailVerified,
       });
       expect((await browser.request('/essentials')).body).toContain(expected);
