@@ -528,7 +528,7 @@ describe('the offline proof switched off on the host (change 7)', () => {
 });
 
 /**
- * Review of 9e2744d9 (workspace#6140): the kills for the findings. Each is red before the fix.
+ * Review of 9e2744d9: the kills for the findings. Each is red before the fix.
  */
 describe('review kills: a move needs a proof of its from, and an open move is read with no release', () => {
   it('a move is not opened when the image it comes from has no proof: from-unproven, nothing written, nothing deployed', async () => {
@@ -611,7 +611,7 @@ describe('review kills: a move needs a proof of its from, and an open move is re
   });
 });
 
-/** Review of 3814a4ce (workspace#6140): the reader's inputs, one kill per finding. */
+/** Review of 3814a4ce: the reader's inputs, one kill per finding. */
 describe('review kills: which release a going-back holds, erasure, a busy move, a redeploy', () => {
   /** Site A moves to F1 at T0, goes back from F1 at T0 + 500 (F1 is sick): the going-back is open. */
   async function goingBackFromF1(): Promise<{ store: Store; world: World }> {

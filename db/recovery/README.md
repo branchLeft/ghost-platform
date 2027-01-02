@@ -6,7 +6,7 @@ installs onto `db1` itself. It exists because recovery does not run on the
 tenant database host — in the scenario it matters most (the host is gone),
 a fresh machine has none of that toolchain and would otherwise be assembled
 under incident conditions, against a Debian release that actively fights the
-installation. See `ghost-platform-docs/19-try-it-now-design/09-backup-and-recovery.html`
+installation. See the backup and recovery design
 §05 (R5) for the full reasoning.
 
 ## Build

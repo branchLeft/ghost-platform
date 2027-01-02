@@ -3,8 +3,7 @@
 ## What it does
 
 Removes a promotion's encrypted export from the demo host after `ops1` has
-confirmed it pulled it. It is step 3 of the promotion in the design
-(`ghost-platform-docs`, page 26): "`ops1` pulls the ciphertext and the demo host
+confirmed it pulled it. It is step 3 of the promotion in the design: "`ops1` pulls the ciphertext and the demo host
 deletes its copy". The export bundler writes the archive and a manifest beside
 it and has no code that deletes either, by design.
 

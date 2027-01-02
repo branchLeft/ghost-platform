@@ -2,7 +2,7 @@
 
 Wraps whatever storage adapter Ghost is configured with -- local disk or S3 --
 and refuses a known-bad upload before it ever reaches the wrapped adapter.
-Design: `ghost-platform-docs/19-try-it-now-design/07-safety-toolbox.html`,
+Design: the safety toolbox design,
 including its later amendments on the verdict-channel timeout/hold ruling
 and on which storage backend the professional tier runs, and the
 cross-document review that found the coverage gap an earlier,

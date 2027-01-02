@@ -1,5 +1,5 @@
 """The read listener's site check: a token must verify under the key of the site it names, and that site
-must be the one the edge stamped (LLD-11 section 05, checks 1 to 5; ghost-platform-docs, 19-try-it-now-design/11-analytics.html).
+must be the one the edge stamped (LLD-11 section 05, checks 1 to 5; the analytics design).
 
 Pure: the key store is injected, so no key file is read here. The claimed site is read from the token before
 its signature is checked, so it is validated as a lower-case UUID before it can name a key (check 2), and is

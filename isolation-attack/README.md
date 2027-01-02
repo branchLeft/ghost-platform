@@ -76,7 +76,7 @@ A deployed run cannot switch controls off, so it records no red runs and its rep
 
 The run writes `results/results.json` and a dated fragment, `results/<date>-cookie-isolation-attack-<local-rig|deployed>.html`: a dated note and two tables (every case with its control, verdict, red run and evidence; every image with its id and registry digests). The date is the run's own finish time.
 
-The design pages that carry the dated cookie-isolation notes are in the private `ghost-platform-docs` repository (`19-try-it-now-design/00-high-level-design.html` and `01-tenant-descriptor.html`), so this repository writes the fragment and does not touch them: whoever lands the note pastes it beside the existing dated note. To regenerate it from a results file:
+The design pages that carry the dated cookie-isolation notes are kept outside this repository (the high-level design and the tenant descriptor design), so this repository writes the fragment and does not touch them: whoever lands the note pastes it beside the existing dated note. To regenerate it from a results file:
 
 ```sh
 pnpm run report --results results/results.json --out <directory>

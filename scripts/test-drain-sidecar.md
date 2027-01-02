@@ -6,7 +6,7 @@ Proves the drain-sidecar's contract against a real Ghost container: with
 the broker's drain flag set, the sidecar answers 503 "drained" while Ghost
 itself still answers 200 -- the whole reason a slot's health comes from the
 sidecar rather than from Ghost
-(`ghost-platform-docs/19-try-it-now-design/02-broker-and-slot.html` §01b).
+(the broker and slot design §01b).
 With the flag cleared, the sidecar answers 200. It also proves the two ways
 the sidecar must fail closed: flag clear but Ghost not yet ready, and a
 flag directory it cannot read.

@@ -17,7 +17,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * The owner's read-only list of open upgrade holds: each trial whose customer has asked
  * for the paid plan and has not been answered, with the customer's name, the slot, the time asked and
  * how many days it has been open. The data layer gives the rows oldest first. The page only reads.
- * Its words are the owner's approved page-B wording (workspace#3806).
+ * Its words are the owner's approved page-B wording.
  */
 export function createHoldsScreen(
   db: Pick<OwnerDb, 'openHolds'>,

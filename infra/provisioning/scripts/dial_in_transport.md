@@ -52,7 +52,7 @@ real remote channel would ever force on it.
 
 ## RemoteMysqldumpTransport
 
-Grants: ghost-platform-docs/backup-worker-account-handover-runbook.md.
+Grants: the backup worker account handover, kept in the operations records.
 
 Each `run` takes the tenant's snapshot through
 `bounded_snapshot.take_bounded_snapshot`, scoped to that tenant's schema

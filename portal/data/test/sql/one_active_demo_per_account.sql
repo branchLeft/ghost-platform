@@ -1,4 +1,4 @@
--- Issue workspace#4346: an account holds at most one active demo slot. The rule is a
+-- An account holds at most one active demo slot. The rule is a
 -- trigger on portal.tenant_register (the table the database itself refuses the second
 -- DEMO row in), so a bypass of the claim API still hits it. Run as a superuser against a
 -- database migrated to the head of drizzle/:

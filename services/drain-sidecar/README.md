@@ -1,7 +1,7 @@
 # drain-sidecar
 
 Answers a slot's health port for the broker's drain flag, not for Ghost. See
-`ghost-platform-docs/19-try-it-now-design/02-broker-and-slot.html` §01b for
+the broker and slot design §01b for
 the design this implements.
 
 ## The health check
@@ -83,8 +83,7 @@ with a distinction between "Ghost said no" and "Ghost didn't say".
 
 Hand-rolled Prometheus text exposition, scraped rather than held — the
 estate already scrapes Prometheus targets, so this is that same transport
-again, not a new one (see `ghost-platform-docs/19-try-it-now-design/
-08-portal.html` §09, and the cross-document review's P2 on not growing a
+again, not a new one (see the portal design §09, and the cross-document review's P2 on not growing a
 second transport where one is already named). Not being a held connection
 also means this endpoint carries no producer-side age metric of its own
 (the estate's held-connection rule doesn't bind it) — a scrape is the

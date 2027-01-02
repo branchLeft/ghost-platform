@@ -182,7 +182,7 @@ const GATEWAY_ONLY: Record<string, Excused> = {
     render: 'value:/var/lib/ghost/gateway-ca/authority.pem',
     builder: ABSENT,
     reason:
-      'render-core trusts the gateway CA for a gateway tenant; the builder has not set it yet (workspace#6117)',
+      'render-core trusts the gateway CA for a gateway tenant; the builder has not set it yet',
   },
 };
 

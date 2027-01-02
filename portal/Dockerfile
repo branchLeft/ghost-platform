@@ -40,7 +40,7 @@ FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b98
 # upgraded here. Remove this line once the pinned base carries the fixed packages.
 RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
-# ssh-keygen signs each promotion approval (workspace#5359). The base has no
+# ssh-keygen signs each promotion approval. The base has no
 # ssh-keygen; openssh-keygen is the smallest Alpine package that has it. Pinned
 # exactly, as zlib is in services/demo-edge/Dockerfile: 10.3_p1-r2 is the Alpine
 # 3.24 release, read from the pinned base with `apk policy openssh-keygen`.

@@ -4,11 +4,11 @@
 
 Mints the token the break-glass adapter verifies (`../README.md`, "Token"),
 signed with the one Ed25519 private key in the estate. It is LLD-5's
-`mint(tenant, reason, ttl)`: `ghost-platform-docs/19-try-it-now-design/05-gate-and-edge.html`, section 05.
+`mint(tenant, reason, ttl)`: the gate and edge design, section 05.
 
 It runs on `ops1` and nowhere else. Only the owner runs it, because the key
 directory `/etc/branchleft/break-glass/` is on the agents' never-list. The
-host steps are in `ghost-platform-docs`, `break-glass-runbook.md`.
+host steps are in the break-glass runbook.
 
 The script uses Node built-ins only, so it needs no install. On `ops1` it runs
 in the pinned Node image the repo already uses

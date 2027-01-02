@@ -3,7 +3,7 @@
 The drain worker (LLD-6, HLD §02/§03): holds a drain connection into every
 host the tenant/demo descriptor names, delivers each drained message over
 authenticated SMTP submission, and acks it back. See
-`ghost-platform-docs/19-try-it-now-design/06-mail-delivery.html`.
+the mail delivery design.
 
 ## Environment
 

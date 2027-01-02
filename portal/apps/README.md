@@ -1,7 +1,7 @@
 # Portal applications
 
 The tenant portal and the owner console: **two separate applications**, not one
-with role checks (`ghost-platform-docs/19-try-it-now-design/08-portal.html`
+with role checks (the portal design
 sections 01, 02 and 10). They share identity and storage and share no query
 path.
 

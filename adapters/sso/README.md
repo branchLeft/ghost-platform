@@ -1,6 +1,6 @@
 # Break-glass SSO adapter
 
-It lets an operator holding a short-lived signed token open an Administrator session as **one account fixed per site**, with no standing password anywhere. Design: `ghost-platform-docs/19-try-it-now-design/05-gate-and-edge.html`, section 05, break-glass support access.
+It lets an operator holding a short-lived signed token open an Administrator session as **one account fixed per site**, with no standing password anywhere. Design: the gate and edge design, section 05, break-glass support access.
 
 `src/BreakGlassSSO.js` and `src/break-glass.js` are copied by the root `Dockerfile` into Ghost's internal adapter directory, `core/server/adapters/sso/`. They are never placed in the content directory, which a tenant can write to. The adapter is inert until a tenant's config selects it.
 
@@ -76,7 +76,7 @@ The rest of LLD-5 section 05 is in `scripts/`. The owner runs it, and no agent d
 
 `break-glass-grant.mjs` goes through Ghost's own knex. Ghost rewrites a configured `sqlite3` client to `better-sqlite3`, so the script reads either name, and a knex built separately against a tenant's file has to ask for `better-sqlite3`.
 
-The host steps are in `ghost-platform-docs`, `break-glass-runbook.md`. `test/image/break-glass-lanes.image.test.mjs` proves both scripts against the built image.
+The host steps are in the break-glass runbook. `test/image/break-glass-lanes.image.test.mjs` proves both scripts against the built image.
 
 ## What Ghost's extension point does, and the traps in it
 

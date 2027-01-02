@@ -138,7 +138,7 @@ write the topic and cannot read it.
 
 The workflow reads two secrets from the `major-watcher` environment of `branchLeft/ghost-platform`: `NTFY_URL`
 (`https://ntfy.branchleft.co.uk/branchleft-pages`) and `NTFY_TOKEN`. The steps
-are in the private ghost-platform-docs page `ntfy-pager-install-runbook.md`,
+are in the ntfy pager install runbook, kept in the operations records,
 step 9.
 
 The schedule (`major-watcher-run.yml`, every 6 hours) needs no separate step

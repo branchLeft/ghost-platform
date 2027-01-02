@@ -1,5 +1,5 @@
 /**
- * The broker's demo drain routes, as a client (workspace#3613, ghost-platform#1535 at head
+ * The broker's demo drain routes, as a client (ghost-platform#1535 at head
  * 1f54b355736e1ea28c1338b4ddc06425e851b708; read that head's `services/broker/openapi.yaml`
  * before changing a word here, heads move).
  *

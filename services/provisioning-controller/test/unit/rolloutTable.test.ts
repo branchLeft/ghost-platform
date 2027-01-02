@@ -9,7 +9,7 @@ import {
 } from '../../src/nextMove.js';
 
 /**
- * The decided table (workspace#6140, the lead's note of 09:20Z 24 Dec), one case per row. "From"
+ * The decided table, one case per row. "From"
  * is what the move started from, "to" the newest release. Times are epoch ms; the limit is 100.
  */
 
@@ -531,7 +531,7 @@ describe('a release held by a site the list does not name (review, finding 3)', 
   });
 });
 
-/** Review of 3814a4ce (workspace#6140), finding 3: a busy site is not read, so its move is timed. */
+/** Review of 3814a4ce, finding 3: a busy site is not read, so its move is timed. */
 describe('a busy site with a move open (review, finding 3)', () => {
   it('a move open longer than the limit is stopped move-too-long, naming the site, and nothing moves', () => {
     const d = pass([site('a', { status: 'busy', open: move({ at: 800 }) }), site('b')]);

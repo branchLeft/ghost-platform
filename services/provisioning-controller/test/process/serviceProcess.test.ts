@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { makeRig, type Rig } from '../support/serviceHarness.js';
 
 // The provisioning controller as its own process: the built entry point, started with the same
-// environment a deployment gives it, answering over HTTP. This is the first leg of the one CI run
-// (workspace#6112); the in-process tests elsewhere in this package never start the real entry.
+// environment a deployment gives it, answering over HTTP. This is the first leg of the one CI run.
+// The in-process tests elsewhere in this package never start the real entry.
 
 const ENTRY = fileURLToPath(new URL('../../dist/src/service/main.js', import.meta.url));
 

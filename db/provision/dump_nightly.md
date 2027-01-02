@@ -136,7 +136,7 @@ changes the run's exit status. An empty `DB_DUMP_METRICS_DIR` turns it off.
 ### Who reads it
 
 db1's node_exporter (the `node_exporter` role in shared-infra's `ansible/roles/`) reads this directory through its textfile collector. The install
-steps are the ghost-platform-docs page `db1-node-exporter-install-runbook.md`.
+steps are the db1 node-exporter install runbook, kept in the operations records.
 The alert rules `DbNightlyDumpFailed`, `DbNightlyDumpStale` and
 `DbNightlyDumpMetricAbsent` live in shared-infra's
 `hetzner/monitoring/render.ts`. The thresholds there follow the timer: 03:00

@@ -2,7 +2,7 @@
 # Proves the drain-sidecar's contract against a real Ghost container rather
 # than mocks: health comes from the sidecar, not Ghost, because a drained
 # slot must answer 503 while Ghost itself still answers 200
-# (ghost-platform-docs/19-try-it-now-design/02-broker-and-slot.html §01b).
+# (the broker and slot design §01b).
 # See test-drain-sidecar.md#what-this-proves.
 #
 # Usage:

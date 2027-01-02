@@ -167,7 +167,7 @@ function mailEnvironmentOf(domain: string): Record<string, EnvironmentValue> {
  * released site's, so the release is a restack that changes `mail__transport` and nothing else (the
  * host freezes the rest). Ghost's stub transport accepts and discards every transactional message.
  * Bulk mail is not held: its settings are frozen on the host, so a held bulk URL could never be
- * released. Released by `release-mail` (workspace#5366), never by a fresh stack. Not a secret.
+ * released. Released by `release-mail`, never by a fresh stack. Not a secret.
  */
 function heldMailEnvironment(domain: string): Record<string, EnvironmentValue> {
   return { ...mailEnvironmentOf(domain), mail__transport: 'stub' };

@@ -5,7 +5,7 @@
 Proves the demo gate's contract live: a real Caddy with `forward_auth` in
 front of a stand-in slot, the gate image under test beside it, and visitors
 arriving from distinct addresses on a Docker network -- the placement
-`ghost-platform-docs/19-try-it-now-design/05-gate-and-edge.html` §03 draws.
+the gate and edge design §03 draws.
 
 What it shows, each against the real edge rather than the service alone:
 

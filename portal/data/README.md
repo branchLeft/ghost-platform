@@ -1,6 +1,6 @@
 # Portal data layer
 
-The portal's storage over PostgreSQL (`ghost-platform-docs/19-try-it-now-design/08-portal.html`
+The portal's storage over PostgreSQL (the portal design
 sections 01, 10 and 10b). It holds no comment text and no member content.
 
 ## The guarantee
@@ -679,7 +679,7 @@ owner and provisioner roles hold nothing on them. A test pins that exact set.
 ## The demo lifecycle, its term and the hostname register
 
 A demo is the owner side's record of one prospect's tenancy; the lifecycle
-document (`ghost-platform-docs/19-try-it-now-design/12-demo-lifecycle.html`,
+document (the demo lifecycle design,
 sections 03 and 05) owns the design. Three tables hold it. None has a tenant
 column or a row policy, and the protection is the grants, as for
 `document_version`.
@@ -837,7 +837,7 @@ contacted is recorded only when the prospect ticked it: a null there means they
 did not agree, and nobody may contact them on the strength of the request.
 Requests from before the form had a box to tick were set to null by the
 migration that allows it. The
-lifecycle design (`ghost-platform-docs/19-try-it-now-design/12-demo-lifecycle.html`,
+lifecycle design (the demo lifecycle design,
 sections 05 to 07) owns the design; this is the owner side's record of it.
 `portal.demo_request` holds it, one row per request, keyed on the opaque demo id
 the lifecycle will run under. It has no tenant column. The protection is the

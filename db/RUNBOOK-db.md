@@ -493,17 +493,13 @@ at best. See "Backup retention" below for where retention is documented.
 
 ## Backup worker account (`route=b`)
 
-Runbooks live in `ghost-platform-docs` only:
-[`backup-worker-account-handover-runbook.md`](https://github.com/branchLeft/ghost-platform-docs/blob/main/backup-worker-account-handover-runbook.md)
-carries the account, TLS-CA and `ops1`-side handover commands.
+The account, TLS-CA and `ops1`-side handover commands are kept in the operations records, not in this repository.
 
 ## Backup retention
 
 What is kept and for how long, who deletes it, the arithmetic, the dump-age
 alarm, how to restore a noncurrent version and how to bring the pruner onto a
-running db1 are in
-[`db-backup-retention-and-noncurrent-restore-runbook.md`](https://github.com/branchLeft/ghost-platform-docs/blob/main/db-backup-retention-and-noncurrent-restore-runbook.md)
-in `ghost-platform-docs`. An anchor dump that is never deleted, however old,
+running db1 are kept in the operations records. An anchor dump that is never deleted, however old,
 holds only where `prune_backups.py` can delete. The bucket the backup worker
 writes to with a put-only key is aged out by its lifecycle alone, and there
 the newest dump expires on the same clock as the oldest. The pruner's own

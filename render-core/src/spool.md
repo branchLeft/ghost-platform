@@ -79,7 +79,7 @@ internal.
 
 ops1's collector reaches the spool through an SSH local forward it dials,
 which lands on the spool's port on the host's loopback (LLD-6 addendum
-`06a-ops1-reaches-spools.md` in `ghost-platform-docs`, the owner's ruling on
+`06a-ops1-reaches-spools.md` in the operations records, the owner's ruling on
 ops1's tunnel). That note requires the drain listener to be bound to
 `127.0.0.1`, never a public or wildcard address. So the spool publishes
 exactly one port, `127.0.0.1:<drainPort>:8081`, and the posture check refuses

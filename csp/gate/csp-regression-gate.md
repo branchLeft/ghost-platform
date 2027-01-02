@@ -1,7 +1,7 @@
 # csp/gate: the theme-hash and content-policy regression gates
 
 Two standalone gates owed by LLD-5 to LLD-3's gate set
-(`ghost-platform-docs/19-try-it-now-design/03-harness.html` §05, row "Theme
+(the harness design §05, row "Theme
 CSP hashes"; `05-gate-and-edge.html` §04). Marks: the CSP regression is a
 standing check, and a theme whose hashes cannot be computed fails to
 report-only rather than failing the tenant (both load-bearing).

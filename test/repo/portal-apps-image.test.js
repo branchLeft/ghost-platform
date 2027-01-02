@@ -81,7 +81,7 @@ test('zlib, libcrypto3, libssl3 and busybox are upgraded before anything else ru
   );
 });
 
-test('ssh-keygen is the one pinned Alpine package the approval signature needs (workspace#5359)', () => {
+test('ssh-keygen is the one pinned Alpine package the approval signature needs', () => {
   // Alpine 3.24's openssh-keygen, read from the pinned base with `apk policy`; exact, as zlib is in demo-edge.
   assert.match(dockerfile, /^RUN apk add --no-cache openssh-keygen=10\.3_p1-r2$/m);
 });

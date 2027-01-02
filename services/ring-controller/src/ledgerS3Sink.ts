@@ -4,7 +4,7 @@ import type { LedgerSink } from './promotionLedger.js';
 
 /**
  * The sink that writes the signed promotion ledger to our Object Storage. The place, the
- * keys and the policy are `ghost-platform-docs/31-promotion-ledger-publication.md` and
+ * keys and the policy are the promotion ledger publication design and
  * `hetzner/promotionLedgerBucket.ts` in shared-infra, whose constants these must equal:
  * the writer key may `PutObject` under `LEDGER_FOLDER` and do nothing else, so this file
  * does nothing else. One call, `PutObject`, signed in process (`awsSigV4.ts`).

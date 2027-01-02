@@ -1,5 +1,5 @@
 /**
- * The decided table for one pass of the unattended Ghost upgrade (workspace#6140). A pure
+ * The decided table for one pass of the unattended Ghost upgrade. A pure
  * function: no clock, no database, no network. The time and every reading are inputs, and the
  * same input always gives the same decision.
  *

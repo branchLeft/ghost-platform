@@ -1,5 +1,5 @@
 /**
- * The promotion's durable files, in the controller's own directory (workspace#5355):
+ * The promotion's durable files, in the controller's own directory:
  * - the ledger: one append-only line per fact, written and synced before the step goes on;
  * - the failed marks: one line per promotion that stopped, naming the step;
  * - the demo bindings: which slots a demo is on, read from a file the portal's lifecycle places.
