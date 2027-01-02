@@ -18,6 +18,7 @@ export default defineConfig({
         'src/collector/main.ts',
         'src/collector/healthMain.ts',
         'src/collector/healthTargetsMain.ts',
+        'src/collector/ringRegisterMain.ts',
         'src/placement/recordMain.ts',
         'src/erasure/main.ts',
         'src/erasure/waitingMain.ts',

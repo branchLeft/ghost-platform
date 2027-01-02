@@ -31,12 +31,12 @@ const sabotaged = (...mutations: Mutation[]) =>
   importSabotaged<Module>('registerRingMembership.ts', mutations);
 
 const REGISTER = [
-  { tenantId: 'slot-canary', kind: 'demo' },
-  { tenantId: 'zero-canary', kind: 'tenant' },
-  { tenantId: 'demo-1', kind: 'demo' },
-  { tenantId: 'demo-2', kind: 'demo' },
-  { tenantId: 'paid-1', kind: 'tenant' },
-  { tenantId: 'paid-2', kind: 'tenant' },
+  { tenantId: 'slot-canary', kind: 'demo', tier: null, host: null, uid: null },
+  { tenantId: 'zero-canary', kind: 'tenant', tier: 'ESSENTIAL', host: null, uid: null },
+  { tenantId: 'demo-1', kind: 'demo', tier: null, host: null, uid: null },
+  { tenantId: 'demo-2', kind: 'demo', tier: null, host: null, uid: null },
+  { tenantId: 'paid-1', kind: 'tenant', tier: 'ESSENTIAL', host: null, uid: null },
+  { tenantId: 'paid-2', kind: 'tenant', tier: 'ESSENTIAL', host: null, uid: null },
 ] as const;
 
 const CANARIES = ['slot-canary', 'zero-canary'] as const;
@@ -77,15 +77,15 @@ describe('parseRegister', () => {
     ['not a list', { entries: [] }, /at least one tenant/],
     ['an empty list', [], /at least one tenant/],
     ['an entry that is not an object', ['demo-1'], /not an object/],
-    ['an empty id', [{ tenantId: '', kind: 'demo' }], /not a plain string/],
-    ['a padded id', [{ tenantId: ' a', kind: 'demo' }], /not a plain string/],
+    ['an empty id', [{ tenantId: '', kind: 'demo', tier: null, host: null, uid: null }], /not a plain string/],
+    ['a padded id', [{ tenantId: ' a', kind: 'demo', tier: null, host: null, uid: null }], /not a plain string/],
     ['a kind that is not known', [{ tenantId: 'a', kind: 'REAL' }], /neither 'demo' nor 'tenant'/],
-    ['a field that is not known', [{ tenantId: 'a', kind: 'demo', tier: 'pro' }], /'tier'/],
+    ['a field that is not known', [{ tenantId: 'a', kind: 'demo', size: 2 }], /'size'/],
     [
       'a tenant twice',
       [
-        { tenantId: 'a', kind: 'demo' },
-        { tenantId: 'a', kind: 'tenant' },
+        { tenantId: 'a', kind: 'demo', tier: null, host: null, uid: null },
+        { tenantId: 'a', kind: 'tenant', tier: 'ESSENTIAL', host: null, uid: null },
       ],
       /appears twice/,
     ],
@@ -134,7 +134,7 @@ describe('placeRings', () => {
   });
 
   it('places an onboarded tenant with no edit', () => {
-    const more = [...REGISTER, { tenantId: 'paid-3', kind: 'tenant' as const }];
+    const more = [...REGISTER, { tenantId: 'paid-3', kind: 'tenant' as const, tier: 'ESSENTIAL' as const, host: null, uid: null }];
     expect(placeRings(more, CANARIES).entry).toEqual(['paid-1', 'paid-2', 'paid-3']);
   });
 

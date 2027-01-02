@@ -22,11 +22,16 @@ import { SourceUnavailableError, type ReadRegister } from './registerRingMembers
 export const REGISTER_MAX_BYTES = 1024 * 1024;
 
 /**
- * The oldest register export read. The host rewrites the export on every change
- * to the register; an export older than a day means the writer has stopped, so
- * the tick holds rather than acting on a register that no longer tracks reality.
+ * The oldest register export read, by its mtime. The portal rewrites the export
+ * every tick's worth of time; an export older than an hour means the writer has
+ * stopped, so the tick holds rather than acting on a register that no longer tracks reality.
  */
-export const REGISTER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const REGISTER_MAX_AGE_MS = 60 * 60 * 1000;
+
+/** Injected for tests: the clock the staleness check reads. Defaults to the system clock. */
+export interface RegisterReaderOptions {
+  readonly now?: () => number;
+}
 
 /** A register file is refused: not a regular file, a symlink, stale, or too large. Never names the content. */
 export class RegisterFileError extends Error {
@@ -48,17 +53,21 @@ const EXPORT_OPEN_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.
  * Builds the reader for the export at `path`. The path must be absolute; a
  * relative path is refused when the reader is built, not when it is read.
  */
-export function createFileRegisterReader(path: string): ReadRegister {
+export function createFileRegisterReader(
+  path: string,
+  options: RegisterReaderOptions = {}
+): ReadRegister {
   if (!isAbsolute(path)) {
     throw new RegisterFileError('the export path is not absolute');
   }
+  const now = options.now ?? Date.now;
   return async () => {
     const handle = await openExport(path);
     try {
       const info = await handle.stat();
       if (!info.isFile()) throw new RegisterFileError('the export is not a regular file');
       if (info.size > REGISTER_MAX_BYTES) throw new RegisterFileError('the export is too large');
-      if (Date.now() - info.mtimeMs > REGISTER_MAX_AGE_MS) {
+      if (now() - info.mtimeMs > REGISTER_MAX_AGE_MS) {
         throw new RegisterFileError('the export is stale');
       }
       const text = await readCapped(handle);
