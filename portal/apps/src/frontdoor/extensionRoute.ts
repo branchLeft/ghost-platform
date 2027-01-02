@@ -50,6 +50,8 @@ export interface ExtensionResponse {
   readonly status: number;
   /** Already-escaped markup. */
   readonly body: string;
+  /** With a 302: where the person is sent. */
+  readonly location?: string;
 }
 
 export interface ExtensionDeps {
@@ -58,14 +60,13 @@ export interface ExtensionDeps {
   readonly choices: ExtensionChoices;
 }
 
-const SIGN_IN_REQUIRED = '<h1>EXTENSION_SIGN_IN_HEADING</h1><p>EXTENSION_SIGN_IN_BODY</p>';
-
 export async function handleExtension(
   request: ExtensionRequest,
   deps: ExtensionDeps
 ): Promise<ExtensionResponse> {
   const { contact, choices, ports } = deps;
-  if (request.verifiedAddress === undefined) return { status: 401, body: SIGN_IN_REQUIRED };
+  // Signed-out visitors on the front door go to log in (workspace#5315).
+  if (request.verifiedAddress === undefined) return { status: 302, body: '', location: '/login' };
   if (request.method === 'GET') {
     return { status: 200, body: renderExtensionForm(contact, choices) };
   }
